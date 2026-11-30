@@ -2321,7 +2321,7 @@ name = "quantinfer-target-wasi-nn"
 version = "0.1.0"
 dependencies = [
  "quantinfer",
- "wasmtime 50.0.2",
+ "wasmtime 51.0.0",
  "wasmtime-wasi-nn",
 ]
 
