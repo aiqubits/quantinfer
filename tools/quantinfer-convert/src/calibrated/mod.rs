@@ -17,6 +17,7 @@ mod packing;
 mod source;
 mod validation;
 
+use dataset::PromptEntry;
 use options::WorkflowOptions;
 use quantinfer::{
     cpu::{load_gguf_tokenizer, CpuModel, ModelSource},
@@ -65,23 +66,33 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
     if context == 0 || context > spec.max_sequence_length {
         return Err("calibration context is outside the model capacity".into());
     }
-    let tokenize = |texts: &[String]| -> Result<Vec<Vec<usize>>, String> {
-        texts
+    let tokenize = |entries: &[PromptEntry]| -> Result<Vec<Vec<usize>>, String> {
+        entries
             .iter()
             .enumerate()
-            .map(|(index, text)| {
-                let tokens = tokenizer.encode(text).map_err(|e| e.to_string())?;
+            .map(|(index, entry)| {
+                let tokens = match entry {
+                    PromptEntry::Text(text) => tokenizer.encode(text).map_err(|e| e.to_string())?,
+                    PromptEntry::Tokens(tokens) => tokens.clone(),
+                };
                 if tokens.is_empty() || tokens.len() > context {
                     return Err(format!(
                         "dataset sample {} needs 1 to {context} tokens",
                         index + 1
                     ));
                 }
+                if let Some(token) = tokens.iter().find(|&&token| token >= spec.vocabulary.size) {
+                    return Err(format!(
+                        "dataset sample {} contains token {token} outside vocabulary size {}",
+                        index + 1,
+                        spec.vocabulary.size
+                    ));
+                }
                 Ok(tokens)
             })
             .collect()
     };
-    let prompts = tokenize(&dataset.texts)?;
+    let prompts = tokenize(&dataset.entries)?;
     let validation_dataset = options
         .validation
         .as_ref()
@@ -89,7 +100,7 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         .transpose()?;
     let holdouts = validation_dataset
         .as_ref()
-        .map(|d| tokenize(&d.texts))
+        .map(|d| tokenize(&d.entries))
         .transpose()?
         .unwrap_or_default();
     if holdouts.len() > options.maximum_validation_prompts {

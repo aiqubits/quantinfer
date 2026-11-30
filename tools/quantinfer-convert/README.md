@@ -18,10 +18,12 @@ Every input tensor must be F32/F16/BF16; already-quantized sources fail explicit
 See [AWQ](#awq) for activation-aware scaling and clipping and
 [AutoRound](#autoround) for SignRound calibration.
 
-JSONL datasets contain one JSON string or an object with a `text` string per
-line. Nonempty strings may contain whitespace. Blank lines are ignored. Prompt
-tokens must fit the configured context (default: model capacity or 512, whichever
-is smaller). Each prompt starts with a fresh KV cache. The exact bounded input
+JSONL datasets contain one JSON string, an object with a `text` string, or an
+object with a nonempty unsigned-integer `tokens` array per line. The token form
+allows callers to supply prompts already rendered by a model chat template.
+Nonempty strings may contain whitespace. Prompt token IDs must be below the model
+vocabulary size and fit the configured context (default: model capacity or 512,
+whichever is smaller). Each prompt starts with a fresh KV cache. The exact bounded input
 snapshot is hashed; the default dataset ceiling is 32 MiB.
 
 The workflow calibrates and replaces all seven projections in each layer,
