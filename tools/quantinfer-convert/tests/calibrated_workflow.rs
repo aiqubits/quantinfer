@@ -52,7 +52,7 @@ fn forward(path: &Path) -> Vec<f32> {
 fn quantizes_both_architectures_and_dimension_profiles_through_all_publication_options() {
     let root = tempfile::tempdir().unwrap();
     let dataset = root.path().join("calibration.jsonl");
-    fs::write(&dataset, "\"a b\"\n{\"text\":\"b a a\"}\n").unwrap();
+    fs::write(&dataset, "{\"tokens\":[1,2,3]}\n{\"text\":\"b a a\"}\n").unwrap();
     let holdout = root.path().join("holdout.jsonl");
     fs::write(&holdout, "\"b b\"\n").unwrap();
     for architecture in ["qwen3", "llama"] {
