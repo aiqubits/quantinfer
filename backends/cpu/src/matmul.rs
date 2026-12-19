@@ -117,8 +117,8 @@ impl CpuScalar {
                         sum += kernel.q4(left, block.scale, &block.unpack_values());
                         continue;
                     }
-                    for (index, &activation) in left.iter().enumerate() {
-                        sum += activation * (block.scale * (f32::from(block.code(index)) - 8.0));
+                    for (&activation, code) in left.iter().zip(block.unpack_values()) {
+                        sum += activation * (block.scale * (f32::from(code) - 8.0));
                     }
                 }
                 Ok(sum)
@@ -145,7 +145,19 @@ impl CpuScalar {
         }
         Ok(Tensor::from_f32(
             vec![rows, columns],
-            self.matmul_rows_with(left, rows, inner, columns, value)?,
+            self.matmul_rows_blocks(
+                left,
+                rows,
+                inner,
+                columns,
+                |output, index, left| {
+                    let block = &blocks[index];
+                    for (output, code) in output.iter_mut().zip(block.unpack_values()) {
+                        *output += left * (block.scale * (f32::from(code) - 8.0));
+                    }
+                },
+                value,
+            )?,
         )?)
     }
 
@@ -192,7 +204,6 @@ impl CpuScalar {
         )
     }
 
-    #[cfg(feature = "simd")]
     pub(crate) fn matmul_rows_blocks<F, V>(
         &self,
         lhs: &[f32],
