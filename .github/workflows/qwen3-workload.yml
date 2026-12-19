@@ -55,7 +55,7 @@ jobs:
           - shard: native-k
             labels: q4_k-single-none,q5_k-single-none,q6_k-single-none
           - shard: gguf
-            labels: q4_0-gguf-none
+            labels: q4_k-gguf-none,q5_k-gguf-none,q6_k-gguf-none,q4_0-gguf-none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -87,6 +87,36 @@ jobs:
             curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
           done < qwen3-source.sha256
           sha256sum --check qwen3-source.sha256
+      - name: Verify K output-row SIMD logits, generated tokens and full KV state
+        if: matrix.shard == 'native-k'
+        timeout-minutes: 75
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/k-dispatch-prompts.json
+          QUANTINFER_QWEN3_CPU_SAMPLES: '1'
+        run: |
+          set -euo pipefail
+          mkdir k-simd
+          PYTHONPATH=benches python3 - <<'PY'
+          import json, pathlib, runpy
+          fixture = runpy.run_path('benches/qwen3-workload.py', run_name='fixture')
+          manifest = json.loads(pathlib.Path('model-zoo/manifests/qwen3-0.6b.json').read_text())
+          prompts = dict(source_revision=manifest['source_revision'], cases=[
+              dict(name='english', prompt_tokens=fixture['SHORT']),
+              dict(name='long_prefill', prompt_tokens=fixture['LONG_PATTERN'] * 32)])
+          pathlib.Path('k-dispatch-prompts.json').write_text(json.dumps(prompts))
+          PY
+          for dtype in q4_k q5_k q6_k; do
+            target/release/quantinfer-convert --config qwen3/config.json \
+              --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+              --tokenizer-config qwen3/tokenizer_config.json --quantize "$dtype" \
+              --gguf-layout ggml --tokenizer-pre qwen2 --output-format gguf --output k-model.gguf
+            QUANTINFER_QWEN3_CPU_MODEL="$GITHUB_WORKSPACE/k-model.gguf" \
+              QUANTINFER_QWEN3_CPU_REPORT="$GITHUB_WORKSPACE/k-simd/$dtype-quality.json" \
+              cargo test --release --locked -p quantinfer --features cpu-simd \
+                --test qwen3_cpu_execution -- --ignored --nocapture | tee "k-simd/$dtype-quality.log"
+            rm -- k-model.gguf
+          done
       - name: Gate context, threads, layout, K formats and all QIF publish combinations
         timeout-minutes: 120
         shell: bash
@@ -124,7 +154,7 @@ jobs:
           path: shards
           merge-multiple: false
           digest-mismatch: error
-      - name: Require all 12 artifacts, 16 workloads and raw samples
+      - name: Require all 15 artifacts, 19 workloads, numerical reports and raw samples
         shell: bash
         run: |
           set -euo pipefail

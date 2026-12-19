@@ -63,6 +63,15 @@ def fixture(directory):
                         'sampler_sha256': digest(ROOT / 'benches/workload.py'),
                         'host_before': {'architecture': 'x86_64', 'affinity': [0, 2]}, 'artifacts': entries})
         paths[shard] = summary
+    for dtype in ('q4_k', 'q5_k', 'q6_k'):
+        rows = [{'isa': isa, 'requested_threads': t, 'effective_threads': t, 'case': name,
+                 'prompt_tokens': n, 'decode_steps': 4, 'prefill_chunk_size': 32,
+                 'kernels': ['fixture'], 'max_logit_error': 0, 'max_kv_error': 0}
+                for isa in ('Scalar', 'Avx2') for t in (1, 4)
+                for name, n in (('english', 26), ('long_prefill', 256))]
+        write(directory / 'native-k/k-simd' / f'{dtype}-quality.json',
+              {'source_commit': CURRENT, 'passed': True, 'source_revision': manifest['source_revision'],
+               'output_rows': True, 'workloads': rows})
     return paths
 
 
@@ -73,10 +82,10 @@ class MatrixTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.paths = fixture(self.root)
 
-    def test_complete_matrix_has_twelve_artifacts_sixteen_cases(self):
+    def test_complete_matrix_has_fifteen_artifacts_nineteen_cases(self):
         result = aggregate(self.root, CURRENT, REFERENCE)
         self.assertTrue(result['passed'])
-        self.assertEqual((result['artifacts'], result['workloads']), (12, 16))
+        self.assertEqual((result['artifacts'], result['workloads']), (15, 19))
 
     def test_missing_or_duplicate_shard_fails(self):
         summary = self.paths['gguf']
@@ -122,14 +131,21 @@ class MatrixTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_summary(path, 'baseline', CURRENT, REFERENCE)
 
-    def test_changed_raw_bytes_are_rejected(self):
+    def test_digest_and_numerical_completeness_are_required(self):
         path = self.paths['baseline']
         report = json.loads(path.read_text())
         raw = report['artifacts'][0]['cases'][0]['raw'][0]
         (path.parent / report['artifacts'][0]['cases'][0]['case']['name'] / raw['report']).write_text('{}')
         with self.assertRaises(ValueError):
             check_summary(path, 'baseline', CURRENT, REFERENCE)
-
+        # Recreate valid process data, then omit one numerical configuration.
+        fixture(self.root)
+        path = self.root / 'native-k/k-simd/q6_k-quality.json'
+        report = json.loads(path.read_text())
+        report['workloads'].pop()
+        write(path, report)
+        with self.assertRaises(ValueError):
+            aggregate(self.root, CURRENT, REFERENCE)
 
 
 if __name__ == '__main__':

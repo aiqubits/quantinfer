@@ -15,7 +15,7 @@ SHARDS = {
     'containers': ['q4_0-single-lz4', 'q4_0-single-zstd', 'q4_0-package-none',
                    'q4_0-package-lz4', 'q4_0-package-zstd'],
     'native-k': ['q4_k-single-none', 'q5_k-single-none', 'q6_k-single-none'],
-    'gguf': ['q4_0-gguf-none'],
+    'gguf': ['q4_k-gguf-none', 'q5_k-gguf-none', 'q6_k-gguf-none', 'q4_0-gguf-none'],
 }
 LIMITS = {'latency_ratio': LATENCY_LIMIT, 'minimum_throughput_ratio': THROUGHPUT_MINIMUM,
           'memory_ratio': RSS_LIMIT, 'sample_max_min': SAMPLE_SPREAD_LIMIT, 'steal_fraction': .01}
@@ -108,6 +108,32 @@ def check_summary(path, shard, current, reference):
             'artifacts': len(entries), 'cases': results}
 
 
+def check_k_quality(directory, current):
+    for dtype in ('q4_k', 'q5_k', 'q6_k'):
+        paths = list(directory.rglob(f'k-simd/{dtype}-quality.json'))
+        require(len(paths) == 1, 'missing/duplicate K numerical report')
+        report = read(paths[0])
+        require(report['source_commit'] == current and report['passed'] is True
+                and report['output_rows'] is True, 'K quality source/status differs')
+        require(report['source_revision'] == read(ROOT / 'model-zoo/manifests/qwen3-0.6b.json')['source_revision'],
+                'K checkpoint differs')
+        rows = report['workloads']
+        isas = {r['isa'] for r in rows}
+        require('Scalar' in isas and bool(isas & {'Avx2', 'Avx512'})
+                and isas <= {'Scalar', 'Avx2', 'Avx512'}, 'K x86 ISA coverage differs')
+        expected = {(isa, t, c, n) for isa in isas for t in (1, 4)
+                    for c, n in (('english', 26), ('long_prefill', 256))}
+        actual = {(r['isa'], r['requested_threads'], r['case'], r['prompt_tokens']) for r in rows}
+        require(actual == expected and len(rows) == len(expected), 'K numerical workload coverage differs')
+        for row in rows:
+            require(row['effective_threads'] == row['requested_threads'] and row['kernels']
+                    and row['decode_steps'] == 4 and row['prefill_chunk_size'] == 32,
+                    'K numerical execution differs')
+            for key in ('max_logit_error', 'max_kv_error'):
+                value = row[key]
+                require(math.isfinite(value) and 0 <= value <= .001, 'K numerical error gate failed')
+
+
 def aggregate(directory, current, reference):
     paths = list(directory.rglob('summary.json'))
     require(len(paths) == len(SHARDS), 'four complete workload shards are required')
@@ -118,9 +144,10 @@ def aggregate(directory, current, reference):
         require(shard is not None and shard not in selected, 'missing/duplicated/unknown shard')
         selected[shard] = path
     results = [check_summary(path, shard, current, reference) for shard, path in selected.items()]
+    check_k_quality(directory, current)
     artifacts = sum(r['artifacts'] for r in results)
     cases = sum(len(r['cases']) for r in results)
-    require(artifacts == 12 and cases == 16, 'full12-artifact/16-workload coverage is required')
+    require(artifacts == 15 and cases == 19, 'full15-artifact/19-workload coverage is required')
     return {'passed': True, 'current_commit': current, 'reference_commit': reference,
             'artifacts': artifacts, 'workloads': cases, 'limits': LIMITS,
             'scope': 'Within each case both binaries use one host; hosts/ISAs may differ across shards.',

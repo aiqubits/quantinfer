@@ -80,20 +80,28 @@ to the first expected token for the fixed prompt.
 
 ## Qwen3 CPU workload matrix
 
-The base CI matrix partitions its 12 artifacts/16 workloads into baseline,
-containers, native K and GGUF jobs. Each reference/current comparison remains
-on one host with one recorded warmup pair and all three measured pairs. Hosts
-may differ across shards. Explicit step timeouts leave time to retain partial
-artifacts. The aggregate job verifies exact coverage and re-reads/re-hashes
-every raw JSON/log, including warmups, then recomputes the unchanged gates.
-It rejects missing/duplicated shards, stale sources, changed limits and noisy
-raw samples even when a cached summary says passed; Python-O is also tested.
+The base1110b22 profile completed16 cases with one reference PACKAGE-zstd
+spread failure1.7774. Its0648201 partition retained12/16 coverage; the current
+combined extension below is the complete15/19 superset. Earlier failures stay
+recorded and do not count as acceptance of this source.
 
-The complete1110b22 run failed:15/16 cases passed, but reference PACKAGE-zstd
-prefill/TTFT spread1.7774 exceeded1.25. All samples remain recorded. Partitioning
-reduces wall time and does not waive this instability. The separate K output-row
-SIMD extension adds three GGML K artifacts and its own numerical matrix; its
-15-artifact/19-workload scope must not be attributed to this base profile.
+CI partitions the full matrix into baseline, container, native K and GGUF
+jobs, retaining all 15 artifacts/19 workload definitions. Each case still
+compares both executables on the same host with the original warmup, three
+alternating pairs and fixed gates. Hosts and available ISAs can differ between
+shards; the combined report records each host instead of implying one machine.
+The numerical K matrix runs in the native-K job. Explicit step timeouts leave
+time to upload partial reports; an unfinished `running` report cannot pass.
+
+`workload_matrix.py` requires every shard exactly once and re-reads all eight
+process reports/logs per case, including warmups. It verifies digests, source
+and checkpoint bindings, workload/dispatch identities, exact coverage, K
+numerical records and recomputed timing/RSS gates. Missing, noisy or changed
+samples fail even if a cached summary says passed. Python and Python-O negative
+tests cover incomplete shards, old sources, altered gates and raw noise.
+Partitioning addresses the old 180-minute timeout; it does not waive timing
+instability. The old d1b0249 run retained17/19 completed cases, with three fixed
+spread-gate failures, and remains failed/incomplete evidence.
 
 `qwen3-workload.py` adds a Linux x86_64 acceptance matrix for the pinned
 Qwen3-0.6B checkpoint. Both executables must be built in release mode with
@@ -111,6 +119,12 @@ every dimension. Synthetic long prompts repeat the same eight-token sentence
 as the independent sequence reference. Eight greedy output tokens and explicit
 EOS override 151935 keep the amount of work fixed; quality and actual EOS
 semantics remain separate model-conformance gates.
+
+K variants now run in both native QIF and GGML GGUF output-row storage, for a
+total of 15 artifacts and 19 workloads with `--long-context`. Before performance
+sampling, CI compares all K variants' available x86 kernels against scalar on
+26/256-token prefill and cached decode, including every retained K/V value.
+GGML K export uses the existing block encodings and standard file types 14/16/18.
 
 All children share a fixed affinity mask containing one hardware thread per
 physical core in one package/NUMA node. One fresh-process warmup per executable

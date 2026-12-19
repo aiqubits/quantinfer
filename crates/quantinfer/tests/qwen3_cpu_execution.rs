@@ -14,11 +14,12 @@ struct Run {
     logits: Vec<f32>,
     tokens: Vec<usize>,
     kv: Vec<(usize, String, String)>,
+    kv_values: Option<Vec<f32>>,
     prefill_ms: f64,
     decode_ms: f64,
 }
 
-fn run(model: &CpuModel, prompt: &[usize], chunk: usize, steps: usize) -> Run {
+fn run(model: &CpuModel, prompt: &[usize], chunk: usize, steps: usize, capture_kv: bool) -> Run {
     let mut cache = model.new_cache(prompt.len() + steps).unwrap();
     let start = Instant::now();
     let mut logits = model.prefill_last(prompt, &mut cache, chunk).unwrap();
@@ -58,6 +59,18 @@ fn run(model: &CpuModel, prompt: &[usize], chunk: usize, steps: usize) -> Run {
         logits: all,
         tokens,
         kv,
+        kv_values: capture_kv.then(|| {
+            (0..layers)
+                .flat_map(|layer| {
+                    cache
+                        .key_values(layer)
+                        .unwrap()
+                        .iter()
+                        .chain(cache.value_values(layer).unwrap())
+                        .copied()
+                })
+                .collect()
+        }),
         prefill_ms,
         decode_ms,
     }
@@ -103,7 +116,7 @@ fn qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv() {
     let scalar = CpuModel::with_backend(CpuScalar::new(), &reader, None).unwrap();
     let baseline: Vec<_> = cases
         .iter()
-        .map(|(_, prompt)| run(&scalar, prompt, 32, 4))
+        .map(|(_, prompt)| run(&scalar, prompt, 32, 4, output_rows))
         .collect();
     drop(scalar);
     let samples_count = env::var("QUANTINFER_QWEN3_CPU_SAMPLES")
@@ -149,8 +162,9 @@ fn qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv() {
                 // asserting unstable timing on a shared development machine.
                 let mut samples = Vec::new();
                 let mut maximum = 0.0_f32;
+                let mut maximum_kv = 0.0_f32;
                 for _ in 0..samples_count {
-                    let actual = run(&model, prompt, 32, 4);
+                    let actual = run(&model, prompt, 32, 4, output_rows);
                     assert_eq!(actual.tokens, expected.tokens, "{isa:?}/{threads}/{name}");
                     assert_eq!(actual.logits.len(), expected.logits.len());
                     for (&a, &b) in actual.logits.iter().zip(&expected.logits) {
@@ -162,11 +176,22 @@ fn qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv() {
                         assert_eq!(actual.kv, expected.kv, "native KV parity");
                     } else {
                         assert!(maximum <= 0.001, "output-row SIMD max error: {maximum}");
+                        let expected_kv = expected.kv_values.as_ref().unwrap();
+                        let actual_kv = actual.kv_values.as_ref().unwrap();
+                        assert_eq!(actual_kv.len(), expected_kv.len());
+                        for (&a, &b) in actual_kv.iter().zip(expected_kv) {
+                            assert!(a.is_finite() && b.is_finite());
+                            maximum_kv = maximum_kv.max((a - b).abs());
+                        }
+                        assert!(
+                            maximum_kv <= 0.001,
+                            "output-row SIMD KV max error: {maximum_kv}"
+                        );
                     }
                     samples.push(json!({"prefill_ms":actual.prefill_ms,"decode_ms":actual.decode_ms,"decode_tokens_per_sec":4000.0/actual.decode_ms}));
                 }
-                println!("qwen3_cpu_ok isa={isa:?} threads={threads} case={name} max_error={maximum} samples={samples:?}");
-                reports.push(json!({"isa":format!("{isa:?}"),"requested_threads":threads,"effective_threads":backend.effective_threads(),"kernels":kernels,"case":name,"prompt_tokens":prompt.len(),"prefill_chunk_size":32,"decode_steps":4,"max_logit_error":maximum,"samples":samples}));
+                println!("qwen3_cpu_ok isa={isa:?} threads={threads} case={name} max_error={maximum} max_kv_error={maximum_kv} samples={samples:?}");
+                reports.push(json!({"isa":format!("{isa:?}"),"requested_threads":threads,"effective_threads":backend.effective_threads(),"kernels":kernels,"case":name,"prompt_tokens":prompt.len(),"prefill_chunk_size":32,"decode_steps":4,"max_logit_error":maximum,"max_kv_error":maximum_kv,"samples":samples}));
             }
         }
     }

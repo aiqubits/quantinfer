@@ -30,6 +30,7 @@ def configurations(threads, long_context):
             cases.append(dict(dtype="q4_0", profile=profile, codec=codec, workloads=workloads))
     for dtype in ("q4_k", "q5_k", "q6_k"):
         cases.append(dict(dtype=dtype, profile="single", codec="none", workloads=[(256, threads)]))
+        cases.append(dict(dtype=dtype, profile="gguf", codec="none", workloads=[(256, threads)]))
     cases.append(dict(dtype="q4_0", profile="gguf", codec="none", workloads=[(256, threads)]))
     return cases
 
