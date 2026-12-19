@@ -39,7 +39,8 @@
     "original_workload_samples_audited": 96,
     "passing_completed_workload_cases": 11,
     "failed_ci_case_independent_local_measurement": "passed8_original_samples_same_source_artifact_case_threads_fixedcores4_6",
-    "failure_reason_scope": "reference Decode spread1.2878>1.25, cause unproven; independent local measurement does not relabel CI matrix as passed"
+    "failure_reason_scope": "reference Decode spread1.2878>1.25, cause unproven; independent local measurement does not relabel CI matrix as passed",
+    "f16_kv": "passed_current_source_all4_numeric_inputs_and9_raw_processes_audited"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -6160,6 +6161,121 @@
       "sha256": "0f24d45dde5549e60c1c39cf0109ace95c0812178a34f3a38ab4f3a2eca0dfa6"
     },
     {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/english-eos.json",
+      "bytes": 1099,
+      "sha256": "3bae7bb22ad3f9eb3f5a27d079b51bc0d29b1abdff32ac6fb8d97c2fcb26399a"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/english-eos.log",
+      "bytes": 961,
+      "sha256": "5c4d8e914210f562a0abfe9fcba28369f65e714abcaae662168a1cd29cd05f7e"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-1.json",
+      "bytes": 1115,
+      "sha256": "fd504208a46cd08cd74c626cde9d9376f03b72522a6495d1fa51433231b8ccd9"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-1.log",
+      "bytes": 13386,
+      "sha256": "6eeb65e4f78bf996bbabe3007cea5405c17a3499417b0629df723789d83516f0"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-2.json",
+      "bytes": 1109,
+      "sha256": "a632630a9f446171194fa11281bfe1447fe220cdad959eda39e624717f43cc11"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-2.log",
+      "bytes": 13386,
+      "sha256": "15f6f8f26bf26ee8bb904611c2c607d61ec89b019f569e277168c6abf13916da"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-3.json",
+      "bytes": 1109,
+      "sha256": "238364f6fade853ee5a43d1fff18aa9061274cca6e835e98a67b9df907655d99"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-3.log",
+      "bytes": 13386,
+      "sha256": "ffe5ed2444beac1a95a6be49f078fe34741ee1e8439b085afcee9c24465f2e35"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-warmup.json",
+      "bytes": 1107,
+      "sha256": "af0e7bfad8a814f487288650b2a30ee21edeb4efda2620c3918a25556f85631e"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f16-warmup.log",
+      "bytes": 13386,
+      "sha256": "8da50537392bb80f75dfd02e8eae2d4d2426eb83d4a16499327a8bc375cd3cb8"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-1.json",
+      "bytes": 1123,
+      "sha256": "c01e5c7543caac89860dee457fd2fc01e0d49dfcbcd2e09ad7f9fa7528f56679"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-1.log",
+      "bytes": 13382,
+      "sha256": "b565baf4f479e236fe72eaa15df9a1f450b65bd5340dfeefbf414b4aca33a941"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-2.json",
+      "bytes": 1112,
+      "sha256": "cc183ab3e09666d1fc21df575f7a38f1cbb7535f1df3254a24dc87d264ca4271"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-2.log",
+      "bytes": 13382,
+      "sha256": "a945489a8c2671b34a4b1f222c5e9c79c647ac7a9b6b058de24562fb7dd19122"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-3.json",
+      "bytes": 1105,
+      "sha256": "382f91bc9b48506fc02a3b03a3d53de4b250e4140471e4167237d64a5895e080"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-3.log",
+      "bytes": 13382,
+      "sha256": "243502810e91105ebeaa1ff1fd8535b0629241ca5c817f918be6963e2bb5457e"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-warmup.json",
+      "bytes": 1109,
+      "sha256": "ef01c41db3463d9866f72bbb984c4973d32e2737ec445260650978fe6b42bce6"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/f32-warmup.log",
+      "bytes": 13382,
+      "sha256": "2108a0a38c016747d294a26a6bff487fb1ff529e0c142d68a21e20c43260c2fe"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/summary.json",
+      "bytes": 25495,
+      "sha256": "de15767d65f70f2ad372e66782eb26e99ad7e6c1e6ee6cdbb3696fca7df36bf5"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired.log",
+      "bytes": 210,
+      "sha256": "2f76dfe7682d9812b9a255887803ba4a33b7267bb779da94fdd600ea41d42122"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-quality.json",
+      "bytes": 26348,
+      "sha256": "60599415061d95c95f04596f5d64afb0114223740b52a81a1bf10f0774c279f5"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-quality.log",
+      "bytes": 775,
+      "sha256": "3637acd91a0ca2697fca616aed2df861410a11241f395d13937dc352eb024887"
+    },
+    {
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
       "path": "candidate-b4d9ee3/runtime/qwen3-memory-plan-audit/artifact.sha256",
       "bytes": 89,
       "sha256": "39a698ef72799546b39d49f85938476c189a7e0c113c48272cc7a77cbfb1dcbd"
@@ -7266,8 +7382,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 24443,
-      "sha256": "b37ac73fe588c1ff5312483c677a822e7097cbfe53b7ed93e869072010fe4559"
+      "bytes": 24779,
+      "sha256": "5da79f84beb81f3a8037f278df5c6aed013c5be31eaba93fa428d71abb2f6651"
     },
     {
       "path": "failures/autoround-8e7396e/autoround-acceptance.log",
@@ -11451,8 +11567,8 @@
     },
     {
       "path": "large-reference-exclusions-latest.json",
-      "bytes": 1885,
-      "sha256": "cc29f8e7650959fdd31e45ce6c8a30bce13063d335dca00eeed42e3892cda00e"
+      "bytes": 2203,
+      "sha256": "5182620558ea40d163060a561aa37f9212b8ef6e0445121191fb721d3305322b"
     },
     {
       "path": "reference-arrays-not-committed.json",
@@ -11518,6 +11634,11 @@
       "path": "reviews/candidate986-public-quality-review.json",
       "bytes": 3196,
       "sha256": "e721a4985d0a7d72d774480554655164bd11cf184a6351d7c60dfd862559238f"
+    },
+    {
+      "path": "reviews/canonical-b4-f16-kv-review.json",
+      "bytes": 1128,
+      "sha256": "153554883d4dc92ebd956ff6ae8d979ce4c1fd1ac0c4705d1e1172c9901b00b3"
     },
     {
       "path": "reviews/canonical-b4-f32-short-t2-producer.json",

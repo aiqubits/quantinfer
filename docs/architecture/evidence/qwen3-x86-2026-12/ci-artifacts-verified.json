@@ -594,5 +594,13 @@
     "digest": "sha256:4067f2318b4930e1310bb08e199b79e8828538c4d0c4f53809af73f78aebf73e",
     "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326194113"
+  },
+  {
+    "run": 50528103211,
+    "id": 17327755994,
+    "name": "qwen3-f16-kv-acceptance",
+    "digest": "sha256:9d221905372c83f9866acf3d453b00e2f8ac9897ed7b1fdf697624c44ffcb7e8",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17327755994"
   }
 ]

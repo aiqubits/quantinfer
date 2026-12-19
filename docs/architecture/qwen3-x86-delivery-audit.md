@@ -170,6 +170,10 @@ unpacked output-row 共用同一语义。native row-major、F32 和 K 路径的�
 
 同一当前源码的服务与堆审计原始产物已复核：服务完成 302.67 秒、80 请求、20 断开、
 并发 4 和活跃 512-token 流重载；八次堆峰值均低于未加余量计划，保留量等于 payload。
+当前源码的 [F16 KV 作业](https://github.com/aiqubits/quantinfer/actions/runs/50528103211)
+也已完成复核：四类数值输入和九份原始进程报告通过，AMD EPYC 9V74 单核 2K 的
+RSS 比率为 0.921581、Prefill 0.983898、Decode 延迟 0.998061。范围仍为 F32 权重、
+native/SINGLE-none、显式 F16 KV；不扩大为其它权重或 HTTP 组合。
 当前候选的 AutoRound 已在本地和远端完成，六条 Top-10 均为 8/8/8/9/9/8。
 两份报告各自的 311 项 source、196 项投影、115 项未改动非投影、两份容器快照与
 两次预算拒绝全部复核；本地 AVX2、远端 AVX2 和此前通过的 `9861a20` AVX512

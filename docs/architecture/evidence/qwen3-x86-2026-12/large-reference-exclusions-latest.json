@@ -34,5 +34,11 @@
     "bytes": 42742655,
     "sha256": "2acdd2e47c152dc1bbef165f156570457d222486bda149bb5f03fd6fe2576ef1",
     "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  },
+  {
+    "source_snapshot": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/sequence-reference.json",
+    "bytes": 42836880,
+    "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
   }
 ]
