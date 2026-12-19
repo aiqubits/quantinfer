@@ -733,5 +733,23 @@
     "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
     "expires_at": "2027-03-19T20:57:19Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330576317"
+  },
+  {
+    "run": 50538804087,
+    "id": 17330218057,
+    "name": "qwen3-memory-plan-audit",
+    "digest": "sha256:50e8df4e5dbfe85801b6820308da44c5b90975684941dfc15a1d1f36ea00cb7b",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330218057"
+  },
+  {
+    "run": 50538804116,
+    "id": 17330034670,
+    "name": "qwen3-service-acceptance",
+    "digest": "sha256:7e74e7a4abbafe56a9b8b998aa82928f68cabe990b0a662c6d4fdb0346d6de25",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330034670"
   }
 ]

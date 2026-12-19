@@ -1,0 +1,42 @@
+{
+  "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+  "feature_set": "gptq,awq,autoround,quantinfer/cpu-simd",
+  "affinity": [
+    12
+  ],
+  "binaries": {
+    "quantinfer-convert": {
+      "path": "/tmp/quantinfer-awq-down-context-target/release/quantinfer-convert",
+      "sha256": "df0e92b328ba6fb92af0843609e544dd19fcc7a212770eb509237904d01ad2b3",
+      "archived_sha256": "df0e92b328ba6fb92af0843609e544dd19fcc7a212770eb509237904d01ad2b3"
+    },
+    "qwen3-acceptance-test": {
+      "path": "/tmp/quantinfer-awq-down-context-target/release/deps/qwen3_quantization_conformance-519a87f1b24cf1e5",
+      "sha256": "4708e0d8279019b3c66d092501e8eac02c26d1bbbaf5c226ac0759ae0d65946b",
+      "archived_sha256": "4708e0d8279019b3c66d092501e8eac02c26d1bbbaf5c226ac0759ae0d65946b"
+    }
+  },
+  "source_archive_sha256": "1f8958bbf9d462b3bef3e4e0df350053a1c573a8d1d3a8c9fc7482a86010d181",
+  "model_source_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+  "reference_sha256": "f3d7d06fbc57f8f99157505b3275db8c15fee5c233e6e58b13faecd3941ca5c6",
+  "dataset_files": {
+    "preparation.json": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a",
+    "calibration-tokens.jsonl": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191",
+    "holdout-tokens.jsonl": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc",
+    "awq_calibration-tokens.jsonl": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce"
+  },
+  "algorithm": "awq",
+  "run_directory": "/tmp/quantinfer-qwen3-acceptance/calibrated-down-context-d899f01-awq",
+  "source_checkpoint": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "parameters": "original4bit/group32/maxcontext96/831rows/grid40/refinedSignedF16/KL0.5/Top10>=6; six original holdouts unchanged",
+  "started_at_utc": "2026-12-19T21:19:13.223432+00:00",
+  "launch_state": "running",
+  "freeze_rule": "Do not rebuild down-context release converter/test or move its source checkout while this acceptance runs. Old b4 release target and checkout remain independently frozen until70912 ends.",
+  "build_logs": [
+    "/tmp/quantinfer-down-context-release-build.log",
+    "/tmp/quantinfer-down-context-release-test-build.log"
+  ],
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1\n"
+}

@@ -39,3 +39,7 @@ PY
 后续 `candidate-d899f01/workload` 的原始 CI 数据以下载的 ZIP 原字节保存，
 `containers-members.json` 另列每个内部文件的路径、大小与摘要，复核 JSON 单独保存。
 这样保留完整原始样本并控制 PR 文件数；解包前须拒绝绝对路径、`..`、重复路径和符号链接。
+
+后续 runtime 与本地失败快照使用确定性的 `report-bundle.zip` 和 `.members.json`，
+每个内部文件保留原始字节与摘要。report-only bundle 的摘要与原始 API ZIP 摘要分别记录；
+大体积独立参考数组在 sidecar 的排除表中保留大小、摘要及原始 API 产物 ID。

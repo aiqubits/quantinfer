@@ -1,0 +1,64 @@
+{
+  "source_head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "git_tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "terminal_exit_code": 101,
+  "seconds": 5869.01,
+  "passed": false,
+  "accepted_model": false,
+  "quality_top10": [
+    9,
+    8,
+    8,
+    10,
+    5,
+    5
+  ],
+  "quality_kl": [
+    0.010132471197060464,
+    1.1891907169174172e-05,
+    0.02208898763222454,
+    0.02511863490462717,
+    0.00016435701748563687,
+    0.13286764427338688
+  ],
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "requested_isa": "Avx2",
+    "effective_isa": "Avx2",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx2",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "source_tensors_verified": 311,
+  "private_projection_records": 196,
+  "private_normalization_records": 56,
+  "scale_contexts_verified": 84,
+  "clipping_records": 140,
+  "frozen_inputs_parameters_gates_verified": true,
+  "all_original_binaries_unchanged": true,
+  "report_sha256": "52aa2b5a3dcda1b60fbfc0df29a2a9c582ab6c77b9150a59c6674f1a6efc733f",
+  "log_sha256": "b566d1e036aa8073528c4ec93e8eaa48dda176d6465abc13417e5c65486b21f8",
+  "payload_verification_and_container_budget_acceptance": "not_reached_after_quality_rejection",
+  "prior8e_remote_AVX512_comparison": {
+    "projection_payloads_equal": 196,
+    "total_projection_payloads": 196,
+    "normalization_payloads_equal": 56,
+    "total_normalization_payloads": 56,
+    "top10_equal": true,
+    "kl_all_exact_equal": true
+  },
+  "scope": "Canonical reduction stabilizes this local AVX2 run relative to prior remote AVX512 payloads but does not satisfy AWQ quality. Synthetic Down fix d899 is a separate pending real-model acceptance."
+}

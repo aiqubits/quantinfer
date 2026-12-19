@@ -1,0 +1,98 @@
+{
+  "bundle_sha256": "c6f438589e83af27405282785b5c24f092b66f2d2ba572f21bf0eebed1c048f9",
+  "files": [
+    {
+      "path": "qwen3-memory-plan-audit/artifact.sha256",
+      "bytes": 89,
+      "sha256": "39a698ef72799546b39d49f85938476c189a7e0c113c48272cc7a77cbfb1dcbd",
+      "original_api_artifact_id": 17330218057
+    },
+    {
+      "path": "qwen3-memory-plan-audit/memory-quality.json",
+      "bytes": 8174,
+      "sha256": "32ff3b8818f5cc7f99da11317ed05deb100df93ec2863a690f4f6319753f9357",
+      "original_api_artifact_id": 17330218057
+    },
+    {
+      "path": "qwen3-memory-plan-audit/memory-quality.log",
+      "bytes": 978,
+      "sha256": "8cdab21c1dda556ee3144d62b6f5cf2eecd30d4a1181b7e77513191a16cf6dd4",
+      "original_api_artifact_id": 17330218057
+    },
+    {
+      "path": "qwen3-memory-plan-audit/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17330218057
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.json",
+      "bytes": 12689,
+      "sha256": "273d5af0340c3cb09edca5ad0373d7de5befa5cb42526c63c2643a46d08c60e6",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.log",
+      "bytes": 1019,
+      "sha256": "7829fcdc440b4bf7fae9384b20a38a6ac5bdce672a5aef78b450fbdf5977e7f3",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.samples/chinese_history-cli.log",
+      "bytes": 476,
+      "sha256": "9fec2f7a42c2805f75f81e6dc3eb96ce85931bf9bb8cbec087fe8297626d293e",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.samples/english-cli.log",
+      "bytes": 308,
+      "sha256": "2ee39ad51a3fa14080691d199b4847b51650bf6581ec8373a291ec446a20be95",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.samples/reload-cli.log",
+      "bytes": 2820,
+      "sha256": "c2acd94038ece8ff550aa7b11f4889d807f197dd78a4ee493838c9970a7d6bf2",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.samples/reload-server.log",
+      "bytes": 251,
+      "sha256": "d403f771076599700951927a2ab112354ef2e9d3923209088177d5172373ba27",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.samples/soak-server.log",
+      "bytes": 47,
+      "sha256": "4abf98d6524f31bae6afbb8b35fee9fa94b64d151622d8b3be9cc232073feec5",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/service-quality.samples/thinking-cli.log",
+      "bytes": 247,
+      "sha256": "0a515f5634a4201c09ce1a1fe22b1c54f1ab8af1201dda559da3170797f8f392",
+      "original_api_artifact_id": 17330034670
+    },
+    {
+      "path": "qwen3-service-acceptance/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17330034670
+    }
+  ],
+  "scope": "Original report bytes retained; large independent arrays excluded and listed separately. This ZIP is a deterministic report-only bundle, distinct from the original downloaded API ZIP digests.",
+  "large_reference_exclusions": [
+    {
+      "path": "qwen3-memory-plan-audit/sequence-reference.json",
+      "bytes": 42836880,
+      "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+      "original_api_artifact_id": 17330218057
+    },
+    {
+      "path": "qwen3-service-acceptance/sequence-reference.json",
+      "bytes": 42741425,
+      "sha256": "c64640a782d2550ae8f8a1f9608b3e3af599f22ee60edb379091342a3b05fc58",
+      "original_api_artifact_id": 17330034670
+    }
+  ]
+}

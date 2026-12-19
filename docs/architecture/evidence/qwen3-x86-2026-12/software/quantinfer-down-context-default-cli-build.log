@@ -1,0 +1,81 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling serde v1.0.229
+   Compiling serde_derive v1.0.229
+   Compiling jobserver v0.1.35
+   Compiling syn v2.0.119
+   Compiling find-msvc-tools v0.1.18
+   Compiling cfg-if v1.0.5
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling cc v1.14.0
+   Compiling hybrid-array v0.4.15
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling pkg-config v0.3.34
+   Compiling memchr v2.8.3
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling indexmap v2.14.2
+   Compiling semver v1.0.28
+   Compiling zmij v1.0.23
+   Compiling rustc_version v0.4.1
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling quantinfer-core v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-core)
+   Compiling const-oid v0.10.3
+   Compiling crossbeam-utils v0.8.23
+   Compiling zerocopy v0.8.66
+   Compiling serde_json v1.0.157
+   Compiling digest v0.11.3
+   Compiling curve25519-dalek v5.1.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling zstd-safe v8.4.0
+   Compiling cpufeatures v0.3.1
+   Compiling crossbeam-epoch v0.9.21
+   Compiling foldhash v0.2.0
+   Compiling itoa v1.0.19
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling signature v3.0.0
+   Compiling zeroize v1.9.2
+   Compiling crossbeam-deque v0.8.8
+   Compiling subtle v2.6.1
+   Compiling ed25519 v3.0.0
+   Compiling half v2.7.1
+   Compiling sha2 v0.11.3
+   Compiling minijinja v3.1.0
+   Compiling rayon-core v1.13.0
+   Compiling twox-hash v2.1.5
+   Compiling lz4_flex v0.14.2
+   Compiling zstd v0.14.5
+   Compiling minijinja-contrib v3.1.0
+   Compiling ed25519-dalek v3.0.0
+   Compiling memmap2 v0.9.12
+   Compiling quantinfer-kernel v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-kernel)
+   Compiling quantinfer-format v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-format)
+   Compiling quantinfer-tokenizer v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-tokenizer)
+   Compiling quantinfer-quant v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-quant)
+   Compiling quantinfer-model v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-model)
+   Compiling aho-corasick v1.1.5
+   Compiling getrandom v0.4.3
+   Compiling rustix v1.1.6
+   Compiling either v1.19.0
+   Compiling regex-syntax v0.8.12
+   Compiling rayon v1.12.0
+   Compiling regex-automata v0.4.19
+   Compiling quantinfer-runtime v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer-runtime)
+   Compiling bitflags v2.13.2
+   Compiling quantinfer-backend-cpu-simd v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/backends/cpu-simd)
+   Compiling linux-raw-sys v0.12.1
+   Compiling quantinfer-backend-cpu v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/backends/cpu)
+   Compiling regex v1.13.2
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling quantinfer-adapter-lora v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/adapters/lora)
+   Compiling quantinfer v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/crates/quantinfer)
+   Compiling quantinfer-cli v0.1.0 (/root/.codex/worktrees/awq-down-scale-context/quantinfer/apps/quantinfer-cli)
+    Finished `release` profile [optimized] target(s) in 55.12s

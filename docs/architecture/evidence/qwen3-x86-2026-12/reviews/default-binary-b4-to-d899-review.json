@@ -1,0 +1,51 @@
+{
+  "old_head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "new_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "new_tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+  "passed": true,
+  "default_cli_and_converter_all_bytes_equal": true,
+  "features": "quantinfer-cli/cpu-simd; converter with no optional features",
+  "new_default_target": "/tmp/quantinfer-down-context-default-target",
+  "isolated_fresh_actual_compilation": true,
+  "old_and_new_checkouts_differ": true,
+  "final_matched_command": "cargo build --locked --release -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd",
+  "terminal_exit_code": 0,
+  "binaries": {
+    "quantinfer-cli": {
+      "sha256": "60c9da550e9921e0f1a628a7282b9ca7a67c8efc190fc99cbd0a02d79981e757",
+      "bytes": 9417672,
+      "old_path": "/tmp/quantinfer-canonical-runtime-target/release/quantinfer-cli",
+      "new_path": "/tmp/quantinfer-down-context-default-target/release/quantinfer-cli",
+      "byte_equal": true,
+      "old_preserved_path": "/tmp/quantinfer-qwen3-acceptance/canonical-b4-default-binaries-preserved/quantinfer-cli"
+    },
+    "quantinfer-convert": {
+      "sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019",
+      "bytes": 5636672,
+      "old_path": "/tmp/quantinfer-canonical-runtime-target/release/quantinfer-convert",
+      "new_path": "/tmp/quantinfer-down-context-default-target/release/quantinfer-convert",
+      "byte_equal": true,
+      "old_preserved_path": "/tmp/quantinfer-qwen3-acceptance/canonical-b4-default-binaries-preserved/quantinfer-convert"
+    }
+  },
+  "logs": {
+    "/tmp/quantinfer-down-context-default-cli-build.log": {
+      "sha256": "ad8adcde13861e7ce6b09dc85529976db10a5750e5e2f0be426dc5cc8883a2ca",
+      "bytes": 3598
+    },
+    "/tmp/quantinfer-down-context-default-converter-build.log": {
+      "sha256": "30afff5dbbe3e01ea2e5a86c19819c0cae6f9073eadb5ed40301249a07cdf564",
+      "bytes": 185
+    },
+    "/tmp/quantinfer-down-context-default-matched-command-build.log": {
+      "sha256": "64d0cbd4b7e4c6329fde55978dd3d261407b55f34c21add0feebf7e0575ee531",
+      "bytes": 62
+    }
+  },
+  "new_source_archive_sha256": "1f8958bbf9d462b3bef3e4e0df350053a1c573a8d1d3a8c9fc7482a86010d181",
+  "old_source_archive_sha256": "4ecffc26521e19e6026978cda67dcfd1cac35c8515ad27266cb44de54e668f7c",
+  "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1\n",
+  "completed_at_utc": "2026-12-19T21:24:28.341936+00:00",
+  "applicable_evidence": "b4 complete local workload15 artifacts/19 cases/152 raw processes used the exact same CLI+default converter executable bytes; raw reports remain sourceb4 with this separate equivalence record",
+  "limits": "Does not cover optional calibrated producers, whole-model AWQ, server or Rust test executables. Does not relabel failed cloud CI stability runs, prove failure causes or imply universal performance."
+}
