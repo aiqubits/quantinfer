@@ -1,0 +1,262 @@
+{
+  "source_commit": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+  "passed": true,
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "artifact_sha256": "3691182a982a5ead5a25934b6cf91be2e5883fe4912e7535a85b0512a18ca6e7",
+  "output_rows": true,
+  "cache_state": "uncontrolled",
+  "workloads": [
+    {
+      "isa": "Scalar",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "kernels": [
+        "Scalar:scalar_output_dot"
+      ],
+      "case": "english",
+      "prompt_tokens": 26,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 32934.956036999996,
+          "decode_ms": 5511.867182999999,
+          "decode_tokens_per_sec": 0.7257068915479346
+        }
+      ]
+    },
+    {
+      "isa": "Scalar",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "kernels": [
+        "Scalar:scalar_output_dot"
+      ],
+      "case": "long_prefill",
+      "prompt_tokens": 256,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 324360.627609,
+          "decode_ms": 5557.385869,
+          "decode_tokens_per_sec": 0.719762869501765
+        }
+      ]
+    },
+    {
+      "isa": "Scalar",
+      "requested_threads": 4,
+      "effective_threads": 4,
+      "kernels": [
+        "Scalar:scalar_output_dot"
+      ],
+      "case": "english",
+      "prompt_tokens": 26,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 14430.864822,
+          "decode_ms": 2516.3228489999997,
+          "decode_tokens_per_sec": 1.5896211416550232
+        }
+      ]
+    },
+    {
+      "isa": "Scalar",
+      "requested_threads": 4,
+      "effective_threads": 4,
+      "kernels": [
+        "Scalar:scalar_output_dot"
+      ],
+      "case": "long_prefill",
+      "prompt_tokens": 256,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 142046.767544,
+          "decode_ms": 2628.1010149999997,
+          "decode_tokens_per_sec": 1.5220115121792608
+        }
+      ]
+    },
+    {
+      "isa": "Avx2",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "kernels": [
+        "Avx2:decoded_k_output_dot"
+      ],
+      "case": "english",
+      "prompt_tokens": 26,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 32983.646747,
+          "decode_ms": 5337.3222590000005,
+          "decode_tokens_per_sec": 0.7494394765568154
+        }
+      ]
+    },
+    {
+      "isa": "Avx2",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "kernels": [
+        "Avx2:decoded_k_output_dot"
+      ],
+      "case": "long_prefill",
+      "prompt_tokens": 256,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 325583.531279,
+          "decode_ms": 5413.037219,
+          "decode_tokens_per_sec": 0.7389566777704434
+        }
+      ]
+    },
+    {
+      "isa": "Avx2",
+      "requested_threads": 4,
+      "effective_threads": 4,
+      "kernels": [
+        "Avx2:decoded_k_output_dot"
+      ],
+      "case": "english",
+      "prompt_tokens": 26,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 14171.761561000001,
+          "decode_ms": 2359.1051479999996,
+          "decode_tokens_per_sec": 1.695558166786723
+        }
+      ]
+    },
+    {
+      "isa": "Avx2",
+      "requested_threads": 4,
+      "effective_threads": 4,
+      "kernels": [
+        "Avx2:decoded_k_output_dot"
+      ],
+      "case": "long_prefill",
+      "prompt_tokens": 256,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 139964.80500999998,
+          "decode_ms": 2447.162322,
+          "decode_tokens_per_sec": 1.6345462514030975
+        }
+      ]
+    },
+    {
+      "isa": "Avx512",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "kernels": [
+        "Avx512:decoded_k_output_dot"
+      ],
+      "case": "english",
+      "prompt_tokens": 26,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 32968.028325,
+          "decode_ms": 5344.78685,
+          "decode_tokens_per_sec": 0.7483928007344203
+        }
+      ]
+    },
+    {
+      "isa": "Avx512",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "kernels": [
+        "Avx512:decoded_k_output_dot"
+      ],
+      "case": "long_prefill",
+      "prompt_tokens": 256,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 325539.227357,
+          "decode_ms": 5359.38566,
+          "decode_tokens_per_sec": 0.7463542006044028
+        }
+      ]
+    },
+    {
+      "isa": "Avx512",
+      "requested_threads": 4,
+      "effective_threads": 4,
+      "kernels": [
+        "Avx512:decoded_k_output_dot"
+      ],
+      "case": "english",
+      "prompt_tokens": 26,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 14042.170584000001,
+          "decode_ms": 2394.274788,
+          "decode_tokens_per_sec": 1.6706520154026696
+        }
+      ]
+    },
+    {
+      "isa": "Avx512",
+      "requested_threads": 4,
+      "effective_threads": 4,
+      "kernels": [
+        "Avx512:decoded_k_output_dot"
+      ],
+      "case": "long_prefill",
+      "prompt_tokens": 256,
+      "prefill_chunk_size": 32,
+      "decode_steps": 4,
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0,
+      "samples": [
+        {
+          "prefill_ms": 140139.92805199997,
+          "decode_ms": 2455.522986,
+          "decode_tokens_per_sec": 1.628980882201361
+        }
+      ]
+    }
+  ]
+}

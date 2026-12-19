@@ -1,0 +1,62 @@
+{
+  "run": 50506545227,
+  "passed": true,
+  "source_head": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "actual_checkout": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+  "git_tree": "837f9fac9f82f7efb6489d677bde4a356eef9f0e",
+  "api_zip_digests_verified": 5,
+  "raw_processes_verified": 152,
+  "identical_local_artifact_inventories": [
+    "q4_0-single-lz4",
+    "q4_0-single-zstd",
+    "q4_0-package-none",
+    "q4_0-package-lz4",
+    "q4_0-package-zstd",
+    "q4_k-single-none",
+    "q5_k-single-none",
+    "q6_k-single-none",
+    "f32-single-none",
+    "q8_0-single-none",
+    "q4_0-single-none",
+    "q4_k-gguf-none",
+    "q5_k-gguf-none",
+    "q6_k-gguf-none",
+    "q4_0-gguf-none"
+  ],
+  "different_local_artifact_inventories": [],
+  "k_quality": [
+    {
+      "file": "q5_k-quality.json",
+      "records": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0
+    },
+    {
+      "file": "q6_k-quality.json",
+      "records": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0
+    },
+    {
+      "file": "q4_k-quality.json",
+      "records": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "max_logit_error": 0.0,
+      "max_kv_error": 0.0
+    }
+  ]
+}

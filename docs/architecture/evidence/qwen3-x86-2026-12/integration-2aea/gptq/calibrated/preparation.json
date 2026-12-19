@@ -1,0 +1,76 @@
+{
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "source_artifact_sha256": "33ec8fa23aece93bcc3e0c2152b22e9548f1a20f34d1762b8f2adadf0ae3edc5",
+  "transformers": "4.57.6",
+  "maximum_context": 96,
+  "quality_thresholds": {
+    "maximum_kl": 0.5,
+    "minimum_top10_overlap": 6
+  },
+  "calibration": {
+    "fixture_sha256": "3b3db19a6e2d2eb83318a59e3133d952cade9a8ae6c5673d41ff81fdd987b5b4",
+    "tokens_sha256": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191",
+    "prompts": 13,
+    "rows": 319,
+    "lengths": [
+      23,
+      19,
+      19,
+      19,
+      29,
+      21,
+      20,
+      18,
+      23,
+      25,
+      44,
+      27,
+      32
+    ]
+  },
+  "holdout": {
+    "fixture_sha256": "e1b23e793e38ea51ba32ae73995342bcc6c8eb97e93ee61bb2fd37957d2ed45b",
+    "tokens_sha256": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc",
+    "prompts": 6,
+    "rows": 153,
+    "lengths": [
+      24,
+      20,
+      27,
+      25,
+      15,
+      42
+    ]
+  },
+  "awq_calibration": {
+    "original_fixture_sha256": "3b3db19a6e2d2eb83318a59e3133d952cade9a8ae6c5673d41ff81fdd987b5b4",
+    "extra_fixture_sha256": "c3b2169a40f764a1faa5205cc1d4d7b1ca22bbf215b0974642d582ae86f1d68e",
+    "extra_source_sha256": "082475960351d7717cc21a58f89646aaaae5d394596de8960ef3d35eba5c8f00",
+    "tokens_sha256": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce",
+    "prompts": 21,
+    "rows": 831,
+    "lengths": [
+      23,
+      19,
+      19,
+      19,
+      29,
+      21,
+      20,
+      18,
+      23,
+      25,
+      44,
+      27,
+      32,
+      64,
+      64,
+      64,
+      64,
+      64,
+      64,
+      64,
+      64
+    ]
+  }
+}

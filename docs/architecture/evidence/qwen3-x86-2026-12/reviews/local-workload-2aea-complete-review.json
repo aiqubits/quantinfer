@@ -1,0 +1,328 @@
+{
+  "passed": true,
+  "source_commit": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "reference_commit": "3c591e6704056afc9a070ac5d2977138a04b1419",
+  "summary_sha256": "c17aad0b74c0dab246a1711572cbb4ce7961fbb1edb7147341f0cd8b06221761",
+  "artifacts": 15,
+  "workloads": 19,
+  "raw_processes_verified": 152,
+  "limits": {
+    "latency_ratio": 1.35,
+    "minimum_throughput_ratio": 0.7,
+    "memory_ratio": 1.1,
+    "sample_max_min": 1.25,
+    "steal_fraction": 0.01
+  },
+  "host": {
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "architecture": "x86_64",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "affinity": [
+      2,
+      4,
+      6,
+      8
+    ],
+    "loadavg": [
+      1.3056640625,
+      2.2158203125,
+      2.12890625
+    ],
+    "cgroup_cpu_max": "max 100000",
+    "cpus": [
+      {
+        "cpu": 2,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 4,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 6,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 8,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      }
+    ]
+  },
+  "scope": "One recorded warmup pair plus three alternating measured pairs per case; no outlier filtering or threshold changes; guest physical-core affinity2/4/6/8; no exclusive-host claim. K numerical reports are separate CI evidence.",
+  "cases": [
+    {
+      "name": "f32-single-none-26-t4",
+      "ratios": {
+        "model_load_ms": 1.0099988381226537,
+        "prefill_ms": 0.9640108194471244,
+        "ttft_ms": 0.9638401538482176,
+        "profile_decode_ms": 0.9872722538987521,
+        "profile_decode_tokens_per_sec": 1.0128918300407874,
+        "peak_rss_kib": 0.9999730848697387,
+        "resident_rss_kib_after_load": 1.0,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q8_0-single-none-256-t4",
+      "ratios": {
+        "model_load_ms": 1.0404970997600536,
+        "prefill_ms": 0.8479950587805808,
+        "ttft_ms": 0.8480032421290992,
+        "profile_decode_ms": 0.9177566794635998,
+        "profile_decode_tokens_per_sec": 1.0896134262781598,
+        "peak_rss_kib": 1.0000938523577276,
+        "resident_rss_kib_after_load": 0.999959875211909,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-none-26-t1",
+      "ratios": {
+        "model_load_ms": 0.9850198145673331,
+        "prefill_ms": 0.9879963401146561,
+        "ttft_ms": 0.9880069057677018,
+        "profile_decode_ms": 1.007369031909554,
+        "profile_decode_tokens_per_sec": 0.9926848734911123,
+        "peak_rss_kib": 1.000150180686138,
+        "resident_rss_kib_after_load": 0.9999326616331238,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-none-26-t4",
+      "ratios": {
+        "model_load_ms": 0.981382267794932,
+        "prefill_ms": 0.9889838708157916,
+        "ttft_ms": 0.9889923561921835,
+        "profile_decode_ms": 1.000194776145648,
+        "profile_decode_tokens_per_sec": 0.999805261784711,
+        "peak_rss_kib": 1.0001001166985268,
+        "resident_rss_kib_after_load": 1.0001473200380506,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-none-256-t1",
+      "ratios": {
+        "model_load_ms": 1.0160082990656887,
+        "prefill_ms": 0.9609438938490968,
+        "ttft_ms": 0.9609463948764487,
+        "profile_decode_ms": 0.9532971954379924,
+        "profile_decode_tokens_per_sec": 1.048990812923298,
+        "peak_rss_kib": 0.9998936353255854,
+        "resident_rss_kib_after_load": 0.9998737522514182,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-none-256-t4",
+      "ratios": {
+        "model_load_ms": 0.9964809380531012,
+        "prefill_ms": 0.860464162136461,
+        "ttft_ms": 0.8604472754173953,
+        "profile_decode_ms": 0.9261033078951852,
+        "profile_decode_tokens_per_sec": 1.0797931412994999,
+        "peak_rss_kib": 1.0000625748943266,
+        "resident_rss_kib_after_load": 0.9999621205744205,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-none-2048-t4",
+      "ratios": {
+        "model_load_ms": 0.9953225369921117,
+        "prefill_ms": 0.704296691607423,
+        "ttft_ms": 0.7042969414320228,
+        "profile_decode_ms": 0.8327248147100076,
+        "profile_decode_tokens_per_sec": 1.200876907154791,
+        "peak_rss_kib": 0.9872800816087648,
+        "resident_rss_kib_after_load": 0.9999284626196147,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-lz4-26-t4",
+      "ratios": {
+        "model_load_ms": 1.0103033623946536,
+        "prefill_ms": 0.999760124901617,
+        "ttft_ms": 0.9996755842529125,
+        "profile_decode_ms": 1.0033858359044423,
+        "profile_decode_tokens_per_sec": 0.996625589296474,
+        "peak_rss_kib": 1.00004045974722,
+        "resident_rss_kib_after_load": 1.000029412382613,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-single-zstd-26-t4",
+      "ratios": {
+        "model_load_ms": 1.0126682223670171,
+        "prefill_ms": 0.9659105192496106,
+        "ttft_ms": 0.9658706542795708,
+        "profile_decode_ms": 0.9936699133678912,
+        "profile_decode_tokens_per_sec": 1.0063704118912629,
+        "peak_rss_kib": 1.000018637592023,
+        "resident_rss_kib_after_load": 0.9999455152787732,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-package-none-26-t4",
+      "ratios": {
+        "model_load_ms": 1.0005216792351666,
+        "prefill_ms": 0.9714566672109056,
+        "ttft_ms": 0.9714372568518411,
+        "profile_decode_ms": 0.9617032875817327,
+        "profile_decode_tokens_per_sec": 1.039821754706243,
+        "peak_rss_kib": 1.0000656962393595,
+        "resident_rss_kib_after_load": 0.9998863803732615,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-package-lz4-26-t4",
+      "ratios": {
+        "model_load_ms": 1.0034678374323778,
+        "prefill_ms": 0.9594196779438551,
+        "ttft_ms": 0.9594099039123211,
+        "profile_decode_ms": 0.9802396985147647,
+        "profile_decode_tokens_per_sec": 1.020158642335314,
+        "peak_rss_kib": 0.9999377619831522,
+        "resident_rss_kib_after_load": 1.000063029977057,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-package-zstd-26-t4",
+      "ratios": {
+        "model_load_ms": 0.9819763256670735,
+        "prefill_ms": 0.9858122525548023,
+        "ttft_ms": 0.9857695085243648,
+        "profile_decode_ms": 0.9550116717490849,
+        "profile_decode_tokens_per_sec": 1.0471076213848987,
+        "peak_rss_kib": 1.0000248502770805,
+        "resident_rss_kib_after_load": 1.0000754463911476,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_k-single-none-256-t4",
+      "ratios": {
+        "model_load_ms": 1.0006939000636086,
+        "prefill_ms": 0.946990636033128,
+        "ttft_ms": 0.9469918655011719,
+        "profile_decode_ms": 0.9502766795516577,
+        "profile_decode_tokens_per_sec": 1.0523250980670196,
+        "peak_rss_kib": 0.9999030189269513,
+        "resident_rss_kib_after_load": 0.9999400543792417,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_k-gguf-none-256-t4",
+      "ratios": {
+        "model_load_ms": 1.0014801150187844,
+        "prefill_ms": 0.9452684474431913,
+        "ttft_ms": 0.945268972415792,
+        "profile_decode_ms": 0.9541992080098973,
+        "profile_decode_tokens_per_sec": 1.047999193046519,
+        "peak_rss_kib": 1.0000386071039484,
+        "resident_rss_kib_after_load": 1.000105394296277,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q5_k-single-none-256-t4",
+      "ratios": {
+        "model_load_ms": 1.0102473248205706,
+        "prefill_ms": 0.9595531931057915,
+        "ttft_ms": 0.9595519207341507,
+        "profile_decode_ms": 0.9478617904042977,
+        "profile_decode_tokens_per_sec": 1.0550061307708833,
+        "peak_rss_kib": 0.9998592179400143,
+        "resident_rss_kib_after_load": 0.9998352791816991,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q5_k-gguf-none-256-t4",
+      "ratios": {
+        "model_load_ms": 0.9747681582365888,
+        "prefill_ms": 0.96061945573613,
+        "ttft_ms": 0.960619421202303,
+        "profile_decode_ms": 0.9515017454939555,
+        "profile_decode_tokens_per_sec": 1.0509702212693972,
+        "peak_rss_kib": 1.0000284933094148,
+        "resident_rss_kib_after_load": 1.0000573677087599,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q6_k-single-none-256-t4",
+      "ratios": {
+        "model_load_ms": 0.9986315145993024,
+        "prefill_ms": 1.0198936518561388,
+        "ttft_ms": 1.0198936461530344,
+        "profile_decode_ms": 0.9848944220014035,
+        "profile_decode_tokens_per_sec": 1.0153372561171585,
+        "peak_rss_kib": 0.999962458939465,
+        "resident_rss_kib_after_load": 0.99992439849553,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q6_k-gguf-none-256-t4",
+      "ratios": {
+        "model_load_ms": 0.9968927551347117,
+        "prefill_ms": 0.9497417717509926,
+        "ttft_ms": 0.9497418666774455,
+        "profile_decode_ms": 0.9595551286930307,
+        "profile_decode_tokens_per_sec": 1.0421496067266687,
+        "peak_rss_kib": 1.0000210136028056,
+        "resident_rss_kib_after_load": 0.9999823659370363,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    },
+    {
+      "name": "q4_0-gguf-none-256-t4",
+      "ratios": {
+        "model_load_ms": 0.9618729462311907,
+        "prefill_ms": 0.8622962193002321,
+        "ttft_ms": 0.862293808373022,
+        "profile_decode_ms": 0.9859311242652122,
+        "profile_decode_tokens_per_sec": 1.0142696334343568,
+        "peak_rss_kib": 0.9999891421581046,
+        "resident_rss_kib_after_load": 0.9999093645119412,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      }
+    }
+  ]
+}

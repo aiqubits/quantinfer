@@ -1,0 +1,31 @@
+# Qwen3 x86 验收证据快照
+
+当前为未完成的交付快照，状态以 `manifest.json` 为准。原始报告保留实际源码 SHA；
+`integration-2aea` 与 `candidate-9861a20` 是不同阶段，失败也单独保留。
+
+日志保留原始字节，包括测试框架产生的结尾空行。不要用格式化工具重写这些文件；
+`manifest.json` 中的摘要按原始文件计算。模型权重、可执行文件和较大的独立
+sequence-reference 数组不在本目录；报告和 CI 产物表保留对应身份及复现入口。
+
+在仓库根目录核验所有已列文件：
+
+```sh
+python3 - <<'PY'
+import hashlib, json
+from pathlib import Path
+root = Path('docs/architecture/evidence/qwen3-x86-2026-12').resolve()
+manifest = json.loads((root / 'manifest.json').read_text())
+for record in manifest['files']:
+    path = (root / record['path']).resolve()
+    assert path.is_relative_to(root) and path.is_file()
+    assert path.stat().st_size == record['bytes']
+    with path.open('rb') as stream:
+        assert hashlib.file_digest(stream, 'sha256').hexdigest() == record['sha256']
+print('verified', len(manifest['files']), 'files; status:', manifest['status'])
+PY
+```
+
+完整远端工作负载的复算使用 `benches/workload_matrix.py`，指定原始 checkout
+`e45eddd1c91d48fd24cdd892e56246b83ac0ac32` 和参考
+`3c591e6704056afc9a070ac5d2977138a04b1419`。该脚本需在包含 #46 实现的代码树中运行；
+它会校验四个分组、15/19 覆盖、全部 152 份进程报告/日志、三种 K 数值报告及冻结门槛。

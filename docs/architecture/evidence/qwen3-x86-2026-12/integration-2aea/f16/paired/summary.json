@@ -1,0 +1,830 @@
+{
+  "passed": true,
+  "source_commit": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+  "protocol": {
+    "schema_version": 1,
+    "model": "Qwen/Qwen3-0.6B",
+    "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "device": "x86 CPU",
+    "weight_precision": "f32",
+    "kv_storage": [
+      "f32",
+      "f16"
+    ],
+    "cases": [
+      "english",
+      "chinese_history",
+      "thinking",
+      "long_prefill"
+    ],
+    "long_prompt_tokens": 2048,
+    "prefill_chunk_tokens": 32,
+    "quality": {
+      "maximum_f32_independent_logit_error": 0.001,
+      "maximum_f16_vs_f32_logit_error": 0.05,
+      "maximum_f32_to_f16_probability_kl": 0.0005,
+      "minimum_top10_overlap": 8,
+      "english_greedy_tokens_must_match_reference": true,
+      "chunked_f16_logits_and_full_kv_bit_exact": true
+    },
+    "memory": {
+      "f16_kv_capacity_fraction": 0.5,
+      "maximum_f16_kv_and_workspace_fraction_of_f32": 0.6,
+      "maximum_f16_peak_rss_ratio": 1.02,
+      "maximum_f16_resident_rss_ratio": 0.98
+    },
+    "paired_measurements": {
+      "warmup_pairs": 1,
+      "measured_alternating_pairs": 3,
+      "threads": 1,
+      "decode_tokens": 4,
+      "maximum_latency_ratio": 1.35,
+      "minimum_throughput_ratio": 0.7,
+      "maximum_timing_spread": 1.25
+    },
+    "scope": "Freeze before F16 model evaluation. Exact KV and decode-workspace accounting is separate from whole-process RSS; use matched binaries, weights, prompts, settings and affinity. F32 is the existing baseline. F16 is explicit opt-in and may change non-golden generated tokens."
+  },
+  "protocol_sha256": "a286afef504904c0af0a20f341eecbaca46ef8b656d1d630bfd3908ece1f5101",
+  "driver_sha256": "1c87c9e70ad47ffa5b8fde0fcd038a410b14f1352455e8bd1fffe94e6b9a0b68",
+  "comparison_sha256": "9b4570cc0bed1578d3609306afc9453a5ec1526534543e4c52eeabf0bf5d4ef9",
+  "cli_sha256": "3a6b0fea06240cb2d6098b07ab0cf2b02953dc969cabb2d9d373186b585d6008",
+  "artifact_sha256": "d04640e2087664e846e58d515f3833501162f55e39ade4d4d2dc2f50b0dac276",
+  "reference_sha256": "eaf5c1bec9086f9427b69bf828f62b0c5e28d3d3fe5367855a5c2d97809d6eec",
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "cpu_affinity": [
+    0
+  ],
+  "paired_eos_override": 151935,
+  "cache_state": "one recorded process warmup per storage; no exclusive-host/frequency guarantee",
+  "raw_samples": [
+    {
+      "label": "english-eos",
+      "storage": "f16",
+      "tokens": [
+        17,
+        151645
+      ],
+      "metrics": {
+        "model_load_ms": 5895.3602089999995,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508276,
+        "prefill_ms": 1691.083451,
+        "ttft_ms": 1691.332766,
+        "decode_tokens": 2,
+        "profile_decode_ms": 213.358543,
+        "profile_decode_tokens_per_sec": 4.686946142109716,
+        "kv_cache_bytes": 3096576,
+        "kv_cache_dtype": "f16",
+        "kv_cache_capacity_bytes": 3899392,
+        "kv_cache_allocated_bytes": 3899392,
+        "workspace_allocated_bytes": 278664,
+        "prefill_chunk_size": 26,
+        "max_sequence_length": 34,
+        "peak_rss_kib": 2527136,
+        "resident_rss_kib": 2508468
+      }
+    },
+    {
+      "label": "f32-warmup",
+      "storage": "f32",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5893.61671,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508168,
+        "prefill_ms": 258449.80409700001,
+        "ttft_ms": 258450.063291,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1173.4795769999998,
+        "profile_decode_tokens_per_sec": 2.55649954102269,
+        "kv_cache_bytes": 470679552,
+        "kv_cache_dtype": "f32",
+        "kv_cache_capacity_bytes": 470679552,
+        "kv_cache_allocated_bytes": 470679552,
+        "workspace_allocated_bytes": 8208,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2983628,
+        "resident_rss_kib": 2983628
+      }
+    },
+    {
+      "label": "f16-warmup",
+      "storage": "f16",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5825.17395,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508276,
+        "prefill_ms": 257783.162393,
+        "ttft_ms": 257783.411729,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1282.845235,
+        "profile_decode_tokens_per_sec": 2.3385517739402135,
+        "kv_cache_bytes": 235339776,
+        "kv_cache_dtype": "f16",
+        "kv_cache_capacity_bytes": 235339776,
+        "kv_cache_allocated_bytes": 235339776,
+        "workspace_allocated_bytes": 16818192,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2746080,
+        "resident_rss_kib": 2746080
+      }
+    },
+    {
+      "label": "f16-1",
+      "storage": "f16",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5898.052224999999,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508016,
+        "prefill_ms": 253974.605334,
+        "ttft_ms": 253974.86493900002,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1302.67595,
+        "profile_decode_tokens_per_sec": 2.302951858441848,
+        "kv_cache_bytes": 235339776,
+        "kv_cache_dtype": "f16",
+        "kv_cache_capacity_bytes": 235339776,
+        "kv_cache_allocated_bytes": 235339776,
+        "workspace_allocated_bytes": 16818192,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2745884,
+        "resident_rss_kib": 2745884
+      }
+    },
+    {
+      "label": "f32-1",
+      "storage": "f32",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5860.55631,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508136,
+        "prefill_ms": 268518.90972899995,
+        "ttft_ms": 268519.172279,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1251.158239,
+        "profile_decode_tokens_per_sec": 2.3977782397834653,
+        "kv_cache_bytes": 470679552,
+        "kv_cache_dtype": "f32",
+        "kv_cache_capacity_bytes": 470679552,
+        "kv_cache_allocated_bytes": 470679552,
+        "workspace_allocated_bytes": 8208,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2979500,
+        "resident_rss_kib": 2979500
+      }
+    },
+    {
+      "label": "f32-2",
+      "storage": "f32",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5989.000012,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508000,
+        "prefill_ms": 269107.637441,
+        "ttft_ms": 269107.887127,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1194.666381,
+        "profile_decode_tokens_per_sec": 2.511161314750348,
+        "kv_cache_bytes": 470679552,
+        "kv_cache_dtype": "f32",
+        "kv_cache_capacity_bytes": 470679552,
+        "kv_cache_allocated_bytes": 470679552,
+        "workspace_allocated_bytes": 8208,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2979428,
+        "resident_rss_kib": 2979428
+      }
+    },
+    {
+      "label": "f16-2",
+      "storage": "f16",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 6024.0050710000005,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508176,
+        "prefill_ms": 256764.84024899997,
+        "ttft_ms": 256765.107688,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1214.729957,
+        "profile_decode_tokens_per_sec": 2.4696847086977702,
+        "kv_cache_bytes": 235339776,
+        "kv_cache_dtype": "f16",
+        "kv_cache_capacity_bytes": 235339776,
+        "kv_cache_allocated_bytes": 235339776,
+        "workspace_allocated_bytes": 16818192,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2745980,
+        "resident_rss_kib": 2745980
+      }
+    },
+    {
+      "label": "f16-3",
+      "storage": "f16",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5800.8891699999995,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508000,
+        "prefill_ms": 265623.699695,
+        "ttft_ms": 265623.951896,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1246.1537039999998,
+        "profile_decode_tokens_per_sec": 2.4074076820302097,
+        "kv_cache_bytes": 235339776,
+        "kv_cache_dtype": "f16",
+        "kv_cache_capacity_bytes": 235339776,
+        "kv_cache_allocated_bytes": 235339776,
+        "workspace_allocated_bytes": 16818192,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2745868,
+        "resident_rss_kib": 2745868
+      }
+    },
+    {
+      "label": "f32-3",
+      "storage": "f32",
+      "tokens": [
+        785,
+        14796,
+        27455,
+        3267
+      ],
+      "metrics": {
+        "model_load_ms": 5870.612048,
+        "cpu_execution": {
+          "requested_isa": "Avx2",
+          "effective_isa": "Avx2",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "matmul_dispatch": [
+            {
+              "dtype": "F32",
+              "layout": "row_major",
+              "isa": "Avx2",
+              "kernel": "f32_scaled_add"
+            },
+            {
+              "dtype": "F32",
+              "layout": "output_rows",
+              "isa": "Scalar",
+              "kernel": "f32_output_dot"
+            }
+          ]
+        },
+        "resident_weight_estimate_bytes": 2384199680,
+        "shared_lm_head_bytes": 622329856,
+        "resident_rss_kib_after_load": 2508040,
+        "prefill_ms": 259328.81787500004,
+        "ttft_ms": 259329.093069,
+        "decode_tokens": 4,
+        "profile_decode_ms": 1197.1465269999999,
+        "profile_decode_tokens_per_sec": 2.505958905062254,
+        "kv_cache_bytes": 470679552,
+        "kv_cache_dtype": "f32",
+        "kv_cache_capacity_bytes": 470679552,
+        "kv_cache_allocated_bytes": 470679552,
+        "workspace_allocated_bytes": 8208,
+        "prefill_chunk_size": 32,
+        "max_sequence_length": 2052,
+        "peak_rss_kib": 2979404,
+        "resident_rss_kib": 2979404
+      }
+    }
+  ],
+  "measured": {
+    "f32": [
+      {
+        "label": "f32-1",
+        "storage": "f32",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267
+        ],
+        "metrics": {
+          "model_load_ms": 5860.55631,
+          "cpu_execution": {
+            "requested_isa": "Avx2",
+            "effective_isa": "Avx2",
+            "requested_threads": 1,
+            "effective_threads": 1,
+            "matmul_dispatch": [
+              {
+                "dtype": "F32",
+                "layout": "row_major",
+                "isa": "Avx2",
+                "kernel": "f32_scaled_add"
+              },
+              {
+                "dtype": "F32",
+                "layout": "output_rows",
+                "isa": "Scalar",
+                "kernel": "f32_output_dot"
+              }
+            ]
+          },
+          "resident_weight_estimate_bytes": 2384199680,
+          "shared_lm_head_bytes": 622329856,
+          "resident_rss_kib_after_load": 2508136,
+          "prefill_ms": 268518.90972899995,
+          "ttft_ms": 268519.172279,
+          "decode_tokens": 4,
+          "profile_decode_ms": 1251.158239,
+          "profile_decode_tokens_per_sec": 2.3977782397834653,
+          "kv_cache_bytes": 470679552,
+          "kv_cache_dtype": "f32",
+          "kv_cache_capacity_bytes": 470679552,
+          "kv_cache_allocated_bytes": 470679552,
+          "workspace_allocated_bytes": 8208,
+          "prefill_chunk_size": 32,
+          "max_sequence_length": 2052,
+          "peak_rss_kib": 2979500,
+          "resident_rss_kib": 2979500
+        }
+      },
+      {
+        "label": "f32-2",
+        "storage": "f32",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267
+        ],
+        "metrics": {
+          "model_load_ms": 5989.000012,
+          "cpu_execution": {
+            "requested_isa": "Avx2",
+            "effective_isa": "Avx2",
+            "requested_threads": 1,
+            "effective_threads": 1,
+            "matmul_dispatch": [
+              {
+                "dtype": "F32",
+                "layout": "row_major",
+                "isa": "Avx2",
+                "kernel": "f32_scaled_add"
+              },
+              {
+                "dtype": "F32",
+                "layout": "output_rows",
+                "isa": "Scalar",
+                "kernel": "f32_output_dot"
+              }
+            ]
+          },
+          "resident_weight_estimate_bytes": 2384199680,
+          "shared_lm_head_bytes": 622329856,
+          "resident_rss_kib_after_load": 2508000,
+          "prefill_ms": 269107.637441,
+          "ttft_ms": 269107.887127,
+          "decode_tokens": 4,
+          "profile_decode_ms": 1194.666381,
+          "profile_decode_tokens_per_sec": 2.511161314750348,
+          "kv_cache_bytes": 470679552,
+          "kv_cache_dtype": "f32",
+          "kv_cache_capacity_bytes": 470679552,
+          "kv_cache_allocated_bytes": 470679552,
+          "workspace_allocated_bytes": 8208,
+          "prefill_chunk_size": 32,
+          "max_sequence_length": 2052,
+          "peak_rss_kib": 2979428,
+          "resident_rss_kib": 2979428
+        }
+      },
+      {
+        "label": "f32-3",
+        "storage": "f32",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267
+        ],
+        "metrics": {
+          "model_load_ms": 5870.612048,
+          "cpu_execution": {
+            "requested_isa": "Avx2",
+            "effective_isa": "Avx2",
+            "requested_threads": 1,
+            "effective_threads": 1,
+            "matmul_dispatch": [
+              {
+                "dtype": "F32",
+                "layout": "row_major",
+                "isa": "Avx2",
+                "kernel": "f32_scaled_add"
+              },
+              {
+                "dtype": "F32",
+                "layout": "output_rows",
+                "isa": "Scalar",
+                "kernel": "f32_output_dot"
+              }
+            ]
+          },
+          "resident_weight_estimate_bytes": 2384199680,
+          "shared_lm_head_bytes": 622329856,
+          "resident_rss_kib_after_load": 2508040,
+          "prefill_ms": 259328.81787500004,
+          "ttft_ms": 259329.093069,
+          "decode_tokens": 4,
+          "profile_decode_ms": 1197.1465269999999,
+          "profile_decode_tokens_per_sec": 2.505958905062254,
+          "kv_cache_bytes": 470679552,
+          "kv_cache_dtype": "f32",
+          "kv_cache_capacity_bytes": 470679552,
+          "kv_cache_allocated_bytes": 470679552,
+          "workspace_allocated_bytes": 8208,
+          "prefill_chunk_size": 32,
+          "max_sequence_length": 2052,
+          "peak_rss_kib": 2979404,
+          "resident_rss_kib": 2979404
+        }
+      }
+    ],
+    "f16": [
+      {
+        "label": "f16-1",
+        "storage": "f16",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267
+        ],
+        "metrics": {
+          "model_load_ms": 5898.052224999999,
+          "cpu_execution": {
+            "requested_isa": "Avx2",
+            "effective_isa": "Avx2",
+            "requested_threads": 1,
+            "effective_threads": 1,
+            "matmul_dispatch": [
+              {
+                "dtype": "F32",
+                "layout": "row_major",
+                "isa": "Avx2",
+                "kernel": "f32_scaled_add"
+              },
+              {
+                "dtype": "F32",
+                "layout": "output_rows",
+                "isa": "Scalar",
+                "kernel": "f32_output_dot"
+              }
+            ]
+          },
+          "resident_weight_estimate_bytes": 2384199680,
+          "shared_lm_head_bytes": 622329856,
+          "resident_rss_kib_after_load": 2508016,
+          "prefill_ms": 253974.605334,
+          "ttft_ms": 253974.86493900002,
+          "decode_tokens": 4,
+          "profile_decode_ms": 1302.67595,
+          "profile_decode_tokens_per_sec": 2.302951858441848,
+          "kv_cache_bytes": 235339776,
+          "kv_cache_dtype": "f16",
+          "kv_cache_capacity_bytes": 235339776,
+          "kv_cache_allocated_bytes": 235339776,
+          "workspace_allocated_bytes": 16818192,
+          "prefill_chunk_size": 32,
+          "max_sequence_length": 2052,
+          "peak_rss_kib": 2745884,
+          "resident_rss_kib": 2745884
+        }
+      },
+      {
+        "label": "f16-2",
+        "storage": "f16",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267
+        ],
+        "metrics": {
+          "model_load_ms": 6024.0050710000005,
+          "cpu_execution": {
+            "requested_isa": "Avx2",
+            "effective_isa": "Avx2",
+            "requested_threads": 1,
+            "effective_threads": 1,
+            "matmul_dispatch": [
+              {
+                "dtype": "F32",
+                "layout": "row_major",
+                "isa": "Avx2",
+                "kernel": "f32_scaled_add"
+              },
+              {
+                "dtype": "F32",
+                "layout": "output_rows",
+                "isa": "Scalar",
+                "kernel": "f32_output_dot"
+              }
+            ]
+          },
+          "resident_weight_estimate_bytes": 2384199680,
+          "shared_lm_head_bytes": 622329856,
+          "resident_rss_kib_after_load": 2508176,
+          "prefill_ms": 256764.84024899997,
+          "ttft_ms": 256765.107688,
+          "decode_tokens": 4,
+          "profile_decode_ms": 1214.729957,
+          "profile_decode_tokens_per_sec": 2.4696847086977702,
+          "kv_cache_bytes": 235339776,
+          "kv_cache_dtype": "f16",
+          "kv_cache_capacity_bytes": 235339776,
+          "kv_cache_allocated_bytes": 235339776,
+          "workspace_allocated_bytes": 16818192,
+          "prefill_chunk_size": 32,
+          "max_sequence_length": 2052,
+          "peak_rss_kib": 2745980,
+          "resident_rss_kib": 2745980
+        }
+      },
+      {
+        "label": "f16-3",
+        "storage": "f16",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267
+        ],
+        "metrics": {
+          "model_load_ms": 5800.8891699999995,
+          "cpu_execution": {
+            "requested_isa": "Avx2",
+            "effective_isa": "Avx2",
+            "requested_threads": 1,
+            "effective_threads": 1,
+            "matmul_dispatch": [
+              {
+                "dtype": "F32",
+                "layout": "row_major",
+                "isa": "Avx2",
+                "kernel": "f32_scaled_add"
+              },
+              {
+                "dtype": "F32",
+                "layout": "output_rows",
+                "isa": "Scalar",
+                "kernel": "f32_output_dot"
+              }
+            ]
+          },
+          "resident_weight_estimate_bytes": 2384199680,
+          "shared_lm_head_bytes": 622329856,
+          "resident_rss_kib_after_load": 2508000,
+          "prefill_ms": 265623.699695,
+          "ttft_ms": 265623.951896,
+          "decode_tokens": 4,
+          "profile_decode_ms": 1246.1537039999998,
+          "profile_decode_tokens_per_sec": 2.4074076820302097,
+          "kv_cache_bytes": 235339776,
+          "kv_cache_dtype": "f16",
+          "kv_cache_capacity_bytes": 235339776,
+          "kv_cache_allocated_bytes": 235339776,
+          "workspace_allocated_bytes": 16818192,
+          "prefill_chunk_size": 32,
+          "max_sequence_length": 2052,
+          "peak_rss_kib": 2745868,
+          "resident_rss_kib": 2745868
+        }
+      }
+    ]
+  },
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "english_eos_passed": true,
+  "comparison": {
+    "passed": true,
+    "ratios": {
+      "model_load_ms": 1.0046741594872288,
+      "prefill_ms": 0.9562262877803926,
+      "ttft_ms": 0.9562263487882826,
+      "profile_decode_ms": 1.0409366572050374,
+      "profile_decode_tokens_per_sec": 0.9606732485385285,
+      "peak_rss_kib": 0.9216144843909636,
+      "resident_rss_kib": 0.9216144843909636
+    },
+    "failures": []
+  }
+}

@@ -1,0 +1,15 @@
+prepare=q4_0-single-lz4
+sample=q4_0-single-lz4-26-t2
+result=passed failures=[]
+prepare=q4_0-single-zstd
+sample=q4_0-single-zstd-26-t2
+result=passed failures=[]
+prepare=q4_0-package-none
+sample=q4_0-package-none-26-t2
+result=passed failures=[]
+prepare=q4_0-package-lz4
+sample=q4_0-package-lz4-26-t2
+result=passed failures=[]
+prepare=q4_0-package-zstd
+sample=q4_0-package-zstd-26-t2
+result=passed failures=[]

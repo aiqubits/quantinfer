@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "current_commit": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "reference_commit": "3cd5745116c3e5e6edf3ec20b943ddec201b4686",
+  "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+  "cpu_affinity": [
+    2
+  ],
+  "compile_features": "default CLI CPU; no cpu-simd",
+  "artifact_sha256": "3af4242bc1730dd272b78e70b22d52ba1421464b113f8c0a1ac4e077e6bda5e1",
+  "raw_samples_verified": 6,
+  "ratios": {
+    "prefill_ms": 0.8351122332206771,
+    "ttft_ms": 0.8351415467106743,
+    "profile_decode_ms": 1.1438185262651162,
+    "profile_decode_tokens_per_sec": 0.8744147617736161,
+    "peak_rss_kib": 0.8971758519652185
+  },
+  "limits": {
+    "latency": 1.35,
+    "throughput_minimum": 0.7,
+    "peak_rss": 1.1
+  },
+  "scope": "Controlled local profile only; the earlier AMD CI stage failure remains retained and is not attributed to noise."
+}

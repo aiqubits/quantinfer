@@ -1,0 +1,174 @@
+{
+  "algorithm": "awq-signed-f16",
+  "producer_executable_sha256": "ad6867dcbe652bd2cf2c44398eade3bba5e9d7b07c0c96ef46e5be20d6c76f19",
+  "calibration_backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "requested_isa": "Avx2",
+    "effective_isa": "Avx2",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx2",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "calibration_dataset_sha256": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce",
+  "calibration_prompts": 21,
+  "calibration_token_rows": 831,
+  "quality_status": "failed",
+  "quality_thresholds": {
+    "maximum_kl": 0.5,
+    "minimum_top10_overlap": 6
+  },
+  "holdouts": [
+    {
+      "sample": 0,
+      "kl": 0.013672452855522023,
+      "top10_overlap": 8,
+      "source_generated": [
+        43824,
+        151645
+      ],
+      "quantized_generated": [
+        43824,
+        151645
+      ],
+      "forward_sha256": "01ff1d7bcf485a9964f01a9150597cb5850603089812a2217c1cab83c2c2ce88"
+    },
+    {
+      "sample": 1,
+      "kl": 2.2565270112761783e-05,
+      "top10_overlap": 8,
+      "source_generated": [
+        32,
+        21495,
+        702,
+        2326,
+        11067,
+        11,
+        2326,
+        25941
+      ],
+      "quantized_generated": [
+        32,
+        21495,
+        702,
+        2326,
+        11067,
+        323,
+        2326,
+        25941
+      ],
+      "forward_sha256": "15c9279c810bf6a9c0cdcd50c37f80842a6a0cb685a03b5953420766a72e5ed2"
+    },
+    {
+      "sample": 2,
+      "kl": 0.016300965557925165,
+      "top10_overlap": 9,
+      "source_generated": [
+        67269,
+        151645
+      ],
+      "quantized_generated": [
+        67269,
+        151645
+      ],
+      "forward_sha256": "7a09c7cba556c59d2e52e5984b32e83627cbb506d27baa6c9859e662845ca9bf"
+    },
+    {
+      "sample": 3,
+      "kl": 0.09795156228268294,
+      "top10_overlap": 10,
+      "source_generated": [
+        108036,
+        102119,
+        56006,
+        106772,
+        102058,
+        102308,
+        3837,
+        99519
+      ],
+      "quantized_generated": [
+        108036,
+        102119,
+        56006,
+        106772,
+        102058,
+        102308,
+        3837,
+        99519
+      ],
+      "forward_sha256": "7e3d005f5ceae28ebf5b091e9f81d224f7952c1b8fe01df0028a69ad4f15962c"
+    },
+    {
+      "sample": 4,
+      "kl": 0.0002681228678311022,
+      "top10_overlap": 5,
+      "source_generated": [
+        151667,
+        198,
+        32313,
+        11,
+        773,
+        358,
+        1184,
+        311
+      ],
+      "quantized_generated": [
+        151667,
+        198,
+        32313,
+        11,
+        773,
+        358,
+        1184,
+        311
+      ],
+      "forward_sha256": "6391703ff6cf937890b0de0754d991825c569afa33ecaf5efb2c5302f924f6f6"
+    },
+    {
+      "sample": 5,
+      "kl": 0.21479295022149453,
+      "top10_overlap": 6,
+      "source_generated": [
+        40,
+        6099,
+        279,
+        1894,
+        6303,
+        13,
+        151645
+      ],
+      "quantized_generated": [
+        40,
+        4588,
+        498,
+        311,
+        6099,
+        6303,
+        13,
+        151645
+      ],
+      "forward_sha256": "5d38f216a16d6c0a1ddd1d4ae2761181d1019f42a664111d2f2565384f2a5c18"
+    }
+  ],
+  "validation_dataset_sha256": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc",
+  "refine_group_scales": true,
+  "grid_points": 40,
+  "quality_error": "holdout sample 5 failed quality gates: KL=0.0002681228678311022, top10_overlap=5",
+  "source_commit": "c6adf786d27cf8236120a60510de69efe459d4aa",
+  "exit_code": 101,
+  "seconds": 5416.07,
+  "raw_report_sha256": "0b88426decf2dfa0c2f3024d8bcc76a5ebc4bf0af3173a8a91fa9f54694a67bd"
+}
