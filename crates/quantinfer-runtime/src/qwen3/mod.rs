@@ -286,6 +286,40 @@ impl<B: KernelBackend> Qwen3Model<B> {
         self.project_logits(&hidden)
     }
 
+    /// Advance the full sequence while projecting only its last hidden row.
+    pub fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
+        let hidden = self.forward_sequence(token_ids, cache, None)?;
+        self.project_logits(&crate::model::last_row(&hidden)?)
+    }
+
+    /// Advance causal chunks, projecting vocabulary logits only for the final chunk.
+    pub fn prefill_last(
+        &self,
+        token_ids: &[usize],
+        cache: &mut KvCache,
+        chunk_size: usize,
+    ) -> Result<Tensor> {
+        crate::model::validate_prefill(token_ids, cache, chunk_size)?;
+        let start = cache.validate_layout(
+            self.layers.len(),
+            self.config.num_key_value_heads,
+            self.config.effective_head_dim(),
+        )?;
+        if token_ids.len() > self.config.max_position_embeddings.saturating_sub(start) {
+            return Err(RuntimeError::InvalidInput(
+                "prefill exceeds model context capacity".into(),
+            ));
+        }
+        let mut chunks = token_ids.chunks(chunk_size).peekable();
+        while let Some(tokens) = chunks.next() {
+            let hidden = self.forward_sequence(tokens, cache, None)?;
+            if chunks.peek().is_none() {
+                return self.project_logits(&crate::model::last_row(&hidden)?);
+            }
+        }
+        unreachable!("validated nonempty prefill")
+    }
+
     /// Observe layer projection inputs while advancing the supplied KV cache.
     pub fn observe_projections(
         &self,

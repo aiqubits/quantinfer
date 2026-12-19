@@ -179,6 +179,25 @@ impl<B: KernelBackend> DecoderModel for DenseModel<B> {
         }
     }
 
+    fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
+        match self {
+            Self::Qwen3(model) => model.forward_last(token_ids, cache),
+            Self::Llama(model) => model.forward_last(token_ids, cache),
+        }
+    }
+
+    fn prefill_last(
+        &self,
+        token_ids: &[usize],
+        cache: &mut KvCache,
+        chunk_size: usize,
+    ) -> Result<Tensor> {
+        match self {
+            Self::Qwen3(model) => model.prefill_last(token_ids, cache, chunk_size),
+            Self::Llama(model) => model.prefill_last(token_ids, cache, chunk_size),
+        }
+    }
+
     fn forward_batch(&self, batch: &mut [DecodeBatchItem<'_>]) -> Vec<Result<Tensor>> {
         match self {
             Self::Qwen3(model) => model.forward_batch(batch),

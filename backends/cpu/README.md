@@ -1,0 +1,57 @@
+# CPU execution
+
+`CpuScalar` preserves the reference backend API and provider identity. Its
+configuration can select runtime-checked SIMD kernels when compiled with
+`--features simd` (facade/CLI: `--features cpu-simd`). Unsupported or uncompiled
+ISAs use the scalar implementation. `CpuIsa::effective()` and
+`CpuScalar::kernel_info(dtype, output_rows)` describe the concrete dispatch.
+
+| In-memory weights | Native row-major | Output rows |
+| --- | --- | --- |
+| F32 | Scalar or SIMD scaled updates | Loader makes row-major weights |
+| Q8_0 / Q4_0 | AVX2/AVX-512 code conversion and scaled updates, scalar tails | SIMD block dot products or scalar |
+| Q4_K / Q5_K / Q6_K | Bounded 256-element decoding, scalar or SIMD scaled updates | Bounded decoding and scalar dot products |
+
+The native Q8_0/Q4_0 update kernels preserve the scalar multiply/add order;
+they do not introduce FMA or activation quantization. Existing SIMD output-row
+dot products use a different reduction order and are checked with numerical
+tolerances. Quantized weights are never expanded to a full F32 matrix for
+these operators. Dense CPU loaders retain Q4_0 as sixteen packed code bytes
+and one F32 scale per block (20 bytes, previously 36 bytes). The 18-byte wire
+encoding is unchanged. Kernels unpack at most one block into temporary codes;
+quantizer APIs and backends that do not request packed weights retain the
+existing logical-code representation.
+
+Matmul tiles up to 256 output channels and four input rows. Large prefill
+partitions input rows; short prefill and single-token decode partition output
+channels. Independent outputs preserve their inner-dimension reduction order.
+Small operations run directly to avoid scheduling overhead.
+
+Worker pools are created on demand, reused across calls, and capped by the
+CPUs available to the process. A process-wide LRU retains at most four thread
+configurations; in-flight calls retain their own pool reference. This preserves
+the existing cheap, `Copy` backend handle. It does not reserve exclusive CPUs
+for a request or eliminate contention between concurrent requests.
+
+CLI `generate --threads N` selects parallelism for direct CPU inference;
+package inference profiles supply their own thread count. `--profile` and
+`--profile-report` include `cpu_execution`, showing the requested/effective
+ISA, requested/effective threads, and dispatch by projection dtype/layout.
+These are dispatch decisions, not hardware performance counters. Profiles
+also include `resident_weight_estimate_bytes` and, on Linux,
+`resident_rss_kib_after_load` measured after releasing the source reader.
+`peak_rss_kib` includes loading buffers and can remain unchanged even when
+resident projection storage decreases.
+
+The ignored `qwen3_cpu_execution` facade test accepts a pinned real artifact
+through `QUANTINFER_QWEN3_CPU_MODEL`, independent-reference prompts through
+`QUANTINFER_QWEN3_SEQUENCE_REFERENCE`, and a report destination through
+`QUANTINFER_QWEN3_CPU_REPORT`. It compares all available x86 ISAs at one/four
+requested threads against scalar logits, tokens and native KV, using 26/256
+token workloads and four cached decode steps. Each workload defaults to three
+measurements (`QUANTINFER_QWEN3_CPU_SAMPLES=1..9`). Reports retain raw timings
+and artifact hashes; timing is not asserted on a shared host. Remote scheduled
+and manual model conformance also run this check with one measurement.
+
+AVX-512 executes only on hosts that actually support it. Passing an unavailable
+ISA exercises the scalar fallback and is not AVX-512 hardware validation.

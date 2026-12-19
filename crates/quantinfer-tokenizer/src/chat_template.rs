@@ -29,6 +29,22 @@ impl HuggingFaceChatTemplate {
                 "tokenizer configuration has no chat_template string".to_owned(),
             )
         })?;
+        let special_token = |name: &str| {
+            let value = &config[name];
+            value
+                .as_str()
+                .or_else(|| value["content"].as_str())
+                .unwrap_or_default()
+        };
+        Self::from_template(
+            source,
+            special_token("bos_token"),
+            special_token("eos_token"),
+        )
+    }
+
+    /// Compile an artifact's template with its tokenizer special-token strings.
+    pub fn from_template(source: &str, bos_token: &str, eos_token: &str) -> Result<Self> {
         let mut environment = Environment::new();
         let syntax = SyntaxConfig::builder()
             .trim_blocks(true)
@@ -50,18 +66,10 @@ impl HuggingFaceChatTemplate {
         environment
             .add_template_owned(TEMPLATE_NAME, source.to_owned())
             .map_err(render_error)?;
-        let special_token = |name: &str| {
-            let value = &config[name];
-            value
-                .as_str()
-                .or_else(|| value["content"].as_str())
-                .unwrap_or_default()
-                .to_owned()
-        };
         Ok(Self {
             environment,
-            bos_token: special_token("bos_token"),
-            eos_token: special_token("eos_token"),
+            bos_token: bos_token.to_owned(),
+            eos_token: eos_token.to_owned(),
         })
     }
 

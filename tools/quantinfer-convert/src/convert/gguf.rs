@@ -108,6 +108,7 @@ pub(crate) fn run() -> Result<(), String> {
             ("--weights-checksums", true),
             ("--architecture", true),
             ("--tokenizer", true),
+            ("--tokenizer-config", true),
             ("--manifest", true),
             ("--quantize", true),
             ("--mixed-precision", true),
@@ -293,6 +294,20 @@ pub(crate) fn run() -> Result<(), String> {
         writer.insert_metadata(
             "quantinfer.quantization.provider",
             GgufValue::String("ggml".to_owned()),
+        );
+    }
+    if let Some(path) = optional_value(&arguments, "--tokenizer-config") {
+        if tokenizer_path.is_none() {
+            return Err("--tokenizer-config requires --tokenizer".into());
+        }
+        let config = crate::tokenizer::load_chat_config(Path::new(&path))?;
+        writer.insert_metadata(
+            quantinfer_tokenizer::TOKENIZER_CONFIG_SHA256_KEY,
+            GgufValue::String(sha256_hex(config.as_bytes())),
+        );
+        writer.insert_metadata(
+            quantinfer_tokenizer::TOKENIZER_CONFIG_METADATA_KEY,
+            GgufValue::String(config),
         );
     }
     if let Some(tokenizer_path) = tokenizer_path {

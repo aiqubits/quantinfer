@@ -5,8 +5,8 @@
 use std::fmt;
 
 use quantinfer_core::{
-    CoreError, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K,
-    QuantizedTensorQ6K, Tensor,
+    CoreError, PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
 };
 
 pub type Result<T> = std::result::Result<T, KernelError>;
@@ -97,6 +97,23 @@ pub trait KernelBackend {
     fn matmul_q8_0(&self, lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor>;
 
     fn matmul_q4_0(&self, lhs: &Tensor, rhs: &QuantizedTensor4) -> Result<Tensor>;
+
+    /// Whether Dense loaders can retain packed Q4_0 codes for this backend.
+    fn supports_packed_q4_0(&self) -> bool {
+        false
+    }
+
+    fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {
+        self.matmul_q4_0(lhs, &rhs.unpack()?)
+    }
+
+    fn matmul_q4_0_packed_output_rows(
+        &self,
+        lhs: &Tensor,
+        rhs: &PackedQuantizedTensor4,
+    ) -> Result<Tensor> {
+        self.matmul_q4_0_output_rows(lhs, &rhs.unpack()?)
+    }
 
     /// The RHS has logical shape [input, output] with consecutive blocks per output.
     fn matmul_q8_0_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensor) -> Result<Tensor> {

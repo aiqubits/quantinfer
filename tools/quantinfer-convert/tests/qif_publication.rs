@@ -7,6 +7,15 @@ fn safetensors_preserves_tensor_values_and_legacy_gguf_output() {
     let config = root.path().join("config.json");
     fs::write(&config, r#"{"model_type":"llama","vocab_size":4,"hidden_size":4,"intermediate_size":8,"num_hidden_layers":1,"num_attention_heads":2,"num_key_value_heads":1,"max_position_embeddings":16,"tie_word_embeddings":true}"#).unwrap();
     let weights = root.path().join("weights.safetensors");
+    let tokenizer = root.path().join("tokenizer.json");
+    fs::write(
+        &tokenizer,
+        r#"{"model":{"vocab":{"a":0,"b":1,"c":2,"d":3},"merges":[]}}"#,
+    )
+    .unwrap();
+    let tokenizer_config = root.path().join("tokenizer_config.json");
+    let chat_config = r#"{"chat_template":"{% for m in messages %}{{ m.content }}{% endfor %}"}"#;
+    fs::write(&tokenizer_config, chat_config).unwrap();
     let mut header = serde_json::Map::new();
     let mut payload = Vec::new();
     for (name, shape) in [
@@ -46,6 +55,10 @@ fn safetensors_preserves_tensor_values_and_legacy_gguf_output() {
             .arg(&config)
             .arg("--weights")
             .arg(&weights)
+            .arg("--tokenizer")
+            .arg(&tokenizer)
+            .arg("--tokenizer-config")
+            .arg(&tokenizer_config)
             .arg("--output")
             .arg(output);
         command
@@ -103,6 +116,20 @@ fn safetensors_preserves_tensor_values_and_legacy_gguf_output() {
             );
             let reader = PackedTensorReader::open_path(path).unwrap();
             reader.verify_qif().unwrap();
+            assert_eq!(
+                reader
+                    .metadata_value(quantinfer_tokenizer::TOKENIZER_CONFIG_METADATA_KEY)
+                    .unwrap(),
+                Some(&GgufValue::String(chat_config.into()))
+            );
+            assert_eq!(
+                reader
+                    .metadata_value(quantinfer_tokenizer::TOKENIZER_CONFIG_SHA256_KEY)
+                    .unwrap(),
+                Some(&GgufValue::String(quantinfer_format::sha256_hex(
+                    chat_config.as_bytes()
+                )))
+            );
             assert_eq!(reader.tensors().len(), baseline.tensors().len());
             for tensor in baseline.tensors() {
                 assert_eq!(

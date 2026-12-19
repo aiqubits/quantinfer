@@ -143,6 +143,7 @@ impl Backend {
         reader: &GgufReader,
         manifest: Option<&ModelManifest>,
         profile: Option<&InferenceProfile>,
+        threads: Option<usize>,
     ) -> Result<Box<dyn Generator>, String> {
         match self {
             #[cfg(feature = "tmac")]
@@ -152,7 +153,11 @@ impl Backend {
                 quantinfer::tmac::TmacBackend::open,
                 quantinfer::core::Device::Cpu,
             ),
-            Self::Cpu => CpuModel::from_gguf(reader, manifest, profile)
+            Self::Cpu => resolve_cpu(reader, manifest, profile, threads)
+                .and_then(|backend| {
+                    CpuModel::with_backend(backend, reader, manifest)
+                        .map_err(|error| error.to_string())
+                })
                 .map(|model| Box::new(model) as Box<dyn Generator>)
                 .map_err(|error| error.to_string()),
             #[cfg(all(feature = "wgpu", not(target_arch = "wasm32")))]
@@ -184,6 +189,71 @@ impl Backend {
             ),
         }
     }
+}
+
+pub fn resolve_cpu(
+    reader: &GgufReader,
+    manifest: Option<&ModelManifest>,
+    profile: Option<&InferenceProfile>,
+    threads: Option<usize>,
+) -> Result<quantinfer::cpu::CpuScalar, String> {
+    let backend = if let Some(profile) = profile {
+        let manifest = manifest
+            .or(reader.embedded_manifest())
+            .ok_or_else(|| "inference profiles require a model manifest".to_owned())?;
+        quantinfer::cpu::resolve_profiled_backend(reader, manifest, profile)
+    } else {
+        quantinfer::cpu::resolve_backend(reader, manifest)
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(threads.map_or(backend, |threads| backend.with_threads(threads)))
+}
+
+pub fn cpu_execution_report(
+    reader: &GgufReader,
+    backend: quantinfer::cpu::CpuScalar,
+) -> Result<serde_json::Value, String> {
+    use quantinfer::core::DType;
+    use quantinfer_format::GgmlType;
+    let mut kernels = std::collections::BTreeMap::new();
+    for tensor in reader
+        .tensors()
+        .iter()
+        .filter(|t| t.shape.len() == 2 && t.name.starts_with("blk."))
+    {
+        let dtype = match tensor.dtype {
+            GgmlType::F32 | GgmlType::F16 | GgmlType::BF16 => DType::F32,
+            GgmlType::Q8_0 => DType::Q8_0,
+            GgmlType::Q4_0 => DType::Q4_0,
+            GgmlType::Q4_K => DType::Q4_K,
+            GgmlType::Q5_K => DType::Q5_K,
+            GgmlType::Q6_K => DType::Q6_K,
+        };
+        let output_rows = dtype != DType::F32
+            && reader
+                .matrix_uses_output_rows(&tensor.name)
+                .map_err(|error| error.to_string())?;
+        let kernel = backend.kernel_info(dtype, output_rows);
+        kernels.insert(format!("{dtype:?}:{output_rows}"), serde_json::json!({
+            "dtype":format!("{dtype:?}"),"layout":if output_rows {"output_rows"} else {"row_major"},
+            "isa":format!("{:?}",kernel.isa),"kernel":kernel.name,
+        }));
+    }
+    // Dense loaders materialize the vocabulary head as F32, including a
+    // quantized GGML head or one synthesized from a tied embedding.
+    let head = backend.kernel_info(DType::F32, false);
+    kernels.insert(
+        "F32:false".into(),
+        serde_json::json!({
+            "dtype":"F32","layout":"row_major","isa":format!("{:?}",head.isa),"kernel":head.name,
+        }),
+    );
+    Ok(
+        serde_json::json!({"requested_isa":format!("{:?}",backend.config().isa),
+        "effective_isa":format!("{:?}",backend.config().isa.effective()),
+        "requested_threads":backend.config().threads,"effective_threads":backend.effective_threads(),
+        "matmul_dispatch":kernels.into_values().collect::<Vec<_>>() }),
+    )
 }
 
 #[cfg(any(
@@ -255,5 +325,45 @@ impl<B: KernelBackend> Generator for DenseModel<B> {
 
     fn attach_lora(&mut self, adapter: LoraAdapter) -> RuntimeResult<()> {
         self.attach_lora(adapter)
+    }
+}
+
+#[cfg(test)]
+mod cpu_report_tests {
+    #[test]
+    fn quantized_ggml_head_is_reported_as_the_materialized_float_kernel() {
+        use quantinfer::core::{Q8_0Block, QuantizedTensor};
+        use quantinfer_format::{GgufReader, GgufValue, GgufWriter};
+        let mut writer = GgufWriter::new();
+        writer.insert_metadata("qwen3.embedding_length", GgufValue::U32(32));
+        writer
+            .add_f32_tensor("token_embd.weight", vec![32, 48], &vec![0.0; 32 * 48])
+            .unwrap();
+        for (name, columns) in [("output.weight", 48), ("blk.0.attn_q.weight", 64)] {
+            let tensor = QuantizedTensor::from_blocks(
+                vec![32, columns],
+                vec![
+                    Q8_0Block {
+                        scale: 0.5,
+                        values: [1; 32]
+                    };
+                    columns
+                ],
+            )
+            .unwrap();
+            writer.add_q8_0_tensor(name, &tensor);
+        }
+        let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
+        assert!(reader.uses_ggml_output_rows().unwrap());
+        let report =
+            super::cpu_execution_report(&reader, quantinfer::cpu::CpuScalar::new()).unwrap();
+        let dispatch = report["matmul_dispatch"].as_array().unwrap();
+        assert_eq!(dispatch.len(), 2);
+        assert!(dispatch.iter().any(|d| d["dtype"] == "F32"
+            && d["layout"] == "row_major"
+            && d["kernel"] == "scalar_native_add"));
+        assert!(dispatch.iter().any(|d| d["dtype"] == "Q8_0"
+            && d["layout"] == "output_rows"
+            && d["kernel"] == "scalar_output_dot"));
     }
 }

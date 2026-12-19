@@ -3,8 +3,8 @@
 use quantinfer_format::{GgmlType, GgufReader, GgufValue};
 use quantinfer_model::{LlamaAdapter, LlamaConfig, ModelSpec, TensorRole};
 
-use crate::ggml::{load_ggml_as_float, load_ggml_linear, load_ggml_matrix};
-use crate::linear::{load_linear, load_native_float, transpose_matrix};
+use crate::ggml::{load_ggml_as_float, load_ggml_matrix};
+use crate::linear::{load_linear_for_backend, load_native_float, transpose_matrix};
 use crate::storage::dense_storage_name;
 use crate::{Result, RuntimeError};
 
@@ -66,15 +66,17 @@ impl<B: quantinfer_kernel::KernelBackend> LlamaModel<B> {
             let float = |role| Ok::<_, RuntimeError>(reader.tensor_f32(&name(role)?)?);
             let linear = |role| {
                 let name = name(role)?;
-                if !ggml_layout {
-                    return load_linear(reader, &name);
-                }
                 let heads = match role {
                     TensorRole::QueryProjection => Some(config.num_attention_heads),
                     TensorRole::KeyProjection => Some(config.num_key_value_heads()),
                     _ => None,
                 };
-                load_ggml_linear(reader, &name, heads)
+                load_linear_for_backend(
+                    reader,
+                    &name,
+                    &backend,
+                    if ggml_layout { heads } else { None },
+                )
             };
             layers.push(LlamaLayerWeights {
                 input_layernorm: float(TensorRole::InputNormalization)?,

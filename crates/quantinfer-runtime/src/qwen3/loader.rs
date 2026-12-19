@@ -3,8 +3,8 @@
 use quantinfer_format::{GgmlType, GgufReader, GgufValue};
 use quantinfer_model::{ModelSpec, Qwen3Adapter, Qwen3Config, TensorRole};
 
-use crate::ggml::{load_ggml_as_float, load_ggml_linear, load_ggml_matrix};
-use crate::linear::{load_linear, load_native_float, transpose_matrix};
+use crate::ggml::{load_ggml_as_float, load_ggml_matrix};
+use crate::linear::{load_linear_for_backend, load_native_float, transpose_matrix};
 use crate::storage::dense_storage_name;
 use crate::{Result, RuntimeError};
 
@@ -65,11 +65,7 @@ impl<B: quantinfer_kernel::KernelBackend> Qwen3Model<B> {
             let float = |role| Ok::<_, RuntimeError>(reader.tensor_f32(&name(role)?)?);
             let linear = |role| {
                 let name = name(role)?;
-                if ggml_layout {
-                    load_ggml_linear(reader, &name, None)
-                } else {
-                    load_linear(reader, &name)
-                }
+                load_linear_for_backend(reader, &name, &backend, None)
             };
             layers.push(Qwen3LayerWeights {
                 input_layernorm: float(TensorRole::InputNormalization)?,

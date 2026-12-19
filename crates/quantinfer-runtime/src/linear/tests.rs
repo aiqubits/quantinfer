@@ -135,6 +135,18 @@ fn non_square_core_matrices_follow_each_layout_and_dimension_order() {
                     _ => {}
                 }
                 let output = actual.matmul(&CpuScalar::new(), &input_tensor).unwrap();
+                let prepared =
+                    load_linear_for_backend(&reader, "weight", &CpuScalar::new(), None).unwrap();
+                if dtype == DType::Q4_0 {
+                    assert!(matches!(
+                        &prepared,
+                        LinearWeight::PackedQ4_0(_) | LinearWeight::PackedQ4_0OutputRows(_)
+                    ));
+                }
+                assert_eq!(
+                    prepared.matmul(&CpuScalar::new(), &input_tensor).unwrap(),
+                    output
+                );
                 for r in 0..rows {
                     for o in 0..columns {
                         let expected: f64 = (0..inner)

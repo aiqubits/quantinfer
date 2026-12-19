@@ -1,8 +1,8 @@
 use std::mem::size_of;
 
-use quantinfer_backend_cpu::{CpuRuntimeConfig, CpuScalar};
+pub use quantinfer_backend_cpu::{CpuIsa, CpuKernelInfo, CpuRuntimeConfig, CpuScalar};
 use quantinfer_core::{
-    DType, Q4KBlock, Q4_0Block, Q5KBlock, Q6KBlock, Q8_0Block, QuantizationScheme,
+    DType, PackedQ4_0Block, Q4KBlock, Q5KBlock, Q6KBlock, Q8_0Block, QuantizationScheme,
     OUTPUT_ROWS_LAYOUT, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
 };
 use quantinfer_format::{GgmlType, GgufReader, ModelManifest};
@@ -12,8 +12,10 @@ use quantinfer_runtime::{
     RuntimeError,
 };
 
+mod chat;
 mod model;
 
+pub use chat::load_chat_template;
 pub use model::{load_gguf_tokenizer, model_architecture, CpuModel, DenseModel, ModelSource};
 
 /// Select a CPU kernel that supports the weight types recorded in a GGUF.
@@ -196,7 +198,7 @@ pub fn estimated_weight_bytes(reader: &GgufReader, spec: &ModelSpec) -> Result<u
         let (block_size, native_bytes) = match tensor.dtype {
             GgmlType::F32 | GgmlType::F16 | GgmlType::BF16 => (1, size_of::<f32>()),
             GgmlType::Q8_0 => (Q8_0_BLOCK_SIZE, size_of::<Q8_0Block>()),
-            GgmlType::Q4_0 => (Q4_0_BLOCK_SIZE, size_of::<Q4_0Block>()),
+            GgmlType::Q4_0 => (Q4_0_BLOCK_SIZE, size_of::<PackedQ4_0Block>()),
             GgmlType::Q4_K => (Q4_K_BLOCK_SIZE, size_of::<Q4KBlock>()),
             GgmlType::Q5_K => (Q4_K_BLOCK_SIZE, size_of::<Q5KBlock>()),
             GgmlType::Q6_K => (Q4_K_BLOCK_SIZE, size_of::<Q6KBlock>()),
@@ -234,6 +236,28 @@ pub fn validate_memory_budget(
     prefill_tokens: usize,
     budget: usize,
 ) -> Result<()> {
+    validate_memory_budget_impl(reader, spec, context, prefill_tokens, budget, false)
+}
+
+/// Check last-position generation, with activation buffers sized for one prompt chunk.
+pub fn validate_generation_memory_budget(
+    reader: &GgufReader,
+    spec: &ModelSpec,
+    context: usize,
+    prefill_tokens: usize,
+    budget: usize,
+) -> Result<()> {
+    validate_memory_budget_impl(reader, spec, context, prefill_tokens, budget, true)
+}
+
+fn validate_memory_budget_impl(
+    reader: &GgufReader,
+    spec: &ModelSpec,
+    context: usize,
+    prefill_tokens: usize,
+    budget: usize,
+    last_position: bool,
+) -> Result<()> {
     let weights = estimated_weight_bytes(reader, spec)?;
     let ggml = reader.uses_ggml_output_rows()?;
     let overflow =
@@ -269,7 +293,12 @@ pub fn validate_memory_budget(
             "the model loading estimate is {loading_bytes} bytes, budget is {budget}"
         )));
     }
-    MemoryPlan::for_dense_prefill(spec, weights, context, prefill_tokens)?.ensure_budget(budget)
+    let plan = if last_position {
+        MemoryPlan::for_dense_generation(spec, weights, context, prefill_tokens)?
+    } else {
+        MemoryPlan::for_dense_prefill(spec, weights, context, prefill_tokens)?
+    };
+    plan.ensure_budget(budget)
 }
 
 #[cfg(test)]

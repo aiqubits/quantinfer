@@ -1,6 +1,6 @@
 //! CPU ISA, runtime configuration, and shared tensor validation.
 
-use quantinfer_core::Tensor;
+use quantinfer_core::{DType, Tensor};
 use quantinfer_kernel::{KernelError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +12,15 @@ pub enum CpuIsa {
 }
 
 impl CpuIsa {
+    /// The ISA that can actually execute in this binary on this host.
+    pub fn effective(self) -> Self {
+        #[cfg(feature = "simd")]
+        if self.scaled_add().is_some() {
+            return self;
+        }
+        Self::Scalar
+    }
+
     pub fn detect() -> Self {
         #[cfg(feature = "simd")]
         for isa in [Self::Avx512, Self::Avx2, Self::Neon] {
@@ -33,6 +42,17 @@ impl CpuIsa {
             Self::Neon => SimdIsa::Neon,
         };
         ScaledAdd::for_isa(isa)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn quantized_add(self) -> Option<quantinfer_backend_cpu_simd::QuantizedAdd> {
+        use quantinfer_backend_cpu_simd::{QuantizedAdd, SimdIsa};
+        QuantizedAdd::for_isa(match self {
+            Self::Scalar => return None,
+            Self::Avx2 => SimdIsa::Avx2,
+            Self::Avx512 => SimdIsa::Avx512,
+            Self::Neon => SimdIsa::Neon,
+        })
     }
 
     #[cfg(feature = "simd")]
@@ -71,6 +91,13 @@ pub struct CpuScalar {
     pub(crate) config: CpuRuntimeConfig,
 }
 
+/// Dispatch information for a concrete in-memory weight dtype and layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuKernelInfo {
+    pub isa: CpuIsa,
+    pub name: &'static str,
+}
+
 impl Default for CpuScalar {
     fn default() -> Self {
         Self::new()
@@ -94,6 +121,46 @@ impl CpuScalar {
 
     pub const fn config(&self) -> CpuRuntimeConfig {
         self.config
+    }
+
+    pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.config.threads = threads;
+        self
+    }
+
+    pub fn kernel_info(&self, dtype: DType, output_rows: bool) -> CpuKernelInfo {
+        let output_rows = output_rows && !matches!(dtype, DType::F32 | DType::F16 | DType::BF16);
+        #[cfg(feature = "simd")]
+        {
+            let isa = self.config.isa.effective();
+            if isa != CpuIsa::Scalar {
+                let name = match (dtype, output_rows) {
+                    (DType::F32 | DType::F16 | DType::BF16, _) => Some("f32_scaled_add"),
+                    (DType::Q8_0, true) => Some("q8_0_output_dot"),
+                    (DType::Q4_0, true) => Some("q4_0_output_dot"),
+                    (DType::Q8_0, false) if isa.quantized_add().is_some() => {
+                        Some("q8_0_native_add")
+                    }
+                    (DType::Q4_0, false) if isa.quantized_add().is_some() => {
+                        Some("q4_0_native_add")
+                    }
+                    (_, false) => Some("decode_scaled_add"),
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    return CpuKernelInfo { isa, name };
+                }
+            }
+        }
+        let _ = (dtype, output_rows);
+        CpuKernelInfo {
+            isa: CpuIsa::Scalar,
+            name: if output_rows {
+                "scalar_output_dot"
+            } else {
+                "scalar_native_add"
+            },
+        }
     }
 
     pub(crate) fn f32_values<'a>(&self, tensor: &'a Tensor, name: &str) -> Result<&'a [f32]> {

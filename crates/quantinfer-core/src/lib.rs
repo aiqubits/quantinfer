@@ -8,10 +8,11 @@ mod tensor;
 
 pub use error::{CoreError, Result};
 pub use quantized::{
-    Q4KBlock, Q4_0Block, Q5KBlock, Q6KBlock, Q8_0Block, QuantizationAxis, QuantizationScheme,
-    QuantizedTensor, QuantizedTensor4, QuantizedTensorDescriptor, QuantizedTensorQ4K,
-    QuantizedTensorQ5K, QuantizedTensorQ6K, ScaleType, StorageType, TensorStorageDescriptor,
-    ZeroPointType, OUTPUT_ROWS_LAYOUT, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
+    PackedQ4_0Block, PackedQuantizedTensor4, Q4KBlock, Q4_0Block, Q5KBlock, Q6KBlock, Q8_0Block,
+    QuantizationAxis, QuantizationScheme, QuantizedTensor, QuantizedTensor4,
+    QuantizedTensorDescriptor, QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K,
+    ScaleType, StorageType, TensorStorageDescriptor, ZeroPointType, OUTPUT_ROWS_LAYOUT,
+    Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
 };
 pub use tensor::{DType, Device, Shape, Storage, Strides, Tensor, TensorView};
 

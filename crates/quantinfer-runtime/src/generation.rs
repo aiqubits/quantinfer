@@ -180,13 +180,36 @@ where
     M: DecoderModel + ?Sized,
     S: TokenSink + ?Sized,
 {
+    generate_stream_with_prefill(
+        model,
+        prompt_tokens,
+        cache,
+        config,
+        prompt_tokens.len(),
+        sink,
+    )
+}
+
+/// Streaming generation with a bounded number of prompt tokens per forward pass.
+pub fn generate_stream_with_prefill<M, S>(
+    model: &M,
+    prompt_tokens: &[usize],
+    cache: &mut KvCache,
+    config: &GenerationConfig,
+    prefill_chunk_size: usize,
+    sink: &mut S,
+) -> Result<Vec<usize>>
+where
+    M: DecoderModel + ?Sized,
+    S: TokenSink + ?Sized,
+{
     config.validate()?;
     if prompt_tokens.is_empty() {
         return Err(RuntimeError::InvalidInput(
             "streaming generation requires a non-empty prompt".to_owned(),
         ));
     }
-    let mut logits = model.forward(prompt_tokens, cache)?;
+    let mut logits = model.prefill_last(prompt_tokens, cache, prefill_chunk_size)?;
     let mut generated = Vec::with_capacity(config.max_new_tokens);
     for _ in 0..config.max_new_tokens {
         let next = select_token(&last_logits(&logits)?, config)?;
@@ -195,7 +218,7 @@ where
         if config.eos_token_id == Some(next) || control == StreamControl::Stop {
             break;
         }
-        logits = model.forward(&[next], cache)?;
+        logits = model.forward_last(&[next], cache)?;
     }
     Ok(generated)
 }

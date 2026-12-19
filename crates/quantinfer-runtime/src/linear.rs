@@ -1,8 +1,8 @@
 //! Shared dense linear-weight loading and tensor transforms.
 
 use quantinfer_core::{
-    DType, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K,
-    QuantizedTensorQ6K, Shape, Tensor,
+    DType, PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Shape, Tensor,
 };
 use quantinfer_format::{GgmlType, GgufReader};
 use quantinfer_kernel::KernelBackend;
@@ -15,6 +15,8 @@ pub enum LinearWeight {
     F32(Tensor),
     Q8_0(QuantizedTensor),
     Q4_0(QuantizedTensor4),
+    PackedQ4_0(PackedQuantizedTensor4),
+    PackedQ4_0OutputRows(PackedQuantizedTensor4),
     Q4_K(QuantizedTensorQ4K),
     Q5_K(QuantizedTensorQ5K),
     Q6_K(QuantizedTensorQ6K),
@@ -35,6 +37,7 @@ impl LinearWeight {
             Self::F32(tensor) => tensor.shape(),
             Self::Q8_0(tensor) | Self::Q8_0OutputRows(tensor) => tensor.shape(),
             Self::Q4_0(tensor) | Self::Q4_0OutputRows(tensor) => tensor.shape(),
+            Self::PackedQ4_0(tensor) | Self::PackedQ4_0OutputRows(tensor) => tensor.shape(),
             Self::Q4_K(tensor) | Self::Q4_KOutputRows(tensor) => tensor.shape(),
             Self::Q5_K(tensor) | Self::Q5_KOutputRows(tensor) => tensor.shape(),
             Self::Q6_K(tensor) | Self::Q6_KOutputRows(tensor) => tensor.shape(),
@@ -46,7 +49,10 @@ impl LinearWeight {
         match self {
             Self::F32(_) => DType::F32,
             Self::Q8_0(_) | Self::Q8_0OutputRows(_) => DType::Q8_0,
-            Self::Q4_0(_) | Self::Q4_0OutputRows(_) => DType::Q4_0,
+            Self::Q4_0(_)
+            | Self::Q4_0OutputRows(_)
+            | Self::PackedQ4_0(_)
+            | Self::PackedQ4_0OutputRows(_) => DType::Q4_0,
             Self::Q4_K(_) | Self::Q4_KOutputRows(_) => DType::Q4_K,
             Self::Q5_K(_) | Self::Q5_KOutputRows(_) => DType::Q5_K,
             Self::Q6_K(_) | Self::Q6_KOutputRows(_) => DType::Q6_K,
@@ -59,6 +65,10 @@ impl LinearWeight {
             Self::F32(weight) => Ok(backend.matmul(input, weight)?),
             Self::Q8_0(weight) => Ok(backend.matmul_q8_0(input, weight)?),
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
+            Self::PackedQ4_0(weight) => Ok(backend.matmul_q4_0_packed(input, weight)?),
+            Self::PackedQ4_0OutputRows(weight) => {
+                Ok(backend.matmul_q4_0_packed_output_rows(input, weight)?)
+            }
             Self::Q4_K(weight) => Ok(backend.matmul_q4_k(input, weight)?),
             Self::Q5_K(weight) => Ok(backend.matmul_q5_k(input, weight)?),
             Self::Q6_K(weight) => Ok(backend.matmul_q6_k(input, weight)?),
@@ -71,6 +81,26 @@ impl LinearWeight {
                 projection.add_to(backend, input, base.matmul(backend, input)?)
             }
         }
+    }
+}
+
+pub(crate) fn load_linear_for_backend(
+    reader: &GgufReader,
+    name: &str,
+    backend: &impl KernelBackend,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    if backend.supports_packed_q4_0() && reader.tensor_info(name)?.dtype == GgmlType::Q4_0 {
+        return if reader.matrix_uses_output_rows(name)? {
+            crate::ggml::load_ggml_packed_q4(reader, name, rope_heads)
+        } else {
+            Ok(LinearWeight::PackedQ4_0(reader.tensor_q4_0_packed(name)?))
+        };
+    }
+    if reader.uses_ggml_output_rows()? {
+        crate::ggml::load_ggml_linear(reader, name, rope_heads)
+    } else {
+        load_linear(reader, name)
     }
 }
 

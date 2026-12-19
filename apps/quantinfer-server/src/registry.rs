@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use quantinfer::cpu::{
-    load_gguf_tokenizer, resolve_profiled_backend, validate_memory_budget, CpuModel, ModelSource,
+    load_chat_template, load_gguf_tokenizer, resolve_profiled_backend, validate_memory_budget,
+    CpuModel, ModelSource,
 };
 use quantinfer::format::{ExecutionVariant, GgufReader, ModelManifest};
 use quantinfer::runtime::InferenceProfile;
-use quantinfer::tokenizer::GgufBpeTokenizer;
+use quantinfer::tokenizer::{GgufBpeTokenizer, HuggingFaceChatTemplate};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const CPU_SCALAR_PROVIDER: &str = "cpu-scalar";
@@ -30,6 +31,7 @@ pub struct ServedModel {
     managed: bool,
     pub decoder: Arc<CpuModel>,
     pub tokenizer: Option<GgufBpeTokenizer>,
+    pub chat_template: Result<Option<HuggingFaceChatTemplate>, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -78,6 +80,9 @@ impl ServedModel {
             .then(|| load_gguf_tokenizer(&reader))
             .transpose()
             .map_err(|error| error.to_string())?;
+        // Preserve template errors for chat requests; raw token/prompt execution
+        // remains available for otherwise supported weight artifacts.
+        let chat_template = load_chat_template(&reader).map_err(|e| e.to_string());
         let adapter = entry
             .lora
             .as_ref()
@@ -105,6 +110,7 @@ impl ServedModel {
             managed,
             decoder: Arc::new(decoder),
             tokenizer,
+            chat_template,
         })
     }
 

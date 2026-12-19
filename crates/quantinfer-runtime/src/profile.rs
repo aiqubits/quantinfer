@@ -16,6 +16,19 @@ pub struct MemoryPlan {
 }
 
 impl MemoryPlan {
+    /// Plan last-position generation with at most `prefill_tokens` per chunk.
+    pub fn for_dense_generation(
+        model: &ModelSpec,
+        weight_bytes: usize,
+        maximum_context_length: usize,
+        prefill_tokens: usize,
+    ) -> Result<Self> {
+        let mut plan =
+            Self::for_dense_prefill(model, weight_bytes, maximum_context_length, prefill_tokens)?;
+        plan.output_logits_bytes /= prefill_tokens;
+        Ok(plan)
+    }
+
     pub fn for_dense_prefill(
         model: &ModelSpec,
         weight_bytes: usize,
@@ -323,6 +336,15 @@ mod tests {
         assert_eq!(plan.kv_cache_bytes, 2 * 16 * 2 * 4 * 2 * 4);
         assert_eq!(plan.temporary_workspace_bytes, 5 * 32 * 4 * 4 + 16 * 4);
         assert!(MemoryPlan::for_dense_prefill(&model, 4096, 16, 17).is_err());
+        let generation = MemoryPlan::for_dense_generation(&model, 4096, 16, 5).unwrap();
+        assert_eq!(generation.output_logits_bytes, 64 * 4);
+        assert_eq!(generation.activation_bytes, plan.activation_bytes);
+        assert_eq!(generation.kv_cache_bytes, plan.kv_cache_bytes);
+        assert_eq!(
+            generation.total_bytes().unwrap() + 4 * 64 * 4,
+            plan.total_bytes().unwrap()
+        );
+        assert!(MemoryPlan::for_dense_generation(&model, 4096, 16, 0).is_err());
     }
 
     #[test]

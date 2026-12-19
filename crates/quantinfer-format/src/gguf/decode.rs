@@ -2,9 +2,9 @@
 
 use half::{bf16, f16};
 use quantinfer_core::{
-    Q4KBlock, Q4_0Block, Q5KBlock, Q6KBlock, Q8_0Block, QuantizedTensor, QuantizedTensor4,
-    QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor, Q4_0_BLOCK_SIZE,
-    Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
+    PackedQ4_0Block, PackedQuantizedTensor4, Q4KBlock, Q5KBlock, Q6KBlock, Q8_0Block,
+    QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K,
+    Tensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
 };
 
 use super::reader::PackedTensorReader;
@@ -130,6 +130,11 @@ impl PackedTensorReader {
     }
 
     pub fn tensor_q4_0(&self, name: &str) -> Result<QuantizedTensor4> {
+        Ok(self.tensor_q4_0_packed(name)?.unpack()?)
+    }
+
+    /// Decode directly into resident packed codes without a full logical-code copy.
+    pub fn tensor_q4_0_packed(&self, name: &str) -> Result<PackedQuantizedTensor4> {
         let info = self.tensor_info(name)?;
         if info.dtype != GgmlType::Q4_0 {
             return Err(FormatError::Invalid(format!(
@@ -159,23 +164,27 @@ impl PackedTensorReader {
                     "GGUF Q4_0 tensor {name} contains a non-finite scale"
                 )));
             }
-            let mut values = [0_u8; Q4_0_BLOCK_SIZE];
-            for (index, packed) in chunk[std::mem::size_of::<f16>()..]
-                .iter()
-                .copied()
-                .enumerate()
-            {
-                let (low, high) = if legacy {
-                    (index * 2, index * 2 + 1)
-                } else {
-                    (index, index + Q4_0_BLOCK_SIZE / 2)
+            let encoded = &chunk[std::mem::size_of::<f16>()..];
+            let values = if legacy {
+                let code = |index: usize| {
+                    if index.is_multiple_of(2) {
+                        encoded[index / 2] & 15
+                    } else {
+                        encoded[index / 2] >> 4
+                    }
                 };
-                values[low] = packed & 0x0f;
-                values[high] = packed >> 4;
-            }
-            blocks.push(Q4_0Block { scale, values });
+                std::array::from_fn(|index| code(index) | (code(index + 16) << 4))
+            } else {
+                encoded
+                    .try_into()
+                    .map_err(|_| FormatError::Invalid("invalid packed Q4_0 codes".into()))?
+            };
+            blocks.push(PackedQ4_0Block { scale, values });
         }
-        Ok(QuantizedTensor4::from_blocks(info.shape.clone(), blocks)?)
+        Ok(PackedQuantizedTensor4::from_blocks(
+            info.shape.clone(),
+            blocks,
+        )?)
     }
 
     pub fn tensor_q4_k(&self, name: &str) -> Result<QuantizedTensorQ4K> {
