@@ -93,6 +93,14 @@ CLI 加载后估算扣除实际共享量，加载前的预算仍保守计入独�
 
 ### 当前后续优先级
 
+新增的 `Qwen3 CPU Workload Matrix` 使用固定共享 head 批次 `3c591e6` 作为同机配对
+基线，两侧都以 release + cpu-simd 构建。矩阵覆盖六种精度、原生/GGML 布局、全部
+六种 QIF profile/codec、26/256/2048-token 输入和单/多线程；维度按代表场景组合，
+不声称完整笛卡尔积。固定 physical-core affinity、每侧一次预热、三次交替进程，
+保留实际 dispatch、完整 payload inventory 与原始报告。沿用延迟 ≤1.35、吞吐 ≥0.70、
+RSS ≤1.10 的固定比值，新增样本最大/最小 ≤1.25 和 CPU steal ≤1% 的稳定性门禁。
+工具回归已通过；真实模型矩阵和远端结果仍须按本批 SHA 核对，未以接入 CI 代替验收。
+
 注意力批次将 GQA softmax 每个分数的两次 exp 合并为一次，并将 RoPE 的频率
 计算从每位置/每 pair 改为每 pair 一次；不新增持久工作区。原计算的独立逐位对照、
 causal/GQA/极端 softmax/workspace reuse 回归和 runtime 检查已通过。Qwen3 F32
