@@ -769,5 +769,14 @@
     "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
     "expires_at": "2027-03-19T19:11:07Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331103084"
+  },
+  {
+    "run": 50538804088,
+    "id": 17331537292,
+    "name": "qwen3-workload-baseline",
+    "digest": "sha256:6163598f6e801fc8e18eff36b875072e6fcbf2bf3f51354af8e9bad158e8c3b2",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331537292"
   }
 ]

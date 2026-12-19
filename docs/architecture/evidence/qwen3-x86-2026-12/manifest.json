@@ -49,7 +49,13 @@
       9,
       8
     ],
-    "autoround_all196_projection_payloads_identical_prior_b4": true
+    "autoround_all196_projection_payloads_identical_prior_b4": true,
+    "baseline_workload": "passed_direct_current_source_all7_cases56_raw_processes_audited",
+    "completed_cloud_workload_shards": 2,
+    "cloud_workload_cases_audited": 12,
+    "passing_audited_cloud_workload_cases": 10,
+    "cloud_workload_raw_processes_audited": 96,
+    "cloud_workload_full_matrix": "not_complete_native_K_and_GGUF_still_running;containers_failure_preserved"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -10220,6 +10226,16 @@
       "sha256": "c6f438589e83af27405282785b5c24f092b66f2d2ba572f21bf0eebed1c048f9"
     },
     {
+      "path": "candidate-d899f01/workload/baseline.members.json",
+      "bytes": 22762,
+      "sha256": "6499bfd6b868ec5fd234fca8ea423a891630e3ab8c95ea20b82a4db0f2e950b3"
+    },
+    {
+      "path": "candidate-d899f01/workload/baseline.zip",
+      "bytes": 97668,
+      "sha256": "6163598f6e801fc8e18eff36b875072e6fcbf2bf3f51354af8e9bad158e8c3b2"
+    },
+    {
       "path": "candidate-d899f01/workload/containers-members.json",
       "bytes": 16881,
       "sha256": "6b2bad738b0e794e534336804a4187232347eaf3cfb064e4389a94e10031a23f"
@@ -10236,8 +10252,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 31805,
-      "sha256": "b4f4a188941de32d3fbcddfe7cf0a31c61589816cd06f3528d33b3d056d50b43"
+      "bytes": 32183,
+      "sha256": "876e43423c82399055c9d4140e1319c7f64d0b66f50c95ffc47d2b0747cd5369"
     },
     {
       "path": "diagnostics/awq-down-scale/README.md",
@@ -14733,6 +14749,11 @@
       "path": "reviews/down-context-memory-service-review.json",
       "bytes": 579,
       "sha256": "f7bcdfe396a48e49a1c9cf7fb285bc9efb8942c6d4adc2407af6c7f6fac4b912"
+    },
+    {
+      "path": "reviews/down-context-workload-baseline-review.json",
+      "bytes": 22125,
+      "sha256": "2b0d1d516baaf374d38bc0e115494fed563fc96f56e63195ae975e39684b2a26"
     },
     {
       "path": "reviews/down-scale-production-software-ci-review.json",
