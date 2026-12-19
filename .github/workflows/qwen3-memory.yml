@@ -62,11 +62,12 @@ jobs:
           python tests/conformance/qwen3_sequence_reference.py qwen3 --long-tokens 2048 > sequence-reference.json
           cargo build --release --locked -p quantinfer-convert
           target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
-            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json --output model.qif
+            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json --output qwen3-sequence-f32.qif
+          sha256sum qwen3-sequence-f32.qif > artifact.sha256
       - name: Audit fresh and reused heap, memory plans and independent numerical state
         shell: bash
         env:
-          QUANTINFER_QWEN3_SEQUENCE_MODEL: ${{ github.workspace }}/model.qif
+          QUANTINFER_QWEN3_SEQUENCE_MODEL: ${{ github.workspace }}/qwen3-sequence-f32.qif
           QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/sequence-reference.json
           QUANTINFER_QWEN3_MEMORY_REPORT: ${{ github.workspace }}/memory-quality.json
         run: |
@@ -80,6 +81,7 @@ jobs:
           name: qwen3-memory-plan-audit
           path: |
             source.sha256
+            artifact.sha256
             sequence-reference.json
             memory-quality.json
             memory-quality.log
