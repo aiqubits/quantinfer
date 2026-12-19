@@ -1,0 +1,125 @@
+{
+  "bundle_sha256": "d90cb19db395857a3f0ee1a90bf28de3c0693b5e8a4a1907bfa5e402b6bf716b",
+  "original_api_artifacts": [
+    {
+      "run": 50538804088,
+      "id": 17333208094,
+      "name": "qwen3-workload-native-k",
+      "digest": "sha256:3f69c296da60a1725519b5db93bc96cc563ca044d985fe50dd51c25aae5e18fa",
+      "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+      "expires_at": "2027-03-19T20:57:19Z"
+    },
+    {
+      "run": 50538804088,
+      "id": 17333411779,
+      "name": "qwen3-workload-complete",
+      "digest": "sha256:20777c77b824ea64378f0f4294e82631368f1fbd26c8a4781d500f59b9cf6e64",
+      "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+      "expires_at": "2027-03-19T20:57:19Z"
+    }
+  ],
+  "files": [
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/k-dispatch-prompts.json",
+      "bytes": 1875,
+      "sha256": "71bcefbecf1c8e407ec39306ced2c91c2a91d665ed3de6f43ea90b3ed00ab168",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/k-simd/q4_k-quality.json",
+      "bytes": 6378,
+      "sha256": "b1ee27da747dae85d14487899f07396f8221acb9bfd0d9f0b130fd410788d7ad",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/k-simd/q4_k-quality.log",
+      "bytes": 2904,
+      "sha256": "880d79efd985ea749e95d5c38f152a657d698c6b314b47910b5e32a5542cee44",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/k-simd/q5_k-quality.json",
+      "bytes": 6391,
+      "sha256": "449c098e47855434747524197ffdef806e9aec5125b5b5f8836c1e6e79dfaf90",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/k-simd/q5_k-quality.log",
+      "bytes": 2918,
+      "sha256": "9105f64f85a5da5af75f6d35000759da38ae17862ace4eb72df741fa424ef637",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-native-k/k-simd/q6_k-quality.log",
+      "bytes": 2094,
+      "sha256": "83ff4f1c11be17b3009226dc02e33c55d49c5b292f4bf3857ed8a5cd5aa2c77b",
+      "original_api_artifact_id": 17333208094
+    },
+    {
+      "path": "original-failed-run/qwen3-workload-complete/workload-complete.json",
+      "bytes": 79,
+      "sha256": "3a7cb3f386598835bb946dcb4b493298e0670c320bd6b9a896cde50bde00ccf6",
+      "original_api_artifact_id": 17333411779
+    },
+    {
+      "path": "reviews/down-context-native-k-timeout-review.json",
+      "bytes": 1782,
+      "sha256": "075bd290e13a45fcc2f096077d261cf82b99f24ebf1035b90da0df48a66450b2",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/down-context-native-k-timeout-ci-excerpt.json",
+      "bytes": 9622,
+      "sha256": "0b8550b01272d7ee48b364d910160593c91e8085443df29583947703a4d1fbaf",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/k-numerics-orchestration-binary-equivalence-review.json",
+      "bytes": 2610,
+      "sha256": "0fc9dccfa5f81e2738e2a54f40482b658c919f3801e9032b2a8579913bb36a70",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "software/quantinfer-k-numeric-shards-bench-tests.log",
+      "bytes": 126,
+      "sha256": "557e321f3dcb574f7e64286df883a4a77db7a1a5999e12924dd1394cb05e45ea",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "software/quantinfer-k-numeric-shards-matrix-optimized-tests.log",
+      "bytes": 105,
+      "sha256": "e452bb94e8fccfa1d533d78aae3dcfc275f2386ed187a13f7435a9185a41d7e2",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "software/quantinfer-k-numerics-default-build.log",
+      "bytes": 3760,
+      "sha256": "034ed35b989323bc08a476543c5c851e9e24d28a6f796c5ac10be316cde9741c",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "software/quantinfer-k-numerics-calibrated-build.log",
+      "bytes": 3761,
+      "sha256": "5bf7083aef9891a27cfa73fbc07beb1ef736abb72f2091831ec41e058173bc8c",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "ci-fix-source/.github/workflows/qwen3-workload.yml",
+      "bytes": 9103,
+      "sha256": "403dfecbf2eb19d4f5cb6d006c0c7a51e4f2212bf5cabcedda4af966a3e578b4",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "ci-fix-source/benches/test_workload_matrix.py",
+      "bytes": 9288,
+      "sha256": "539ca40f47d90539a50ba8216d493529d9928b60b54ea62eb4abc4346ff8b23a",
+      "original_api_artifact_id": null
+    }
+  ]
+}

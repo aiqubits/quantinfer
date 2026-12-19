@@ -55,7 +55,7 @@
     "cloud_workload_cases_audited": 16,
     "passing_audited_cloud_workload_cases": 14,
     "cloud_workload_raw_processes_audited": 128,
-    "cloud_workload_full_matrix": "nativeK_shard_still_running;containers_failure_preserved",
+    "cloud_workload_full_matrix": "FAILED_incomplete_nativeK_numerics75min_timeout_and2_container_stability_failures",
     "f16_kv": "passed_direct_current_source4_numeric_inputs9_raw_processes_audited",
     "f16_rss_ratio": 0.9216175903960605,
     "public_quality_variants_audited": 7,
@@ -74,7 +74,8 @@
     ],
     "gptq_all196_projection_payloads_identical_prior_b4": true,
     "public_quality_all7": "passed_raw_NLL_PIQA_and_all311_inventories_audited",
-    "gguf_workload": "passed_direct_current_source_all4_cases32_raw_processes_audited"
+    "gguf_workload": "passed_direct_current_source_all4_cases32_raw_processes_audited",
+    "native_K_original_run": "Q4K12_andQ5K12_passed_zero_errors_Q6K9_logged_zero_errors_no_final_report;3native_performance_cases_not_executed"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -84,9 +85,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current d899 AWQ whole-model quality/artifact/budget acceptance; GPTQ and AutoRound passed",
-    "Current d899 direct full36/2K and nativeK workload shard; all7 public,F16KV,mixed,memory,service passed and raw-audited",
-    "Generated AWQ output-row CPU parity after actual quality acceptance; refreshed source/tree review; guarded PR merges and final audit"
+    "Current model-code d899 AWQ and full36/2K acceptance; corresponding3aa compiled production executables are byte-identical; no report source relabelled",
+    "New3aa CI-only K numerical shards and unchanged full15/19 performance matrix, all raw gates; original failures retained",
+    "Actual generatedAWQ output-row CPU parity after quality/container/budget success; merge52->51->50->49->47->46 with refreshed expectedheads/trees;finaldocs andmainCI"
   ],
   "files": [
     {
@@ -10291,8 +10292,18 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 36793,
-      "sha256": "51b145e31da2fabf75d09d3d4e3f5ca8977a6ef5af8ecfbcee151bfeb257985b"
+      "bytes": 37549,
+      "sha256": "bde832f5ecd56a049d35273080970f9a90fc00a37e7ca2d2d07b7f8ba4148358"
+    },
+    {
+      "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
+      "bytes": 4768,
+      "sha256": "0e733bcc23155cb4ad3be3abf585949faa4b40ef70a33f670cf180c78b50bc62"
+    },
+    {
+      "path": "ci-k-numerical-shards-3aa0554/report-bundle.zip",
+      "bytes": 18973,
+      "sha256": "d90cb19db395857a3f0ee1a90bf28de3c0693b5e8a4a1907bfa5e402b6bf716b"
     },
     {
       "path": "diagnostics/awq-down-scale/README.md",
@@ -14850,6 +14861,11 @@
       "sha256": "b0cd39dc8a1d420d545fcc83fe17d55cabaae1a4468bbc305bf8edbe9f5a9ca5"
     },
     {
+      "path": "reviews/k-numeric-shards-timeout-and-fix-review.json",
+      "bytes": 5448,
+      "sha256": "ef9ceaf47ac0c3e91691d5f90c1943efe65e6890cc2038f553a91d99c99cac0b"
+    },
+    {
       "path": "reviews/k38-a58475a-audit.json",
       "bytes": 495,
       "sha256": "ff36925d6e60a477215e134ef61769c889d7bb553e57978fffab58c1f38e78cc"
@@ -15227,5 +15243,28 @@
       5
     ],
     "remote_awq_all196projection_and56norm_hashes_and6KL_identical_local_avx2": true
+  },
+  "ci_orchestration_candidate": {
+    "status": "timeout_preserved_fix_pending_remote_CI",
+    "original_model_code_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "CI_orchestration_head": "3aa05543b219c060c161f19ef6d30217d9809b77",
+    "pr": 52,
+    "actual_PR_checkout": "861b27deb0e9de0593ce26198d6b30cb08367ac5",
+    "tree": "b21cccf236b423ec79e69b7e61ab65facc3d86a3",
+    "local_checks": {
+      "benchmark_tool_tests": 27,
+      "optimized_matrix_tests": 7,
+      "bash_blocks": 7,
+      "YAML_valid": true,
+      "original_measurement_verifier_and_gates_unchanged": true
+    },
+    "new_runs": {
+      "push_CI": 50547343525,
+      "PR_CI": 50547418144,
+      "complete_workload": 50547418815
+    },
+    "limits": "Source-only CI layout change does not turn pendingAWQ or incomplete original75min run into a pass. New orchestration must pass all current numeric and performance groups.",
+    "fresh_actual_default_CLI_default_converter_and_calibrated_converter_byte_identical_to_d899": true,
+    "production_Rust_model_numeric_harness_Cargo_toolchain_and_input_fixtures_unchanged": true
   }
 }

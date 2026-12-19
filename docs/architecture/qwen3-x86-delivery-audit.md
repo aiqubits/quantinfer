@@ -12,6 +12,7 @@
 [#49](https://github.com/aiqubits/quantinfer/pull/49) 修正缩放搜索上下文，
 [#50](https://github.com/aiqubits/quantinfer/pull/50) 统一 x86 Q4/Q8 output-row 的浮点归约顺序，
 [#51](https://github.com/aiqubits/quantinfer/pull/51) 以实际量化 FFN 评价 Down 缩放及 Up 补偿。
+[#52](https://github.com/aiqubits/quantinfer/pull/52) 将超时的三种 K 数值矩阵拆为独立 CI 作业。
 已实现、某个源码阶段通过、最终源码验收通过与已经合入 main 分别记录。
 
 ## 剩余优先级
@@ -19,8 +20,8 @@
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
 | P0：高级量化整模型质量 | `9861a20`、`8e7396e`、`b4d9ee3` 的 AWQ 两端失败均保留。新 #51 的 Down 完整 FFN 修复已通过专项测试及 push/PR 默认 CI；新源码 GPTQ、AutoRound 已通过并复核，AWQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
-| P0：最终源码验收 | `b4d9ee3` full36/2K、公开质量、F16 KV、服务和堆审计均已复核通过；其本地完整 15/19 矩阵已核验通过全部 152 份原始样本，远端 18/19 失败仍保留。新 `d899f01` 已启动自己的全部验收，容器性能分组已因两组 current Decode 波动超限失败 | 当前候选 full36/2K、完整工作负载和数值/质量验收完成；报告绑定实际源码、二进制、输入与产物。新 full 作业为 [50539305672](https://github.com/aiqubits/quantinfer/actions/runs/50539305672)，仅选择 Qwen3-0.6B |
-| P1：合入与复核 | #46/#47/#49/#50/#51 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 最终源码通过后按 #51→#50→#49→#47→#46 合入；核对每次 merge tree 与测试 tree，并记录所有组件最终状态 |
+| P0：最终源码验收 | `b4d9ee3` full36/2K 与本地完整 15/19/152 已通过，原失败均保留。`d899f01` 的公开七变体、F16 KV、服务和堆审计已复核；原远端矩阵两项波动失败，native K 数值步骤又因 75 分钟预算终止，三项 native K 性能未执行。#52 拆分 CI 后的新完整矩阵正在运行 | 完成 AWQ、full36/2K 及新 CI 完整数值/性能验收；保持原阈值、样本和原报告 source。full 为 [50539305672](https://github.com/aiqubits/quantinfer/actions/runs/50539305672)，新分组为 [50547418815](https://github.com/aiqubits/quantinfer/actions/runs/50547418815)，均仅 Qwen3-0.6B |
+| P1：合入与复核 | #46/#47/#49/#50/#51/#52 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
 
 集成阶段 `2aea010` 的本地和远端完整工作负载均已通过，公开质量与 mixed precision 已随 #43 合入
@@ -36,12 +37,19 @@ full 范围校验、K output-row SIMD 和两份同时存活 logits 的预算修�
 | 缩放上下文 #49 | `8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4` | `b1c7bac23ed06bf9205f28421eaca20b9abe0230` | `0001b9d85314cdb8a48d1558d9761a6ee972ae4d` |
 | x86 归约 #50 | `b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921` | `df64c15b02a602c5ea12d22f777023fefd121843` | `d7e03eb66306342d9725d06ea7cecf52391668c9` |
 | Down 完整 FFN #51 | `d899f01cf244e2ac0c6283533c2452bafd0f4c88` | `eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe` | `91ef6d5191036aead8b5d46dfc6fd71f092771d4` |
+| K 数值 CI 拆分 #52 | `3aa05543b219c060c161f19ef6d30217d9809b77` | `861b27deb0e9de0593ce26198d6b30cb08367ac5` | `b21cccf236b423ec79e69b7e61ab65facc3d86a3` |
 
 报告保留原始 checkout SHA，不把旧报告改写为新提交通过。Git tree 相同时同时保留
 head 与 checkout。ZIP 先核对 GitHub API SHA-256，再核对内部报告、执行范围和数据。
 手动触发的集成 full 作业实际使用 `2aea010e` 本身；上表的 `e45eddd1` 是该阶段
 PR 事件的 checkout，不能用于替换手动作业报告里的源码 SHA。`9861a20` 和
 `b4d9ee3`、`d899f01` 的手动 full 作业也分别使用各自 head 本身。
+
+`3aa0554` 相对 `d899f01` 仅改动工作流和聚合布局回归测试；Rust、Cargo/工具链、
+测量 driver、数值 harness 与模型夹具均未改变。在独立 target 实际重新编译后，默认
+CLI、默认 converter 及包含 GPTQ/AWQ/AutoRound+cpu-simd 的 converter，分别与
+`d899f01` 的实际程序逐字节相同。模型代码验收仍保留原 source，CI 编排用新 head
+单独验收；此等价证明不将待定的 AWQ 或原超时运行记成通过。
 
 ## 集成阶段已核验的结果
 
@@ -295,8 +303,20 @@ Top-10 为 7/6/9/10/9/8，196 项投影摘要与 `b4d9ee3` 相同；311 项源 t
 GGUF 分组四项随后也完成并复核，32 份原始进程数据全部通过；
 Q4_K/Q5_K/Q6_K/Q4_0 的 Decode 比率分别为 0.960582/0.973288/0.959028/0.932276，
 四个预期产物的定义、输入/线程和清单均已核对。当前远端已核验三个分组、16 项
-用例、128 份进程数据，其中 14 项通过、两项失败；native K 分组尚未完成，不能将
-局部结果写成完整矩阵通过。
+用例、128 份进程数据，其中 14 项通过、两项失败。native K 原分组随后超时，
+三项 native K 性能未执行，完整矩阵没有通过。
+
+原 K 数值步骤把三个格式放在同一 75 分钟预算中：Q4_K、Q5_K 各 12 组
+Scalar/AVX2/AVX512×1/4 workers×26/256-token 配置均完成，logits/KV 差异为 0；
+Q6_K 日志仅完成 9/12 组，已记录差异为 0，但缺少最终报告，不能计为完整通过。
+GitHub 明确以超时终止该步骤，聚合报告因缺少四份完整性能 summary 失败。
+原始两个 API 产物、完整数值日志与超时行均已归档。
+
+#52 将三种 K 数值矩阵拆到独立作业，每个步骤仍使用 75 分钟预算；四个性能分组、
+全部输入/线程/采样、数值与性能门槛、15/19/152 聚合条件均保持原值。数值产物分开
+下载，原聚合器仍要求三种完整报告且拒绝缺失/重复；两组 job 都必须成功。27 项工具
+回归和 7 项优化模式下的聚合测试已通过，YAML 与全部七段 Bash 已检查；新 CI 尚待
+结果。旧 `d899f01` AWQ 与 full 作业继续使用冻结的原程序，不因 CI 拆分而重启。
 
 另用新 `d899f01` 默认程序，对上述两项失败用例各做一次独立的完整测量：同为
 26-token、两个实际 workers，固定核心 4/6，AWQ 在核心 12 继续运行，不声称独占

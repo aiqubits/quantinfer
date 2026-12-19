@@ -889,5 +889,23 @@
     "run": 50538804088,
     "label": "gguf",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17332605514"
+  },
+  {
+    "run": 50538804088,
+    "id": 17333208094,
+    "name": "qwen3-workload-native-k",
+    "digest": "sha256:3f69c296da60a1725519b5db93bc96cc563ca044d985fe50dd51c25aae5e18fa",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17333208094"
+  },
+  {
+    "run": 50538804088,
+    "id": 17333411779,
+    "name": "qwen3-workload-complete",
+    "digest": "sha256:20777c77b824ea64378f0f4294e82631368f1fbd26c8a4781d500f59b9cf6e64",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17333411779"
   }
 ]
