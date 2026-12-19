@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use quantinfer_format::GgufReader;
+use quantinfer_format::{GgufReader, GgufTranscoder};
 
 use crate::common::{optional_value, required_path};
 
@@ -17,10 +17,10 @@ pub(crate) fn convert_qif(arguments: &[String]) -> Result<(), String> {
             .to_string_lossy()
             .into_owned()
     });
-    let bytes =
-        fs::read(&input).map_err(|error| format!("cannot read {}: {error}", input.display()))?;
-    let reader = GgufReader::open(bytes).map_err(|error| error.to_string())?;
-    options.publish(&reader, &model_id, &output)
+    let file = fs::File::open(&input)
+        .map_err(|error| format!("cannot read {}: {error}", input.display()))?;
+    let source = GgufTranscoder::open(file).map_err(|error| error.to_string())?;
+    options.publish_gguf(source, &model_id, &output)
 }
 
 pub(crate) fn repack_qif(arguments: &[String]) -> Result<(), String> {
