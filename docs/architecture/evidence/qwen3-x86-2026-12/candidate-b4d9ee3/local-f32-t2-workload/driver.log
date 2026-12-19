@@ -1,0 +1,3 @@
+prepare=f32-single-none
+sample=f32-single-none-26-t2
+result=passed failures=[]

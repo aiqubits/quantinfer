@@ -578,5 +578,21 @@
     "digest": "sha256:a73ed79a89419391675d4f193eb607d5239bcdfa05789f2e5501fde056420a44",
     "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326957388"
+  },
+  {
+    "run": 50528103176,
+    "id": 17326805234,
+    "name": "qwen3-workload-containers",
+    "digest": "sha256:0dcfe03418c96d7dcf80afde3ccf0d495d3c694f6e1f46a052564ec25cf0c7a4",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326805234"
+  },
+  {
+    "run": 50528103176,
+    "id": 17326194113,
+    "name": "qwen3-workload-baseline",
+    "digest": "sha256:4067f2318b4930e1310bb08e199b79e8828538c4d0c4f53809af73f78aebf73e",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326194113"
   }
 ]
