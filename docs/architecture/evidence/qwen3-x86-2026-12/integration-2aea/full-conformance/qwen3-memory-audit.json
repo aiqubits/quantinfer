@@ -1,0 +1,244 @@
+{
+  "source_commit": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "passed": true,
+  "protocol": {
+    "schema_version": 1,
+    "scope": "x86_64 Linux; Qwen3-0.6B; native F32 SINGLE-none; F32 KV",
+    "threads": 1,
+    "workspace_reuse": true,
+    "cases": [
+      {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 26
+      },
+      {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 7
+      },
+      {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 1
+      },
+      {
+        "name": "long_prefill",
+        "prompt_tokens": 2048,
+        "chunk_tokens": 32
+      }
+    ],
+    "maximum_independent_logit_error": 0.001,
+    "metadata_allowance_bytes": 65536,
+    "repetitions": 2,
+    "measurement": "Incremental requested Rust heap bytes relative to the loaded model and empty cache; repeated run includes retained cache allocations in its baseline adjustment.",
+    "limits": "Peak must fit the non-weight dense-generation MemoryPlan plus the fixed metadata allowance; retained bytes must match KV/workspace payload counters within that allowance. Both first and cleared-cache reuse are measured. No claim about RSS, allocator metadata, realloc's internal copy peak, non-Rust/native allocations, loading, other threads, models, layouts or KV types.",
+    "artifact_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+    "regression_note": "After first3ac6b3f audit, add one-token chunking to expose the retained previous-logits budget. Original cases, data, limits and allowance remain unchanged."
+  },
+  "protocol_sha256": "a4d400ecbe465f01fb6d6a7f824daeb3f6c84a4bfa407b306814f5a618868b78",
+  "artifact_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+  "reference_sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+  "test_executable_sha256": "94d0baa2ed4118b0d02d758d5b8e9d48f7e76d3fefcf74cf234d1c23a12311c3",
+  "test_source_sha256": "c6cc284ab62f91bfd6ae399f1472c783137b07ed3b887a3798ad26f97614ead1",
+  "allocator_source_sha256": "7bb2965552f7fa10de9478e95f865e630f930d7ab83ac1e3f61ffa5b67f73c0b",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "requested_isa": "Avx512",
+  "effective_isa": "Avx512",
+  "effective_threads": 1,
+  "records": [
+    {
+      "workload": {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 26
+      },
+      "repetition": 0,
+      "context_tokens": 27,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 425984,
+        "temporary_workspace_bytes": 1704044,
+        "kv_cache_bytes": 6193152,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 27
+      },
+      "non_weight_plan_bytes": 9538668,
+      "peak_requested_bytes": 7668421,
+      "retained_requested_bytes": 6193260,
+      "kv_allocated_bytes": 6193152,
+      "workspace_allocated_bytes": 108,
+      "retained_before_bytes": 0,
+      "maximum_independent_logit_error": 0.00007915496826171875
+    },
+    {
+      "workload": {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 26
+      },
+      "repetition": 1,
+      "context_tokens": 27,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 425984,
+        "temporary_workspace_bytes": 1704044,
+        "kv_cache_bytes": 6193152,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 27
+      },
+      "non_weight_plan_bytes": 9538668,
+      "peak_requested_bytes": 7897801,
+      "retained_requested_bytes": 6193260,
+      "kv_allocated_bytes": 6193152,
+      "workspace_allocated_bytes": 108,
+      "retained_before_bytes": 6193260,
+      "maximum_independent_logit_error": 0.00007915496826171875
+    },
+    {
+      "workload": {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 7
+      },
+      "repetition": 0,
+      "context_tokens": 27,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 114688,
+        "temporary_workspace_bytes": 458860,
+        "kv_cache_bytes": 6193152,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 27
+      },
+      "non_weight_plan_bytes": 7982188,
+      "peak_requested_bytes": 7421481,
+      "retained_requested_bytes": 6193260,
+      "kv_allocated_bytes": 6193152,
+      "workspace_allocated_bytes": 108,
+      "retained_before_bytes": 0,
+      "maximum_independent_logit_error": 0.00007915496826171875
+    },
+    {
+      "workload": {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 7
+      },
+      "repetition": 1,
+      "context_tokens": 27,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 114688,
+        "temporary_workspace_bytes": 458860,
+        "kv_cache_bytes": 6193152,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 27
+      },
+      "non_weight_plan_bytes": 7982188,
+      "peak_requested_bytes": 7421481,
+      "retained_requested_bytes": 6193260,
+      "kv_allocated_bytes": 6193152,
+      "workspace_allocated_bytes": 108,
+      "retained_before_bytes": 6193260,
+      "maximum_independent_logit_error": 0.00007915496826171875
+    },
+    {
+      "workload": {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 1
+      },
+      "repetition": 0,
+      "context_tokens": 27,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 16384,
+        "temporary_workspace_bytes": 65644,
+        "kv_cache_bytes": 6193152,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 27
+      },
+      "non_weight_plan_bytes": 7490668,
+      "peak_requested_bytes": 7421481,
+      "retained_requested_bytes": 6193260,
+      "kv_allocated_bytes": 6193152,
+      "workspace_allocated_bytes": 108,
+      "retained_before_bytes": 0,
+      "maximum_independent_logit_error": 0.00007915496826171875
+    },
+    {
+      "workload": {
+        "name": "english",
+        "prompt_tokens": 26,
+        "chunk_tokens": 1
+      },
+      "repetition": 1,
+      "context_tokens": 27,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 16384,
+        "temporary_workspace_bytes": 65644,
+        "kv_cache_bytes": 6193152,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 27
+      },
+      "non_weight_plan_bytes": 7490668,
+      "peak_requested_bytes": 7421481,
+      "retained_requested_bytes": 6193260,
+      "kv_allocated_bytes": 6193152,
+      "workspace_allocated_bytes": 108,
+      "retained_before_bytes": 6193260,
+      "maximum_independent_logit_error": 0.00007915496826171875
+    },
+    {
+      "workload": {
+        "name": "long_prefill",
+        "prompt_tokens": 2048,
+        "chunk_tokens": 32
+      },
+      "repetition": 0,
+      "context_tokens": 2052,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 524288,
+        "temporary_workspace_bytes": 2105360,
+        "kv_cache_bytes": 470679552,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 2052
+      },
+      "non_weight_plan_bytes": 474524688,
+      "peak_requested_bytes": 471915981,
+      "retained_requested_bytes": 470687760,
+      "kv_allocated_bytes": 470679552,
+      "workspace_allocated_bytes": 8208,
+      "retained_before_bytes": 0,
+      "maximum_independent_logit_error": 0.0000629425048828125
+    },
+    {
+      "workload": {
+        "name": "long_prefill",
+        "prompt_tokens": 2048,
+        "chunk_tokens": 32
+      },
+      "repetition": 1,
+      "context_tokens": 2052,
+      "plan": {
+        "weight_bytes": 0,
+        "activation_bytes": 524288,
+        "temporary_workspace_bytes": 2105360,
+        "kv_cache_bytes": 470679552,
+        "output_logits_bytes": 1215488,
+        "maximum_context_length": 2052
+      },
+      "non_weight_plan_bytes": 474524688,
+      "peak_requested_bytes": 472785517,
+      "retained_requested_bytes": 470687760,
+      "kv_allocated_bytes": 470679552,
+      "workspace_allocated_bytes": 8208,
+      "retained_before_bytes": 470687760,
+      "maximum_independent_logit_error": 0.0000629425048828125
+    }
+  ],
+  "failures": []
+}

@@ -1,0 +1,139 @@
+{
+  "run": 50506544980,
+  "source_commit": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "actual_checkout": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "git_tree": "837f9fac9f82f7efb6489d677bde4a356eef9f0e",
+  "scope_recomputed": {
+    "schema_version": 1,
+    "passed": true,
+    "scope": "full",
+    "source_commit": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+    "model_id": "Qwen/Qwen3-0.6B",
+    "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "native_qif_combinations": 36,
+    "native_qif_variants": [
+      "f32",
+      "q8_0",
+      "q4_0",
+      "q4_k",
+      "q5_k",
+      "q6_k"
+    ],
+    "k_qif_comparisons": 6,
+    "sequence_prompt_tokens": {
+      "english": 26,
+      "chinese_history": 46,
+      "thinking": 15,
+      "long_prefill": 2048
+    },
+    "cpu_execution": {
+      "f32": {
+        "records": 12,
+        "isas": [
+          "Avx2",
+          "Avx512",
+          "Scalar"
+        ],
+        "long_prompt_tokens": 256,
+        "requested_threads": [
+          1,
+          4
+        ]
+      },
+      "q8_0": {
+        "records": 12,
+        "isas": [
+          "Avx2",
+          "Avx512",
+          "Scalar"
+        ],
+        "long_prompt_tokens": 256,
+        "requested_threads": [
+          1,
+          4
+        ]
+      },
+      "q4_0": {
+        "records": 12,
+        "isas": [
+          "Avx2",
+          "Avx512",
+          "Scalar"
+        ],
+        "long_prompt_tokens": 256,
+        "requested_threads": [
+          1,
+          4
+        ]
+      }
+    },
+    "report_sha256": {
+      "qwen3-native-qif-quality.json": "35cb97604cbf82c70da9627a5f08c590b3eea4a9f526eb144d48e973ee16dcd7",
+      "qwen3-k-quant-quality.json": "659801c02eca98b9b76c708dd9ace87a3fc80ae50c084ae38d8b883cec529d3e",
+      "qwen3-sequence-quality.json": "60e2bf8129d791f2cddc12ee330c55980415373f7ec40280153acd2adf0cb51e",
+      "qwen3-f32-cpu-execution.json": "f3d9ead7bd55acf58839550d696ef65e443dfa0a895619915674f979603ad96f",
+      "qwen3-q8_0-cpu-execution.json": "ad6e110831effaee3b015eb3e93b83e25c13c4ba94bea3f834564918d64ab3ca",
+      "qwen3-q4_0-cpu-execution.json": "9b80f411269a00fc09544bd03de8a27ea2b386eb6fe1c7ab781f7b2e41415b7f"
+    }
+  },
+  "cpu_numerical_rows": 36,
+  "maximum_cpu_logit_kv_difference": 0,
+  "independent_sequence_max_errors": {
+    "english": 7.915496826171875e-05,
+    "chinese_history": 8.487701416015625e-05,
+    "thinking": 0.0001533031463623047,
+    "long_prefill": 6.29425048828125e-05
+  },
+  "raw_old_paired_processes_recomputed": 18,
+  "old_scalar_paired": [
+    {
+      "variant": "f32",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "ratios": {
+        "prefill_ms": 0.8569193083618271,
+        "ttft_ms": 0.856946272957696,
+        "profile_decode_ms": 1.206612000795652,
+        "profile_decode_tokens_per_sec": 0.8286274509803923,
+        "peak_rss_kib": 0.8974452265433015
+      },
+      "binary_sha256": {
+        "current": "09fd0590f22ea6ab63c8fc2881765bde355597c496a5c83526bdd2c40c6562c5",
+        "reference": "46b0e1901a338f4748b459cfd1263a66508963e6b0411728567f28f7845650a8"
+      },
+      "gguf_sha256": "3af4242bc1730dd272b78e70b22d52ba1421464b113f8c0a1ac4e077e6bda5e1"
+    },
+    {
+      "variant": "q8_0",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "ratios": {
+        "prefill_ms": 0.9980959494356276,
+        "ttft_ms": 0.9980958098871434,
+        "profile_decode_ms": 1.1938699640686814,
+        "profile_decode_tokens_per_sec": 0.8376428141912207,
+        "peak_rss_kib": 0.822091397280878
+      },
+      "binary_sha256": {
+        "current": "09fd0590f22ea6ab63c8fc2881765bde355597c496a5c83526bdd2c40c6562c5",
+        "reference": "46b0e1901a338f4748b459cfd1263a66508963e6b0411728567f28f7845650a8"
+      },
+      "gguf_sha256": "81601c59aa6663e34b3b3f1feb5e1b9c151fc71ea1978a459ee46e52fa7e0e35"
+    },
+    {
+      "variant": "q4_0",
+      "cpu": "AMD EPYC 9V74 80-Core Processor",
+      "ratios": {
+        "prefill_ms": 0.2800394574563708,
+        "ttft_ms": 0.2801127524343866,
+        "profile_decode_ms": 0.4743016882859369,
+        "profile_decode_tokens_per_sec": 2.1085997794928337,
+        "peak_rss_kib": 0.7426501762352145
+      },
+      "binary_sha256": {
+        "current": "09fd0590f22ea6ab63c8fc2881765bde355597c496a5c83526bdd2c40c6562c5",
+        "reference": "46b0e1901a338f4748b459cfd1263a66508963e6b0411728567f28f7845650a8"
+      },
+      "gguf_sha256": "d46618aa9d9dac34b1fb3be303a4ef95c4c0001250c184366e25ce60232fc0ec"
+    }
+  ],
+  "passed": true
+}

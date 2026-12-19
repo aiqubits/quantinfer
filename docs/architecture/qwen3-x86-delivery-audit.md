@@ -16,9 +16,9 @@
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
 | P0：AWQ 整模型质量 | `c6adf786` 在本地和远端均因第 5 条留出样本 Top-10=5<6 失败；`9861a20` 的完整块裁剪检查已通过软件测试，真实模型仍在运行 | 固定 831 行校准、六条留出、4-bit/32 分组、40 点搜索；KL≤0.5、Top-10≥6；196 投影、容器一致性与预算拒绝全部通过。保留旧失败 |
-| P0：最终源码验收 | `2aea010` 的本地/远端 15/19 工作负载、七变体公开质量、F16 KV、堆审计和服务均已通过并复核；`9861a20` 的 AutoRound 已复核通过 | 最终候选的 AWQ/GPTQ、full36/2K 及其它必要作业完成；报告绑定实际源码、二进制、输入与产物。当前 full 作业为 [50513618727](https://github.com/aiqubits/quantinfer/actions/runs/50513618727) |
+| P0：最终源码验收 | `2aea010` 的 full36/2K、本地/远端 15/19 工作负载、公开质量、F16 KV、堆审计和服务已通过并复核；`9861a20` 的 AutoRound、七变体公开质量、F16 KV、堆审计和服务已复核通过，但工作负载容器分组失败；本机固定核心完整矩阵运行中 | 最终候选的 AWQ/GPTQ、full36/2K 及完整工作负载完成；报告绑定实际源码、二进制、输入与产物。当前 full 作业为 [50513618727](https://github.com/aiqubits/quantinfer/actions/runs/50513618727) |
 | P1：合入与复核 | 相关实现已提交；#46/#47 及其组件 PR 仍为草稿 | 审查最终源码和 CI，先完成修复与集成，再合入 main；核对 merge tree 与测试 tree，并记录各组件最终状态 |
-| P1：交付文档 | 原始数据和清单正在写入仓库；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 更新剩余记录与支持矩阵，补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
+| P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
 
 本地和远端的完整工作负载已经通过，公开质量与 mixed precision 已随 #43 合入
 main，GGUF 有界转码已随 #42 合入，显式 F16 KV 已随 #44 合入；这些不再列为未实现功能。
@@ -33,13 +33,15 @@ full 范围校验、K output-row SIMD 和两份同时存活 logits 的预算修�
 
 报告保留原始 checkout SHA，不把旧报告改写为新提交通过。Git tree 相同时同时保留
 head 与 checkout。ZIP 先核对 GitHub API SHA-256，再核对内部报告、执行范围和数据。
+手动触发的集成 full 作业实际使用 `2aea010e` 本身；上表的 `e45eddd1` 是该阶段
+PR 事件的 checkout，不能用于替换手动作业报告里的源码 SHA。
 
 ## 集成阶段已核验的结果
 
 | 能力 | 实际证据 | 适用边界 |
 | --- | --- | --- |
 | QIF wire core | 默认 CI 的跨语言、资源边界、fuzz 与格式测试通过；详见 [QIF conformance](../formats/qif-conformance.md) | 固定矩阵与 fuzz 不是所有恶意输入的等价性证明 |
-| 原生 QIF 发布、独立参考 | 组件 `907e893` 的 [full 作业](https://github.com/aiqubits/quantinfer/actions/runs/50490207731)已完成 6 精度×2 profile×3 codec，共 36 组，每组 311 tensors；包含 26/46/15/2048-token 完整/分块 logits 与 KV | `2aea010` 和最终候选的 full 作业仍须完成并下载复核；CPU dispatch 的长输入是 256，不是 2K |
+| 原生 QIF 发布、独立参考 | `2aea010` 的 [full 作业](https://github.com/aiqubits/quantinfer/actions/runs/50506544980)已完成 6 精度×2 profile×3 codec，共 36 组，每组 311 tensors；26/46/15/2048-token 完整/分块 logits 与 KV、36 组 CPU 数值和 18 份旧标量配对样本均已复核 | 最终 AWQ 候选的 full 作业仍在运行；CPU dispatch 的长输入是 256，不是 2K |
 | 工作负载 | `2aea010` 本地及 [远端矩阵](https://github.com/aiqubits/quantinfer/actions/runs/50506545227)各完成 15 个产物、19 项用例、152 个原始进程样本；全部按原门槛复算通过，15 个产物的完整摘要清单两端相同 | 本地 guest affinity 为 2/4/6/8；远端各性能分组使用两个物理核心。每项 current/reference 同机，分组之间可有不同 CPU/ISA；不作独占宿主机或锁频保证 |
 | K SIMD | 同一远端矩阵中三种 K 各完成 12 组 Scalar/AVX2/AVX512×1/4 workers×26/256 输入，logits 与完整 KV 最大差异均 0 | 实际 kernel 单独记录；选择某个 ISA 不代表所有算子都使用该 ISA |
 | 公开质量 | [七变体作业](https://github.com/aiqubits/quantinfer/actions/runs/50506545294)全部通过；各变体的 1024 个 WikiText NLL、32 道 PIQA 的原始/长度归一化评分均已复算 | 冻结的小规模回归集，不是完整排行榜；不替代高级校准算法的留出验收 |
@@ -71,6 +73,7 @@ F32 每 token NLL 的最大独立差异为 0.000102639，低于 0.003。所有�
 - 本地 Q4_0 2K/4 线程相对 `3c591e6`：Prefill 0.704297、Decode 延迟 0.832725、峰值 RSS 0.987280 倍；这是一项已测配置。
 - 本地默认 CPU 构建、原 `3af4242…` GGUF、固定 CPU2，对原 `3cd5745` 做三组配对：F32 Prefill 0.835112、Decode 延迟 1.143819、TPS 0.874415、峰值 RSS 0.897176 倍，原门槛均通过。旧 AMD 阶段失败仍保留。
 - 当前 F16 KV 在 AMD EPYC 7763 单核 2K 上：RSS 中位数 2979428→2745884 KiB，比率 0.921614；Prefill 0.956226、Decode 延迟 1.040937。KV 加单层解码 workspace 为 F32 的约 53.57%。
+- 集成 full 作业的旧标量配对另在远端通过：F32/Q8_0/Q4_0 Decode 延迟比率分别为 1.206612/1.193870/0.474302（原限制 1.35），18 份原始进程报告和中位数均已复算。精确值见归档复核 JSON。
 - 较早 #44 在 Xeon 6975P-C 的 Decode 比率为 0.792474；与本次 AMD 结果分开，不声称所有配置均加速。helper 计时不转记为整模型性能；能耗未测。
 
 ## AWQ 修复与失败历史
@@ -90,6 +93,20 @@ MSE 仍可从 0.0060410555 升至 0.0061900541。#47 增加真实 packed 权重�
 `9861a20` 的两个默认 CI、本地 release 构建、三项 AWQ SIMD 回归和 Clippy 已通过。
 独立 Torch 使用冻结的 F32 反例字节，scalar/AVX2 均通过。当前真实 AWQ 尚待结果，
 不能将此数学反例和软件测试替代整模型验收。
+
+`9861a20` 的其它已完成作业也已下载并复核：公开质量七变体的原始 NLL/PIQA
+评分和 mixed 196 投影预算全部通过；堆审计八条记录峰值低于未加余量计划，保留量
+等于 payload；服务完成 307.10 秒、108 请求、27 断开及活跃重载。F16 KV 在 AMD
+EPYC 9V74 单核 2K 上的 RSS 比率为 0.921658、Prefill 0.997356、Decode 延迟
+1.017790，四条数值记录与九份原始进程报告均已核对。以上均绑定实际 checkout
+`7e79ea1f`，不依赖旧集成结果转记。
+
+但其 [工作负载作业](https://github.com/aiqubits/quantinfer/actions/runs/50511815001)
+容器分组失败。五项中四项通过，PACKAGE-zstd 参考侧 Prefill 为
+2681.48/1436.79/1420.36 ms，spread=1.8879>1.25；TTFT 同时失败。
+40 份原始样本的摘要与门槛已全部复算，未丢弃样本，原因未确定。本机另以新构建的
+当前源码执行一次完整 15/19 矩阵，固定核心 2/4/6/8，AWQ 的全部线程固定在核心 0；
+数据、门槛与全部样本保留策略不变，尚待结果。这不将原失败重写为通过。
 
 还保留以下历史结果：
 

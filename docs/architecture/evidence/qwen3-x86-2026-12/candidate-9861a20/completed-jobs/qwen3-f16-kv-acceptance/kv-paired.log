@@ -1,0 +1,8 @@
+kv_sample_complete=f32-warmup
+kv_sample_complete=f16-warmup
+kv_sample_complete=f16-1
+kv_sample_complete=f32-1
+kv_sample_complete=f32-2
+kv_sample_complete=f16-2
+kv_sample_complete=f16-3
+kv_sample_complete=f32-3
