@@ -50,6 +50,10 @@ fn check_artifact(path: &Path, original: &GgufReader, report: &Value, bits: usiz
             row["group_loss_after"].as_f64().unwrap() <= row["group_loss_before"].as_f64().unwrap()
         );
         assert_eq!(row["rows"], 8);
+        let baseline = row["projection_loss_before"].as_f64().unwrap();
+        let candidate = row["projection_loss_candidate"].as_f64().unwrap();
+        assert!(baseline.is_finite() && candidate.is_finite());
+        assert_eq!(row["clipping_applied"], candidate <= baseline);
         assert_ne!(row["role"], "QueryProjection");
         assert_ne!(row["role"], "KeyProjection");
     }
