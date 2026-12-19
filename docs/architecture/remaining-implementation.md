@@ -17,7 +17,7 @@
 | 最后位置 logits / 分块 Prefill | 已增加 `forward_last`、`prefill_last`、`generate_stream_with_prefill`，接入 facade、CLI、流式 API 与 DecodeSession；MemoryPlan 区分完整 forward 和最后位置生成，CLI 接受 `--prefill-chunk-size`。Dense 分块 Prefill 已进一步改为整个 prompt 仅投影最后一行一次，专项 spy 验证通过；最新路径的 26/46/15/256-token 独立参考已通过（136.62 秒，含并发开发负载），logits 最大误差仍为 0.00013041496；2K 参考另列于上行 |
 | 常驻权重和内存效率 | 已限制 KV 的几何增长不超出非 2 次幂的逻辑容量，并增加 retained KV / attention workspace 的实际分配量及 CLI profile 字段，13-token 容量回归通过。CPU 已接入 Q4_0 packed 常驻表示，单块 36 → 20 字节；所有 196 投影从 472.5 → 262.5 MiB，两个提示的全 logits、生成和 KV 逐位一致，原生 QIF/旧 GGUF 均通过。Linux 三次独立进程的加载后 RSS 中位数 1722.2 → 1521.9 MiB（-11.6%），预先设置的 ≤0.95 比值通过；峰值约 1842 MiB，未降低。新增 CLI 权重估计/加载后 RSS 字段。后续共享 tied head 已通过单独验收：避免 593.5 MiB 的独立 F32 head，两个 Q4 提示的全 logits/生成/KV 逐位一致；F32 四类独立参考误差仍不超过 0.00013041496。三次配对进程 RSS 中位数 1558380 → 950640 KiB（-39.0%），峰值 1886208 → 1278604 KiB（-32.2%），预声明 RSS/峰值/延迟/吞吐门槛均通过。其它工作区计量继续推进 |
 | 目标工作负载性能门禁 | 现有短提示/单线程基线保留；多上下文、线程、实际 ISA、QIF profile/codec 与 K-quant 的质量/性能/RSS矩阵仍待扩展 |
-| Qwen3 高级量化与 mixed precision | 已有算法实现保留；Qwen3 整模型校准、留出质量、容器 parity、资源预算以及任务/困惑度验收仍待完成 |
+| Qwen3 高级量化与 mixed precision | GPTQ 改为逐层传递激活，Qwen3/Llama × 两布局 × 4/8 bit 的载荷及推理对照原全模型重放逐位一致；gptq 单 feature、完整量化 feature 与 SIMD Clippy 通过。新增 Qwen3 专项：官方模板冻结 13 条校准输入（319 token rows）及 6 条留出（153 rows），预设 KL ≤ 0.5、Top-10 ≥ 6，覆盖 196 投影、容器 parity 和预算拒绝。独立参考、真实 GPTQ 整模型运行中；AWQ/AutoRound 及远端专项尚待执行，不计作验收通过。mixed precision、任务/困惑度继续单列 |
 | 后续 CPU 与服务工作 | GQA/RoPE/工作区优化、KV 低精度、大 GGUF 流式转码仍待实施与测量。Qwen3 基础服务生命周期已实测通过；长时间压力、重载期间的请求保持和更复杂资源组合继续单列 |
 
 本轮构建、下载和参考环境位于当前 workspace 与 `/tmp/quantinfer-qwen3-acceptance`；

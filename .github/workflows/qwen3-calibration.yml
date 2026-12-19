@@ -1,0 +1,89 @@
+name: Qwen3 Calibrated Quantization
+
+on:
+  workflow_dispatch:
+    inputs:
+      algorithm:
+        description: Calibrated provider to accept on x86 CPU
+        type: choice
+        options: [all, gptq, awq, autoround]
+        default: all
+  schedule:
+    - cron: "30 4 * * 2"
+  push:
+    branches: [main]
+    paths:
+      - "tools/quantinfer-convert/**"
+      - "adapters/gptq/**"
+      - "adapters/awq/**"
+      - "adapters/autoround/**"
+      - "backends/cpu/**"
+      - "backends/cpu-simd/**"
+      - "crates/quantinfer-runtime/**"
+      - "crates/quantinfer-core/**"
+      - "crates/quantinfer-quant/**"
+      - "crates/quantinfer-format/**"
+      - "crates/quantinfer/**"
+      - "tests/fixtures/qwen3-calibration/**"
+      - "tests/conformance/qwen3_calibration_prompts.py"
+      - "tests/conformance/qwen3_reference.py"
+      - "model-zoo/manifests/qwen3-0.6b.json"
+      - "Cargo.lock"
+      - ".github/workflows/qwen3-calibration.yml"
+
+jobs:
+  qwen3-calibrated:
+    strategy:
+      fail-fast: false
+      matrix:
+        algorithm: ${{ fromJSON(inputs.algorithm != '' && inputs.algorithm != 'all' && format('["{0}"]', inputs.algorithm) || '["gptq","awq","autoround"]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify Qwen3-0.6B source
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > qwen3-source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < qwen3-source.sha256
+          sha256sum --check qwen3-source.sha256
+      - name: Prepare floating QIF and independent reference
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
+          python -m pip install 'transformers==4.57.6'
+          cargo build --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd'
+          target/release/quantinfer-convert --config qwen3/config.json \
+            --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+            --tokenizer-config qwen3/tokenizer_config.json --output qwen3-f32.qif
+          python tests/conformance/qwen3_reference.py qwen3 > qwen3-reference.json
+          python tests/conformance/qwen3_calibration_prompts.py qwen3 qwen3-f32.qif calibrated
+      - name: Accept all projections, holdouts, containers and resource budgets
+        env:
+          QUANTINFER_QWEN3_CALIBRATED_SOURCE: ${{ github.workspace }}/qwen3-f32.qif
+          QUANTINFER_QWEN3_CALIBRATED_DIR: ${{ github.workspace }}/calibrated
+          QUANTINFER_QWEN3_REFERENCE: ${{ github.workspace }}/qwen3-reference.json
+        run: |
+          cargo test --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd' \
+            --test qwen3_quantization_conformance 'qwen3_${{ matrix.algorithm }}_whole_model' \
+            -- --ignored --nocapture --test-threads=1 | tee '${{ matrix.algorithm }}-acceptance.log'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-${{ matrix.algorithm }}-acceptance
+          path: |
+            qwen3-source.sha256
+            calibrated/*.json
+            calibrated/*.log
+            *-acceptance.log
