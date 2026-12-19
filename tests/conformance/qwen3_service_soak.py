@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import signal
@@ -230,7 +231,8 @@ def main():
     assert reference["source_revision"] == "c1899de289a04d12100db370d81485cdf75e47ca"
     cases = {case["name"]: case for case in reference["cases"]}
     chosen = [cases[name] for name in ("english", "chinese_history", "thinking")]
-    report = {"source_revision": reference["source_revision"], "artifact_sha256": digest(args.model),
+    report = {"source_commit": os.environ.get("GITHUB_SHA"),
+              "source_revision": reference["source_revision"], "artifact_sha256": digest(args.model),
               "server_sha256": digest(args.server), "cli_sha256": digest(args.cli),
               "driver_sha256": digest(__file__), "reference_sha256": digest(args.reference),
               "http_helper_sha256": digest(Path(__file__).with_name("http_smoke.py")),
