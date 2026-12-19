@@ -1,10 +1,22 @@
 name: Model Conformance
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
 on:
   schedule:
     - cron: '30 3 * * 1'
   workflow_dispatch:
     inputs:
+      model_scope:
+        description: "Real checkpoint acceptance scope"
+        required: false
+        type: choice
+        default: all
+        options:
+          - all
+          - qwen3-0.6b
       gguf_url:
         description: "Fixed external GGUF artifact URL"
         required: false
@@ -91,6 +103,7 @@ jobs:
       - run: cargo run --locked -p quantinfer-xtask -- bench
 
   smollm2-f32:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.model_scope != 'qwen3-0.6b' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -463,6 +476,7 @@ jobs:
             smollm2-qif-comparison.txt
 
   calibrated-whole-model:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.model_scope != 'qwen3-0.6b' }}
     strategy:
       fail-fast: false
       matrix:
@@ -507,6 +521,7 @@ jobs:
           path: ${{ matrix.algorithm }}-whole-model-*
 
   smollm2-external-f16:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.model_scope != 'qwen3-0.6b' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -550,7 +565,7 @@ jobs:
     if: ${{ github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     needs: conformance
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -591,6 +606,10 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
           python -m pip install 'transformers==4.57.6'
           python tests/conformance/qwen3_reference.py qwen3 > qwen3-reference.json
+          long_tokens=256
+          if [[ '${{ github.event_name }}' == schedule ]]; then long_tokens=2048; fi
+          python tests/conformance/qwen3_sequence_reference.py qwen3 \
+            --long-tokens "$long_tokens" > qwen3-sequence-reference.json
       - name: Recompute GPTQ vectors with pinned upstream implementation
         run: |
           upstream="$RUNNER_TEMP/gptq-reference-upstream"
@@ -656,6 +675,60 @@ jobs:
           cargo test --release --locked -p quantinfer-runtime --test k_quant_conformance \
             -- --ignored --nocapture | tee qwen3-k-quant-quality.log
           rm -- qwen3-q5_k.gguf qwen3-q6_k.gguf
+      - name: Gate default Qwen3 QIF publication and chunked generation
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SOURCE: ${{ github.workspace }}/qwen3
+          QUANTINFER_QWEN3_CONVERTER: ${{ github.workspace }}/target/release/quantinfer-convert
+          QUANTINFER_QWEN3_REFERENCE: ${{ github.workspace }}/qwen3-reference.json
+          QUANTINFER_QWEN3_QIF_REPORT: ${{ github.workspace }}/qwen3-native-qif-quality.json
+          QUANTINFER_QWEN3_QIF_VARIANTS: ${{ github.event_name == 'schedule' && 'f32,q8_0,q4_0,q4_k,q5_k,q6_k' || 'f32,q8_0,q4_0' }}
+        run: |
+          cargo test --release --locked -p quantinfer --test qwen3_qif_conformance \
+            -- --ignored --nocapture | tee qwen3-native-qif-quality.log
+      - name: Gate Qwen3 multi-prompt cached decode against the independent reference
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_MODEL: ${{ github.workspace }}/qwen3-sequence-f32.qif
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/qwen3-sequence-reference.json
+          QUANTINFER_QWEN3_SEQUENCE_REPORT: ${{ github.workspace }}/qwen3-sequence-quality.json
+        run: |
+          target/release/quantinfer-convert --config qwen3/config.json \
+            --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+            --tokenizer-config qwen3/tokenizer_config.json --output "$QUANTINFER_QWEN3_SEQUENCE_MODEL"
+          cargo test --release --locked -p quantinfer --features cpu-simd \
+            --test qwen3_sequence_conformance -- --ignored --nocapture | tee qwen3-sequence-quality.log
+          cargo build --release --locked -p quantinfer-server --features cpu-simd
+          python3 tests/conformance/qwen3_http_chat.py --server target/release/quantinfer-server \
+            --model "$QUANTINFER_QWEN3_SEQUENCE_MODEL" --reference "$QUANTINFER_QWEN3_SEQUENCE_REFERENCE" \
+            --report qwen3-http-chat-quality.json --lifecycle
+      - name: Gate Qwen3 packed Q4 resident weights against logical codes
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_PACKED_Q4_MODEL: ${{ github.workspace }}/qwen3-q4_0.gguf
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/qwen3-sequence-reference.json
+          QUANTINFER_QWEN3_PACKED_Q4_REPORT: ${{ github.workspace }}/qwen3-packed-q4-quality.json
+        run: |
+          cargo test --release --locked -p quantinfer --features cpu-simd \
+            --test qwen3_packed_q4 -- --ignored --nocapture | tee qwen3-packed-q4-quality.log
+      - name: Measure Qwen3 x86 dispatch and thread parity
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/qwen3-sequence-reference.json
+          QUANTINFER_QWEN3_CPU_SAMPLES: '1'
+        run: |
+          for variant in f32 q8_0 q4_0; do
+            model="qwen3-$variant.gguf"
+            if [[ "$variant" == f32 ]]; then model=qwen3-sequence-f32.qif; fi
+            QUANTINFER_QWEN3_CPU_MODEL="$GITHUB_WORKSPACE/$model" \
+              QUANTINFER_QWEN3_CPU_REPORT="$GITHUB_WORKSPACE/qwen3-$variant-cpu-execution.json" \
+              cargo test --release --locked -p quantinfer --features cpu-simd \
+              --test qwen3_cpu_execution -- --ignored --nocapture | tee "qwen3-$variant-cpu-execution.log"
+          done
+      - name: Remove temporary Qwen3 sequence artifact
+        run: |
+          rm -- qwen3-sequence-f32.qif
       - name: Record Qwen3 F32, Q8_0 and Q4_0 benchmarks
         run: |
           manifest=model-zoo/manifests/qwen3-0.6b.json
@@ -743,6 +816,12 @@ jobs:
             qwen3-awq-reference.json
             qwen3-autoround-reference.json
             qwen3-conformance.log
+            qwen3-native-qif-quality.*
+            qwen3-sequence-*.json
+            qwen3-sequence-quality.log
+            qwen3-http-chat-quality.json
+            qwen3-*-cpu-execution.*
+            qwen3-packed-q4-quality.*
             qwen3-*-benchmark.txt
             qwen3-*-paired-*.txt
             qwen3-*-paired-samples/*.txt

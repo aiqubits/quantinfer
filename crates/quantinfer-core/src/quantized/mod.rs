@@ -2,6 +2,7 @@
 
 mod descriptor;
 mod k;
+mod packed_q4;
 mod q4;
 mod q8;
 
@@ -16,5 +17,6 @@ pub use descriptor::{
     TensorStorageDescriptor, ZeroPointType,
 };
 pub use k::{Q5KBlock, Q6KBlock, QuantizedTensorQ5K, QuantizedTensorQ6K};
+pub use packed_q4::{PackedQ4_0Block, PackedQuantizedTensor4};
 pub use q4::{Q4KBlock, Q4_0Block, QuantizedTensor4, QuantizedTensorQ4K};
 pub use q8::{Q8_0Block, QuantizedTensor};

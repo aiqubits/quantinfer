@@ -6,6 +6,359 @@ use quantinfer_core::{
 use quantinfer_kernel::KernelBackend;
 
 #[test]
+fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head() {
+    for (inner, columns) in [(17, 37), (256, 1033)] {
+        let values: Vec<_> = (0..inner * columns)
+            .map(|i| (i % 43) as f32 / 19.0 - 1.1)
+            .collect();
+        let mut table = Tensor::from_f32(vec![columns, inner], values.clone()).unwrap();
+        let transpose = table.shared_transpose_f32().unwrap();
+        let mut reordered = vec![0.0; values.len()];
+        for r in 0..inner {
+            for c in 0..columns {
+                reordered[r * columns + c] = values[c * inner + r];
+            }
+        }
+        let reference = Tensor::from_f32(vec![inner, columns], reordered).unwrap();
+        for rows in [1, 5] {
+            let lhs = Tensor::from_f32(
+                vec![rows, inner],
+                (0..rows * inner)
+                    .map(|i| (i % 29) as f32 / 17.0 - 0.7)
+                    .collect(),
+            )
+            .unwrap();
+            let expected = CpuScalar::new().matmul(&lhs, &reference).unwrap();
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads: 4,
+                    workspace_reuse: true,
+                });
+                assert_eq!(backend.matmul(&lhs, &transpose).unwrap(), expected);
+                assert!(transpose.shared_transpose_source_f32().is_some());
+            }
+        }
+    }
+}
+
+#[test]
+fn decode_partitions_outputs_and_reuses_the_worker_pool() {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    let backend = CpuScalar::with_config(CpuRuntimeConfig {
+        threads: 4,
+        ..CpuScalar::new().config()
+    });
+    let first = backend.worker_pool().unwrap();
+    assert!(Arc::ptr_eq(&first, &backend.worker_pool().unwrap()));
+    let workers: HashSet<_> = first
+        .broadcast(|_| std::thread::current().id())
+        .into_iter()
+        .collect();
+    assert_eq!(workers.len(), backend.effective_threads());
+    let observed = Mutex::new(HashSet::new());
+    let inner = 2048;
+    let columns = 2051;
+    let output = backend
+        .matmul_rows_accumulate(
+            &vec![0.25; inner],
+            1,
+            inner,
+            columns,
+            |output, index, left, start| {
+                if index == 0 {
+                    observed.lock().unwrap().insert((
+                        start,
+                        output.len(),
+                        std::thread::current().id(),
+                    ));
+                }
+                for value in output {
+                    *value += left;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(output, vec![512.0; columns]);
+    let mut observed: Vec<_> = observed.into_inner().unwrap().into_iter().collect();
+    observed.sort_by_key(|(start, _, _)| *start);
+    let mut covered = 0;
+    for (start, length, _) in &observed {
+        assert_eq!(*start, covered);
+        assert!(*length <= 256);
+        covered += length;
+    }
+    assert_eq!(covered, columns);
+    assert!(observed.len() > 1);
+    // Rayon may let one worker finish short tasks before others wake up.
+    // Assert pool dispatch and independent partitions, not scheduling timing.
+    if backend.effective_threads() > 1 {
+        assert!(observed
+            .iter()
+            .all(|(_, _, worker)| workers.contains(worker)));
+    } else {
+        assert!(observed
+            .iter()
+            .all(|(_, _, worker)| *worker == std::thread::current().id()));
+    }
+}
+
+#[test]
+fn tiled_f32_prefill_and_decode_match_independent_reductions() {
+    for rows in [1, 7] {
+        let (inner, columns) = (35, 1033);
+        let lhs: Vec<_> = (0..rows * inner)
+            .map(|i| (i % 37) as f32 / 19.0 - 0.7)
+            .collect();
+        let rhs: Vec<_> = (0..inner * columns)
+            .map(|i| (i % 61) as f32 / 23.0 - 1.1)
+            .collect();
+        let mut expected = vec![0.0; rows * columns];
+        for row in 0..rows {
+            for column in 0..columns {
+                for k in 0..inner {
+                    expected[row * columns + column] +=
+                        lhs[row * inner + k] * rhs[k * columns + column];
+                }
+            }
+        }
+        let lhs = Tensor::from_f32(vec![rows, inner], lhs).unwrap();
+        let rhs = Tensor::from_f32(vec![inner, columns], rhs).unwrap();
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads: 4,
+                workspace_reuse: true,
+            });
+            assert_eq!(
+                backend.matmul(&lhs, &rhs).unwrap().as_f32().unwrap(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn bounded_k_block_decoding_and_both_matrix_layouts_match_element_oracles() {
+    let scalar = CpuScalar::new();
+    let shape = vec![512, 37];
+    let blocks = 512 * 37 / 256;
+    let q4 = QuantizedTensorQ4K::from_blocks(
+        shape.clone(),
+        (0..blocks)
+            .map(|b| Q4KBlock {
+                scale: 0.003 + b as f32 * 0.0001,
+                min_scale: -0.002,
+                scales: std::array::from_fn(|i| (b * 19 + i * 31) as u8),
+                values: std::array::from_fn(|i| (b * 7 + i * 37) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q5 = QuantizedTensorQ5K::from_blocks(
+        shape.clone(),
+        (0..blocks)
+            .map(|b| Q5KBlock {
+                scale: -0.0017,
+                min_scale: 0.0021,
+                scales: std::array::from_fn(|i| (b * 7 + i * 43) as u8),
+                high_bits: std::array::from_fn(|i| (b * 17 + i * 23) as u8),
+                values: std::array::from_fn(|i| (b * 13 + i * 19) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q6 = QuantizedTensorQ6K::from_blocks(
+        shape,
+        (0..blocks)
+            .map(|b| Q6KBlock {
+                scale: 0.0011,
+                scales: std::array::from_fn(|i| (b * 11 + i * 17) as i8),
+                high_bits: std::array::from_fn(|i| (b * 7 + i * 31) as u8),
+                low_bits: std::array::from_fn(|i| (b * 23 + i * 19) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    for b in 0..blocks {
+        let mut decoded = [[0.0; 256]; 3];
+        super::k_blocks::q4(&q4.blocks()[b], &mut decoded[0]);
+        super::k_blocks::q5(&q5.blocks()[b], &mut decoded[1]);
+        super::k_blocks::q6(&q6.blocks()[b], &mut decoded[2]);
+        for (i, &value) in decoded[0].iter().enumerate() {
+            assert_eq!(
+                value,
+                scalar.quantized_value_q4_k(&q4, b * 256 + i).unwrap()
+            );
+            assert_eq!(
+                decoded[1][i],
+                scalar.quantized_value_q5_k(&q5, b * 256 + i).unwrap()
+            );
+            assert_eq!(
+                decoded[2][i],
+                scalar.quantized_value_q6_k(&q6, b * 256 + i).unwrap()
+            );
+        }
+    }
+    for rows in [1, 7] {
+        let lhs = Tensor::from_f32(
+            vec![rows, 512],
+            (0..rows * 512)
+                .map(|i| (i % 31) as f32 / 17.0 - 0.9)
+                .collect(),
+        )
+        .unwrap();
+        for output_rows in [false, true] {
+            let value = |kind: usize, i| {
+                match kind {
+                    0 => scalar.quantized_value_q4_k(&q4, i),
+                    1 => scalar.quantized_value_q5_k(&q5, i),
+                    _ => scalar.quantized_value_q6_k(&q6, i),
+                }
+                .unwrap()
+            };
+            let mut expected = [
+                vec![0.0; rows * 37],
+                vec![0.0; rows * 37],
+                vec![0.0; rows * 37],
+            ];
+            for (kind, output) in expected.iter_mut().enumerate() {
+                for row in 0..rows {
+                    for column in 0..37 {
+                        for k in 0..512 {
+                            output[row * 37 + column] += lhs.as_f32().unwrap()[row * 512 + k]
+                                * value(
+                                    kind,
+                                    if output_rows {
+                                        column * 512 + k
+                                    } else {
+                                        k * 37 + column
+                                    },
+                                );
+                        }
+                    }
+                }
+            }
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads: 4,
+                    workspace_reuse: true,
+                });
+                let actual = if output_rows {
+                    [
+                        backend.matmul_q4_k_output_rows(&lhs, &q4).unwrap(),
+                        backend.matmul_q5_k_output_rows(&lhs, &q5).unwrap(),
+                        backend.matmul_q6_k_output_rows(&lhs, &q6).unwrap(),
+                    ]
+                } else {
+                    [
+                        backend.matmul_q4_k(&lhs, &q4).unwrap(),
+                        backend.matmul_q5_k(&lhs, &q5).unwrap(),
+                        backend.matmul_q6_k(&lhs, &q6).unwrap(),
+                    ]
+                };
+                for (a, e) in actual.iter().zip(&expected) {
+                    assert_eq!(a.as_f32().unwrap(), e, "{isa:?}, output_rows={output_rows}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tiled_native_quantized_matmul_preserves_layouts_and_channel_tails() {
+    // 288 columns crosses a tile boundary. 37 columns makes most RHS rows
+    // unaligned to the 32-code blocks and exercises partial-block updates.
+    for columns in [37, 288] {
+        for rows in [1, 7] {
+            let inner = 256;
+            let lhs = Tensor::from_f32(
+                vec![rows, inner],
+                (0..rows * inner)
+                    .map(|i| (i % 43) as f32 / 17.0 - 1.1)
+                    .collect(),
+            )
+            .unwrap();
+            let q8 = QuantizedTensor::from_blocks(
+                vec![inner, columns],
+                (0..inner * columns / 32)
+                    .map(|b| Q8_0Block {
+                        scale: 0.03 + (b % 7) as f32 / 100.0,
+                        values: std::array::from_fn(|i| ((i + b) % 255) as i16 as i8),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            let q4 = QuantizedTensor4::from_blocks(
+                vec![inner, columns],
+                (0..inner * columns / 32)
+                    .map(|b| Q4_0Block {
+                        scale: -0.13 + (b % 5) as f32 / 70.0,
+                        values: std::array::from_fn(|i| ((i + b) % 16) as u8),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            let packed = quantinfer_core::PackedQuantizedTensor4::from_blocks(
+                q4.shape().clone(),
+                q4.blocks()
+                    .iter()
+                    .map(|block| quantinfer_core::PackedQ4_0Block {
+                        scale: block.scale,
+                        values: std::array::from_fn(|i| {
+                            block.values[i] | (block.values[i + 16] << 4)
+                        }),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            assert_eq!(packed.allocated_bytes(), packed.blocks().len() * 20);
+            let reference = CpuScalar::new();
+            let expected = [
+                reference.matmul_q8_0(&lhs, &q8).unwrap(),
+                reference.matmul_q4_0(&lhs, &q4).unwrap(),
+            ];
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512, CpuIsa::Neon] {
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads: 4,
+                    workspace_reuse: true,
+                });
+                let actual = [
+                    backend.matmul_q8_0(&lhs, &q8).unwrap(),
+                    backend.matmul_q4_0(&lhs, &q4).unwrap(),
+                ];
+                for (actual, expected) in actual.iter().zip(&expected) {
+                    assert_eq!(
+                        actual.as_f32().unwrap(),
+                        expected.as_f32().unwrap(),
+                        "{isa:?} {rows}x{columns}"
+                    );
+                }
+                assert_eq!(
+                    backend
+                        .matmul_q4_0_packed(&lhs, &packed)
+                        .unwrap()
+                        .as_f32()
+                        .unwrap(),
+                    expected[1].as_f32().unwrap()
+                );
+                let unpacked_rows = backend.matmul_q4_0_output_rows(&lhs, &q4).unwrap();
+                assert_eq!(
+                    backend
+                        .matmul_q4_0_packed_output_rows(&lhs, &packed)
+                        .unwrap(),
+                    unpacked_rows
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn computes_matrix_product() {
     let backend = CpuScalar::new();
     let lhs = Tensor::from_f32(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();

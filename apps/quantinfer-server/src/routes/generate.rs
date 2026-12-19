@@ -11,7 +11,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use quantinfer::runtime::{DecodeEvent, DecodeSession, DecodeStopReason, GenerationConfig};
-use quantinfer::tokenizer::Tokenizer;
+use quantinfer::tokenizer::{ChatTemplateOptions, ThinkingMode, Tokenizer};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
@@ -28,6 +28,9 @@ pub(crate) struct GenerateRequest {
     model: String,
     prompt: Option<String>,
     tokens: Option<Vec<usize>>,
+    messages: Option<Vec<serde_json::Value>>,
+    tools: Option<Vec<serde_json::Value>>,
+    enable_thinking: Option<bool>,
     max_new_tokens: Option<usize>,
     eos_token_id: Option<usize>,
     temperature: Option<f32>,
@@ -78,15 +81,53 @@ async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Res
     if !(1..=4096).contains(&max_new_tokens) {
         return Err(bad("max_new_tokens must be 1..=4096".to_owned()));
     }
-    let tokens = match (request.prompt, request.tokens) {
-        (Some(prompt), None) => model
+    if request.messages.is_none() && (request.tools.is_some() || request.enable_thinking.is_some())
+    {
+        return Err(bad("tools and enable_thinking require messages".into()));
+    }
+    let tokens = match (request.prompt, request.tokens, request.messages) {
+        (Some(prompt), None, None) => model
             .tokenizer
             .as_ref()
             .ok_or_else(|| bad("this model requires token IDs".to_owned()))?
             .encode(&prompt)
             .map_err(|error| bad(error.to_string()))?,
-        (None, Some(tokens)) => tokens,
-        _ => return Err(bad("provide exactly one of prompt or tokens".to_owned())),
+        (None, Some(tokens), None) => tokens,
+        (None, None, Some(messages)) => {
+            let template = model
+                .chat_template
+                .as_ref()
+                .map_err(|error| bad(error.clone()))?
+                .as_ref()
+                .ok_or_else(|| {
+                    bad("messages require an artifact-bound official chat template".into())
+                })?;
+            let text = template
+                .render_structured(
+                    &messages,
+                    request.tools.as_deref().unwrap_or(&[]),
+                    ChatTemplateOptions {
+                        thinking: if request.enable_thinking.unwrap_or(false) {
+                            ThinkingMode::Enabled
+                        } else {
+                            ThinkingMode::Disabled
+                        },
+                        ..ChatTemplateOptions::default()
+                    },
+                )
+                .map_err(|e| bad(e.to_string()))?;
+            model
+                .tokenizer
+                .as_ref()
+                .ok_or_else(|| bad("messages require a tokenizer".into()))?
+                .encode(&text)
+                .map_err(|e| bad(e.to_string()))?
+        }
+        _ => {
+            return Err(bad(
+                "provide exactly one of prompt, tokens, or messages".to_owned()
+            ))
+        }
     };
     let eos_token_id = request.eos_token_id.or_else(|| {
         model

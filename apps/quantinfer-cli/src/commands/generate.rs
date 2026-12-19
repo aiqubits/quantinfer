@@ -4,11 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use quantinfer::cpu::{load_gguf_tokenizer, validate_memory_budget, CpuModel, ModelSource};
+use quantinfer::cpu::{
+    load_chat_template, load_gguf_tokenizer, validate_generation_memory_budget, CpuModel,
+    ModelSource,
+};
 use quantinfer::model::ModelSpec;
 use quantinfer_format::GgufReader;
 use quantinfer_runtime::{select_token, GenerationConfig};
-use quantinfer_tokenizer::{ChatMessage, Qwen3ChatTemplate, ThinkingMode, Tokenizer};
+use quantinfer_tokenizer::{
+    ChatMessage, ChatTemplate, ChatTemplateOptions, Qwen3ChatTemplate, ThinkingMode, Tokenizer,
+};
 
 use super::common::{last_logits, parse_options, parse_token_ids};
 use super::package::load_inference_profile;
@@ -23,11 +28,15 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--lora", true),
             ("--tokens", true),
             ("--prompt", true),
+            ("--messages", true),
+            ("--tools", true),
             ("--max-new-tokens", true),
             ("--temperature", true),
             ("--eos-token-id", true),
             ("--seed", true),
             ("--max-sequence-length", true),
+            ("--prefill-chunk-size", true),
+            ("--threads", true),
             ("--memory-budget-bytes", true),
             ("--profile", false),
             ("--profile-report", true),
@@ -45,8 +54,21 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let lora = options.value("--lora").map(PathBuf::from);
     let token_ids = options.value("--tokens");
     let prompt_text = options.value("--prompt");
-    if token_ids.is_some() == prompt_text.is_some() {
-        return Err("generate requires exactly one of --tokens or --prompt".to_owned());
+    let messages_path = options.value("--messages");
+    if usize::from(token_ids.is_some())
+        + usize::from(prompt_text.is_some())
+        + usize::from(messages_path.is_some())
+        != 1
+    {
+        return Err(
+            "generate requires exactly one of --tokens, --prompt, or --messages".to_owned(),
+        );
+    }
+    if options.has("--tools") && messages_path.is_none() {
+        return Err("--tools requires --messages".into());
+    }
+    if options.has("--role") && messages_path.is_some() {
+        return Err("--messages supplies its own message roles".into());
     }
     let max_new_tokens = options
         .value("--max-new-tokens")
@@ -99,6 +121,31 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 .map_err(|error| format!("invalid --memory-budget-bytes: {error}"))
         })
         .transpose()?;
+    let prefill_chunk_size = options
+        .value("--prefill-chunk-size")
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|error| format!("invalid --prefill-chunk-size: {error}"))
+        })
+        .transpose()?;
+    if prefill_chunk_size == Some(0) {
+        return Err("--prefill-chunk-size must be positive".into());
+    }
+    let threads = options
+        .value("--threads")
+        .map(|value| {
+            value
+                .parse::<usize>()
+                .map_err(|error| format!("invalid --threads: {error}"))
+        })
+        .transpose()?;
+    if threads == Some(0) {
+        return Err("--threads must be positive".into());
+    }
+    if threads.is_some() && (backend != Backend::Cpu || options.has("--inference-profile")) {
+        return Err("--threads requires --backend cpu without --inference-profile".into());
+    }
     let profile_report = options.value("--profile-report").map(PathBuf::from);
     if profile_report.as_ref().is_some_and(|path| path.exists()) {
         return Err("profile report already exists".into());
@@ -139,7 +186,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let manifest = package.map(|package| &package.manifest);
     let model_read_elapsed = model_read_started.elapsed();
-    let tokenizer = if prompt_text.is_some() {
+    let tokenizer = if prompt_text.is_some() || messages_path.is_some() {
         Some(load_gguf_tokenizer(&reader).map_err(|error| error.to_string())?)
     } else {
         None
@@ -150,6 +197,35 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             return Err("--tokens must contain at least one token id".to_owned());
         }
         prompt_tokens
+    } else if let Some(path) = messages_path {
+        let messages = read_chat_array(Path::new(path))?;
+        let tools = options
+            .value("--tools")
+            .map(|path| read_chat_array(Path::new(path)))
+            .transpose()?
+            .unwrap_or_default();
+        let template = load_chat_template(&reader)
+            .map_err(|e| e.to_string())?
+            .ok_or("--messages requires an artifact-bound official chat template")?;
+        let text = template
+            .render_structured(
+                &messages,
+                &tools,
+                ChatTemplateOptions {
+                    thinking: if options.has("--think") {
+                        ThinkingMode::Enabled
+                    } else {
+                        ThinkingMode::Disabled
+                    },
+                    ..ChatTemplateOptions::default()
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        tokenizer
+            .as_ref()
+            .expect("messages require a tokenizer")
+            .encode(&text)
+            .map_err(|e| e.to_string())?
     } else {
         let prompt_text = prompt_text.expect("prompt text was checked above");
         let prompt_text = if options.has("--chat") {
@@ -159,9 +235,22 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             } else {
                 ThinkingMode::Disabled
             };
-            Qwen3ChatTemplate
-                .render(&[ChatMessage::new(role, prompt_text)], thinking, true)
-                .map_err(|error| error.to_string())?
+            let messages = [ChatMessage::new(role, prompt_text)];
+            if let Some(template) = load_chat_template(&reader).map_err(|e| e.to_string())? {
+                template
+                    .render_messages(
+                        &messages,
+                        ChatTemplateOptions {
+                            thinking,
+                            ..ChatTemplateOptions::default()
+                        },
+                    )
+                    .map_err(|e| e.to_string())?
+            } else {
+                Qwen3ChatTemplate
+                    .render(&messages, thinking, true)
+                    .map_err(|e| e.to_string())?
+            }
         } else {
             prompt_text.to_owned()
         };
@@ -175,7 +264,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         return Err("prompt must encode to at least one token".to_owned());
     }
     let model_load_started = Instant::now();
-    let spec = (memory_budget_bytes.is_some() || inference_profile.is_some() || lora.is_some())
+    let spec = (memory_budget_bytes.is_some()
+        || inference_profile.is_some()
+        || lora.is_some()
+        || (profile && backend == Backend::Cpu))
         .then(|| CpuModel::spec_from_gguf(&reader, manifest))
         .transpose()
         .map_err(|error| error.to_string())?;
@@ -185,7 +277,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 .expect("the memory plan requires a model spec"),
             &reader,
             requested_max_sequence_length,
-            prompt_tokens.len(),
+            prefill_chunk_size
+                .unwrap_or(prompt_tokens.len())
+                .min(prompt_tokens.len()),
             memory_budget_bytes,
         )?;
     }
@@ -197,14 +291,39 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             )
         })
         .transpose()?;
-    let mut model = backend.load(&reader, manifest, inference_profile.as_ref())?;
+    let mut resident_weight_estimate_bytes = if profile && backend == Backend::Cpu {
+        Some(
+            quantinfer::cpu::estimated_weight_bytes(
+                &reader,
+                spec.as_ref().expect("CPU profile model spec"),
+            )
+            .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
+    let mut model = backend.load(&reader, manifest, inference_profile.as_ref(), threads)?;
     if let Some(adapter) = adapter {
         model
             .attach_lora(adapter)
             .map_err(|error| error.to_string())?;
     }
+    let shared_lm_head_bytes = model.shared_lm_head_bytes();
+    if let Some(bytes) = &mut resident_weight_estimate_bytes {
+        *bytes = bytes.saturating_sub(shared_lm_head_bytes);
+    }
+    let cpu_execution = if profile && backend == Backend::Cpu {
+        Some(crate::backend::cpu_execution_report(
+            &reader,
+            crate::backend::resolve_cpu(&reader, manifest, inference_profile.as_ref(), threads)?,
+            shared_lm_head_bytes > 0,
+        )?)
+    } else {
+        None
+    };
     let model_load_elapsed = model_read_elapsed + model_load_started.elapsed();
     drop(reader);
+    let resident_rss_kib_after_load = profile.then(|| process_memory_kib("VmRSS:")).flatten();
     if prompt_tokens
         .iter()
         .any(|token| *token >= model.vocab_size())
@@ -254,7 +373,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut last_token_at = None;
     let prefill_started = Instant::now();
     let mut logits = model
-        .forward(&prompt_tokens, &mut cache)
+        .prefill_last(
+            &prompt_tokens,
+            &mut cache,
+            prefill_chunk_size.unwrap_or(prompt_tokens.len()),
+        )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
     let decode_started = Instant::now();
@@ -271,7 +394,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             break;
         }
         logits = model
-            .forward(&[next], &mut cache)
+            .forward_last(&[next], &mut cache)
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
@@ -309,7 +432,28 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             println!("profile_decode_tokens_per_sec={rate:.3}");
         }
         println!("kv_cache_bytes={}", cache.memory_bytes());
+        println!("shared_lm_head_bytes={shared_lm_head_bytes}");
+        if let Some(bytes) = resident_weight_estimate_bytes {
+            println!("resident_weight_estimate_bytes={bytes}");
+        }
+        if let Some(rss) = resident_rss_kib_after_load {
+            println!("resident_rss_kib_after_load={rss}");
+        }
+        if let Some(execution) = &cpu_execution {
+            println!("cpu_execution={execution}");
+        }
         println!("kv_cache_capacity_bytes={}", cache.capacity_bytes());
+        println!("kv_cache_allocated_bytes={}", cache.allocated_bytes());
+        println!(
+            "workspace_allocated_bytes={}",
+            cache.workspace_allocated_bytes()
+        );
+        println!(
+            "prefill_chunk_size={}",
+            prefill_chunk_size
+                .unwrap_or(prompt_tokens.len())
+                .min(prompt_tokens.len())
+        );
         println!("max_sequence_length={max_sequence_length}");
         println!(
             "peak_rss_kib={}",
@@ -321,6 +465,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 &path,
                 serde_json::json!({
                     "model_load_ms": model_load_ms,
+                    "cpu_execution": cpu_execution,
+                    "resident_weight_estimate_bytes": resident_weight_estimate_bytes,
+                    "shared_lm_head_bytes": shared_lm_head_bytes,
+                    "resident_rss_kib_after_load": resident_rss_kib_after_load,
                     "prefill_ms": prefill_elapsed.as_secs_f64() * 1000.0,
                     "ttft_ms": ttft_ms,
                     "decode_tokens": generated.len(),
@@ -328,6 +476,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                     "profile_decode_tokens_per_sec": profile_decode_tokens_per_sec,
                     "kv_cache_bytes": cache.memory_bytes(),
                     "kv_cache_capacity_bytes": cache.capacity_bytes(),
+                    "kv_cache_allocated_bytes": cache.allocated_bytes(),
+                    "workspace_allocated_bytes": cache.workspace_allocated_bytes(),
+                    "prefill_chunk_size": prefill_chunk_size.unwrap_or(prompt_tokens.len()).min(prompt_tokens.len()),
                     "max_sequence_length": max_sequence_length,
                     "peak_rss_kib": peak_rss,
                 }),
@@ -335,6 +486,21 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn read_chat_array(path: &Path) -> Result<Vec<serde_json::Value>, String> {
+    use std::io::Read;
+    const LIMIT: u64 = 16 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("chat input exceeds 16 MiB".into());
+    }
+    serde_json::from_slice(&bytes).map_err(|e| format!("chat input must be a JSON array: {e}"))
 }
 
 fn write_profile_report(
@@ -382,11 +548,15 @@ fn write_profile_report(
 }
 
 fn peak_rss_kib() -> Option<u64> {
+    process_memory_kib("VmHWM:")
+}
+
+fn process_memory_kib(field: &str) -> Option<u64> {
     fs::read_to_string("/proc/self/status")
         .ok()?
         .lines()
         .find_map(|line| {
-            line.strip_prefix("VmHWM:")?
+            line.strip_prefix(field)?
                 .split_whitespace()
                 .next()?
                 .parse()
@@ -411,6 +581,6 @@ fn check_memory_plan(
     let Some(budget) = budget else {
         return Ok(());
     };
-    validate_memory_budget(reader, spec, context, prompt_length, budget)
+    validate_generation_memory_budget(reader, spec, context, prompt_length, budget)
         .map_err(|error| format!("memory budget check failed: {error}"))
 }

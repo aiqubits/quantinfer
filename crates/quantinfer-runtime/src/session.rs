@@ -14,6 +14,19 @@ impl<M: DecoderModel + ?Sized> DecoderModel for &M {
         (**self).forward(token_ids, cache)
     }
 
+    fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
+        (**self).forward_last(token_ids, cache)
+    }
+
+    fn prefill_last(
+        &self,
+        token_ids: &[usize],
+        cache: &mut KvCache,
+        chunk_size: usize,
+    ) -> Result<Tensor> {
+        (**self).prefill_last(token_ids, cache, chunk_size)
+    }
+
     fn forward_batch(
         &self,
         batch: &mut [DecodeBatchItem<'_>],
@@ -25,6 +38,19 @@ impl<M: DecoderModel + ?Sized> DecoderModel for &M {
 impl<M: DecoderModel + ?Sized> DecoderModel for Arc<M> {
     fn forward(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<quantinfer_core::Tensor> {
         (**self).forward(token_ids, cache)
+    }
+
+    fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
+        (**self).forward_last(token_ids, cache)
+    }
+
+    fn prefill_last(
+        &self,
+        token_ids: &[usize],
+        cache: &mut KvCache,
+        chunk_size: usize,
+    ) -> Result<Tensor> {
+        (**self).prefill_last(token_ids, cache, chunk_size)
     }
 
     fn forward_batch(
@@ -143,8 +169,8 @@ impl<M: DecoderModel> DecodeSession<M> {
             DecodeInput::Finished(DecodeStopReason::Failed),
         );
         let logits = match input {
-            DecodeInput::Prompt(prompt) => self.model.forward(&prompt, &mut self.cache)?,
-            DecodeInput::Token(token) => self.model.forward(&[token], &mut self.cache)?,
+            DecodeInput::Prompt(prompt) => self.model.forward_last(&prompt, &mut self.cache)?,
+            DecodeInput::Token(token) => self.model.forward_last(&[token], &mut self.cache)?,
             DecodeInput::Finished(_) => unreachable!("the session was active"),
         };
         self.accept_logits(&last_logits(&logits)?).map(Some)

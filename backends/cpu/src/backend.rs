@@ -1,8 +1,8 @@
 //! CPU KernelBackend operator implementations.
 
 use quantinfer_core::{
-    QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K,
-    Shape, Tensor, Q4_K_BLOCK_SIZE,
+    PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Shape, Tensor, Q4_K_BLOCK_SIZE,
 };
 use quantinfer_kernel::{KernelBackend, KernelError, Result};
 
@@ -15,6 +15,26 @@ impl KernelBackend for CpuScalar {
 
     fn reuse_workspace(&self) -> bool {
         self.config.workspace_reuse
+    }
+
+    fn supports_packed_q4_0(&self) -> bool {
+        true
+    }
+
+    fn supports_shared_transposed_f32(&self) -> bool {
+        true
+    }
+
+    fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {
+        self.matmul_packed_q4(lhs, rhs, false)
+    }
+
+    fn matmul_q4_0_packed_output_rows(
+        &self,
+        lhs: &Tensor,
+        rhs: &PackedQuantizedTensor4,
+    ) -> Result<Tensor> {
+        self.matmul_packed_q4(lhs, rhs, true)
     }
 
     fn matmul_q8_0_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor> {
@@ -54,6 +74,9 @@ impl KernelBackend for CpuScalar {
             )));
         }
         let lhs_values = self.f32_values(lhs, "lhs")?;
+        if let Some(values) = rhs.shared_transpose_source_f32() {
+            return self.matmul_shared_transpose(lhs_values, values, m, k, n);
+        }
         let rhs_values = self.f32_values(rhs, "rhs")?;
         let output = self.matmul_rows(lhs_values, rhs_values, m, k, n)?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
@@ -69,6 +92,21 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
+        #[cfg(feature = "simd")]
+        if let Some(kernel) = self.config.isa.quantized_add() {
+            let output = self.matmul_rows_blocks(
+                lhs_values,
+                m,
+                k,
+                n,
+                |output, index, left| {
+                    let block = &rhs.blocks()[index];
+                    kernel.q8(output, left, block.scale, &block.values);
+                },
+                |index| self.quantized_value(rhs, index),
+            )?;
+            return Ok(Tensor::from_f32(vec![m, n], output)?);
+        }
         let output = self.matmul_rows_with(lhs_values, m, k, n, |index| {
             self.quantized_value(rhs, index)
         })?;
@@ -85,6 +123,21 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
+        #[cfg(feature = "simd")]
+        if let Some(kernel) = self.config.isa.quantized_add() {
+            let output = self.matmul_rows_blocks(
+                lhs_values,
+                m,
+                k,
+                n,
+                |output, index, left| {
+                    let block = &rhs.blocks()[index];
+                    kernel.q4(output, left, block.scale, &block.values);
+                },
+                |index| self.quantized_value_q4_0(rhs, index),
+            )?;
+            return Ok(Tensor::from_f32(vec![m, n], output)?);
+        }
         let output = self.matmul_rows_with(lhs_values, m, k, n, |index| {
             self.quantized_value_q4_0(rhs, index)
         })?;
@@ -101,8 +154,8 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
-        let output = self.matmul_rows_with(lhs_values, m, k, n, |index| {
-            self.quantized_value_q4_k(rhs, index)
+        let output = self.matmul_rows_k(lhs_values, m, k, n, |index, output| {
+            super::k_blocks::q4(&rhs.blocks()[index], output);
         })?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
@@ -117,8 +170,8 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
-        let output = self.matmul_rows_with(lhs_values, m, k, n, |index| {
-            self.quantized_value_q5_k(rhs, index)
+        let output = self.matmul_rows_k(lhs_values, m, k, n, |index, output| {
+            super::k_blocks::q5(&rhs.blocks()[index], output);
         })?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
@@ -133,8 +186,8 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
-        let output = self.matmul_rows_with(lhs_values, m, k, n, |index| {
-            self.quantized_value_q6_k(rhs, index)
+        let output = self.matmul_rows_k(lhs_values, m, k, n, |index, output| {
+            super::k_blocks::q6(&rhs.blocks()[index], output);
         })?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
@@ -145,7 +198,7 @@ impl KernelBackend for CpuScalar {
             rhs.shape(),
             rhs.blocks().len(),
             Q4_K_BLOCK_SIZE,
-            |index| self.quantized_value_q4_k(rhs, index),
+            |index, output| super::k_blocks::q4(&rhs.blocks()[index], output),
         )
     }
 
@@ -155,7 +208,7 @@ impl KernelBackend for CpuScalar {
             rhs.shape(),
             rhs.blocks().len(),
             Q4_K_BLOCK_SIZE,
-            |index| self.quantized_value_q5_k(rhs, index),
+            |index, output| super::k_blocks::q5(&rhs.blocks()[index], output),
         )
     }
 
@@ -165,7 +218,7 @@ impl KernelBackend for CpuScalar {
             rhs.shape(),
             rhs.blocks().len(),
             Q4_K_BLOCK_SIZE,
-            |index| self.quantized_value_q6_k(rhs, index),
+            |index, output| super::k_blocks::q6(&rhs.blocks()[index], output),
         )
     }
 

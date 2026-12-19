@@ -19,6 +19,7 @@ quantinfer-adapter-ggml = { path = "../../adapters/ggml", version = "0.1.0", fea
 quantinfer-core = { workspace = true }
 quantinfer-format = { workspace = true }
 quantinfer-model = { workspace = true }
+quantinfer-tokenizer.workspace = true
 quantinfer-quant = { workspace = true }
 quantinfer = { workspace = true, optional = true }
 quantinfer-adapter-gptq = { workspace = true, optional = true }

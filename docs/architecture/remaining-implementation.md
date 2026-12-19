@@ -1,5 +1,108 @@
 # 剩余实施与验收记录
 
+## x86_64 CPU / Qwen3 Dense 专项（2026-12-19 起）
+
+本轮从 `2aa20f6` 开始，继续完成收敛后的实施与验收。下方历史记录的“完成”对应
+其当时的软件范围和提交，不代表本轮新增的模型、执行效率与工作负载要求已经验收。
+本轮保留既有其它模型和可选后端的回归，新增验收集中于 x86_64、Qwen3-0.6B Dense 和
+冻结的 QIF v2 core。2026-12-19 用户明确当前仅验收 Qwen3-0.6B。明确延期的 wire 扩展不计入本轮交付。
+
+| 要求 | 当前实施与验收状态 |
+| --- | --- |
+| 当前提交的支持与交付矩阵 | 初始源码基线 275 passed / 0 failed / 7 ignored；CPU/Prefill 批次 workspace 289 passed / 0 failed / 10 ignored；Packed 批次 291 passed / 0 failed / 11 ignored；共享 head 批次 295 passed / 0 failed / 11 ignored，默认与 CPU SIMD Clippy 通过。Packed 阶段另通过可选校准 feature 检查、两个 xtask smoke 和 5 项 benchmark 工具测试。完整产物清单、目标性能与远端证据继续更新 |
+| Qwen3 默认 SafeTensors → QIF 主链路 | 新增 `qwen3_qif_conformance`，覆盖六种 native 精度、两 profile、三 codec、所有 tensor 数据、官方模板 token、逐步 logits/生成和完整 KV 对照。全部 36 组已实际通过，完整测试 3476.96 秒，报告 `qwen3-native-qif-quality.json`；push/定时覆盖范围分别声明 |
+| 独立参考与上下文状态 | 新增固定 Torch 2.11.0+cpu / Transformers 4.57.6 的独立 cache 参考，英文 26 token、中文多轮 46 token、Thinking 15 token、长输入 256 token，共 14 个位置。F32 QIF 的最大 logits 误差 0.00013041496（门槛 0.001）；完整与分块输入的 logits 和 KV 一致，初始用例耗时 89.90 秒。另已通过 2048-token 的完整/分块独立对照，长用例最大误差 0.0000629425，完整测试 1105.27 秒；这批 2K 计时先于整个 prompt 仅投影一次的后续改动，不当作最新性能基线 |
+| 模型绑定的官方模板 | 新增显式 `--tokenizer-config` 发布原始配置及 SHA-256；CLI 和 HTTP 从 artifact 加载模板，支持结构化 messages/tools。配置负例、六种 QIF 发布组合、CLI prompt token、官方模板 golden 已通过。真实 Qwen3 HTTP 的中英文并发/SSE、原始 token 一致性、3 类错误输入拒绝，以及 KV 配额、504 超时、限流、SSE 断开后请求槽/KV 预留回收、失败/成功 registry 重载均已通过；不扩大为长时间压力或重载中的请求穷举 |
+| x86 执行覆盖与线程效率 | 已增加原生 row-major Q8_0/Q4_0 的 AVX2/AVX-512 更新内核、Decode 输出通道并行、最多缓存四种配置的线程池、4 行 × 256 通道 Prefill 分块，以及 CLI `--threads` / `cpu_execution` 诊断。16 项 CPU 与 3 项 SIMD 专项通过；本机 F32（每配置三次）、Q8_0 和 Q4_0（每配置一次）的 Scalar/AVX2 × 1/4 线程、26/256-token 用例的 logits、token 和 KV 全部一致，最大差异 0。K-quant 已加入有界块解码，output-row K 点积仍是标量；本机不具备 AVX-512，未计作硬件验收。Q4_0 的报告对应“每个 prompt 仅投影一次”的最新路径 |
+| 最后位置 logits / 分块 Prefill | 已增加 `forward_last`、`prefill_last`、`generate_stream_with_prefill`，接入 facade、CLI、流式 API 与 DecodeSession；MemoryPlan 区分完整 forward 和最后位置生成，CLI 接受 `--prefill-chunk-size`。Dense 分块 Prefill 已进一步改为整个 prompt 仅投影最后一行一次，专项 spy 验证通过；最新路径的 26/46/15/256-token 独立参考已通过（136.62 秒，含并发开发负载），logits 最大误差仍为 0.00013041496；2K 参考另列于上行 |
+| 常驻权重和内存效率 | 已限制 KV 的几何增长不超出非 2 次幂的逻辑容量，并增加 retained KV / attention workspace 的实际分配量及 CLI profile 字段，13-token 容量回归通过。CPU 已接入 Q4_0 packed 常驻表示，单块 36 → 20 字节；所有 196 投影从 472.5 → 262.5 MiB，两个提示的全 logits、生成和 KV 逐位一致，原生 QIF/旧 GGUF 均通过。Linux 三次独立进程的加载后 RSS 中位数 1722.2 → 1521.9 MiB（-11.6%），预先设置的 ≤0.95 比值通过；峰值约 1842 MiB，未降低。新增 CLI 权重估计/加载后 RSS 字段。后续共享 tied head 已通过单独验收：避免 593.5 MiB 的独立 F32 head，两个 Q4 提示的全 logits/生成/KV 逐位一致；F32 四类独立参考误差仍不超过 0.00013041496。三次配对进程 RSS 中位数 1558380 → 950640 KiB（-39.0%），峰值 1886208 → 1278604 KiB（-32.2%），预声明 RSS/峰值/延迟/吞吐门槛均通过。其它工作区计量继续推进 |
+| 目标工作负载性能门禁 | 现有短提示/单线程基线保留；多上下文、线程、实际 ISA、QIF profile/codec 与 K-quant 的质量/性能/RSS矩阵仍待扩展 |
+| Qwen3 高级量化与 mixed precision | 已有算法实现保留；Qwen3 整模型校准、留出质量、容器 parity、资源预算以及任务/困惑度验收仍待完成 |
+| 后续 CPU 与服务工作 | GQA/RoPE/工作区优化、KV 低精度、大 GGUF 流式转码仍待实施与测量。Qwen3 基础服务生命周期已实测通过；长时间压力、重载期间的请求保持和更复杂资源组合继续单列 |
+
+本轮构建、下载和参考环境位于当前 workspace 与 `/tmp/quantinfer-qwen3-acceptance`；
+未将模型权重加入仓库。Qwen3 来源始终使用 `model-zoo/manifests/qwen3-0.6b.json`
+中的 revision、大小及逐文件 SHA-256。未执行的 ignored 测试不计为通过。
+
+本轮 CPU 实测按 artifact hash 留存原始样本；它们运行于共享开发机，不将单次延迟、
+并发负载下的峰值或配置间比值当作稳定性能门禁。F32 的完整线程/ISA 矩阵报告为
+`/tmp/quantinfer-qwen3-acceptance/qwen3-f32-cpu-execution.json`，Q8_0 为
+`/tmp/quantinfer-qwen3-acceptance/qwen3-q8_0-cpu-execution.json`。以上报告先于
+“整个 prompt 只投影一次”的后续改动；后续改动单列回归，不改写已有计时样本。
+Q4_0 报告 `/tmp/quantinfer-qwen3-acceptance/qwen3-q4_0-cpu-execution.json`
+来自后续路径，同样完成 Scalar/AVX2 × 1/4 线程的全部 logits、token 和 KV 精确对照。
+
+本轮原始证据包括 `/tmp/quantinfer-implementation-workspace-tests.log`、
+`/tmp/quantinfer-implementation-clippy.log`、
+`/tmp/quantinfer-implementation-simd-clippy.log`、
+`/tmp/quantinfer-qwen3-acceptance/qwen3-sequence-quality.json` 和
+`/tmp/quantinfer-qwen3-acceptance/qwen3-http-chat-quality.json`、
+`/tmp/quantinfer-qwen3-acceptance/qwen3-sequence-current-quality.json` 和
+`/tmp/quantinfer-qwen3-acceptance/qwen3-http-lifecycle-quality.json`。
+默认 QIF 的 36 组最终报告已完成。Packed 阶段另外验证了新的驻留表示，不改写前一阶段的计时。已经接入 CI 的配置
+不自动记为这批修改的远端执行成功。CPU/Packed 阶段已提交为 `766d41c` 并推送至 PR #34；该提交的 push CI 和 PR CI 均已实际通过，Qwen3 专项模型验收仍在运行。共享 head 是后续独立批次。
+
+Packed 阶段的原始证据为 `/tmp/quantinfer-packed-q4-workspace-tests.log`、
+`/tmp/quantinfer-packed-q4-clippy.log`、
+`/tmp/quantinfer-qwen3-acceptance/qwen3-packed-q4-quality.json`、
+`/tmp/quantinfer-qwen3-acceptance/qwen3-packed-q4-legacy-quality.json` 和
+`/tmp/quantinfer-qwen3-acceptance/qwen3-packed-q4-memory.json`。
+RSS 驱动 `/tmp/quantinfer-qwen3-acceptance/compare-q4-resident.py` 按 source reader 的 FD 关闭
+采样，保留每次 CLI 结构化报告、stdout、二进制与 artifact SHA；采样覆盖原生 SINGLE/none、
+26-token、单线程与 8-token decode，不扩大为所有 QIF profile/codec 的 RSS 门禁。
+CPU/Prefill 阶段源码快照另存于 `/tmp/quantinfer-qwen3-acceptance/cpu-stage-source.tar.gz`。
+Packed 阶段快照为 `packed-stage-source.tar.gz`；`acceptance-index.json` 记录各报告的大小、
+SHA-256、父提交和源码阶段，均位于同一临时目录。
+
+共享 head 阶段证据为 `qwen3-shared-head-q4-quality.json`、
+`qwen3-shared-head-f32-quality.json`、`qwen3-shared-head-memory.json` 和
+`compare-shared-head-resident.py`，均位于上述临时目录。独立参考检查覆盖 26/46/15/256 token；
+共享 head 的 2K 与完整容器组合待后续远端验收，不将前一阶段证据自动转记。
+内存配对以固定 Packed CLI 为基线，运行三个交替进程对；原始数据保存 binary/artifact SHA。
+该报告缓存状态未受控，且同机存在其它开发负载；短输入配对门槛通过不等于通用性能基线。
+共享 Tensor 的平坦访问可物化兼容转置，CPU 算子直接消费共享布局；不同值的显式 head 保持独立。
+CLI 加载后估算扣除实际共享量，加载前的预算仍保守计入独立 head。
+
+本轮全部七个依赖 PR 已审查并合入主分支：
+
+| PR | 审查结论与验证 | 合入提交 |
+| --- | --- | --- |
+| [#26](https://github.com/aiqubits/quantinfer/pull/26) | setup-node 7.2.0 的官方 tag 与固定 SHA 一致，Node 22 输入未变；实际 CI 六项作业通过 | `e17e800` |
+| [#27](https://github.com/aiqubits/quantinfer/pull/27) | 核对 rust-toolchain 上游全部差异；固定 Rust/nightly 版本未变，实际 CI 六项作业通过 | `0c2f9a7` |
+| [#29](https://github.com/aiqubits/quantinfer/pull/29) | 复现并修复 WGPU 31 的 Option submission index 编译问题；新增 native CI 编译步骤。本地 Clippy 和两个 x86 llvmpipe 软件契约测试通过，修复后 13 checks 全通过 | `020a975` |
+| [#30](https://github.com/aiqubits/quantinfer/pull/30) | 核对 serde_json lock 变更，追查原 fuzz 5 秒超时；保留 221-byte 输入。升级后重放 100 次和 ASan 285432 次/61 秒通过，原因仍无法确定；新增种子后 13 checks 全通过，未放宽超时 | `d4a46c6` |
+| [#31](https://github.com/aiqubits/quantinfer/pull/31) | cc/find-msvc-tools 的 lock 更新，核对本地构建覆盖和两事件全部 13 checks | `59306c7` |
+| [#32](https://github.com/aiqubits/quantinfer/pull/32) | Tokio 补丁 lock 更新，核对服务编译/回归及两事件全部 13 checks | `0e20819` |
+| [#33](https://github.com/aiqubits/quantinfer/pull/33) | 核对 Wasmtime/Cranelift patch 图，补跑可选 host 契约及 Clippy，并加入 PR CI；补齐后的 13 checks 全通过 | `c48b713` |
+
+其它后端保留软件回归，不扩大厂商硬件验收。真实模型仅验收 Qwen3-0.6B。
+`aa21068` 的 ARM CI 曾失败于短任务必须由多个线程执行的调度断言；
+`1e717d4` 改为检查分片覆盖、线程池内执行与池复用，且涵盖单 CPU 路径。
+本地 1/2 CPU affinity 检查及远端两次 ARM 回归均已通过。后续默认 CI 自动取消同一 ref/event 的旧提交，
+模型 CI 的手动阶段验收使用独立 group 保留各批证据。最新主分支依赖整合后，本地 workspace 295 passed / 0 failed / 11 ignored、默认和 SIMD Clippy 通过；可选 Wasmtime host 的隔离构建/契约通过。WGPU 的两个 x86 llvmpipe 软件契约也已在独立 target 通过。`1e717d4` 的全部 13 项远端 checks 已通过；本次依赖/CI 整合提交仍核对自身远端状态。
+跨 worktree 复用 target 曾读取旧 Core 缓存而发生未解析导出错误；使用当前 checkout 的独立 target 重验，不将混合缓存的构建结果作为最终证据。
+
+
+### 当前后续优先级
+
+`3c591e6` 的 Qwen3 专项远端 run `50475546040` 已完成数值、QIF、2K、驻留与
+线程/ISA 对照，但 Q4_0 原有短提示配对性能失败：Prefill 1.823、Decode 延迟 2.135、
+吞吐 0.468 倍基线。F32/Q8_0 的配对门禁通过。此结果阻止 PR #34 合入，不能将
+数值或 RSS 通过抵消性能失败。正在将 packed Q4 scalar 路径改为每块解码一次再累加，
+保留原有加法顺序、尾块及驻留压缩；修复后的性能与完整远端验收另行核对，门槛不变。
+
+1. **P0：固化交付证据。** QIF 36 组、2K 上下文、CPU 线程/ISA、服务基础生命周期和 Packed 驻留已分别通过；
+   继续补齐完整产物清单、源码阶段归档和本批远端 CI，不能将此前提交的 CI 转记为本批通过。
+2. **P1：继续降低常驻和加载内存。** Q4_0 packed 与共享 tied embedding/head 已完成同一 0.6B artifact 的质量和 RSS 配对验证；继续补齐其它工作区的真实分配量及更多发布组合的加载峰值。
+3. **P1：建立工作负载门禁。** 在受控的同机条件下覆盖上下文、线程、布局、K-quant
+   及 QIF profile/codec，设置有依据的延迟、吞吐和 RSS 门槛；保留原始样本和基线。
+4. **P1：补齐 Qwen3 的高级量化验收。** GPTQ/AWQ/AutoRound 整模型校准、独立留出、
+   mixed precision、资源预算与任务/困惑度，不能将其它模型的通过直接转记到 Qwen3。
+5. **P2：继续 CPU 和服务优化。** K-quant output-row SIMD、GQA/RoPE/工作区、低精度 KV、
+   大 GGUF 流式转码，以及持续并发和重载中的请求保持。先记录功能与测量收益，再纳入发布门禁。
+
+## 历史方案实施与验收
+
 目标：继续实现或解决两份方案及 [复核报告](two-plan-acceptance-review.md) 中所有剩余项。
 本记录区分实际实现、自动化证据与仍待验证的范围。历史复核报告保持其固定源码基线。
 此前排除厂商硬件实测的范围继续保留；具体厂商内核实现不因此免除。

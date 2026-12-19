@@ -1,16 +1,166 @@
 //! CPU matrix and quantized block helpers.
 
+use quantinfer_core::{
+    PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, Shape, Tensor, Q4_0_BLOCK_SIZE,
+    Q8_0_BLOCK_SIZE,
+};
 #[cfg(feature = "simd")]
 use quantinfer_core::{Q4_0Block, Q8_0Block};
+#[cfg(test)]
 use quantinfer_core::{
-    QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K,
-    Shape, Tensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
+    QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K, Q4_K_BLOCK_SIZE,
 };
 use quantinfer_kernel::{KernelError, Result};
+use rayon::prelude::*;
 
 use super::config::CpuScalar;
 
 impl CpuScalar {
+    pub(crate) fn matmul_shared_transpose(
+        &self,
+        lhs: &[f32],
+        rhs: &[f32],
+        rows: usize,
+        inner: usize,
+        outputs: usize,
+    ) -> Result<Tensor> {
+        let elements = rows.checked_mul(outputs).ok_or_else(|| {
+            KernelError::InvalidInput("matmul output size overflows usize".into())
+        })?;
+        let mut result = vec![0.0; elements];
+        let compute = |start: usize, result: &mut [f32]| {
+            let mut local = 0;
+            while local < result.len() {
+                let index = start + local;
+                let row = index / outputs;
+                let column = index % outputs;
+                let count = (outputs - column).min(result.len() - local).min(4);
+                let left = &lhs[row * inner..(row + 1) * inner];
+                if count == 4 {
+                    let a = &rhs[column * inner..(column + 1) * inner];
+                    let b = &rhs[(column + 1) * inner..(column + 2) * inner];
+                    let c = &rhs[(column + 2) * inner..(column + 3) * inner];
+                    let d = &rhs[(column + 3) * inner..(column + 4) * inner];
+                    let mut sums = [0.0; 4];
+                    // Four independent reductions hide add latency while retaining
+                    // each output's original inner-dimension arithmetic order.
+                    for k in 0..inner {
+                        sums[0] += left[k] * a[k];
+                        sums[1] += left[k] * b[k];
+                        sums[2] += left[k] * c[k];
+                        sums[3] += left[k] * d[k];
+                    }
+                    result[local..local + 4].copy_from_slice(&sums);
+                } else {
+                    for output in 0..count {
+                        let mut sum = 0.0;
+                        for (&left, &right) in left
+                            .iter()
+                            .zip(&rhs[(column + output) * inner..(column + output + 1) * inner])
+                        {
+                            sum += left * right;
+                        }
+                        result[local + output] = sum;
+                    }
+                }
+                local += count;
+            }
+        };
+        let threads = self.effective_threads();
+        if threads == 1 || elements.saturating_mul(inner) < 32_768 {
+            compute(0, &mut result);
+        } else {
+            let chunk = elements.div_ceil(threads);
+            self.worker_pool()?.install(|| {
+                result
+                    .par_chunks_mut(chunk)
+                    .enumerate()
+                    .for_each(|(group, result)| compute(group * chunk, result))
+            });
+        }
+        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
+    }
+
+    pub(crate) fn matmul_packed_q4(
+        &self,
+        lhs: &Tensor,
+        rhs: &PackedQuantizedTensor4,
+        output_rows: bool,
+    ) -> Result<Tensor> {
+        let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
+        let &[input, columns] = rhs.shape().dims() else {
+            return Err(KernelError::InvalidInput(
+                "packed Q4_0 weight must be rank 2".into(),
+            ));
+        };
+        if input != inner || (output_rows && !inner.is_multiple_of(32)) {
+            return Err(KernelError::InvalidInput(
+                "packed Q4_0 dimensions do not align".into(),
+            ));
+        }
+        let left = self.f32_values(lhs, "lhs")?;
+        let blocks = rhs.blocks();
+        if output_rows {
+            let row_blocks = inner / 32;
+            #[cfg(feature = "simd")]
+            let dot = self.config.isa.quantized_dot();
+            return self.output_rows_with(left, rows, inner, columns, |left, column| {
+                let mut sum = 0.0;
+                for (left, block) in left
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .zip(&blocks[column * row_blocks..(column + 1) * row_blocks])
+                {
+                    #[cfg(feature = "simd")]
+                    if let Some(kernel) = dot {
+                        sum += kernel.q4(left, block.scale, &block.unpack_values());
+                        continue;
+                    }
+                    for (&activation, code) in left.iter().zip(block.unpack_values()) {
+                        sum += activation * (block.scale * (f32::from(code) - 8.0));
+                    }
+                }
+                Ok(sum)
+            });
+        }
+        let value = |index: usize| {
+            let block = &blocks[index / 32];
+            Ok(block.scale * (f32::from(block.code(index % 32)) - 8.0))
+        };
+        #[cfg(feature = "simd")]
+        if let Some(kernel) = self.config.isa.quantized_add() {
+            let output = self.matmul_rows_blocks(
+                left,
+                rows,
+                inner,
+                columns,
+                |output, index, left| {
+                    let block = &blocks[index];
+                    kernel.q4(output, left, block.scale, &block.unpack_values());
+                },
+                value,
+            )?;
+            return Ok(Tensor::from_f32(vec![rows, columns], output)?);
+        }
+        Ok(Tensor::from_f32(
+            vec![rows, columns],
+            self.matmul_rows_blocks(
+                left,
+                rows,
+                inner,
+                columns,
+                |output, index, left| {
+                    let block = &blocks[index];
+                    for (output, code) in output.iter_mut().zip(block.unpack_values()) {
+                        *output += left * (block.scale * (f32::from(code) - 8.0));
+                    }
+                },
+                value,
+            )?,
+        )?)
+    }
+
     pub(crate) fn matmul_rows_with<F>(
         &self,
         lhs_values: &[f32],
@@ -22,13 +172,125 @@ impl CpuScalar {
     where
         F: Fn(usize) -> Result<f32> + Sync + Send,
     {
-        self.matmul_rows_accumulate(lhs_values, rows, inner, columns, |output, index, left| {
-            let rhs_offset = index * columns;
-            for (column, result) in output.iter_mut().enumerate() {
-                *result += left * value(rhs_offset + column)?;
-            }
-            Ok(())
-        })
+        #[cfg(feature = "simd")]
+        if let Some(kernel) = self.config.isa.scaled_add() {
+            return self.matmul_rows_accumulate(
+                lhs_values,
+                rows,
+                inner,
+                columns,
+                |output, index, left, start| {
+                    let mut decoded = [0.0; 256];
+                    for (column, weight) in decoded[..output.len()].iter_mut().enumerate() {
+                        *weight = value(index * columns + start + column)?;
+                    }
+                    kernel.apply(output, &decoded[..output.len()], left);
+                    Ok(())
+                },
+            );
+        }
+        self.matmul_rows_accumulate(
+            lhs_values,
+            rows,
+            inner,
+            columns,
+            |output, index, left, column_start| {
+                let rhs_offset = index * columns + column_start;
+                for (column, result) in output.iter_mut().enumerate() {
+                    *result += left * value(rhs_offset + column)?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub(crate) fn matmul_rows_blocks<F, V>(
+        &self,
+        lhs: &[f32],
+        rows: usize,
+        inner: usize,
+        columns: usize,
+        block: F,
+        value: V,
+    ) -> Result<Vec<f32>>
+    where
+        F: Fn(&mut [f32; 32], usize, f32) + Sync,
+        V: Fn(usize) -> Result<f32> + Sync,
+    {
+        self.matmul_rows_accumulate(
+            lhs,
+            rows,
+            inner,
+            columns,
+            |mut output, index, left, start| {
+                let mut offset = index * columns + start;
+                // Non-multiple-of-32 output widths and channel tails remain valid.
+                while !offset.is_multiple_of(32) && !output.is_empty() {
+                    output[0] += left * value(offset)?;
+                    offset += 1;
+                    output = &mut output[1..];
+                }
+                while output.len() >= 32 {
+                    let (head, tail) = output.split_at_mut(32);
+                    block(
+                        head.try_into().expect("32 output channels"),
+                        offset / 32,
+                        left,
+                    );
+                    offset += 32;
+                    output = tail;
+                }
+                for (local, result) in output.iter_mut().enumerate() {
+                    *result += left * value(offset + local)?;
+                }
+                Ok(())
+            },
+        )
+    }
+
+    pub(crate) fn matmul_rows_k<F>(
+        &self,
+        lhs: &[f32],
+        rows: usize,
+        inner: usize,
+        columns: usize,
+        decode: F,
+    ) -> Result<Vec<f32>>
+    where
+        F: Fn(usize, &mut [f32; 256]) + Sync,
+    {
+        self.matmul_rows_accumulate(
+            lhs,
+            rows,
+            inner,
+            columns,
+            |mut output, index, left, start| {
+                let mut offset = index * columns + start;
+                while !output.is_empty() {
+                    let mut decoded = [0.0; 256];
+                    decode(offset / 256, &mut decoded);
+                    let local = offset % 256;
+                    let count = output.len().min(256 - local);
+                    let (head, tail) = output.split_at_mut(count);
+                    let weights = &decoded[local..local + count];
+                    #[cfg(feature = "simd")]
+                    if let Some(kernel) = self.config.isa.scaled_add() {
+                        kernel.apply(head, weights, left);
+                    } else {
+                        for (result, &weight) in head.iter_mut().zip(weights) {
+                            *result += left * weight;
+                        }
+                    }
+                    #[cfg(not(feature = "simd"))]
+                    for (result, &weight) in head.iter_mut().zip(weights) {
+                        *result += left * weight;
+                    }
+                    output = tail;
+                    offset += count;
+                }
+                Ok(())
+            },
+        )
     }
 
     pub(crate) fn matmul_rows_accumulate<F>(
@@ -40,53 +302,117 @@ impl CpuScalar {
         accumulate: F,
     ) -> Result<Vec<f32>>
     where
-        F: Fn(&mut [f32], usize, f32) -> Result<()> + Sync,
+        F: Fn(&mut [f32], usize, f32, usize) -> Result<()> + Sync,
     {
         if columns == 0 {
             return Err(KernelError::InvalidInput(
                 "matmul output must have at least one column".to_owned(),
             ));
         }
-        let compute_rows = |lhs: &[f32], output: &mut [f32]| -> Result<()> {
-            for (lhs_row, output_row) in lhs
-                .chunks_exact(inner)
-                .zip(output.chunks_exact_mut(columns))
-            {
-                for (index, &left) in lhs_row.iter().enumerate() {
-                    accumulate(output_row, index, left)?;
-                }
-            }
-            Ok(())
-        };
-
-        let worker_count = self.config.threads.max(1).min(rows);
         let output_elements = rows.checked_mul(columns).ok_or_else(|| {
             KernelError::InvalidInput("matmul output size overflows usize".to_owned())
         })?;
         let mut output = vec![0.0; output_elements];
-        if worker_count == 1 {
-            compute_rows(lhs_values, &mut output)?;
-            return Ok(output);
-        }
-
-        let rows_per_worker = rows.div_ceil(worker_count);
-        std::thread::scope(|scope| -> Result<()> {
-            let mut handles = Vec::with_capacity(worker_count);
-            for (lhs, output) in lhs_values
-                .chunks(rows_per_worker * inner)
-                .zip(output.chunks_mut(rows_per_worker * columns))
-            {
-                let compute = &compute_rows;
-                handles.push(scope.spawn(move || compute(lhs, output)));
-            }
-            for handle in handles {
-                handle
-                    .join()
-                    .map_err(|_| KernelError::InvalidInput("CPU worker panicked".to_owned()))??;
+        let compute_group = |first_row: usize, output: &mut [f32]| -> Result<()> {
+            // Keep a small output tile in cache, reusing each RHS row across
+            // four input rows. Each output retains the scalar reduction order.
+            for (group, output) in output.chunks_mut(columns.saturating_mul(4)).enumerate() {
+                let first = first_row + group * 4;
+                for start in (0..columns).step_by(256) {
+                    let end = (start + 256).min(columns);
+                    for index in 0..inner {
+                        for (row, output) in output.chunks_mut(columns).enumerate() {
+                            accumulate(
+                                &mut output[start..end],
+                                index,
+                                lhs_values[(first + row) * inner + index],
+                                start,
+                            )?;
+                        }
+                    }
+                }
             }
             Ok(())
-        })?;
+        };
+        let threads = self.effective_threads();
+        let channel_tile = columns
+            .div_ceil(threads)
+            .div_ceil(32)
+            .saturating_mul(32)
+            .min(256);
+        if threads == 1 || output_elements.saturating_mul(inner) < 32_768 {
+            compute_group(0, &mut output)?;
+        } else {
+            self.worker_pool()?.install(|| -> Result<()> {
+                if rows >= threads {
+                    let group_rows = rows.div_ceil(threads);
+                    output
+                        .par_chunks_mut(group_rows * columns)
+                        .enumerate()
+                        .try_for_each(|(group, output)| compute_group(group * group_rows, output))
+                } else {
+                    // Decode has one input row: partition its output channels.
+                    output
+                        .par_chunks_mut(columns)
+                        .enumerate()
+                        .try_for_each(|(row, output)| {
+                            output
+                                .par_chunks_mut(channel_tile)
+                                .enumerate()
+                                .try_for_each(|(tile, output)| {
+                                    for index in 0..inner {
+                                        accumulate(
+                                            output,
+                                            index,
+                                            lhs_values[row * inner + index],
+                                            tile * channel_tile,
+                                        )?;
+                                    }
+                                    Ok(())
+                                })
+                        })
+                }
+            })?;
+        }
         Ok(output)
+    }
+
+    fn output_rows_with<F>(
+        &self,
+        lhs: &[f32],
+        rows: usize,
+        inner: usize,
+        outputs: usize,
+        dot: F,
+    ) -> Result<Tensor>
+    where
+        F: Fn(&[f32], usize) -> Result<f32> + Sync,
+    {
+        let elements = rows.checked_mul(outputs).ok_or_else(|| {
+            KernelError::InvalidInput("matmul output size overflows usize".into())
+        })?;
+        let mut result = vec![0.0; elements];
+        let compute = |start: usize, result: &mut [f32]| -> Result<()> {
+            for (local, value) in result.iter_mut().enumerate() {
+                let index = start + local;
+                let row = index / outputs;
+                *value = dot(&lhs[row * inner..(row + 1) * inner], index % outputs)?;
+            }
+            Ok(())
+        };
+        let threads = self.effective_threads();
+        if threads == 1 || elements.saturating_mul(inner) < 32_768 {
+            compute(0, &mut result)?;
+        } else {
+            let chunk = elements.div_ceil(threads);
+            self.worker_pool()?.install(|| {
+                result
+                    .par_chunks_mut(chunk)
+                    .enumerate()
+                    .try_for_each(|(group, result)| compute(group * chunk, result))
+            })?;
+        }
+        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
     }
 
     pub(crate) fn matmul_rows(
@@ -104,9 +430,9 @@ impl CpuScalar {
                 rows,
                 inner,
                 columns,
-                |output, index, left| {
-                    let start = index * columns;
-                    kernel.apply(output, &rhs_values[start..start + columns], left);
+                |output, index, left, column_start| {
+                    let start = index * columns + column_start;
+                    kernel.apply(output, &rhs_values[start..start + output.len()], left);
                     Ok(())
                 },
             );
@@ -121,11 +447,12 @@ impl CpuScalar {
         lhs: &Tensor,
         rhs_shape: &Shape,
         blocks: &[B],
-        unpack: impl Fn(&B) -> (f32, &[T; 32]),
-        convert: impl Fn(T) -> f32,
+        unpack: impl Fn(&B) -> (f32, &[T; 32]) + Sync,
+        convert: impl Fn(T) -> f32 + Sync,
     ) -> Result<Tensor>
     where
-        T: Copy,
+        T: Copy + Sync,
+        B: Sync,
     {
         let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
         let &[input, outputs] = rhs_shape.dims() else {
@@ -139,24 +466,27 @@ impl CpuScalar {
             ));
         }
         let row_blocks = inner / 32;
-        let elements = rows.checked_mul(outputs).ok_or_else(|| {
-            KernelError::InvalidInput("matmul output size overflows usize".to_owned())
-        })?;
-        let mut result = Vec::with_capacity(elements);
-        for left in self.f32_values(lhs, "lhs")?.chunks_exact(inner) {
-            let left = left.as_chunks::<32>().0;
-            for row in blocks.chunks_exact(row_blocks) {
+        self.output_rows_with(
+            self.f32_values(lhs, "lhs")?,
+            rows,
+            inner,
+            outputs,
+            |left, output| {
                 let mut sum = 0.0;
-                for (left, block) in left.iter().zip(row) {
+                for (left, block) in left
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .zip(&blocks[output * row_blocks..(output + 1) * row_blocks])
+                {
                     let (scale, codes) = unpack(block);
                     for (&activation, &code) in left.iter().zip(codes) {
                         sum += activation * (scale * convert(code));
                     }
                 }
-                result.push(sum);
-            }
-        }
-        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
+                Ok(sum)
+            },
+        )
     }
 
     pub(crate) fn quantized_value(&self, tensor: &QuantizedTensor, index: usize) -> Result<f32> {
@@ -179,6 +509,7 @@ impl CpuScalar {
         Ok(block.scale * (f32::from(block.values[index % Q4_0_BLOCK_SIZE]) - 8.0))
     }
 
+    #[cfg(test)]
     pub(crate) fn quantized_value_q4_k(
         &self,
         tensor: &QuantizedTensorQ4K,
@@ -214,6 +545,7 @@ impl CpuScalar {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn quantized_value_q5_k(
         &self,
         tensor: &QuantizedTensorQ5K,
@@ -257,6 +589,7 @@ impl CpuScalar {
             - block.min_scale * f32::from(mins[subblock]))
     }
 
+    #[cfg(test)]
     pub(crate) fn quantized_value_q6_k(
         &self,
         tensor: &QuantizedTensorQ6K,
@@ -285,10 +618,10 @@ impl CpuScalar {
         rhs_shape: &Shape,
         block_count: usize,
         block_size: usize,
-        value: F,
+        decode: F,
     ) -> Result<Tensor>
     where
-        F: Fn(usize) -> Result<f32>,
+        F: Fn(usize, &mut [f32; 256]) + Sync,
     {
         let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
         let &[input, outputs] = rhs_shape.dims() else {
@@ -312,23 +645,23 @@ impl CpuScalar {
                 "invalid quantized output rows".to_owned(),
             ));
         }
-        let output_elements = rows.checked_mul(outputs).ok_or_else(|| {
-            KernelError::InvalidInput("matmul output size overflows usize".to_owned())
-        })?;
-        let mut result = Vec::with_capacity(output_elements);
-        for left in self.f32_values(lhs, "lhs")?.chunks_exact(inner) {
-            for output_index in 0..outputs {
+        self.output_rows_with(
+            self.f32_values(lhs, "lhs")?,
+            rows,
+            inner,
+            outputs,
+            |left, output_index| {
                 let mut sum = 0.0;
                 for block_index in 0..row_blocks {
-                    let base = (output_index * row_blocks + block_index) * block_size;
-                    for local in 0..block_size {
-                        sum += left[block_index * block_size + local] * value(base + local)?;
+                    let mut decoded = [0.0; 256];
+                    decode(output_index * row_blocks + block_index, &mut decoded);
+                    for (local, &weight) in decoded.iter().enumerate() {
+                        sum += left[block_index * block_size + local] * weight;
                     }
                 }
-                result.push(sum);
-            }
-        }
-        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
+                Ok(sum)
+            },
+        )
     }
 
     #[cfg(feature = "simd")]
@@ -356,19 +689,22 @@ impl CpuScalar {
                 "invalid quantized output rows".to_owned(),
             ));
         }
-        let mut result = Vec::with_capacity(rows * outputs);
-        for left in self.f32_values(lhs, "lhs")?.chunks_exact(inner) {
-            let left = left.as_chunks::<32>().0;
-            for row in blocks.chunks_exact(row_blocks) {
-                result.push(
-                    left.iter()
-                        .zip(row)
-                        .map(|(left, block)| dot.q8(left, block.scale, &block.values))
-                        .sum(),
-                );
-            }
-        }
-        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
+        self.output_rows_with(
+            self.f32_values(lhs, "lhs")?,
+            rows,
+            inner,
+            outputs,
+            |left, output| {
+                let row = &blocks[output * row_blocks..(output + 1) * row_blocks];
+                Ok(left
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .zip(row)
+                    .map(|(left, block)| dot.q8(left, block.scale, &block.values))
+                    .sum())
+            },
+        )
     }
 
     #[cfg(feature = "simd")]
@@ -396,18 +732,21 @@ impl CpuScalar {
                 "invalid quantized output rows".to_owned(),
             ));
         }
-        let mut result = Vec::with_capacity(rows * outputs);
-        for left in self.f32_values(lhs, "lhs")?.chunks_exact(inner) {
-            let left = left.as_chunks::<32>().0;
-            for row in blocks.chunks_exact(row_blocks) {
-                result.push(
-                    left.iter()
-                        .zip(row)
-                        .map(|(left, block)| dot.q4(left, block.scale, &block.values))
-                        .sum(),
-                );
-            }
-        }
-        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
+        self.output_rows_with(
+            self.f32_values(lhs, "lhs")?,
+            rows,
+            inner,
+            outputs,
+            |left, output| {
+                let row = &blocks[output * row_blocks..(output + 1) * row_blocks];
+                Ok(left
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .zip(row)
+                    .map(|(left, block)| dot.q4(left, block.scale, &block.values))
+                    .sum())
+            },
+        )
     }
 }

@@ -1,6 +1,10 @@
 //! Backend-independent tensor, shape, device, and storage primitives.
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+mod shared;
+pub use shared::SharedF32Transpose;
 
 use crate::{CoreError, Result};
 
@@ -131,17 +135,34 @@ pub enum Device {
     Npu,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Storage {
     F32(Vec<f32>),
+    SharedF32(Arc<Vec<f32>>),
+    TransposedF32(SharedF32Transpose),
     U16(Vec<u16>),
     U8(Vec<u8>),
+}
+
+impl PartialEq for Storage {
+    fn eq(&self, other: &Self) -> bool {
+        if let (Some(left), Some(right)) = (self.as_f32(), other.as_f32()) {
+            return left == right;
+        }
+        match (self, other) {
+            (Self::U16(left), Self::U16(right)) => left == right,
+            (Self::U8(left), Self::U8(right)) => left == right,
+            _ => false,
+        }
+    }
 }
 
 impl Storage {
     pub fn len(&self) -> usize {
         match self {
             Self::F32(values) => values.len(),
+            Self::SharedF32(values) => values.len(),
+            Self::TransposedF32(values) => values.values.len(),
             Self::U16(values) => values.len(),
             Self::U8(values) => values.len(),
         }
@@ -154,6 +175,8 @@ impl Storage {
     pub fn as_f32(&self) -> Option<&[f32]> {
         match self {
             Self::F32(values) => Some(values),
+            Self::SharedF32(values) => Some(values),
+            Self::TransposedF32(values) => Some(values.row_major()),
             _ => None,
         }
     }
@@ -161,6 +184,8 @@ impl Storage {
     pub fn as_f32_mut(&mut self) -> Option<&mut [f32]> {
         match self {
             Self::F32(values) => Some(values),
+            Self::SharedF32(values) => Some(Arc::make_mut(values).as_mut_slice()),
+            Self::TransposedF32(values) => Some(values.row_major_mut()),
             _ => None,
         }
     }
@@ -176,6 +201,48 @@ pub struct Tensor {
 }
 
 impl Tensor {
+    /// Share this direct F32 matrix with a lazy transpose. Flat access to the
+    /// returned transpose materializes row-major values; stride-aware CPU
+    /// operators can use `shared_transpose_source_f32` without allocating them.
+    /// Mutations use copy-on-write and preserve independent tensor values.
+    pub fn shared_transpose_f32(&mut self) -> Result<Self> {
+        let &[rows, columns] = self.shape.dims() else {
+            return Err(CoreError::InvalidShape(
+                "shared transpose requires a matrix".into(),
+            ));
+        };
+        if self.dtype != DType::F32 || matches!(self.storage, Storage::TransposedF32(_)) {
+            return Err(CoreError::InvalidData(
+                "shared transpose requires direct F32 storage".into(),
+            ));
+        }
+        let values = match std::mem::replace(&mut self.storage, Storage::F32(Vec::new())) {
+            Storage::F32(values) => Arc::new(values),
+            Storage::SharedF32(values) => values,
+            _ => unreachable!("validated F32 storage"),
+        };
+        self.storage = Storage::SharedF32(Arc::clone(&values));
+        let shape = Shape::new(vec![columns, rows])?;
+        Ok(Self {
+            storage: Storage::TransposedF32(SharedF32Transpose::new(values, rows, columns)),
+            dtype: DType::F32,
+            strides: Strides::row_major(&shape),
+            shape,
+            device: self.device,
+        })
+    }
+
+    /// Physical [output, input] values for an unmaterialized shared transpose.
+    /// Returns None after flat access or mutation, or after a different reshape.
+    pub fn shared_transpose_source_f32(&self) -> Option<&[f32]> {
+        let Storage::TransposedF32(view) = &self.storage else {
+            return None;
+        };
+        (self.shape.dims() == [view.source_columns, view.source_rows])
+            .then(|| view.source())
+            .flatten()
+    }
+
     pub fn from_f32(shape: impl Into<Shape>, data: Vec<f32>) -> Result<Self> {
         let shape = shape.into();
         shape.validate()?;

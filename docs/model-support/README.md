@@ -18,6 +18,47 @@ normalization, RoPE, vocabulary, tied embeddings, and the supported
 Q6_K, KV cache, deterministic generation, official chat templates, and
 optional PEFT LoRA projections. Sliding-window attention and custom RoPE
 scaling are rejected explicitly until their execution semantics are added.
+Current x86 real-model acceptance is limited to the pinned Qwen3-0.6B
+checkpoint; larger checkpoints are outside this acceptance matrix.
+
+Pass `--tokenizer-config tokenizer_config.json` together with `--tokenizer`
+when converting to bind an official chat template to the artifact. The exact
+UTF-8 configuration and its SHA-256 are stored as string metadata under
+`quantinfer.tokenizer.config_json` and `quantinfer.tokenizer.config_sha256`.
+The configuration is limited to 16 MiB and its template is compiled before
+publication. Native QIF profiles/codecs and GGUF preserve this information.
+The runtime validates the configuration digest before using its template;
+compatible GGUF `tokenizer.chat_template` strings are also supported.
+
+CLI `--chat` prefers the artifact's template and retains the existing Qwen3
+single-turn renderer for older artifacts. `--messages MESSAGES.json` and
+optional `--tools TOOLS.json` require an artifact-bound template and accept
+JSON arrays for multi-turn history and structured tool calls. HTTP generation
+accepts exactly one of `prompt`, `tokens`, or `messages`; `tools` and
+`enable_thinking` accompany structured messages. Raw prompts remain raw text.
+
+Generation uses `DecoderModel::forward_last` to project only the last hidden
+position while advancing all input KV state. `forward` still returns logits
+for every input position. `prefill_last` and `generate_stream_with_prefill`
+bound prompt activation buffers by a caller-selected chunk size; CLI exposes
+this as `--prefill-chunk-size N`. Dense prefill projects the final row once,
+after every chunk has advanced the KV state.
+CPU loaders retain Q4_0 projection codes in packed form with F32 scales,
+using 20 bytes per 32 values instead of the logical representation's 36 bytes.
+This changes no QIF/GGUF bytes or quantization values. Tied floating embedding/head
+weights share storage on CPU when the head is absent or verified equal to the
+embedding transpose. A different explicit head keeps its original values.
+The CPU head operator consumes the shared layout directly; flat tensor access
+can materialize a compatible row-major view. Profile reports expose the saved
+head bytes and actual dispatch; preflight memory budgets remain conservative.
+
+CPU `--threads N` enables output-channel parallelism during single-token decode
+and row parallelism during prefill. Inference profiles supply their own thread
+count. With `cpu-simd`, native row-major Q8_0/Q4_0 projections use AVX2/AVX-512
+updates when available; unavailable ISAs retain the scalar fallback. Profile
+reports include the actual dispatch decisions by dtype/layout and the effective
+thread count. See [CPU execution](../../backends/cpu/README.md) for the K-quant,
+worker-pool and numerical-reduction boundaries.
 
 ### Llama Dense
 

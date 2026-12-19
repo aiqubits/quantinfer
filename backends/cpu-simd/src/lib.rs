@@ -39,6 +39,45 @@ impl ScaledAdd {
     }
 }
 
+type Q8AddFn = unsafe fn(&mut [f32; 32], f32, f32, &[i8; 32]);
+type Q4AddFn = unsafe fn(&mut [f32; 32], f32, f32, &[u8; 32]);
+
+/// Contiguous output-channel updates for native row-major Q8_0/Q4_0.
+/// Multiplication and addition order matches the scalar reference (no FMA).
+#[derive(Debug, Clone, Copy)]
+pub struct QuantizedAdd {
+    q8: Q8AddFn,
+    q4: Q4AddFn,
+}
+
+impl QuantizedAdd {
+    pub fn for_isa(isa: SimdIsa) -> Option<Self> {
+        match isa {
+            #[cfg(target_arch = "x86_64")]
+            SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => Some(Self {
+                q8: x86::q8_add_avx2,
+                q4: x86::q4_add_avx2,
+            }),
+            #[cfg(target_arch = "x86_64")]
+            SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => Some(Self {
+                q8: x86::q8_add_avx512,
+                q4: x86::q4_add_avx512,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn q8(self, output: &mut [f32; 32], left: f32, scale: f32, values: &[i8; 32]) {
+        // SAFETY: ISA checked by constructor; all arrays contain 32 values.
+        unsafe { (self.q8)(output, left, scale, values) }
+    }
+
+    pub fn q4(self, output: &mut [f32; 32], left: f32, scale: f32, values: &[u8; 32]) {
+        // SAFETY: ISA checked by constructor; all arrays contain 32 values.
+        unsafe { (self.q4)(output, left, scale, values) }
+    }
+}
+
 type Q8DotFn = unsafe fn(&[f32; 32], f32, &[i8; 32]) -> f32;
 type Q4DotFn = unsafe fn(&[f32; 32], f32, &[u8; 32]) -> f32;
 
@@ -96,6 +135,104 @@ fn scalar_tail(output: &mut [f32], input: &[f32], factor: f32) {
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     use std::arch::x86_64::*;
+
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn q8_add_avx2(
+        output: &mut [f32; 32],
+        left: f32,
+        scale: f32,
+        values: &[i8; 32],
+    ) {
+        let factors = _mm256_set1_ps(left);
+        let scales = _mm256_set1_ps(scale);
+        for index in (0..32).step_by(8) {
+            // SAFETY: fixed 32-element arrays; each iteration accesses 8 elements.
+            unsafe {
+                let codes = _mm_loadl_epi64(values.as_ptr().add(index).cast());
+                let weights =
+                    _mm256_mul_ps(scales, _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(codes)));
+                let previous = _mm256_loadu_ps(output.as_ptr().add(index));
+                let result = _mm256_add_ps(previous, _mm256_mul_ps(factors, weights));
+                _mm256_storeu_ps(output.as_mut_ptr().add(index), result);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    pub(super) unsafe fn q8_add_avx512(
+        output: &mut [f32; 32],
+        left: f32,
+        scale: f32,
+        values: &[i8; 32],
+    ) {
+        let factors = _mm512_set1_ps(left);
+        let scales = _mm512_set1_ps(scale);
+        for index in (0..32).step_by(16) {
+            // SAFETY: fixed 32-element arrays; each iteration accesses 16 elements.
+            unsafe {
+                let codes = _mm_loadu_si128(values.as_ptr().add(index).cast());
+                let weights =
+                    _mm512_mul_ps(scales, _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(codes)));
+                let previous = _mm512_loadu_ps(output.as_ptr().add(index));
+                let result = _mm512_add_ps(previous, _mm512_mul_ps(factors, weights));
+                _mm512_storeu_ps(output.as_mut_ptr().add(index), result);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn q4_add_avx2(
+        output: &mut [f32; 32],
+        left: f32,
+        scale: f32,
+        values: &[u8; 32],
+    ) {
+        let factors = _mm256_set1_ps(left);
+        let scales = _mm256_set1_ps(scale);
+        for index in (0..32).step_by(8) {
+            // SAFETY: fixed 32-element arrays; each iteration accesses 8 elements.
+            unsafe {
+                let codes = _mm_loadl_epi64(values.as_ptr().add(index).cast());
+                let weights = _mm256_mul_ps(
+                    scales,
+                    _mm256_sub_ps(
+                        _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(codes)),
+                        _mm256_set1_ps(8.0),
+                    ),
+                );
+                let previous = _mm256_loadu_ps(output.as_ptr().add(index));
+                let result = _mm256_add_ps(previous, _mm256_mul_ps(factors, weights));
+                _mm256_storeu_ps(output.as_mut_ptr().add(index), result);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    pub(super) unsafe fn q4_add_avx512(
+        output: &mut [f32; 32],
+        left: f32,
+        scale: f32,
+        values: &[u8; 32],
+    ) {
+        let factors = _mm512_set1_ps(left);
+        let scales = _mm512_set1_ps(scale);
+        for index in (0..32).step_by(16) {
+            // SAFETY: fixed 32-element arrays; each iteration accesses 16 elements.
+            unsafe {
+                let codes = _mm_loadu_si128(values.as_ptr().add(index).cast());
+                let weights = _mm512_mul_ps(
+                    scales,
+                    _mm512_sub_ps(
+                        _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(codes)),
+                        _mm512_set1_ps(8.0),
+                    ),
+                );
+                let previous = _mm512_loadu_ps(output.as_ptr().add(index));
+                let result = _mm512_add_ps(previous, _mm512_mul_ps(factors, weights));
+                _mm512_storeu_ps(output.as_mut_ptr().add(index), result);
+            }
+        }
+    }
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn q8_avx2(input: &[f32; 32], scale: f32, values: &[i8; 32]) -> f32 {
@@ -263,7 +400,47 @@ mod arm {
 
 #[cfg(test)]
 mod tests {
-    use super::{QuantizedDot, ScaledAdd, SimdIsa};
+    use super::{QuantizedAdd, QuantizedDot, ScaledAdd, SimdIsa};
+
+    #[test]
+    fn native_quantized_updates_preserve_scalar_rounding_and_memory_bounds() {
+        let q8 = std::array::from_fn(|i| (i as i16 * 7 - 128) as i8);
+        let q4 = std::array::from_fn(|i| (i % 16) as u8);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512, SimdIsa::Neon] {
+            let Some(kernel) = QuantizedAdd::for_isa(isa) else {
+                continue;
+            };
+            for scale in [0.037, -0.23, 0.0] {
+                let mut q8_actual = [0.13; 34];
+                let mut q4_actual = [0.13; 34];
+                let mut q8_expected = [0.13; 32];
+                let mut q4_expected = [0.13; 32];
+                for left in [1.123, -0.347] {
+                    kernel.q8(
+                        (&mut q8_actual[1..33]).try_into().unwrap(),
+                        left,
+                        scale,
+                        &q8,
+                    );
+                    kernel.q4(
+                        (&mut q4_actual[1..33]).try_into().unwrap(),
+                        left,
+                        scale,
+                        &q4,
+                    );
+                    for i in 0..32 {
+                        q8_expected[i] += left * (scale * f32::from(q8[i]));
+                        q4_expected[i] += left * (scale * (f32::from(q4[i]) - 8.0));
+                    }
+                }
+                assert_eq!(q8_actual[1..33], q8_expected, "{isa:?}");
+                assert_eq!(q4_actual[1..33], q4_expected, "{isa:?}");
+                assert_eq!((q8_actual[0], q8_actual[33]), (0.13, 0.13));
+                assert_eq!((q4_actual[0], q4_actual[33]), (0.13, 0.13));
+            }
+            println!("verified native quantized updates {isa:?}");
+        }
+    }
 
     #[test]
     fn available_kernels_match_the_scalar_reference() {

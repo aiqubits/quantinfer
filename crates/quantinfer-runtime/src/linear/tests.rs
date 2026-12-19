@@ -5,6 +5,73 @@ use quantinfer_format::{qif, GgufWriter, ModelManifest, TensorManifest};
 use quantinfer_quant::{quantize_q4_0, quantize_q4_k, quantize_q5_k, quantize_q6_k, quantize_q8_0};
 use std::collections::BTreeMap;
 
+#[test]
+fn tied_head_sharing_checks_both_physical_orientations_and_preserves_explicit_mismatches() {
+    use quantinfer_format::GgufValue;
+    for output_rows in [false, true] {
+        for dtype in [DType::F32, DType::F16, DType::BF16] {
+            let mut writer = GgufWriter::new();
+            if output_rows {
+                writer.insert_metadata("qwen3.embedding_length", GgufValue::U32(2));
+                writer
+                    .add_f32_tensor("token_embd.weight", vec![2, 3], &[1., 2., 3., 4., 5., 6.])
+                    .unwrap();
+            }
+            let values = if output_rows {
+                vec![1., 2., 3., 4., 5., 6.]
+            } else {
+                vec![1., 3., 5., 2., 4., 6.]
+            };
+            match dtype {
+                DType::F32 => writer
+                    .add_f32_tensor("output.weight", vec![2, 3], &values)
+                    .unwrap(),
+                DType::F16 => writer
+                    .add_f16_tensor("output.weight", vec![2, 3], &values)
+                    .unwrap(),
+                DType::BF16 => writer
+                    .add_bf16_tensor("output.weight", vec![2, 3], &values)
+                    .unwrap(),
+                _ => unreachable!(),
+            }
+            let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
+            let mut embedding = Tensor::from_f32(vec![3, 2], vec![1., 2., 3., 4., 5., 6.]).unwrap();
+            let head = try_shared_lm_head(&reader, "output.weight", &mut embedding)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                head.shared_transpose_source_f32().unwrap().as_ptr(),
+                embedding.as_f32().unwrap().as_ptr()
+            );
+            assert_eq!(head.as_f32().unwrap(), &[1., 3., 5., 2., 4., 6.]);
+        }
+    }
+    let mut writer = GgufWriter::new();
+    writer
+        .add_f32_tensor("output.weight", vec![2, 3], &[9., 3., 5., 2., 4., 6.])
+        .unwrap();
+    let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
+    let mut embedding = Tensor::from_f32(vec![3, 2], vec![1., 2., 3., 4., 5., 6.]).unwrap();
+    assert!(try_shared_lm_head(&reader, "output.weight", &mut embedding)
+        .unwrap()
+        .is_none());
+    assert_eq!(embedding.as_f32().unwrap(), &[1., 2., 3., 4., 5., 6.]);
+    assert_eq!(
+        load_native_float(&reader, "output.weight")
+            .unwrap()
+            .as_f32()
+            .unwrap()[0],
+        9.
+    );
+    assert!(
+        try_shared_lm_head(&reader, "missing.weight", &mut embedding)
+            .unwrap()
+            .unwrap()
+            .shared_transpose_source_f32()
+            .is_some()
+    );
+}
+
 fn physical_source(dtype: DType, shape: &[usize], values: &[f32]) -> GgufReader {
     let mut writer = GgufWriter::new();
     let tensor = Tensor::from_f32(shape.to_vec(), values.to_vec()).unwrap();
@@ -135,6 +202,18 @@ fn non_square_core_matrices_follow_each_layout_and_dimension_order() {
                     _ => {}
                 }
                 let output = actual.matmul(&CpuScalar::new(), &input_tensor).unwrap();
+                let prepared =
+                    load_linear_for_backend(&reader, "weight", &CpuScalar::new(), None).unwrap();
+                if dtype == DType::Q4_0 {
+                    assert!(matches!(
+                        &prepared,
+                        LinearWeight::PackedQ4_0(_) | LinearWeight::PackedQ4_0OutputRows(_)
+                    ));
+                }
+                assert_eq!(
+                    prepared.matmul(&CpuScalar::new(), &input_tensor).unwrap(),
+                    output
+                );
                 for r in 0..rows {
                     for o in 0..columns {
                         let expected: f64 = (0..inner)

@@ -1971,6 +1971,7 @@ dependencies = [
  "quantinfer-runtime",
  "quantinfer-tokenizer",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -2074,6 +2075,7 @@ dependencies = [
  "quantinfer-backend-cpu-simd",
  "quantinfer-core",
  "quantinfer-kernel",
+ "rayon",
 ]
 
 [[package]]
@@ -2176,6 +2178,7 @@ dependencies = [
  "quantinfer-format",
  "quantinfer-model",
  "quantinfer-quant",
+ "quantinfer-tokenizer",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2243,6 +2246,7 @@ dependencies = [
 name = "quantinfer-runtime"
 version = "0.1.0"
 dependencies = [
+ "half",
  "quantinfer-backend-cpu",
  "quantinfer-core",
  "quantinfer-format",

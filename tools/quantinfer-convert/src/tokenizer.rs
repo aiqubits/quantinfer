@@ -1,9 +1,29 @@
 //! Hugging Face tokenizer metadata extraction.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use serde_json::Value;
+
+/// Preserve the original configuration bytes so its digest identifies the
+/// exact official template input, independently of container serialization.
+pub(crate) fn load_chat_config(path: &Path) -> Result<String, String> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?
+        .take(quantinfer_tokenizer::MAX_TOKENIZER_CONFIG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if bytes.len() > quantinfer_tokenizer::MAX_TOKENIZER_CONFIG_BYTES {
+        return Err("tokenizer configuration exceeds its byte limit".into());
+    }
+    let config = String::from_utf8(bytes)
+        .map_err(|e| format!("tokenizer configuration is not UTF-8: {e}"))?;
+    quantinfer_tokenizer::HuggingFaceChatTemplate::from_config_json(&config)
+        .map_err(|e| e.to_string())?;
+    Ok(config)
+}
 
 pub(crate) struct TokenizerMetadata {
     pub(crate) tokens: Vec<String>,

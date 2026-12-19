@@ -1,8 +1,8 @@
 //! Shared dense linear-weight loading and tensor transforms.
 
 use quantinfer_core::{
-    DType, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K,
-    QuantizedTensorQ6K, Shape, Tensor,
+    DType, PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Shape, Tensor,
 };
 use quantinfer_format::{GgmlType, GgufReader};
 use quantinfer_kernel::KernelBackend;
@@ -15,6 +15,8 @@ pub enum LinearWeight {
     F32(Tensor),
     Q8_0(QuantizedTensor),
     Q4_0(QuantizedTensor4),
+    PackedQ4_0(PackedQuantizedTensor4),
+    PackedQ4_0OutputRows(PackedQuantizedTensor4),
     Q4_K(QuantizedTensorQ4K),
     Q5_K(QuantizedTensorQ5K),
     Q6_K(QuantizedTensorQ6K),
@@ -35,6 +37,7 @@ impl LinearWeight {
             Self::F32(tensor) => tensor.shape(),
             Self::Q8_0(tensor) | Self::Q8_0OutputRows(tensor) => tensor.shape(),
             Self::Q4_0(tensor) | Self::Q4_0OutputRows(tensor) => tensor.shape(),
+            Self::PackedQ4_0(tensor) | Self::PackedQ4_0OutputRows(tensor) => tensor.shape(),
             Self::Q4_K(tensor) | Self::Q4_KOutputRows(tensor) => tensor.shape(),
             Self::Q5_K(tensor) | Self::Q5_KOutputRows(tensor) => tensor.shape(),
             Self::Q6_K(tensor) | Self::Q6_KOutputRows(tensor) => tensor.shape(),
@@ -46,7 +49,10 @@ impl LinearWeight {
         match self {
             Self::F32(_) => DType::F32,
             Self::Q8_0(_) | Self::Q8_0OutputRows(_) => DType::Q8_0,
-            Self::Q4_0(_) | Self::Q4_0OutputRows(_) => DType::Q4_0,
+            Self::Q4_0(_)
+            | Self::Q4_0OutputRows(_)
+            | Self::PackedQ4_0(_)
+            | Self::PackedQ4_0OutputRows(_) => DType::Q4_0,
             Self::Q4_K(_) | Self::Q4_KOutputRows(_) => DType::Q4_K,
             Self::Q5_K(_) | Self::Q5_KOutputRows(_) => DType::Q5_K,
             Self::Q6_K(_) | Self::Q6_KOutputRows(_) => DType::Q6_K,
@@ -59,6 +65,10 @@ impl LinearWeight {
             Self::F32(weight) => Ok(backend.matmul(input, weight)?),
             Self::Q8_0(weight) => Ok(backend.matmul_q8_0(input, weight)?),
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
+            Self::PackedQ4_0(weight) => Ok(backend.matmul_q4_0_packed(input, weight)?),
+            Self::PackedQ4_0OutputRows(weight) => {
+                Ok(backend.matmul_q4_0_packed_output_rows(input, weight)?)
+            }
             Self::Q4_K(weight) => Ok(backend.matmul_q4_k(input, weight)?),
             Self::Q5_K(weight) => Ok(backend.matmul_q5_k(input, weight)?),
             Self::Q6_K(weight) => Ok(backend.matmul_q6_k(input, weight)?),
@@ -72,6 +82,108 @@ impl LinearWeight {
             }
         }
     }
+}
+
+pub(crate) fn load_linear_for_backend(
+    reader: &GgufReader,
+    name: &str,
+    backend: &impl KernelBackend,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    if backend.supports_packed_q4_0() && reader.tensor_info(name)?.dtype == GgmlType::Q4_0 {
+        return if reader.matrix_uses_output_rows(name)? {
+            crate::ggml::load_ggml_packed_q4(reader, name, rope_heads)
+        } else {
+            Ok(LinearWeight::PackedQ4_0(reader.tensor_q4_0_packed(name)?))
+        };
+    }
+    if reader.uses_ggml_output_rows()? {
+        crate::ggml::load_ggml_linear(reader, name, rope_heads)
+    } else {
+        load_linear(reader, name)
+    }
+}
+
+/// Share only a missing tied head or an explicitly verified floating transpose.
+/// A different explicit head keeps its existing independent weight semantics.
+pub(crate) fn try_shared_lm_head(
+    reader: &GgufReader,
+    name: &str,
+    embedding: &mut Tensor,
+) -> Result<Option<Tensor>> {
+    let &[vocabulary, hidden] = embedding.shape().dims() else {
+        return Ok(None);
+    };
+    let info = match reader.tensor_info(name) {
+        Ok(info) => info,
+        Err(_) => return Ok(Some(embedding.shared_transpose_f32()?)),
+    };
+    if info.shape != [hidden, vocabulary]
+        || !matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16)
+    {
+        return Ok(None);
+    }
+    let output_rows = reader.matrix_uses_output_rows(name)?;
+    let data = reader.tensor_data(name)?;
+    let bytes = data.as_ref();
+    let width = if info.dtype == GgmlType::F32 { 4 } else { 2 };
+    let expected_bytes = hidden
+        .checked_mul(vocabulary)
+        .and_then(|n| n.checked_mul(width))
+        .ok_or_else(|| RuntimeError::InvalidInput("LM head size overflows usize".into()))?;
+    if bytes.len() != expected_bytes {
+        return Err(RuntimeError::InvalidInput(
+            "LM head byte length does not match shape".into(),
+        ));
+    }
+    let values = embedding.as_f32()?;
+    let value = |index: usize| {
+        let offset = index * width;
+        match info.dtype {
+            GgmlType::F32 => f32::from_le_bytes(
+                bytes[offset..offset + 4]
+                    .try_into()
+                    .expect("checked F32 length"),
+            ),
+            GgmlType::F16 => half::f16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .expect("checked F16 length"),
+            )
+            .to_f32(),
+            GgmlType::BF16 => half::bf16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .expect("checked BF16 length"),
+            )
+            .to_f32(),
+            _ => unreachable!("checked floating dtype"),
+        }
+    };
+    if output_rows {
+        for (index, &expected) in values.iter().enumerate() {
+            if value(index).to_bits() != expected.to_bits() {
+                return Ok(None);
+            }
+        }
+    } else {
+        // Bound the working set of both physical orientations while comparing.
+        for h in (0..hidden).step_by(64) {
+            for v in (0..vocabulary).step_by(64) {
+                for column in h..(h + 64).min(hidden) {
+                    for row in v..(v + 64).min(vocabulary) {
+                        if value(column * vocabulary + row).to_bits()
+                            != values[row * hidden + column].to_bits()
+                        {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    drop(data);
+    Ok(Some(embedding.shared_transpose_f32()?))
 }
 
 pub(crate) fn load_linear(reader: &GgufReader, name: &str) -> Result<LinearWeight> {

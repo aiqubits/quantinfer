@@ -120,6 +120,33 @@ impl KvCache {
         }
         let key_values = key.as_f32()?;
         let value_values = value.as_f32()?;
+        let width = self
+            .num_key_value_heads
+            .checked_mul(self.head_dim)
+            .ok_or_else(|| RuntimeError::InvalidInput("KV row width overflows usize".into()))?;
+        let required = new_length.checked_mul(width).ok_or_else(|| {
+            RuntimeError::InvalidInput("KV allocation size overflows usize".into())
+        })?;
+        let maximum = self
+            .max_sequence_length
+            .checked_mul(width)
+            .ok_or_else(|| RuntimeError::InvalidInput("KV capacity overflows usize".into()))?;
+        // Vec's ordinary amortized growth can exceed a non-power-of-two context
+        // budget. Keep growth bounded, while retaining geometric reuse below it.
+        for values in [&mut layer_cache.keys, &mut layer_cache.values] {
+            if values.capacity() < required {
+                let target = required
+                    .max(values.capacity().saturating_mul(2))
+                    .min(maximum);
+                values
+                    .try_reserve_exact(target - values.len())
+                    .map_err(|_| {
+                        RuntimeError::InvalidInput(
+                            "cannot allocate KV cache within its capacity".into(),
+                        )
+                    })?;
+            }
+        }
         layer_cache.keys.extend_from_slice(key_values);
         layer_cache.values.extend_from_slice(value_values);
         layer_cache.sequence_length = new_length;
@@ -183,6 +210,21 @@ impl KvCache {
             .sum()
     }
 
+    /// Actual retained key/value allocations; excludes attention scratch.
+    pub fn allocated_bytes(&self) -> usize {
+        self.layers
+            .iter()
+            .map(|layer| {
+                (layer.keys.capacity() + layer.values.capacity()) * std::mem::size_of::<f32>()
+            })
+            .sum()
+    }
+
+    pub fn workspace_allocated_bytes(&self) -> usize {
+        self.attention_scores.capacity() * std::mem::size_of::<f32>()
+    }
+
+    /// Configured logical key/value limit, rather than current Vec allocations.
     pub fn capacity_bytes(&self) -> usize {
         self.layers.len()
             * self.max_sequence_length
@@ -204,5 +246,27 @@ mod tests {
         let kv = Tensor::from_f32(vec![1, 1, 2], vec![0.0, 0.0]).unwrap();
         cache.append(0, &kv, &kv).unwrap();
         assert!(cache.validate_layout(2, 1, 2).is_err());
+    }
+
+    #[test]
+    fn non_power_of_two_context_does_not_overallocate_its_kv_budget() {
+        let mut cache = KvCache::new(2, 13, 1, 4).unwrap();
+        let kv = Tensor::from_f32(vec![1, 1, 4], vec![1.0; 4]).unwrap();
+        assert_eq!(cache.allocated_bytes(), 0);
+        for position in 1..=13 {
+            for layer in 0..2 {
+                cache.append(layer, &kv, &kv).unwrap();
+            }
+            assert_eq!(cache.memory_bytes(), position * 2 * 4 * 2 * 4);
+            assert!(cache.allocated_bytes() >= cache.memory_bytes());
+            assert!(cache.allocated_bytes() <= cache.capacity_bytes());
+        }
+        let allocated = cache.allocated_bytes();
+        assert_eq!(allocated, cache.capacity_bytes());
+        assert!(cache.append(0, &kv, &kv).is_err());
+        assert_eq!(cache.sequence_length(0).unwrap(), 13);
+        cache.clear();
+        assert_eq!(cache.memory_bytes(), 0);
+        assert_eq!(cache.allocated_bytes(), allocated);
     }
 }

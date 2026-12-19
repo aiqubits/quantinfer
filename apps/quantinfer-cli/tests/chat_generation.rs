@@ -1,0 +1,197 @@
+use quantinfer_format::{sha256_hex, GgufValue, GgufWriter};
+use quantinfer_tokenizer::{TOKENIZER_CONFIG_METADATA_KEY, TOKENIZER_CONFIG_SHA256_KEY};
+use std::{fs, process::Command};
+
+fn fixture(path: &std::path::Path, with_template: bool) {
+    let mut writer = GgufWriter::new();
+    writer.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
+    for (key, value) in [
+        ("vocab_size", 4),
+        ("context_length", 16),
+        ("embedding_length", 8),
+        ("feed_forward_length", 16),
+        ("block_count", 1),
+        ("attention.head_count", 2),
+        ("attention.head_count_kv", 1),
+        ("attention.head_dim", 4),
+    ] {
+        writer.insert_metadata(format!("qwen3.{key}"), GgufValue::U32(value));
+    }
+    writer.insert_metadata("qwen3.tie_word_embeddings", GgufValue::Bool(true));
+    writer.insert_metadata(
+        "tokenizer.ggml.tokens",
+        GgufValue::Array(
+            ["a", "b", "c", "d"]
+                .into_iter()
+                .map(|s| GgufValue::String(s.into()))
+                .collect(),
+        ),
+    );
+    if with_template {
+        let config = r#"{"chat_template":"b{{ messages[0].content }}{% if tools %}d{% endif %}"}"#;
+        writer.insert_metadata(
+            TOKENIZER_CONFIG_METADATA_KEY,
+            GgufValue::String(config.into()),
+        );
+        writer.insert_metadata(
+            TOKENIZER_CONFIG_SHA256_KEY,
+            GgufValue::String(sha256_hex(config.as_bytes())),
+        );
+    }
+    for (name, shape) in [
+        ("token_embd.weight", vec![4, 8]),
+        ("output_norm.weight", vec![8]),
+        ("blk.0.attn_norm.weight", vec![8]),
+        ("blk.0.attn_q_norm.weight", vec![4]),
+        ("blk.0.attn_k_norm.weight", vec![4]),
+        ("blk.0.ffn_norm.weight", vec![8]),
+        ("blk.0.attn_q.weight", vec![8, 8]),
+        ("blk.0.attn_k.weight", vec![8, 4]),
+        ("blk.0.attn_v.weight", vec![8, 4]),
+        ("blk.0.attn_output.weight", vec![8, 8]),
+        ("blk.0.ffn_gate.weight", vec![8, 16]),
+        ("blk.0.ffn_up.weight", vec![8, 16]),
+        ("blk.0.ffn_down.weight", vec![16, 8]),
+    ] {
+        let count: usize = shape.iter().product();
+        let values: Vec<f32> = (0..count)
+            .map(|i| {
+                if shape.len() == 1 {
+                    1.0
+                } else {
+                    (i % 17) as f32 * 0.01 - 0.08
+                }
+            })
+            .collect();
+        writer.add_f32_tensor(name, shape, &values).unwrap();
+    }
+    fs::write(path, writer.finish().unwrap()).unwrap();
+}
+
+fn run(path: &std::path::Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+        .arg("generate")
+        .arg("--input")
+        .arg(path)
+        .args([
+            "--max-new-tokens",
+            "1",
+            "--max-sequence-length",
+            "8",
+            "--prefill-chunk-size",
+            "1",
+        ])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn tokens(output: &std::process::Output, key: &str) -> Vec<usize> {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8_lossy(&output.stdout);
+    serde_json::from_str(
+        text.lines()
+            .find_map(|line| line.strip_prefix(key))
+            .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn cli_uses_model_bound_templates_for_prompt_and_structured_messages() {
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("model.gguf");
+    fixture(&model, true);
+    let messages = root.path().join("messages.json");
+    let tools = root.path().join("tools.json");
+    fs::write(&messages, r#"[{"role":"user","content":"c"}]"#).unwrap();
+    fs::write(
+        &tools,
+        r#"[{"type":"function","function":{"name":"test"}}]"#,
+    )
+    .unwrap();
+    let expected = run(&model, &["--tokens", "1,2"]);
+    let report = root.path().join("profile.json");
+    let profiled = run(
+        &model,
+        &[
+            "--tokens",
+            "1,2",
+            "--threads",
+            "4",
+            "--profile-report",
+            report.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        tokens(&profiled, "generated_tokens="),
+        tokens(&expected, "generated_tokens=")
+    );
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let execution = &report["metrics"]["cpu_execution"];
+    assert_eq!(execution["requested_threads"], 4);
+    assert!(execution["effective_threads"]
+        .as_u64()
+        .is_some_and(|n| (1..=4).contains(&n)));
+    assert_eq!(execution["matmul_dispatch"].as_array().unwrap().len(), 2);
+    assert_eq!(report["metrics"]["shared_lm_head_bytes"], 128);
+    assert!(execution["matmul_dispatch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["layout"] == "output_rows" && d["kernel"] == "f32_output_dot"));
+    for args in [
+        vec!["--tokens", "1", "--threads", "0"],
+        vec![
+            "--tokens",
+            "1",
+            "--threads",
+            "2",
+            "--inference-profile",
+            "x",
+        ],
+    ] {
+        assert!(!run(&model, &args).status.success());
+    }
+    for actual in [
+        run(&model, &["--prompt", "c", "--chat"]),
+        run(&model, &["--messages", messages.to_str().unwrap()]),
+    ] {
+        assert_eq!(tokens(&actual, "prompt_tokens="), [1, 2]);
+        assert_eq!(
+            tokens(&actual, "generated_tokens="),
+            tokens(&expected, "generated_tokens=")
+        );
+    }
+    let actual = run(
+        &model,
+        &[
+            "--messages",
+            messages.to_str().unwrap(),
+            "--tools",
+            tools.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tokens(&actual, "prompt_tokens="), [1, 2, 3]);
+    let without = root.path().join("without.gguf");
+    fixture(&without, false);
+    assert!(!run(&without, &["--messages", messages.to_str().unwrap()])
+        .status
+        .success());
+    assert!(!run(
+        &model,
+        &["--prompt", "c", "--tools", tools.to_str().unwrap()]
+    )
+    .status
+    .success());
+    assert!(!run(
+        &model,
+        &["--messages", messages.to_str().unwrap(), "--tokens", "1"]
+    )
+    .status
+    .success());
+}

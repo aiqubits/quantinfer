@@ -1,13 +1,41 @@
 //! GGML matrix layout and projection-row transforms.
 
 use quantinfer_core::{
-    QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K,
-    Tensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
+    PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
+    QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE,
+    Q8_0_BLOCK_SIZE,
 };
 use quantinfer_format::{qk_channel, GgmlType, GgufReader};
 
 use super::loader::load_ggml_as_float;
 use crate::{linear::LinearWeight, Result, RuntimeError};
+
+pub(crate) fn load_ggml_packed_q4(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    let weight = reader.tensor_q4_0_packed(name)?;
+    let &[input, output] = weight.shape().dims() else {
+        return Err(RuntimeError::InvalidInput(
+            "packed Q4_0 projection must be rank 2".into(),
+        ));
+    };
+    if !input.is_multiple_of(Q4_0_BLOCK_SIZE) {
+        return Err(RuntimeError::InvalidInput(
+            "packed Q4_0 output rows require block-aligned input".into(),
+        ));
+    }
+    let weight = if let Some(dim) = rope_head_dim(name, output, rope_heads)? {
+        PackedQuantizedTensor4::from_blocks(
+            weight.shape().clone(),
+            reorder_ggml_rows(weight.blocks(), input / Q4_0_BLOCK_SIZE, dim),
+        )?
+    } else {
+        weight
+    };
+    Ok(LinearWeight::PackedQ4_0OutputRows(weight))
+}
 
 pub(crate) fn load_ggml_linear(
     reader: &GgufReader,
