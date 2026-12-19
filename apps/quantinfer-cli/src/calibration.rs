@@ -88,17 +88,33 @@ pub(crate) fn collect_imatrix(options: &Options<'_>) -> Result<(), String> {
         }
         let value: serde_json::Value = serde_json::from_str(&line)
             .map_err(|error| format!("invalid calibration JSON at line {line_number}: {error}"))?;
-        let text = value
-            .as_str()
-            .or_else(|| value.get("text").and_then(serde_json::Value::as_str))
-            .ok_or_else(|| format!("calibration line {line_number} requires a text string"))?;
-        let tokens = tokenizer
-            .encode(text)
-            .map_err(|error| format!("cannot tokenize calibration line {line_number}: {error}"))?;
+        let tokens: Vec<usize> = if let Some(tokens) = value.get("tokens") {
+            if value.get("text").is_some() {
+                return Err(format!(
+                    "calibration line {line_number} must supply text or tokens, not both"
+                ));
+            }
+            serde_json::from_value(tokens.clone()).map_err(|error| {
+                format!("invalid calibration tokens at line {line_number}: {error}")
+            })?
+        } else {
+            let text = value
+                .as_str()
+                .or_else(|| value.get("text").and_then(serde_json::Value::as_str))
+                .ok_or_else(|| format!("calibration line {line_number} requires text or tokens"))?;
+            tokenizer.encode(text).map_err(|error| {
+                format!("cannot tokenize calibration line {line_number}: {error}")
+            })?
+        };
         if tokens.is_empty() || tokens.len() > context {
             return Err(format!(
                 "calibration line {line_number} has {} tokens and requires 1 to {context}",
                 tokens.len()
+            ));
+        }
+        if tokens.iter().any(|&token| token >= model.vocab_size()) {
+            return Err(format!(
+                "calibration line {line_number} contains a token outside the model vocabulary"
             ));
         }
         let mut cache = model

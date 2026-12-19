@@ -1,0 +1,381 @@
+#![cfg(feature = "cpu")]
+//! Public-cohort likelihood scoring against independent Transformers F32.
+use quantinfer::{
+    cpu::{resolve_backend, CpuModel, ModelSource},
+    format::{sha256_hex, sha256_reader, GgmlType},
+    runtime::{DecoderModel, KvCache},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    path::{Path, PathBuf},
+};
+
+fn nll(logits: &[f32], target: usize) -> f64 {
+    assert!(target < logits.len() && logits.iter().all(|v| v.is_finite()));
+    let maximum = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max) as f64;
+    maximum
+        + logits
+            .iter()
+            .map(|&v| (f64::from(v) - maximum).exp())
+            .sum::<f64>()
+            .ln()
+        - f64::from(logits[target])
+}
+
+fn tokens(value: &Value) -> Vec<usize> {
+    serde_json::from_value(value.clone()).unwrap()
+}
+fn numbers(value: &Value) -> Vec<f64> {
+    serde_json::from_value(value.clone()).unwrap()
+}
+fn hash_file(path: &Path) -> String {
+    sha256_reader(&mut fs::File::open(path).unwrap()).unwrap()
+}
+fn cache_length(cache: &KvCache, expected: usize) {
+    for layer in 0..28 {
+        assert_eq!(cache.sequence_length(layer).unwrap(), expected);
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Scores {
+    perplexity: Vec<Vec<f64>>,
+    tasks: Vec<Vec<Vec<f64>>>,
+}
+
+fn score(model: &CpuModel, reference: &Value) -> Scores {
+    let vocabulary = model.vocab_size();
+    assert_eq!(vocabulary, 151936);
+    let mut perplexity = Vec::new();
+    for (index, window) in reference["perplexity_windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let window = tokens(window);
+        assert_eq!(window.len(), 129);
+        let mut cache = model.new_cache(512).unwrap();
+        let logits = model.forward(&window[..128], &mut cache).unwrap();
+        cache_length(&cache, 128);
+        let logits = logits.as_f32().unwrap();
+        assert_eq!(logits.len(), 128 * vocabulary);
+        perplexity.push(
+            logits
+                .chunks_exact(vocabulary)
+                .zip(&window[1..])
+                .map(|(row, &target)| nll(row, target))
+                .collect(),
+        );
+        println!("public_perplexity_window={}/8", index + 1);
+    }
+    let mut tasks = Vec::new();
+    for task in reference["tasks"].as_array().unwrap() {
+        let context = tokens(&task["context_tokens"]);
+        let mut cache = model.new_cache(512).unwrap();
+        let first = model.prefill_last(&context, &mut cache, 128).unwrap();
+        cache_length(&cache, context.len());
+        let mut choices = Vec::new();
+        for choice in task["choices"].as_array().unwrap() {
+            let choice = tokens(choice);
+            assert!(!choice.is_empty() && context.len() + choice.len() <= 512);
+            let mut losses = vec![nll(first.as_f32().unwrap(), choice[0])];
+            if choice.len() > 1 {
+                let mut branch = cache.clone();
+                let logits = model
+                    .forward(&choice[..choice.len() - 1], &mut branch)
+                    .unwrap();
+                cache_length(&branch, context.len() + choice.len() - 1);
+                losses.extend(
+                    logits
+                        .as_f32()
+                        .unwrap()
+                        .chunks_exact(vocabulary)
+                        .zip(&choice[1..])
+                        .map(|(row, &target)| nll(row, target)),
+                );
+            }
+            assert_eq!(losses.len(), choice.len());
+            choices.push(losses);
+        }
+        assert_eq!(choices.len(), 2);
+        tasks.push(choices);
+        println!("public_piqa_question={}/32", tasks.len());
+    }
+    Scores { perplexity, tasks }
+}
+
+fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, Value> {
+    let source = ModelSource::open(path).unwrap();
+    let reader = source.open_reader(None).unwrap();
+    reader.verify_qif().unwrap();
+    let spec = CpuModel::spec_from_gguf(&reader, None).unwrap();
+    assert_eq!(spec.architecture, "qwen3");
+    assert_eq!(spec.layers.len(), 28);
+    let expected = reference["source_nonprojection_sha256"]
+        .as_object()
+        .unwrap();
+    assert_eq!(expected.len(), 115);
+    let mut projection_count = 0;
+    let mut kinds = BTreeSet::new();
+    let mut inventory = BTreeMap::new();
+    for tensor in reader.tensors() {
+        let hash = sha256_hex(reader.tensor_data(&tensor.name).unwrap().as_ref());
+        if let Some(expected) = expected.get(&tensor.name) {
+            assert_eq!(tensor.dtype, GgmlType::F32);
+            assert_eq!(
+                hash,
+                expected.as_str().unwrap(),
+                "untouched {}",
+                tensor.name
+            );
+        } else {
+            assert!(tensor.name.starts_with("blk.") && tensor.shape.len() == 2);
+            projection_count += 1;
+            kinds.insert(format!("{:?}", tensor.dtype));
+            if variant != "mixed" {
+                assert_eq!(format!("{:?}", tensor.dtype).to_lowercase(), variant);
+            }
+        }
+        inventory.insert(tensor.name.clone(),json!({"shape":tensor.shape,"dtype":format!("{:?}",tensor.dtype),
+            "output_rows":tensor.shape.len()==2 && reader.matrix_uses_output_rows(&tensor.name).unwrap(),"bytes":tensor.size,"sha256":hash}));
+    }
+    assert_eq!(projection_count, 196);
+    assert_eq!(inventory.len(), 311);
+    if variant == "mixed" {
+        assert!(
+            kinds.len() >= 2,
+            "a mixed model must actually select multiple precisions"
+        );
+    }
+    inventory
+}
+
+fn expected_scores(reference: &Value) -> Scores {
+    Scores {
+        perplexity: reference["perplexity_nll"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(numbers)
+            .collect(),
+        tasks: reference["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t["reference_nll"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(numbers)
+                    .collect()
+            })
+            .collect(),
+    }
+}
+
+fn metrics(scores: &Scores, reference: &Value) -> Value {
+    let count = scores.perplexity.iter().map(Vec::len).sum::<usize>();
+    assert_eq!(count, 1024);
+    let mean = scores.perplexity.iter().flatten().sum::<f64>() / count as f64;
+    assert!(mean.is_finite() && mean >= 0.0);
+    let mut predictions = Vec::new();
+    let (mut correct, mut normalized_correct) = (0, 0);
+    for (index, choices) in scores.tasks.iter().enumerate() {
+        let total: Vec<_> = choices.iter().map(|c| c.iter().sum::<f64>()).collect();
+        let normalized: Vec<_> = total
+            .iter()
+            .zip(choices)
+            .map(|(s, c)| s / c.len() as f64)
+            .collect();
+        assert!(total.iter().all(|v| v.is_finite()));
+        let prediction = usize::from(total[1] < total[0]);
+        let normalized_prediction = usize::from(normalized[1] < normalized[0]);
+        let label = reference["tasks"][index]["label"].as_u64().unwrap() as usize;
+        correct += usize::from(prediction == label);
+        normalized_correct += usize::from(normalized_prediction == label);
+        predictions.push(json!({"index":index,"label":label,"prediction":prediction,"token_normalized_prediction":normalized_prediction,
+            "nll":total,"token_normalized_nll":normalized,"choice_lengths":choices.iter().map(Vec::len).collect::<Vec<_>>()}));
+    }
+    assert_eq!(predictions.len(), 32);
+    json!({"predicted_perplexity_tokens":count,"mean_nll":mean,"perplexity":mean.exp(),"correct":correct,
+        "token_normalized_correct":normalized_correct,"questions":predictions})
+}
+
+#[test]
+#[ignore = "requires pinned Qwen3 artifact and public-data independent reference"]
+fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
+    let executable_sha256 = hash_file(&env::current_exe().unwrap());
+    let path = PathBuf::from(env::var_os("QUANTINFER_QWEN3_TASK_MODEL").unwrap());
+    let reference_path = PathBuf::from(env::var_os("QUANTINFER_QWEN3_TASK_REFERENCE").unwrap());
+    let report_path = PathBuf::from(env::var_os("QUANTINFER_QWEN3_TASK_REPORT").unwrap());
+    assert!(
+        !report_path.exists(),
+        "retain previous reports, choose a new output"
+    );
+    let variant = env::var("QUANTINFER_QWEN3_TASK_VARIANT").unwrap();
+    assert!(["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed"].contains(&variant.as_str()));
+    let reference: Value = serde_json::from_slice(&fs::read(&reference_path).unwrap()).unwrap();
+    let protocol: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/qwen3-quality/protocol.json"
+    ))
+    .unwrap();
+    assert_eq!(reference["status"], "reference_complete");
+    if let Ok(commit) = env::var("GITHUB_SHA") {
+        assert_eq!(reference["source_commit"], commit);
+    }
+    assert_eq!(reference["protocol"], protocol);
+    assert_eq!(
+        reference["protocol_sha256"],
+        sha256_hex(include_bytes!(
+            "../../../tests/fixtures/qwen3-quality/protocol.json"
+        ))
+    );
+    assert_eq!(
+        reference["model_manifest_sha256"],
+        sha256_hex(include_bytes!(
+            "../../../model-zoo/manifests/qwen3-0.6b.json"
+        ))
+    );
+    assert_eq!(
+        reference["source_revision"],
+        "c1899de289a04d12100db370d81485cdf75e47ca"
+    );
+    for (index, task) in reference["tasks"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(task["index"], index);
+    }
+    let expected = expected_scores(&reference);
+    let baseline = metrics(&expected, &reference);
+    let source_inventory = inventory(&path, &reference, &variant);
+    let source = ModelSource::open(&path).unwrap();
+    let reader = source.open_reader(None).unwrap();
+    let backend = resolve_backend(&reader, None).unwrap();
+    let model = CpuModel::from_gguf(&reader, None, None).unwrap();
+    drop(reader);
+    let scores = score(&model, &reference);
+    drop(model);
+    let actual = metrics(&scores, &reference);
+    assert_eq!(
+        scores.perplexity.iter().map(Vec::len).collect::<Vec<_>>(),
+        expected.perplexity.iter().map(Vec::len).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        scores
+            .tasks
+            .iter()
+            .map(|choices| choices.iter().map(Vec::len).collect::<Vec<_>>())
+            .collect::<Vec<_>>(),
+        expected
+            .tasks
+            .iter()
+            .map(|choices| choices.iter().map(Vec::len).collect::<Vec<_>>())
+            .collect::<Vec<_>>()
+    );
+    let mut failures = Vec::new();
+    let ratio =
+        (actual["mean_nll"].as_f64().unwrap() - baseline["mean_nll"].as_f64().unwrap()).exp();
+    if !ratio.is_finite()
+        || ratio
+            > protocol["gates"]["maximum_perplexity_ratio"]
+                .as_f64()
+                .unwrap()
+    {
+        failures.push("perplexity regression");
+    }
+    for (metric, limit) in [
+        ("correct", "maximum_raw_accuracy_lost_questions"),
+        (
+            "token_normalized_correct",
+            "maximum_token_normalized_accuracy_lost_questions",
+        ),
+    ] {
+        if baseline[metric].as_i64().unwrap() - actual[metric].as_i64().unwrap()
+            > protocol["gates"][limit].as_i64().unwrap()
+        {
+            failures.push(metric);
+        }
+    }
+    let mut maximum = 0.0_f64;
+    for (a, b) in scores
+        .perplexity
+        .iter()
+        .flatten()
+        .chain(scores.tasks.iter().flatten().flatten())
+        .zip(
+            expected
+                .perplexity
+                .iter()
+                .flatten()
+                .chain(expected.tasks.iter().flatten().flatten()),
+        )
+    {
+        maximum = maximum.max((a - b).abs());
+    }
+    if variant == "f32"
+        && maximum
+            > protocol["gates"]["maximum_f32_token_nll_error"]
+                .as_f64()
+                .unwrap()
+    {
+        failures.push("independent F32 token likelihood");
+    }
+    let mut report = json!({"schema_version":1,"source_commit":env::var("GITHUB_SHA").ok(),"test_executable_sha256":executable_sha256,"status":"failed","quality_status":if failures.is_empty(){"passed"}else{"failed"},"artifact_verification_complete":false,"variant":variant,
+        "protocol":protocol,"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
+        "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
+        "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
+        "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
+        "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});
+    fs::write(&report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    if variant == "mixed" {
+        let selection: Value = serde_json::from_slice(
+            &fs::read(env::var_os("QUANTINFER_QWEN3_MIXED_REPORT").unwrap()).unwrap(),
+        )
+        .unwrap();
+        let budget = report["protocol"]["mixed_precision"]["maximum_encoded_weight_bytes"]
+            .as_u64()
+            .unwrap();
+        let encoded = source_inventory
+            .values()
+            .map(|v| v["bytes"].as_u64().unwrap())
+            .sum::<u64>();
+        assert!(encoded <= budget);
+        assert_eq!(selection["selected_encoded_weight_bytes"], encoded);
+        assert_eq!(selection["variant"], "mixed");
+        let package = PathBuf::from(env::var_os("QUANTINFER_QWEN3_TASK_PACKAGE").unwrap());
+        assert_eq!(inventory(&package, &reference, &variant), source_inventory);
+        let source = ModelSource::open(&package).unwrap();
+        let reader = source.open_reader(None).unwrap();
+        let model = CpuModel::from_gguf(&reader, None, None).unwrap();
+        drop(reader);
+        assert_eq!(
+            score(&model, &reference),
+            scores,
+            "all mixed package token likelihoods"
+        );
+        report["package_parity"] = json!(true);
+        report["mixed_selection"] = selection;
+    }
+    report["artifact_verification_complete"] = json!(true);
+    report["status"] = json!(if failures.is_empty() {
+        "passed"
+    } else {
+        "failed"
+    });
+    fs::write(&report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    assert!(
+        failures.is_empty(),
+        "quality failures: {failures:?}; see {}",
+        report_path.display()
+    );
+}
+
+#[test]
+fn likelihood_uses_stable_full_vocabulary_normalization() {
+    let expected = (1.0_f64 + (-1.0_f64).exp()).ln();
+    assert!((nll(&[1000.0, 999.0, -1000.0], 0) - expected).abs() < 1e-12);
+    assert!((nll(&[0.0, -1.0, -2000.0], 0) - expected).abs() < 1e-12);
+    assert!((nll(&[0.0, 0.0], 1) - 2.0_f64.ln()).abs() < 1e-12);
+}

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "model_manifest": "model-zoo/manifests/qwen3-0.6b.json",
+  "datasets": [
+    {"file":"piqa-valid.jsonl","url":"https://yonatanbisk.com/piqa/data/valid.jsonl","sha256":"93503cc97c679e459b065c3d13e848282e44b2a25213985bed3e5d458abef72d","bytes":495929,"license":"AFL-3.0","attribution":"Bisk et al., PIQA: Reasoning about Physical Commonsense in Natural Language (AAAI 2020)","source":"https://yonatanbisk.com/piqa/data/"},
+    {"file":"piqa-valid-labels.lst","url":"https://yonatanbisk.com/piqa/data/valid-labels.lst","sha256":"b4192dc3a2a0363d9d60ccf79800cbbe2f32ebb17726efdde6970e0b8131bceb","bytes":3676,"license":"AFL-3.0","attribution":"Bisk et al., PIQA (AAAI 2020)","source":"https://yonatanbisk.com/piqa/data/"},
+    {"file":"wikitext-test.parquet","url":"https://huggingface.co/datasets/Salesforce/wikitext/resolve/f1b89292ce7c99edf038fa06865dd97c29defa94/wikitext-2-raw-v1/wikitext-test.parquet","sha256":"189da116224ee4bc74c9098451947523a436511531c710bd150aaa8b63528953","bytes":732610,"license":"CC-BY-SA-3.0 / GFDL","attribution":"Merity et al., WikiText; Salesforce; original Wikipedia contributors","source":"https://huggingface.co/datasets/Salesforce/wikitext"},
+    {"file":"wikitext-validation.parquet","url":"https://huggingface.co/datasets/Salesforce/wikitext/resolve/f1b89292ce7c99edf038fa06865dd97c29defa94/wikitext-2-raw-v1/wikitext-validation.parquet","sha256":"082475960351d7717cc21a58f89646aaaae5d394596de8960ef3d35eba5c8f00","bytes":657209,"license":"CC-BY-SA-3.0 / GFDL","attribution":"Merity et al., WikiText; Salesforce; original Wikipedia contributors","source":"https://huggingface.co/datasets/Salesforce/wikitext"}
+  ],
+  "selection": {
+    "piqa_validation_indices": "0..31 inclusive; no filtering or truncation",
+    "piqa_samples": 32,
+    "piqa_prompt": "Question: {goal}\nAnswer:",
+    "piqa_continuation": " {solution}",
+    "wikitext_join": "join every text row, including empty rows, using two newlines",
+    "wikitext_test_first_tokens": 1025,
+    "perplexity_window_tokens": 129,
+    "perplexity_stride": 128,
+    "predicted_perplexity_tokens": 1024,
+    "calibration_validation_first_tokens": 512,
+    "calibration_window_tokens": 64,
+    "maximum_context": 512
+  },
+  "mixed_precision": {
+    "maximum_encoded_weight_bytes": 1584921856,
+    "fixed_float_payload_bytes": 1244921856,
+    "projection_payload_budget_bytes": 340000000,
+    "candidates": ["q4_k", "q5_k", "q6_k", "q8_0"]
+  },
+  "gates": {
+    "maximum_f32_token_nll_error": 0.003,
+    "maximum_perplexity_ratio": 1.25,
+    "maximum_raw_accuracy_lost_questions": 2,
+    "maximum_token_normalized_accuracy_lost_questions": 2
+  },
+  "scope": "Fixed public-data regression cohort, not a full PIQA or WikiText leaderboard result; teacher-forced scoring does not stop at EOS. Calibration uses a separate WikiText validation split. Inputs and gates are frozen before model evaluation."
+}
