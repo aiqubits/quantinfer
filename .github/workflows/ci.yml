@@ -18,6 +18,17 @@ jobs:
           toolchain: 1.99.1
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
+      - name: Verify AWQ Down compensation with actual quantized FFN
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \
+            down_scale_ -- --list | tee awq-down-scale-tests.txt
+          grep -Fx 'calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn: test' awq-down-scale-tests.txt
+          grep -Fx 'calibrated::awq::layer::tests::down_scale_search_scores_quantized_compensation_and_restores_weights: test' awq-down-scale-tests.txt
+          cargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \
+            down_scale_ -- --test-threads=1 --nocapture | tee awq-down-scale-tests.log
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' awq-down-scale-tests.log
       - run: cargo check --workspace --locked
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p quantinfer-xtask -- bench

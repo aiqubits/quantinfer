@@ -159,6 +159,12 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
                                 vec![serde_json::json!("OutputProjection")]
                             } else if row["roles"][0] == "GateProjection" {
                                 vec![serde_json::json!("DownProjection")]
+                            } else if row["roles"][0] == "DownProjection" {
+                                assert_eq!(row["objective"], "quantized_feed_forward");
+                                vec![
+                                    serde_json::json!("GateProjection"),
+                                    serde_json::json!("UpProjection"),
+                                ]
                             } else {
                                 Vec::new()
                             };

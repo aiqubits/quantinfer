@@ -26,3 +26,9 @@ the provider's linear search and the actual quantized CPU FFN, and compares the
 two measured losses with this independent reference. Its assertions must execute
 before this fixture supports a claim about Rust runtime behavior. This fixture
 does not establish a real-model quality result or change the holdout gates.
+
+`down_scale_search_scores_quantized_compensation_and_restores_weights` checks
+the complete FFN objective against all forty frozen losses, selects ratio zero,
+and checks restoration after evaluation and workspace rejection. CI lists both
+registered test names and requires two passing, nonignored tests in the
+AWQ-only configuration before the broader feature checks.

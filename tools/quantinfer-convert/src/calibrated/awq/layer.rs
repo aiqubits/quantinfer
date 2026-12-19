@@ -132,6 +132,111 @@ impl Layer<'_> {
         result
     }
 
+    fn search_down(
+        &mut self,
+        provider: &AwqProvider,
+        input: &[Tensor],
+        observed: &[Tensor],
+    ) -> Result<AwqScalePlan, String> {
+        let roles = [GateProjection, UpProjection, DownProjection];
+        let elements = roles.iter().try_fold(0usize, |sum, &role| {
+            sum.checked_add(
+                self.weight(role)?
+                    .shape()
+                    .num_elements()
+                    .map_err(|e| e.to_string())?,
+            )
+            .ok_or_else(|| "AWQ Down context weights overflow".to_owned())
+        })?;
+        let outputs = input.iter().try_fold(0usize, |sum, tensor| {
+            sum.checked_add(tensor.shape().num_elements().map_err(|e| e.to_string())?)
+                .ok_or_else(|| "AWQ Down context outputs overflow".to_owned())
+        })?;
+        let intermediate = self
+            .weight(UpProjection)?
+            .shape()
+            .dims()
+            .get(1)
+            .copied()
+            .ok_or("AWQ Up projection must be a matrix")?;
+        let intermediates = input.iter().try_fold(0usize, |sum, tensor| {
+            let dimensions = tensor.shape().dims();
+            if dimensions.len() != 2 {
+                return Err("AWQ Down context input must be a matrix".to_owned());
+            }
+            dimensions[0]
+                .checked_mul(intermediate)
+                .and_then(|n| sum.checked_add(n))
+                .ok_or_else(|| "AWQ Down context intermediates overflow".to_owned())
+        })?;
+        let workspace = elements
+            .checked_mul(24)
+            .and_then(|n| outputs.checked_mul(16)?.checked_add(n))
+            .and_then(|n| intermediates.checked_mul(16)?.checked_add(n))
+            .ok_or("AWQ Down context workspace overflows")?;
+        if workspace > provider.options().maximum_workspace_bytes {
+            return Err("AWQ Down context exceeds workspace budget".into());
+        }
+        let originals: Vec<_> = roles
+            .iter()
+            .map(|&role| self.weight(role).cloned())
+            .collect::<Result<_, _>>()?;
+        let reference = self.block_reference(input, Block::FeedForward)?;
+        let width = originals[2].shape().dims()[0];
+        let statistics_bytes = width
+            .checked_mul(size_of::<f64>())
+            .ok_or("AWQ Down statistics overflow")?;
+        let mut statistics =
+            AwqCalibration::new(width, statistics_bytes).map_err(|e| e.to_string())?;
+        for tensor in observed {
+            statistics.observe_rows(tensor).map_err(|e| e.to_string())?;
+        }
+        let result = (|| {
+            let gate = provider
+                .quantize_transformed(&originals[0])
+                .map_err(|e| e.to_string())?;
+            model::replace_projection(
+                self.model,
+                self.index,
+                GateProjection,
+                packing::runtime_weight(gate)?,
+            )?;
+            provider
+                .search_scales_with_quantized_weights(&[&originals[2]], &statistics, |candidate| {
+                    let evaluate = || -> Result<f64, String> {
+                        // Folding Down input scales also changes the Up tensor's
+                        // quantization. Score the complete stored-grid FFN.
+                        let up = candidate
+                            .output_weight(&originals[1])
+                            .map_err(|e| e.to_string())?;
+                        let up = provider
+                            .quantize_transformed(&up)
+                            .map_err(|e| e.to_string())?;
+                        let down = candidate
+                            .into_quantized_weights()
+                            .into_iter()
+                            .next()
+                            .ok_or("AWQ Down candidate has no projection")?;
+                        for (role, packed) in [(UpProjection, up), (DownProjection, down)] {
+                            model::replace_projection(
+                                self.model,
+                                self.index,
+                                role,
+                                packing::runtime_weight(packed)?,
+                            )?;
+                        }
+                        self.mean_loss(input, &reference, Block::FeedForward, &originals[2])
+                    };
+                    evaluate().map_err(QuantizationError::InvalidInput)
+                })
+                .map_err(|e| format!("AWQ layer {} Down context search: {e}", self.index))
+        })();
+        for (&role, weight) in roles.iter().zip(originals) {
+            self.set_weight(role, weight)?;
+        }
+        result
+    }
+
     fn mean_loss(
         &self,
         input: &[Tensor],
@@ -251,13 +356,14 @@ impl Layer<'_> {
         drop(feed_forward);
         let feed_forward = self.normalized(PostAttentionNormalization, &residual)?;
         let down = self.observe(&feed_forward, DownProjection)?;
-        records.push(self.search_and_fold(
-            provider,
-            &[DownProjection],
-            UpProjection,
-            &down,
-            Block::Linear,
-        )?);
+        let plan = self.search_down(provider, &feed_forward, &down)?;
+        self.fold(&[DownProjection], UpProjection, &plan)?;
+        records.push(json!({
+            "layer":self.index,"roles":[DownProjection],"upstream":UpProjection,
+            "ratio":plan.ratio,"loss":plan.loss,"candidate_losses":plan.candidate_losses,
+            "quantized_companion_roles":[GateProjection,UpProjection],
+            "objective":"quantized_feed_forward"
+        }));
         Ok(records)
     }
 
@@ -525,8 +631,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn down_scale_linear_proxy_can_worsen_quantized_ffn() {
+    fn down_scale_fixture() -> (Vec<Tensor>, [Tensor; 3], Value) {
         let raw = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/fixtures/awq-down-scale-context/counterexample.f32"
@@ -557,6 +662,12 @@ mod tests {
         let input = vec![tensor(16, 64)];
         let originals = [tensor(64, 128), tensor(64, 128), tensor(128, 64)];
         assert_eq!(offset, values.len());
+        (input, originals, manifest)
+    }
+
+    #[test]
+    fn down_scale_linear_proxy_can_worsen_quantized_ffn() {
+        let (input, originals, manifest) = down_scale_fixture();
         let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
         let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
         let mut layer = Layer {
@@ -618,6 +729,66 @@ mod tests {
             let expected = manifest[key].as_f64().unwrap();
             assert!((actual - expected).abs() <= expected * 1e-4 + 1e-7);
         }
+        for (&role, original) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn down_scale_search_scores_quantized_compensation_and_restores_weights() {
+        let (input, originals, manifest) = down_scale_fixture();
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 32,
+        };
+        let roles = [GateProjection, UpProjection, DownProjection];
+        for (&role, weight) in roles.iter().zip(&originals) {
+            layer.set_weight(role, weight.clone()).unwrap();
+        }
+        let provider = AwqProvider::new(AwqOptions {
+            grid_points: 40,
+            ..Default::default()
+        })
+        .unwrap()
+        .with_group_scale_refinement(true);
+        let observed = layer.observe(&input, DownProjection).unwrap();
+        let plan = layer.search_down(&provider, &input, &observed).unwrap();
+        assert_eq!(plan.ratio, 0.);
+        let expected = manifest["full_ffn_losses"].as_array().unwrap();
+        assert_eq!(plan.candidate_losses.len(), 40);
+        for (actual, expected) in plan.candidate_losses.iter().zip(expected) {
+            let expected = expected.as_f64().unwrap();
+            assert!((actual - expected).abs() <= expected * 1e-4 + 1e-7);
+        }
+        println!(
+            "awq_down_scale_selected ratio={} full_ffn_loss={}",
+            plan.ratio, plan.loss
+        );
+        for (&role, original) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), original);
+        }
+
+        // Nonempty observed statistics reach the callback; empty evaluation
+        // inputs then fail after all temporary quantized weights are installed.
+        let error = layer.search_down(&provider, &[], &observed).unwrap_err();
+        assert!(error.contains("reconstruction loss is not finite"));
+        for (&role, original) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), original);
+        }
+
+        let constrained = AwqProvider::new(AwqOptions {
+            grid_points: 40,
+            maximum_workspace_bytes: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        let error = layer
+            .search_down(&constrained, &input, &observed)
+            .unwrap_err();
+        assert!(error.contains("Down context exceeds workspace budget"));
         for (&role, original) in roles.iter().zip(&originals) {
             assert_eq!(layer.weight(role).unwrap(), original);
         }

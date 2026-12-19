@@ -203,9 +203,13 @@ fn whole_model(algorithm: &str) {
             let expected = match row["roles"][0].as_str().unwrap() {
                 "QueryProjection" => json!(["OutputProjection"]),
                 "GateProjection" => json!(["DownProjection"]),
+                "DownProjection" => json!(["GateProjection", "UpProjection"]),
                 _ => json!([]),
             };
             assert_eq!(row["quantized_companion_roles"], expected);
+            if row["roles"][0] == "DownProjection" {
+                assert_eq!(row["objective"], "quantized_feed_forward");
+            }
         }
         let clipping = quality["clipping_searches"].as_array().unwrap();
         assert_eq!(clipping.len(), 28 * 5);
