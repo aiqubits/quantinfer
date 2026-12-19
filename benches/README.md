@@ -80,6 +80,24 @@ to the first expected token for the fixed prompt.
 
 ## Qwen3 CPU workload matrix
 
+CI partitions the full matrix into baseline, container, native K and GGUF
+jobs, retaining all 15 artifacts/19 workload definitions. Each case still
+compares both executables on the same host with the original warmup, three
+alternating pairs and fixed gates. Hosts and available ISAs can differ between
+shards; the combined report records each host instead of implying one machine.
+The numerical K matrix runs in the native-K job. Explicit step timeouts leave
+time to upload partial reports; an unfinished `running` report cannot pass.
+
+`workload_matrix.py` requires every shard exactly once and re-reads all eight
+process reports/logs per case, including warmups. It verifies digests, source
+and checkpoint bindings, workload/dispatch identities, exact coverage, K
+numerical records and recomputed timing/RSS gates. Missing, noisy or changed
+samples fail even if a cached summary says passed. Python and Python-O negative
+tests cover incomplete shards, old sources, altered gates and raw noise.
+Partitioning addresses the old 180-minute timeout; it does not waive timing
+instability. The old d1b0249 run retained17/19 completed cases, with three fixed
+spread-gate failures, and remains failed/incomplete evidence.
+
 `qwen3-workload.py` adds a Linux x86_64 acceptance matrix for the pinned
 Qwen3-0.6B checkpoint. Both executables must be built in release mode with
 `cpu-simd`, from the declared full commit SHAs, using separate target directories.

@@ -9,6 +9,8 @@ on:
       - "benches/workload.py"
       - "benches/qwen3-workload.py"
       - "benches/test_workload.py"
+      - "benches/workload_matrix.py"
+      - "benches/test_workload_matrix.py"
       - ".github/workflows/qwen3-workload.yml"
       - "backends/cpu/**"
       - "backends/cpu-simd/**"
@@ -26,6 +28,10 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
 
+permissions:
+  contents: read
+  actions: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
   cancel-in-progress: true
@@ -37,7 +43,19 @@ env:
 jobs:
   qwen3-cpu-workloads:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: baseline
+            labels: f32-single-none,q8_0-single-none,q4_0-single-none
+          - shard: containers
+            labels: q4_0-single-lz4,q4_0-single-zstd,q4_0-package-none,q4_0-package-lz4,q4_0-package-zstd
+          - shard: native-k
+            labels: q4_k-single-none,q5_k-single-none,q6_k-single-none
+          - shard: gguf
+            labels: q4_k-gguf-none,q5_k-gguf-none,q6_k-gguf-none,q4_0-gguf-none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -70,6 +88,8 @@ jobs:
           done < qwen3-source.sha256
           sha256sum --check qwen3-source.sha256
       - name: Verify K output-row SIMD logits, generated tokens and full KV state
+        if: matrix.shard == 'native-k'
+        timeout-minutes: 75
         shell: bash
         env:
           QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/k-dispatch-prompts.json
@@ -98,6 +118,7 @@ jobs:
             rm -- k-model.gguf
           done
       - name: Gate context, threads, layout, K formats and all QIF publish combinations
+        timeout-minutes: 120
         shell: bash
         run: |
           set -euo pipefail
@@ -105,11 +126,12 @@ jobs:
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
             --reference-cli "$RUNNER_TEMP/workload-reference-target/release/quantinfer-cli" \
             --reference-commit "$WORKLOAD_REFERENCE_COMMIT" \
-            --converter target/release/quantinfer-convert --long-context | tee workload.log
+            --converter target/release/quantinfer-convert --long-context \
+            --only "${{ matrix.labels }}" | tee workload.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: qwen3-cpu-workload-matrix
+          name: qwen3-workload-${{ matrix.shard }}
           path: |
             workload-results/**/*.json
             workload-results/**/*.log
@@ -118,3 +140,29 @@ jobs:
             k-dispatch-prompts.json
             k-simd/*.json
             k-simd/*.log
+
+  qwen3-cpu-workload-complete:
+    needs: qwen3-cpu-workloads
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: qwen3-workload-*
+          path: shards
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Require all 15 artifacts, 19 workloads, numerical reports and raw samples
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benches/workload_matrix.py --directory shards --current-commit "$GITHUB_SHA" \
+            --reference-commit "$WORKLOAD_REFERENCE_COMMIT" --output workload-complete.json
+          test '${{ needs.qwen3-cpu-workloads.result }}' = success
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-workload-complete
+          path: workload-complete.json
