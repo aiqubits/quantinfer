@@ -97,6 +97,54 @@ fn k_output_rows_kernel_probe() {
 }
 
 #[test]
+fn k_prefill_reuses_decoding_without_changing_order_or_worker_tails() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (inner, outputs) = (768, 5);
+    let weights: Vec<_> = (0..outputs * inner)
+        .map(|i| ((i * 37 % 101) as f32 - 50.0) / 13.0)
+        .collect();
+    for rows in [1, 2, 3, 4, 5, 7, 9, 17] {
+        let input: Vec<_> = (0..rows * inner)
+            .map(|i| ((i * 19 % 71) as f32 - 35.0) / 17.0)
+            .collect();
+        let mut expected = vec![0.0_f32; rows * outputs];
+        for row in 0..rows {
+            for output in 0..outputs {
+                for k in 0..inner {
+                    expected[row * outputs + output] +=
+                        input[row * inner + k] * weights[output * inner + k];
+                }
+            }
+        }
+        let lhs = Tensor::from_f32(vec![rows, inner], input).unwrap();
+        let shape = quantinfer_core::Shape::new(vec![inner, outputs]).unwrap();
+        for threads in [1, 2, 4, 16] {
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+                let calls = AtomicUsize::new(0);
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let actual = backend
+                    .matmul_output_rows_k(&lhs, &shape, outputs * inner / 256, 256, |b, decoded| {
+                        calls.fetch_add(1, Ordering::Relaxed);
+                        decoded.copy_from_slice(&weights[b * 256..(b + 1) * 256]);
+                    })
+                    .unwrap();
+                let bits = |values: &[f32]| values.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(actual.as_f32().unwrap()), bits(&expected));
+                assert_eq!(
+                    calls.load(Ordering::Relaxed),
+                    (if rows < 4 { rows } else { rows.div_ceil(4) }) * outputs * inner / 256,
+                    "rows={rows}, threads={threads}, isa={isa:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head() {
     for (inner, columns) in [(17, 37), (256, 1033)] {
         let values: Vec<_> = (0..inner * columns)
