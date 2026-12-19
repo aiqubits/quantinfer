@@ -5,6 +5,97 @@ use quantinfer_core::{
 };
 use quantinfer_kernel::KernelBackend;
 
+/// Opt-in measurement of the actual K output-row kernels. Save every output bit
+/// when comparing revisions; timings alone cannot establish a safe optimization.
+#[test]
+#[ignore = "manual release-mode K output-row measurement"]
+fn k_output_rows_kernel_probe() {
+    use std::io::Write;
+    use std::time::Instant;
+    let (inner, outputs) = (1024, 1024);
+    let blocks = inner * outputs / 256;
+    let q4 = QuantizedTensorQ4K::from_blocks(
+        vec![inner, outputs],
+        (0..blocks)
+            .map(|b| Q4KBlock {
+                scale: 0.003,
+                min_scale: -0.002,
+                scales: std::array::from_fn(|i| (b * 19 + i * 31) as u8),
+                values: std::array::from_fn(|i| (b * 7 + i * 37) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q5 = QuantizedTensorQ5K::from_blocks(
+        vec![inner, outputs],
+        (0..blocks)
+            .map(|b| Q5KBlock {
+                scale: -0.0017,
+                min_scale: 0.0021,
+                scales: std::array::from_fn(|i| (b * 7 + i * 43) as u8),
+                high_bits: std::array::from_fn(|i| (b * 17 + i * 23) as u8),
+                values: std::array::from_fn(|i| (b * 13 + i * 19) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q6 = QuantizedTensorQ6K::from_blocks(
+        vec![inner, outputs],
+        (0..blocks)
+            .map(|b| Q6KBlock {
+                scale: 0.0011,
+                scales: std::array::from_fn(|i| (b * 11 + i * 17) as i8),
+                high_bits: std::array::from_fn(|i| (b * 7 + i * 31) as u8),
+                low_bits: std::array::from_fn(|i| (b * 23 + i * 19) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut bits = std::fs::File::create(
+        std::env::var("QUANTINFER_K_PROBE_OUTPUT").expect("set output bit archive path"),
+    )
+    .unwrap();
+    for rows in [1, 26, 256] {
+        let lhs = Tensor::from_f32(
+            vec![rows, inner],
+            (0..rows * inner)
+                .map(|i| (i % 31) as f32 / 17.0 - 0.9)
+                .collect(),
+        )
+        .unwrap();
+        for threads in [1, 2] {
+            let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                isa: CpuIsa::Avx2,
+                threads,
+                workspace_reuse: true,
+            });
+            for kind in 0..3 {
+                let run = || match kind {
+                    0 => backend.matmul_q4_k_output_rows(&lhs, &q4).unwrap(),
+                    1 => backend.matmul_q5_k_output_rows(&lhs, &q5).unwrap(),
+                    _ => backend.matmul_q6_k_output_rows(&lhs, &q6).unwrap(),
+                };
+                let expected = run();
+                for &value in expected.as_f32().unwrap() {
+                    bits.write_all(&value.to_bits().to_le_bytes()).unwrap();
+                }
+                for sample in 0..3 {
+                    let start = Instant::now();
+                    let actual = std::hint::black_box(run());
+                    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+                    assert_eq!(actual, expected);
+                    println!(
+                        "{{\"kind\":\"q{}_k\",\"rows\":{rows},\"inner\":{inner},\"outputs\":{outputs},\"threads\":{threads},\"effective_threads\":{},\"effective_isa\":\"{:?}\",\"sample\":{sample},\"elapsed_ms\":{elapsed_ms}}}",
+                        kind + 4,
+                        backend.effective_threads(),
+                        backend.config().isa.effective(),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head() {
     for (inner, columns) in [(17, 37), (256, 1033)] {
