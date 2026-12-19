@@ -21,6 +21,10 @@ impl KernelBackend for CpuScalar {
         true
     }
 
+    fn supports_shared_transposed_f32(&self) -> bool {
+        true
+    }
+
     fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {
         self.matmul_packed_q4(lhs, rhs, false)
     }
@@ -70,6 +74,9 @@ impl KernelBackend for CpuScalar {
             )));
         }
         let lhs_values = self.f32_values(lhs, "lhs")?;
+        if let Some(values) = rhs.shared_transpose_source_f32() {
+            return self.matmul_shared_transpose(lhs_values, values, m, k, n);
+        }
         let rhs_values = self.f32_values(rhs, "rhs")?;
         let output = self.matmul_rows(lhs_values, rhs_values, m, k, n)?;
         Ok(Tensor::from_f32(vec![m, n], output)?)

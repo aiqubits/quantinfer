@@ -212,6 +212,7 @@ pub fn resolve_cpu(
 pub fn cpu_execution_report(
     reader: &GgufReader,
     backend: quantinfer::cpu::CpuScalar,
+    shared_head: bool,
 ) -> Result<serde_json::Value, String> {
     use quantinfer::core::DType;
     use quantinfer_format::GgmlType;
@@ -239,13 +240,13 @@ pub fn cpu_execution_report(
             "isa":format!("{:?}",kernel.isa),"kernel":kernel.name,
         }));
     }
-    // Dense loaders materialize the vocabulary head as F32, including a
-    // quantized GGML head or one synthesized from a tied embedding.
-    let head = backend.kernel_info(DType::F32, false);
+    // Dense heads are F32; a verified tied head can retain output-row storage
+    // shared with the embedding instead of a separate row-major allocation.
+    let head = backend.kernel_info(DType::F32, shared_head);
     kernels.insert(
-        "F32:false".into(),
+        format!("F32:{shared_head}"),
         serde_json::json!({
-            "dtype":"F32","layout":"row_major","isa":format!("{:?}",head.isa),"kernel":head.name,
+            "dtype":"F32","layout":if shared_head {"output_rows"} else {"row_major"},"isa":format!("{:?}",head.isa),"kernel":head.name,
         }),
     );
     Ok(
@@ -308,9 +309,18 @@ pub trait Generator: DecoderModel {
     fn max_position_embeddings(&self) -> usize;
     fn new_cache(&self, context_length: usize) -> RuntimeResult<KvCache>;
     fn attach_lora(&mut self, adapter: LoraAdapter) -> RuntimeResult<()>;
+    fn shared_lm_head_bytes(&self) -> usize;
 }
 
 impl<B: KernelBackend> Generator for DenseModel<B> {
+    fn shared_lm_head_bytes(&self) -> usize {
+        let head = match self {
+            DenseModel::Qwen3(model) => &model.lm_head,
+            DenseModel::Llama(model) => &model.lm_head,
+        };
+        head.shared_transpose_source_f32()
+            .map_or(0, std::mem::size_of_val)
+    }
     fn vocab_size(&self) -> usize {
         self.vocab_size()
     }
@@ -356,7 +366,7 @@ mod cpu_report_tests {
         let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
         assert!(reader.uses_ggml_output_rows().unwrap());
         let report =
-            super::cpu_execution_report(&reader, quantinfer::cpu::CpuScalar::new()).unwrap();
+            super::cpu_execution_report(&reader, quantinfer::cpu::CpuScalar::new(), false).unwrap();
         let dispatch = report["matmul_dispatch"].as_array().unwrap();
         assert_eq!(dispatch.len(), 2);
         assert!(dispatch.iter().any(|d| d["dtype"] == "F32"

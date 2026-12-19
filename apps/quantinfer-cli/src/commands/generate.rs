@@ -291,15 +291,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             )
         })
         .transpose()?;
-    let cpu_execution = if profile && backend == Backend::Cpu {
-        Some(crate::backend::cpu_execution_report(
-            &reader,
-            crate::backend::resolve_cpu(&reader, manifest, inference_profile.as_ref(), threads)?,
-        )?)
-    } else {
-        None
-    };
-    let resident_weight_estimate_bytes = if profile && backend == Backend::Cpu {
+    let mut resident_weight_estimate_bytes = if profile && backend == Backend::Cpu {
         Some(
             quantinfer::cpu::estimated_weight_bytes(
                 &reader,
@@ -316,6 +308,19 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .attach_lora(adapter)
             .map_err(|error| error.to_string())?;
     }
+    let shared_lm_head_bytes = model.shared_lm_head_bytes();
+    if let Some(bytes) = &mut resident_weight_estimate_bytes {
+        *bytes = bytes.saturating_sub(shared_lm_head_bytes);
+    }
+    let cpu_execution = if profile && backend == Backend::Cpu {
+        Some(crate::backend::cpu_execution_report(
+            &reader,
+            crate::backend::resolve_cpu(&reader, manifest, inference_profile.as_ref(), threads)?,
+            shared_lm_head_bytes > 0,
+        )?)
+    } else {
+        None
+    };
     let model_load_elapsed = model_read_elapsed + model_load_started.elapsed();
     drop(reader);
     let resident_rss_kib_after_load = profile.then(|| process_memory_kib("VmRSS:")).flatten();
@@ -427,6 +432,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             println!("profile_decode_tokens_per_sec={rate:.3}");
         }
         println!("kv_cache_bytes={}", cache.memory_bytes());
+        println!("shared_lm_head_bytes={shared_lm_head_bytes}");
         if let Some(bytes) = resident_weight_estimate_bytes {
             println!("resident_weight_estimate_bytes={bytes}");
         }
@@ -461,6 +467,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                     "model_load_ms": model_load_ms,
                     "cpu_execution": cpu_execution,
                     "resident_weight_estimate_bytes": resident_weight_estimate_bytes,
+                    "shared_lm_head_bytes": shared_lm_head_bytes,
                     "resident_rss_kib_after_load": resident_rss_kib_after_load,
                     "prefill_ms": prefill_elapsed.as_secs_f64() * 1000.0,
                     "ttft_ms": ttft_ms,

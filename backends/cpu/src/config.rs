@@ -129,7 +129,12 @@ impl CpuScalar {
     }
 
     pub fn kernel_info(&self, dtype: DType, output_rows: bool) -> CpuKernelInfo {
-        let output_rows = output_rows && !matches!(dtype, DType::F32 | DType::F16 | DType::BF16);
+        if output_rows && matches!(dtype, DType::F32 | DType::F16 | DType::BF16) {
+            return CpuKernelInfo {
+                isa: CpuIsa::Scalar,
+                name: "f32_output_dot",
+            };
+        }
         #[cfg(feature = "simd")]
         {
             let isa = self.config.isa.effective();

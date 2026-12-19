@@ -43,11 +43,14 @@ for every input position. `prefill_last` and `generate_stream_with_prefill`
 bound prompt activation buffers by a caller-selected chunk size; CLI exposes
 this as `--prefill-chunk-size N`. Dense prefill projects the final row once,
 after every chunk has advanced the KV state.
-This is separate from weight storage, which remains materialized at load time.
 CPU loaders retain Q4_0 projection codes in packed form with F32 scales,
 using 20 bytes per 32 values instead of the logical representation's 36 bytes.
-This changes no QIF/GGUF bytes or quantization values. Tied embedding/head
-storage remains a separate memory optimization.
+This changes no QIF/GGUF bytes or quantization values. Tied floating embedding/head
+weights share storage on CPU when the head is absent or verified equal to the
+embedding transpose. A different explicit head keeps its original values.
+The CPU head operator consumes the shared layout directly; flat tensor access
+can materialize a compatible row-major view. Profile reports expose the saved
+head bytes and actual dispatch; preflight memory budgets remain conservative.
 
 CPU `--threads N` enables output-channel parallelism during single-token decode
 and row parallelism during prefill. Inference profiles supply their own thread

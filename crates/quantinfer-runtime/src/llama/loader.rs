@@ -4,7 +4,9 @@ use quantinfer_format::{GgmlType, GgufReader, GgufValue};
 use quantinfer_model::{LlamaAdapter, LlamaConfig, ModelSpec, TensorRole};
 
 use crate::ggml::{load_ggml_as_float, load_ggml_matrix};
-use crate::linear::{load_linear_for_backend, load_native_float, transpose_matrix};
+use crate::linear::{
+    load_linear_for_backend, load_native_float, transpose_matrix, try_shared_lm_head,
+};
 use crate::storage::dense_storage_name;
 use crate::{Result, RuntimeError};
 
@@ -47,18 +49,29 @@ impl<B: quantinfer_kernel::KernelBackend> LlamaModel<B> {
         let final_norm_name = crate::tensor_source(&spec, TensorRole::FinalNormalization, None)?;
         let final_norm = reader.tensor_f32(&final_norm_name)?;
         let head_name = crate::lm_head_source(&spec)?;
-        let lm_head = match reader.tensor_info(&head_name) {
-            Ok(_) if ggml_layout => load_ggml_matrix(reader, &head_name, None)?,
-            Ok(info) if matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16) => {
-                load_native_float(reader, &head_name)?
+        let shared = if spec.embedding.tied_lm_head && backend.supports_shared_transposed_f32() {
+            try_shared_lm_head(reader, &head_name, &mut embedding)?
+        } else {
+            None
+        };
+        let lm_head = if let Some(head) = shared {
+            head
+        } else {
+            match reader.tensor_info(&head_name) {
+                Ok(_) if ggml_layout => load_ggml_matrix(reader, &head_name, None)?,
+                Ok(info)
+                    if matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16) =>
+                {
+                    load_native_float(reader, &head_name)?
+                }
+                Ok(_) => {
+                    return Err(RuntimeError::InvalidInput(format!(
+                        "Llama LM head {head_name} must be floating point"
+                    )))
+                }
+                Err(_) if spec.embedding.tied_lm_head => transpose_matrix(&embedding)?,
+                Err(error) => return Err(error.into()),
             }
-            Ok(_) => {
-                return Err(RuntimeError::InvalidInput(format!(
-                    "Llama LM head {head_name} must be floating point"
-                )))
-            }
-            Err(_) if spec.embedding.tied_lm_head => transpose_matrix(&embedding)?,
-            Err(error) => return Err(error.into()),
         };
         let mut layers = Vec::with_capacity(spec.layers.len());
         for layer in &spec.layers {

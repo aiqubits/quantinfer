@@ -6,6 +6,43 @@ use quantinfer_core::{
 use quantinfer_kernel::KernelBackend;
 
 #[test]
+fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head() {
+    for (inner, columns) in [(17, 37), (256, 1033)] {
+        let values: Vec<_> = (0..inner * columns)
+            .map(|i| (i % 43) as f32 / 19.0 - 1.1)
+            .collect();
+        let mut table = Tensor::from_f32(vec![columns, inner], values.clone()).unwrap();
+        let transpose = table.shared_transpose_f32().unwrap();
+        let mut reordered = vec![0.0; values.len()];
+        for r in 0..inner {
+            for c in 0..columns {
+                reordered[r * columns + c] = values[c * inner + r];
+            }
+        }
+        let reference = Tensor::from_f32(vec![inner, columns], reordered).unwrap();
+        for rows in [1, 5] {
+            let lhs = Tensor::from_f32(
+                vec![rows, inner],
+                (0..rows * inner)
+                    .map(|i| (i % 29) as f32 / 17.0 - 0.7)
+                    .collect(),
+            )
+            .unwrap();
+            let expected = CpuScalar::new().matmul(&lhs, &reference).unwrap();
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads: 4,
+                    workspace_reuse: true,
+                });
+                assert_eq!(backend.matmul(&lhs, &transpose).unwrap(), expected);
+                assert!(transpose.shared_transpose_source_f32().is_some());
+            }
+        }
+    }
+}
+
+#[test]
 fn decode_uses_output_parallelism_and_reuses_the_worker_pool() {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex};

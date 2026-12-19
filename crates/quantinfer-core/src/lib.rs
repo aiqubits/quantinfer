@@ -14,7 +14,7 @@ pub use quantized::{
     ScaleType, StorageType, TensorStorageDescriptor, ZeroPointType, OUTPUT_ROWS_LAYOUT,
     Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE, Q8_0_BLOCK_SIZE,
 };
-pub use tensor::{DType, Device, Shape, Storage, Strides, Tensor, TensorView};
+pub use tensor::{DType, Device, Shape, SharedF32Transpose, Storage, Strides, Tensor, TensorView};
 
 #[cfg(test)]
 mod tests {

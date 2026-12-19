@@ -8,7 +8,7 @@ ISAs use the scalar implementation. `CpuIsa::effective()` and
 
 | In-memory weights | Native row-major | Output rows |
 | --- | --- | --- |
-| F32 | Scalar or SIMD scaled updates | Loader makes row-major weights |
+| F32 | Scalar or SIMD scaled updates | Shared tied head uses scalar dot products; other heads load row-major |
 | Q8_0 / Q4_0 | AVX2/AVX-512 code conversion and scaled updates, scalar tails | SIMD block dot products or scalar |
 | Q4_K / Q5_K / Q6_K | Bounded 256-element decoding, scalar or SIMD scaled updates | Bounded decoding and scalar dot products |
 
@@ -21,6 +21,14 @@ and one F32 scale per block (20 bytes, previously 36 bytes). The 18-byte wire
 encoding is unchanged. Kernels unpack at most one block into temporary codes;
 quantizer APIs and backends that do not request packed weights retain the
 existing logical-code representation.
+
+CPU loaders share a tied F32 embedding with its LM head when the head is absent
+or its explicit floating values match the embedding transpose bit for bit.
+Different explicit heads retain their own values. The shared head uses four
+independent scalar reductions and the existing output-channel worker pool,
+preserving each output's arithmetic order. `Tensor::as_f32()` materializes a
+row-major compatibility view; mutation preserves independent values through
+copy-on-write. Other backends retain their existing loading path.
 
 Matmul tiles up to 256 output channels and four input rows. Large prefill
 partitions input rows; short prefill and single-token decode partition output
@@ -40,6 +48,9 @@ ISA, requested/effective threads, and dispatch by projection dtype/layout.
 These are dispatch decisions, not hardware performance counters. Profiles
 also include `resident_weight_estimate_bytes` and, on Linux,
 `resident_rss_kib_after_load` measured after releasing the source reader.
+`shared_lm_head_bytes` records the avoided independent head allocation; the
+post-load weight estimate deducts it. Preflight budget checks remain conservative
+and include an independent head because explicit equality is verified at load.
 `peak_rss_kib` includes loading buffers and can remain unchanged even when
 resident projection storage decreases.
 

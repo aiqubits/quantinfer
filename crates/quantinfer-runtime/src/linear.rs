@@ -104,6 +104,88 @@ pub(crate) fn load_linear_for_backend(
     }
 }
 
+/// Share only a missing tied head or an explicitly verified floating transpose.
+/// A different explicit head keeps its existing independent weight semantics.
+pub(crate) fn try_shared_lm_head(
+    reader: &GgufReader,
+    name: &str,
+    embedding: &mut Tensor,
+) -> Result<Option<Tensor>> {
+    let &[vocabulary, hidden] = embedding.shape().dims() else {
+        return Ok(None);
+    };
+    let info = match reader.tensor_info(name) {
+        Ok(info) => info,
+        Err(_) => return Ok(Some(embedding.shared_transpose_f32()?)),
+    };
+    if info.shape != [hidden, vocabulary]
+        || !matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16)
+    {
+        return Ok(None);
+    }
+    let output_rows = reader.matrix_uses_output_rows(name)?;
+    let data = reader.tensor_data(name)?;
+    let bytes = data.as_ref();
+    let width = if info.dtype == GgmlType::F32 { 4 } else { 2 };
+    let expected_bytes = hidden
+        .checked_mul(vocabulary)
+        .and_then(|n| n.checked_mul(width))
+        .ok_or_else(|| RuntimeError::InvalidInput("LM head size overflows usize".into()))?;
+    if bytes.len() != expected_bytes {
+        return Err(RuntimeError::InvalidInput(
+            "LM head byte length does not match shape".into(),
+        ));
+    }
+    let values = embedding.as_f32()?;
+    let value = |index: usize| {
+        let offset = index * width;
+        match info.dtype {
+            GgmlType::F32 => f32::from_le_bytes(
+                bytes[offset..offset + 4]
+                    .try_into()
+                    .expect("checked F32 length"),
+            ),
+            GgmlType::F16 => half::f16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .expect("checked F16 length"),
+            )
+            .to_f32(),
+            GgmlType::BF16 => half::bf16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .expect("checked BF16 length"),
+            )
+            .to_f32(),
+            _ => unreachable!("checked floating dtype"),
+        }
+    };
+    if output_rows {
+        for (index, &expected) in values.iter().enumerate() {
+            if value(index).to_bits() != expected.to_bits() {
+                return Ok(None);
+            }
+        }
+    } else {
+        // Bound the working set of both physical orientations while comparing.
+        for h in (0..hidden).step_by(64) {
+            for v in (0..vocabulary).step_by(64) {
+                for column in h..(h + 64).min(hidden) {
+                    for row in v..(v + 64).min(vocabulary) {
+                        if value(column * vocabulary + row).to_bits()
+                            != values[row * hidden + column].to_bits()
+                        {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    drop(data);
+    Ok(Some(embedding.shared_transpose_f32()?))
+}
+
 pub(crate) fn load_linear(reader: &GgufReader, name: &str) -> Result<LinearWeight> {
     if reader.matrix_uses_output_rows(name)? {
         return crate::ggml::load_ggml_linear(reader, name, None);

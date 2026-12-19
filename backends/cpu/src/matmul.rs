@@ -16,6 +16,71 @@ use rayon::prelude::*;
 use super::config::CpuScalar;
 
 impl CpuScalar {
+    pub(crate) fn matmul_shared_transpose(
+        &self,
+        lhs: &[f32],
+        rhs: &[f32],
+        rows: usize,
+        inner: usize,
+        outputs: usize,
+    ) -> Result<Tensor> {
+        let elements = rows.checked_mul(outputs).ok_or_else(|| {
+            KernelError::InvalidInput("matmul output size overflows usize".into())
+        })?;
+        let mut result = vec![0.0; elements];
+        let compute = |start: usize, result: &mut [f32]| {
+            let mut local = 0;
+            while local < result.len() {
+                let index = start + local;
+                let row = index / outputs;
+                let column = index % outputs;
+                let count = (outputs - column).min(result.len() - local).min(4);
+                let left = &lhs[row * inner..(row + 1) * inner];
+                if count == 4 {
+                    let a = &rhs[column * inner..(column + 1) * inner];
+                    let b = &rhs[(column + 1) * inner..(column + 2) * inner];
+                    let c = &rhs[(column + 2) * inner..(column + 3) * inner];
+                    let d = &rhs[(column + 3) * inner..(column + 4) * inner];
+                    let mut sums = [0.0; 4];
+                    // Four independent reductions hide add latency while retaining
+                    // each output's original inner-dimension arithmetic order.
+                    for k in 0..inner {
+                        sums[0] += left[k] * a[k];
+                        sums[1] += left[k] * b[k];
+                        sums[2] += left[k] * c[k];
+                        sums[3] += left[k] * d[k];
+                    }
+                    result[local..local + 4].copy_from_slice(&sums);
+                } else {
+                    for output in 0..count {
+                        let mut sum = 0.0;
+                        for (&left, &right) in left
+                            .iter()
+                            .zip(&rhs[(column + output) * inner..(column + output + 1) * inner])
+                        {
+                            sum += left * right;
+                        }
+                        result[local + output] = sum;
+                    }
+                }
+                local += count;
+            }
+        };
+        let threads = self.effective_threads();
+        if threads == 1 || elements.saturating_mul(inner) < 32_768 {
+            compute(0, &mut result);
+        } else {
+            let chunk = elements.div_ceil(threads);
+            self.worker_pool()?.install(|| {
+                result
+                    .par_chunks_mut(chunk)
+                    .enumerate()
+                    .for_each(|(group, result)| compute(group * chunk, result))
+            });
+        }
+        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
+    }
+
     pub(crate) fn matmul_packed_q4(
         &self,
         lhs: &Tensor,

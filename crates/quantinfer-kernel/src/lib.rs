@@ -103,6 +103,10 @@ pub trait KernelBackend {
         false
     }
 
+    fn supports_shared_transposed_f32(&self) -> bool {
+        false
+    }
+
     fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {
         self.matmul_q4_0(lhs, &rhs.unpack()?)
     }

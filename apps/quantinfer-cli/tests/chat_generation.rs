@@ -137,7 +137,13 @@ fn cli_uses_model_bound_templates_for_prompt_and_structured_messages() {
     assert!(execution["effective_threads"]
         .as_u64()
         .is_some_and(|n| (1..=4).contains(&n)));
-    assert_eq!(execution["matmul_dispatch"].as_array().unwrap().len(), 1);
+    assert_eq!(execution["matmul_dispatch"].as_array().unwrap().len(), 2);
+    assert_eq!(report["metrics"]["shared_lm_head_bytes"], 128);
+    assert!(execution["matmul_dispatch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["layout"] == "output_rows" && d["kernel"] == "f32_output_dot"));
     for args in [
         vec!["--tokens", "1", "--threads", "0"],
         vec![
