@@ -1,0 +1,128 @@
+{
+  "run": 50511815001,
+  "head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+  "checkout": "7e79ea1fe74d73ecdc45ffe807e519dfa6b0abe1",
+  "tree": "4f05606e26129836b89a3a31708bf234f3d40e7f",
+  "passed": false,
+  "artifacts": 15,
+  "workloads": 19,
+  "raw_processes_verified": 152,
+  "passing_cases": 18,
+  "failed_cases": 1,
+  "results": [
+    {
+      "name": "f32-single-none-26-t2",
+      "passed": true
+    },
+    {
+      "name": "q8_0-single-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-none-26-t1",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-none-26-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-none-256-t1",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-none-2048-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_k-gguf-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q5_k-gguf-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q6_k-gguf-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-gguf-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_k-single-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q5_k-single-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q6_k-single-none-256-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-lz4-26-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-single-zstd-26-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-package-none-26-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-package-lz4-26-t2",
+      "passed": true
+    },
+    {
+      "name": "q4_0-package-zstd-26-t2",
+      "passed": false,
+      "error": "raw workload gate failed: ['reference: unstable prefill_ms spread=1.8879', 'reference: unstable ttft_ms spread=1.8877']"
+    }
+  ],
+  "all15_artifact_inventories_match_local2aea": true,
+  "k_numeric": [
+    {
+      "file": "remote-candidate986-workload/qwen3-workload-native-k/k-simd/q5_k-quality.json",
+      "rows": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "maximum_logit_error": 0.0,
+      "maximum_kv_error": 0.0
+    },
+    {
+      "file": "remote-candidate986-workload/qwen3-workload-native-k/k-simd/q6_k-quality.json",
+      "rows": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "maximum_logit_error": 0.0,
+      "maximum_kv_error": 0.0
+    },
+    {
+      "file": "remote-candidate986-workload/qwen3-workload-native-k/k-simd/q4_k-quality.json",
+      "rows": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "maximum_logit_error": 0.0,
+      "maximum_kv_error": 0.0
+    }
+  ],
+  "note": "No raw samples dropped. Current-source independent local acceptance is separate and still running."
+}

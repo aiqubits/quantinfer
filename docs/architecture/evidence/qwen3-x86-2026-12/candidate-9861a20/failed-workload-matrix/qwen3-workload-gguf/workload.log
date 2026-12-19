@@ -1,0 +1,12 @@
+prepare=q4_k-gguf-none
+sample=q4_k-gguf-none-256-t2
+result=passed failures=[]
+prepare=q5_k-gguf-none
+sample=q5_k-gguf-none-256-t2
+result=passed failures=[]
+prepare=q6_k-gguf-none
+sample=q6_k-gguf-none-256-t2
+result=passed failures=[]
+prepare=q4_0-gguf-none
+sample=q4_0-gguf-none-256-t2
+result=passed failures=[]
