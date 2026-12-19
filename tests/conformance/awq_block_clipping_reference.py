@@ -6,7 +6,7 @@ only synthetic calibration inputs, never real-model holdouts.
 """
 import hashlib
 import json
-import math
+import struct
 from pathlib import Path
 
 import torch
@@ -45,16 +45,20 @@ def ffn(inputs, gate, up, down):
 
 def main():
     torch.set_num_threads(1)
-    generator = torch.Generator().manual_seed(3)
-    inputs = torch.randn((12, 32), generator=generator)
-    gate = torch.randn((32, 64), generator=generator) / math.sqrt(32)
-    up = torch.randn((32, 64), generator=generator) / math.sqrt(32)
-    down = torch.randn((64, 32), generator=generator) / math.sqrt(64)
     directory = Path(__file__).resolve().parents[1] / "fixtures/awq-block-clipping"
     expected = json.loads((directory / "counterexample.json").read_text())
-    raw = b"".join(t.numpy().astype("<f4").tobytes() for t in (inputs, gate, up, down))
+    raw = (directory / "counterexample.f32").read_bytes()
     assert hashlib.sha256(raw).hexdigest() == expected["sha256"]
-    assert raw == (directory / "counterexample.f32").read_bytes()
+    # Torch's normal RNG produces different bytes with scalar and AVX2 CPU
+    # dispatch. The fixture freezes inputs, independently of evaluator ISA.
+    values = struct.unpack(f"<{len(raw) // 4}f", raw)
+    tensors, offset = [], 0
+    for rows, columns in expected["shapes"]:
+        count = rows * columns
+        tensors.append(torch.tensor(values[offset:offset + count]).reshape(rows, columns))
+        offset += count
+    assert offset == len(values)
+    inputs, gate, up, down = tensors
     downstream = torch.nn.functional.silu(inputs @ gate) * (inputs @ up)
     candidates, projection_losses = [], []
     for weight, observed in ((gate, inputs), (up, inputs), (down, downstream)):
