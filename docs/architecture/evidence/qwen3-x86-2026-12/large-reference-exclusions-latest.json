@@ -1,0 +1,38 @@
+[
+  {
+    "source_snapshot": "candidate-9861a20/full-conformance/qwen3-reference.json",
+    "bytes": 3080146,
+    "sha256": "b4efa1861f8366fbf25220e39fda703b060bb05770c91d846fc0e9b1bda481b0",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  },
+  {
+    "source_snapshot": "candidate-9861a20/full-conformance/qwen3-sequence-reference.json",
+    "bytes": 42837261,
+    "sha256": "eaf5c1bec9086f9427b69bf828f62b0c5e28d3d3fe5367855a5c2d97809d6eec",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  },
+  {
+    "source_snapshot": "candidate-8e7396e/runtime/qwen3-memory-plan-audit/sequence-reference.json",
+    "bytes": 42839460,
+    "sha256": "03301605e419dc715ce39e227baab8315dd113d8b050744490d31b6f4e36059f",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  },
+  {
+    "source_snapshot": "candidate-8e7396e/runtime/qwen3-service-acceptance/sequence-reference.json",
+    "bytes": 42741425,
+    "sha256": "c64640a782d2550ae8f8a1f9608b3e3af599f22ee60edb379091342a3b05fc58",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  },
+  {
+    "source_snapshot": "candidate-b4d9ee3/runtime/qwen3-memory-plan-audit/sequence-reference.json",
+    "bytes": 42837261,
+    "sha256": "eaf5c1bec9086f9427b69bf828f62b0c5e28d3d3fe5367855a5c2d97809d6eec",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  },
+  {
+    "source_snapshot": "candidate-b4d9ee3/runtime/qwen3-service-acceptance/sequence-reference.json",
+    "bytes": 42742655,
+    "sha256": "2acdd2e47c152dc1bbef165f156570457d222486bda149bb5f03fd6fe2576ef1",
+    "reason": "Large independent reference arrays retained in verified CI artifact, excluded from Git."
+  }
+]

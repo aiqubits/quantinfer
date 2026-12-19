@@ -1,0 +1,21 @@
+{
+  "source_head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+  "tree": "0001b9d85314cdb8a48d1558d9761a6ee972ae4d",
+  "timestamp_utc": "2026-12-19T18:51:52.881199+00:00",
+  "affinity": [
+    0
+  ],
+  "binaries": {
+    "quantinfer-convert": {
+      "path": "/tmp/quantinfer-awq-scale-objective-target/release/quantinfer-convert",
+      "sha256": "77655eb1b0d89c7a4b3571ecf8f017ef38eccd440b808f95022d8407dcd2aa04"
+    },
+    "qwen3-acceptance-test": {
+      "path": "/tmp/quantinfer-awq-scale-objective-target/release/deps/qwen3_quantization_conformance-6fc6bcc2c5ab62b2",
+      "sha256": "4a8a793b6c46551e83d4bc115522f5a4eca91597097dd07e5530fde62971e4e0"
+    }
+  },
+  "source_archive_sha256": "c5e8ff015bacd572c6fe8f6d9b43f45984482d462b958f42faa0ad0c57d1ff0e",
+  "preparation_sha256": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a",
+  "inputs": "Same831 calibration rows,6 holdouts,4-bit/group32/grid40 and original quality/resource gates"
+}

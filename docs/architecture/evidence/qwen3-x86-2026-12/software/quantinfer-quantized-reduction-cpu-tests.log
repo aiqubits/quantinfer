@@ -1,0 +1,47 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling crossbeam-utils v0.8.23
+   Compiling serde_core v1.0.229
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling serde v1.0.229
+   Compiling rayon-core v1.13.0
+   Compiling either v1.19.0
+   Compiling syn v3.0.10
+   Compiling rayon v1.12.0
+   Compiling serde_derive v1.0.229
+   Compiling quantinfer-core v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-core)
+   Compiling quantinfer-kernel v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-kernel)
+   Compiling quantinfer-backend-cpu v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu)
+    Finished `release` profile [optimized] target(s) in 7.85s
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/quantinfer_backend_cpu-ff02a9d93c5e4d0a)
+
+running 18 tests
+test tests::applies_half_split_rope_rotation ... ok
+test tests::bounded_k_block_decoding_and_both_matrix_layouts_match_element_oracles ... ok
+test tests::computes_k_quantized_output_rows ... ok
+test tests::computes_matrix_product ... ok
+test tests::computes_q4_k_matrix_product ... ok
+test tests::computes_q4_matrix_product ... ok
+test tests::computes_q5_k_matrix_product ... ok
+test tests::computes_q8_matrix_product ... ok
+test tests::decode_partitions_outputs_and_reuses_the_worker_pool ... ok
+test tests::exposes_safe_cpu_isa_and_thread_configuration ... ok
+test tests::f32_matmul_dispatch_matches_scalar_with_threads_and_tail_columns ... ok
+test tests::quantized_output_rows_dispatch_matches_scalar_reference ... ok
+test tests::shared_transpose_matmul_preserves_reductions_without_materializing_the_head ... ok
+test tests::threaded_f32_matmul_matches_scalar_reference ... ok
+test tests::threaded_q8_matmul_matches_scalar_reference ... ok
+test tests::tiled_f32_prefill_and_decode_match_independent_reductions ... ok
+test tests::tiled_native_quantized_matmul_preserves_layouts_and_channel_tails ... ok
+test tests::x86_output_row_quantized_blocks_are_bit_exact_across_storage_and_isa ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests quantinfer_backend_cpu
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

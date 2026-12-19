@@ -1,0 +1,15 @@
+
+running 1 test
+test qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv has been running for over 60 seconds
+qwen3_cpu_ok isa=Scalar threads=1 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(8465.032353999999), "decode_ms": Number(2020.450071), "decode_tokens_per_sec": Number(1.9797569152600951)}]
+qwen3_cpu_ok isa=Scalar threads=1 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(83536.913018), "decode_ms": Number(2040.993456), "decode_tokens_per_sec": Number(1.9598298996211971)}]
+qwen3_cpu_ok isa=Scalar threads=4 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(4276.638404), "decode_ms": Number(1225.753817), "decode_tokens_per_sec": Number(3.2632980167174956)}]
+qwen3_cpu_ok isa=Scalar threads=4 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(41816.495571), "decode_ms": Number(1345.1081259999999), "decode_tokens_per_sec": Number(2.9737386331126814)}]
+qwen3_cpu_ok isa=Avx2 threads=1 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(1461.72868), "decode_ms": Number(908.237588), "decode_tokens_per_sec": Number(4.404133954429554)}]
+qwen3_cpu_ok isa=Avx2 threads=1 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(15305.675734999999), "decode_ms": Number(1009.97859), "decode_tokens_per_sec": Number(3.960479993937297)}]
+qwen3_cpu_ok isa=Avx2 threads=4 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(806.1326869999999), "decode_ms": Number(658.213374), "decode_tokens_per_sec": Number(6.077056708361565)}]
+qwen3_cpu_ok isa=Avx2 threads=4 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(9603.901824999999), "decode_ms": Number(713.64973), "decode_tokens_per_sec": Number(5.604990560285086)}]
+test qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 302.93s
+

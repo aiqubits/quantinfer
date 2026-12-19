@@ -1,0 +1,3 @@
+quantinfer-server listening on 127.0.0.1:41007
+quantinfer-server: model registry reload failed: cannot load replacement: cannot parse model: cannot read model artifact: No such file or directory (os error 2)
+quantinfer-server: model registry reloaded

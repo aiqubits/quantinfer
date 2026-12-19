@@ -1,0 +1,7 @@
+
+running 1 test
+qwen3_packed_q4_ok {"source_revision":"c1899de289a04d12100db370d81485cdf75e47ca","artifact_sha256":"d46618aa9d9dac34b1fb3be303a4ef95c4c0001250c184366e25ce60232fc0ec","shared_lm_head_bytes":622329856,"projections":196,"logical_projection_bytes":495452160,"packed_projection_bytes":275251200,"saved_projection_bytes":220200960,"prompts":2,"decode_steps":4,"logits_bit_exact":true,"kv_bit_exact":true,"isa":"Avx2"}
+test resident_packed_q4_preserves_every_projection_and_causal_state ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.01s
+

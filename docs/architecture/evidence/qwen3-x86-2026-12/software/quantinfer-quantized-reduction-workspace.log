@@ -1,0 +1,1128 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling itoa v1.0.19
+   Compiling libc v0.2.191
+   Compiling equivalent v1.0.3
+   Compiling memchr v2.8.3
+   Compiling syn v3.0.10
+   Compiling hashbrown v0.17.2
+   Compiling indexmap v2.14.2
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.157
+   Compiling foldhash v0.2.0
+   Compiling cfg-if v1.0.5
+   Compiling syn v2.0.119
+   Compiling zerocopy v0.8.66
+   Compiling jobserver v0.1.35
+   Compiling find-msvc-tools v0.1.18
+   Compiling shlex v2.0.1
+   Compiling typenum v1.20.1
+   Compiling cc v1.14.0
+   Compiling hybrid-array v0.4.15
+   Compiling pkg-config v0.3.34
+   Compiling semver v1.0.28
+   Compiling rustc_version v0.4.1
+   Compiling block-buffer v0.12.1
+   Compiling crypto-common v0.2.2
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling zerocopy-derive v0.8.66
+   Compiling serde_derive v1.0.229
+   Compiling const-oid v0.10.3
+   Compiling digest v0.11.3
+   Compiling curve25519-dalek v5.1.0
+   Compiling cpufeatures v0.3.1
+   Compiling zstd-safe v8.4.0
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling subtle v2.6.1
+   Compiling signature v3.0.0
+   Compiling zeroize v1.9.2
+   Compiling ed25519 v3.0.0
+   Compiling sha2 v0.11.3
+   Compiling quantinfer-core v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-core)
+   Compiling twox-hash v2.1.5
+   Compiling lz4_flex v0.14.2
+   Compiling ed25519-dalek v3.0.0
+   Compiling memmap2 v0.9.12
+   Compiling minijinja v3.1.0
+   Compiling quantinfer-model v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-model)
+   Compiling half v2.7.1
+   Compiling quantinfer-kernel v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-kernel)
+   Compiling crossbeam-utils v0.8.23
+   Compiling quantinfer-quant v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-quant)
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling rayon-core v1.13.0
+   Compiling either v1.19.0
+   Compiling once_cell v1.21.4
+   Compiling rustix v1.1.6
+   Compiling rayon v1.12.0
+   Compiling minijinja-contrib v3.1.0
+   Compiling quantinfer-tokenizer v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-tokenizer)
+   Compiling getrandom v0.4.3
+   Compiling quantinfer-backend-cpu v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu)
+   Compiling bitflags v2.13.2
+   Compiling zstd v0.14.5
+   Compiling linux-raw-sys v0.12.1
+   Compiling quantinfer-format v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-format)
+   Compiling fastrand v2.5.0
+   Compiling pin-project-lite v0.2.18
+   Compiling bytes v1.12.2
+   Compiling tempfile v3.27.0
+   Compiling quantinfer-runtime v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-runtime)
+   Compiling aho-corasick v1.1.5
+   Compiling regex-syntax v0.8.12
+   Compiling quantinfer v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer)
+   Compiling regex-automata v0.4.19
+   Compiling wasm-bindgen-shared v0.2.130
+   Compiling futures-core v0.3.34
+   Compiling errno v0.3.15
+   Compiling rustversion v1.0.23
+   Compiling signal-hook-registry v1.4.8
+   Compiling http v1.5.0
+   Compiling quantinfer-adapter-gptq v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/gptq)
+   Compiling tokio-macros v2.7.2
+   Compiling mio v1.2.5
+   Compiling socket2 v0.6.5
+   Compiling http-body v1.1.0
+   Compiling regex v1.13.2
+   Compiling tokio v1.54.2
+   Compiling quantinfer-adapter-lora v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/lora)
+   Compiling httparse v1.10.1
+   Compiling bumpalo v3.20.4
+   Compiling wasm-bindgen-macro-support v0.2.130
+   Compiling wasm-bindgen v0.2.130
+   Compiling tracing-core v0.1.36
+   Compiling quantinfer-backend-kleidiai v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/kleidiai)
+   Compiling log v0.4.35
+   Compiling tower-service v0.3.3
+   Compiling tracing v0.1.44
+   Compiling quantinfer-target-wasm v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/targets/wasm)
+   Compiling quantinfer-test-support v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-test-support)
+   Compiling sync_wrapper v1.0.2
+   Compiling percent-encoding v2.3.2
+   Compiling slab v0.4.12
+   Compiling httpdate v1.0.3
+   Compiling smallvec v1.16.6
+   Compiling tower-layer v0.3.3
+   Compiling quantinfer-adapter-ggml v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/ggml)
+   Compiling futures-task v0.3.34
+   Compiling atomic-waker v1.1.2
+   Compiling futures-util v0.3.34
+   Compiling form_urlencoded v1.2.3
+   Compiling http-body-util v0.1.5
+   Compiling bytemuck v1.25.2
+   Compiling ryu v1.0.23
+   Compiling mime v0.3.18
+   Compiling axum-core v0.5.6
+   Compiling serde_urlencoded v0.7.1
+   Compiling hyper v1.13.0
+   Compiling tower v0.5.3
+   Compiling hyper-util v0.1.21
+   Compiling quantinfer-adapter-autoround v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/autoround)
+   Compiling wasm-bindgen-macro v0.2.130
+   Compiling quantinfer-target-wasi-nn v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/targets/wasi-nn)
+   Compiling quantinfer-backend-ascend v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/ascend)
+   Compiling quantinfer-backend-tmac v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/t-mac)
+   Compiling quantinfer-adapter-awq v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/awq)
+   Compiling quantinfer-backend-wgpu v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/wgpu)
+   Compiling quantinfer-backend-cuda v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cuda)
+   Compiling serde_path_to_error v0.1.20
+   Compiling quantinfer-backend-cpu-simd v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu-simd)
+   Compiling matchit v0.8.4
+   Compiling tokio-stream v0.1.19
+   Compiling quantinfer-gpu-common v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/gpu-common)
+   Compiling axum v0.8.9
+   Compiling quantinfer-c v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/bindings/c)
+   Compiling quantinfer-backend-metal v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/metal)
+   Compiling quantinfer-adapter-llm-compressor v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/llm-compressor)
+   Compiling quantinfer-wasm v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/bindings/wasm)
+   Compiling quantinfer-adapter-candle v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/candle)
+   Compiling quantinfer-cli v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/apps/quantinfer-cli)
+   Compiling quantinfer-server v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/apps/quantinfer-server)
+   Compiling quantinfer-convert v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/tools/quantinfer-convert)
+   Compiling quantinfer-xtask v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/tools/xtask)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 33.36s
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer-61670ff7d1c57579)
+
+running 5 tests
+test cpu::tests::rejects_invalid_manifest_before_resolving_cpu_capabilities ... ok
+test cpu::tests::rejects_manifest_tensor_shape_mismatch ... ok
+test cpu::tests::binds_profile_to_the_manifest_variant_and_loaded_weight_scheme ... ok
+test cpu::tests::cpu_resolver_rejects_unsupported_mandatory_manifest_requirements ... ok
+test cpu::tests::selects_cpu_for_legacy_packages_and_checks_declared_variants ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/block_calibration.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/block_calibration-6dbf8220bee8c527)
+
+running 2 tests
+test block_preflight_rejects_invalid_input_geometry_layer_and_capacity ... ok
+test actual_components_reproduce_full_forward_observations_and_incremental_kv ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/chat_template.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/chat_template-78fddebaa94e2b93)
+
+running 2 tests
+test compatible_template_uses_artifact_special_tokens_and_rejects_bad_metadata ... ok
+test model_bound_configuration_is_digest_checked_and_renders_structured_messages ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qif_layout.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_layout-c8032251ba04811e)
+
+running 1 test
+test both_dense_adapters_preserve_layouts_profiles_and_dimension_order ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running tests/qif_layout_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_layout_conformance-19ad326452698875)
+
+running 1 test
+test real_mixed_layout_weights_preserve_smollm2_logits_generation_and_storage ... ignored, requires a verified native-layout SmolLM2 F32 GGUF
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qif_loading.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_loading-1dd69af405b2bc02)
+
+running 1 test
+test default_model_source_loads_both_native_profiles_without_retaining_raw_weights ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/qif_model_metadata.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_model_metadata-e87b6e1eed76aef7)
+
+running 2 tests
+test native_cpu_budget_counts_file_buffers_and_layout_workspace ... ok
+test model_parameter_validation_is_independent_of_container_and_dimension_profile ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.70s
+
+     Running tests/qwen3_cpu_execution.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_cpu_execution-b08346b899c4ec15)
+
+running 1 test
+test qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv ... ignored, requires pinned real Qwen3-0.6B artifact and sequence-reference prompts
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qwen3_kv_storage.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_kv_storage-4d47d687ccf751b1)
+
+running 1 test
+test qwen3_f16_kv_storage_quality_chunking_and_allocation ... ignored, requires pinned F32 QIF and the independent 2K sequence reference
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qwen3_memory_audit.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_memory_audit-b01fa30733e2fd96)
+
+running 2 tests
+test qwen3_requested_heap_fits_generation_plan ... ignored, requires pinned Qwen3 F32 QIF and independent 2048-token reference; run this test alone
+test allocation_probe_observes_allocation_growth_and_release ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/qwen3_packed_q4.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_packed_q4-a453b0796ef58a2e)
+
+running 1 test
+test resident_packed_q4_preserves_every_projection_and_causal_state ... ignored, requires pinned Qwen3-0.6B Q4_0 artifact and official reference prompts
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qwen3_qif_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_qif_conformance-0f9c7fd4f31113fb)
+
+running 1 test
+test default_qwen3_qif_publication_preserves_all_weights_prompt_logits_generation_and_kv ... ignored, requires pinned Qwen3 source, converter and an independent Transformers reference
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qwen3_sequence_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_sequence_conformance-a4690e9acd6a4e36)
+
+running 1 test
+test qwen3_sequence_logits_and_chunked_kv_match_independent_reference ... ignored, requires pinned Qwen3 F32 QIF and independent multi-prompt Transformers reference
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qwen3_task_quality.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_task_quality-3e9312dbab75e0df)
+
+running 2 tests
+test qwen3_public_tasks_perplexity_and_mixed_container_parity ... ignored, requires pinned Qwen3 artifact and public-data independent reference
+test likelihood_uses_stable_full_vocabulary_normalization ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_autoround-ad091ad6d0ce42b9)
+
+running 5 tests
+test tests::aliases_validate_present_values_and_preserve_valid_defaults ... ok
+test tests::parses_autoround_aliases_and_dequantizes_gptq_layout ... ok
+test tests::present_malformed_decode_settings_are_not_missing_defaults ... ok
+test tests::rejects_unknown_method_and_invalid_values ... ok
+test tests::explicit_layout_and_standard_zero_wrap_reach_the_gptq_decoder ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/torch_reference.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/torch_reference-d6dc0a6bfcbffc1b)
+
+running 2 tests
+test requires_finite_calibration_rows_and_enforces_budgets ... ok
+test sign_round_matches_autograd_and_cpu_thread_counts ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_awq-2f9920325ae9ab8d)
+
+running 10 tests
+test decode::tests::finite_scale_must_not_produce_infinite_weights ... ok
+test decode::tests::supports_symmetric_awq_without_qzeros ... ok
+test decode::tests::decodes_awq_interleaved_output_packing ... ok
+test decode::tests::rejects_non_four_bit_config ... ok
+test quantize::clipping::tests::clipping_rejects_invalid_input_and_insufficient_workspace ... ok
+test quantize::tests::codes_are_nearest_on_the_final_f16_grid_for_both_native_encodings ... ok
+test quantize::tests::paired_norm_and_swiglu_up_transforms_preserve_unquantized_functions ... ok
+test quantize::tests::statistics_count_actual_rows_reject_bad_batches_and_fail_before_evaluation ... ok
+test quantize::tests::scale_search_uses_activation_loss_and_improves_the_declared_linear_case ... ok
+test quantize::clipping::tests::clipping_matches_literal_activation_loss_and_final_native_codes ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/torch_reference.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/torch_reference-642bfa8800268ccc)
+
+running 2 tests
+test native_awq_matches_independent_torch_scale_clipping_and_code_vectors ... ok
+test refined_awq_matches_independent_torch_full_search_clipping_and_codes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_candle-586c1d2a577ea77f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_ggml-c6543ec25ba6ad96)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_gptq-56833889797c0f25)
+
+running 12 tests
+test decode::tests::rejects_invalid_bits_and_shapes ... ok
+test decode::tests::decodes_standard_packed_gptq_matrix ... ok
+test decode::tests::finite_scale_must_not_produce_infinite_weights ... ok
+test decode::tests::standard_square_zero_point_groups_are_not_transposed ... ok
+test decode::tests::uses_g_idx_and_symmetric_midpoint_when_qzeros_are_absent ... ok
+test decode::tests::standard_zero_offset_wraps_within_its_bit_width ... ok
+test quantize::tests::full_gram_preserves_correlations_and_is_independent_of_batch_boundaries ... ok
+test quantize::tests::inverse_factor_satisfies_full_spd_matrix_identity ... ok
+test quantize::tests::missing_invalid_or_over_budget_calibration_cannot_fall_back_to_rtn ... ok
+test quantize::tests::dead_channels_and_subnormal_scales_produce_finite_native_weights ... ok
+test quantize::tests::signed_grids_use_ties_to_even_and_static_groups_keep_partial_tail_blocks ... ok
+test decode::tests::all_bit_widths_and_zero_layouts_match_an_independent_modular_reference ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/calibrated.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/calibrated-6fa382f0c1a5663f)
+
+running 1 test
+test matches_pinned_upstream_feedback_then_publishes_and_executes_without_requantizing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/model_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/model_conformance-53e3490ba5cddee5)
+
+running 1 test
+test calibrated_real_projection_preserves_native_qif_model_quality ... ignored, requires a verified native SmolLM2 F32 GGUF and embedded tokenizer
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_llm_compressor-a3b228f44375db3f)
+
+running 4 tests
+test decode::tests::rejects_invalid_configuration ... ok
+test decode::tests::decodes_compressed_tensors_w4a16_layout ... ok
+test decode::tests::finite_scale_must_not_produce_infinite_weights ... ok
+test decode::tests::supports_symmetric_checkpoint_without_zero_points ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_adapter_lora-591ef4cab739c097)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_ascend-47d2430ef2aa1641)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native_contract.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/native_contract-54ad84161d9f03cf)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_cpu-f45417f81ba12a17)
+
+running 16 tests
+test tests::applies_half_split_rope_rotation ... ok
+test tests::computes_matrix_product ... ok
+test tests::computes_q4_matrix_product ... ok
+test tests::computes_q4_k_matrix_product ... ok
+test tests::computes_q8_matrix_product ... ok
+test tests::computes_q5_k_matrix_product ... ok
+test tests::exposes_safe_cpu_isa_and_thread_configuration ... ok
+test tests::computes_k_quantized_output_rows ... ok
+test tests::threaded_f32_matmul_matches_scalar_reference ... ok
+test tests::threaded_q8_matmul_matches_scalar_reference ... ok
+test tests::decode_partitions_outputs_and_reuses_the_worker_pool ... ok
+test tests::tiled_f32_prefill_and_decode_match_independent_reductions ... ok
+test tests::x86_output_row_quantized_blocks_are_bit_exact_across_storage_and_isa ... ok
+test tests::shared_transpose_matmul_preserves_reductions_without_materializing_the_head ... ok
+test tests::bounded_k_block_decoding_and_both_matrix_layouts_match_element_oracles ... ok
+test tests::tiled_native_quantized_matmul_preserves_layouts_and_channel_tails ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_cpu_simd-626f0d81a61cd63c)
+
+running 5 tests
+test tests::available_kernels_match_the_scalar_reference ... ok
+test tests::quantized_dot_matches_scalar_reference ... ok
+test tests::native_quantized_updates_preserve_scalar_rounding_and_memory_bounds ... ok
+test tests::decoded_k_dot_matches_independent_f64_with_unaligned_inputs ... ok
+test tests::x86_quantized_dot_preserves_small_terms_with_one_fixed_tree ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_cuda-f9f7a06c43ec91a5)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/native-38ad55de0116aadc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_kleidiai-212e205c99e0f3e4)
+
+running 3 tests
+test packing::tests::exact_weight_packing_and_native_numeric_bounds ... ok
+test tests::exposes_explicit_q4_capability ... ok
+test tests::routes_int4_projection_through_the_linked_kernel ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/native-63bee49eb68f1ade)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_metal-e589da3761fca022)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_tmac-38478ef8d934dcab)
+
+running 3 tests
+test tests::exposes_explicit_q4_capability ... ok
+test tests::routes_q4_projection_through_the_linked_kernel ... ok
+test lut::lookup::tests::every_bit_plane_index_matches_the_scalar_selector ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/lut.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/lut-617a213143a47b9b)
+
+running 2 tests
+test prepared_weights_are_immutable_snapshots_and_invalid_profiles_fail ... ok
+test scalar_and_simd_lut_matrices_match_an_independent_f64_dot_product ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_backend_wgpu-56db8d05d4bfbeec)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/native.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/native-a13ce865de59c2ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_c-8b98709c58d1470f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_cli-4a83d0a3bc10de51)
+
+running 8 tests
+test backend::gpu_plan::tests::npu_capabilities_are_matched_against_the_requested_device ... ok
+test backend::gpu_plan::tests::gpu_plan_checks_declared_tensors_operations_and_kernel_limits ... ok
+test backend::cpu_report_tests::quantized_ggml_head_is_reported_as_the_materialized_float_kernel ... ok
+test commands::tests::option_values_can_match_other_flag_names ... ok
+test commands::tests::parses_comma_separated_token_ids ... ok
+test backend::gpu_plan::tests::unsupported_k_quant_weights_fail_preflight_without_opening_a_device ... ok
+test commands::tests::rejects_unknown_or_incomplete_options ... ok
+test backend::gpu_plan::tests::checks_both_layouts_of_one_quantized_dtype_before_device_initialization ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/chat_generation.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/chat_generation-ba19aca614a23e67)
+
+running 3 tests
+test calibration_accepts_exact_tokens_and_rejects_invalid_or_ambiguous_rows ... ok
+test cli_uses_model_bound_templates_for_prompt_and_structured_messages ... ok
+test f16_kv_reports_physical_capacity_and_its_separate_decode_workspace ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.23s
+
+     Running tests/qif_inspect.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_inspect-4d23471aa85680b2)
+
+running 2 tests
+test native_commands_do_not_report_unchecksummed_gguf_as_verified ... ok
+test native_inspect_preserves_typed_maps_shape_and_alias_without_verifying_payload ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src/main.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_convert-38ce75aaf39f9add)
+
+running 4 tests
+test tests::rejects_config_without_an_explicit_supported_architecture ... ok
+test tests::detects_llama_config_and_validates_canonical_tensor_set ... ok
+test tests::reads_dense_llama_imatrix_and_normalizes_observations ... ok
+test tests::reads_huggingface_tokenizer_vocab_and_merges ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/autoround_workflow.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/autoround_workflow-faf746ecebcf4881)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/awq_workflow.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/awq_workflow-0b115755172aa58e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/calibrated_workflow.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/calibrated_workflow-c9904bff64baab49)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/k_ggml_export.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/k_ggml_export-e2c02854f150d6db)
+
+running 1 test
+test k_exports_describe_and_preserve_ggml_output_rows ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/model_quantization_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/model_quantization_conformance-782da5930d922760)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/optimized_precision.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/optimized_precision-7e086f85a1e6d56a)
+
+running 2 tests
+test rejects_infeasible_or_conflicting_policies_without_publishing_outputs ... ok
+test global_precision_budget_matches_actual_gguf_and_both_qif_profiles ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/qif_publication.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_publication-bfe42f38a5072db4)
+
+running 2 tests
+converted 11 tensors to /tmp/.tmpGspu9q/legacy.GGUF
+converted 11 tensors to /tmp/.tmpGspu9q/legacy.bin
+converted 11 tensors to /tmp/.tmpGspu9q/default.qif
+converted 11 tensors to /tmp/.tmpGspu9q/explicit-qif.gguf
+converted 11 tensors to /tmp/.tmpGspu9q/select-qif.gguf
+test publishes_both_qif_profiles_all_codecs_without_requantization_or_overwrite ... ok
+test safetensors_preserves_tensor_values_and_legacy_gguf_output ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/qwen3_quantization_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_quantization_conformance-6372480778f97a9c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/storage_error_report.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/storage_error_report-5db55f538fd3503b)
+
+running 3 tests
+test rejects_unrepresentable_storage_without_restricting_core_scales ... ok
+test reports_f16_underflow_instead_of_reusing_the_in_memory_zero_error ... ok
+test storage_reports_match_all_fixed_encodings_re_read_from_the_format ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_core-a917f38bebd16488)
+
+running 9 tests
+test quantized::packed_q4::tests::packed_blocks_validate_shape_count_and_scale ... ok
+test tensor::shared::tests::shared_transpose_keeps_logical_flat_access_and_independent_mutations ... ok
+test tensor::shared::tests::reshaped_lazy_transpose_preserves_logical_row_order ... ok
+test tests::creates_and_indexes_contiguous_tensor ... ok
+test tests::rejects_overflowing_shapes ... ok
+test tests::rejects_non_finite_quantized_scales ... ok
+test tests::reshape_preserves_values ... ok
+test quantized::packed_q4::tests::packed_codes_preserve_both_nibble_halves_and_use_twenty_bytes ... ok
+test tests::validates_quantized_storage_descriptor ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_format-2f1632969ea04682)
+
+running 97 tests
+test dense::tests::leaves_non_matrix_storage_in_source_layout ... ok
+test gguf::layout::tests::maps_adjacent_pairs_to_half_split_channels ... ok
+test dense::tests::maps_dense_checkpoint_names_and_transposes_linear_weights ... ok
+test gguf::tests::reads_all_standard_scalar_metadata_kinds ... ok
+test gguf::tests::rejects_duplicate_metadata_keys_and_non_finite_tensors ... ok
+test gguf::tests::reads_standard_and_legacy_quant_block_bytes ... ok
+test gguf::tests::rejects_empty_tensor_names ... ok
+test gguf::tests::rejects_duplicate_tensor_names ... ok
+test gguf::layout::tests::qif_layouts_are_structural_and_external_manifests_cannot_override_them ... ok
+test gguf::tests::rejects_noncanonical_boolean_metadata ... ok
+test gguf::tests::rejects_quantized_scales_that_overflow_f16 ... ok
+test gguf::tests::rejects_reserved_alignment_metadata_that_would_corrupt_offsets ... ok
+test gguf::tests::rejects_truncated_tensor_payloads_during_open ... ok
+test gguf::tests::rejects_zero_dimension_gguf_tensors_before_quantized_decode ... ok
+test gguf::tests::round_trips_metadata_arrays_and_q8_0_tensor ... ok
+test gguf::tests::round_trips_q4_0_tensor_with_ggml_packing ... ok
+test gguf::tests::rejects_zero_alignment_in_untrusted_gguf ... ok
+test gguf::tests::round_trips_q4_k_tensor_with_standard_ggml_layout ... ok
+test gguf::tests::round_trips_scalar_metadata_and_f32_tensor ... ok
+test gguf::tests::spools_tensors_with_identical_metadata_and_alignment ... ok
+test manifest::tests::accepts_uppercase_sha256_checksums ... ok
+test manifest::tests::hashes_known_bytes_and_streams_identically ... ok
+test manifest::tests::rejects_duplicate_manifest_json_keys ... ok
+test manifest::tests::rejects_malformed_checksums_and_duplicate_variants ... ok
+test manifest::tests::rejects_manifest_quantization_mismatches ... ok
+test manifest::tests::rejects_manifests_that_escape_through_symlinks ... ok
+test manifest::tests::opens_a_directory_package_and_reads_verified_model_bytes ... ok
+test manifest::tests::retries_interrupted_reads_when_hashing_a_stream ... ok
+test manifest::tests::returns_other_read_errors_when_hashing_a_stream ... ok
+test manifest::tests::rejects_package_artifacts_that_escape_through_symlinks ... ok
+test manifest::tests::round_trips_manifest_and_verifies_checksum ... ok
+test qif_legacy::tests::imports_legacy_q4_0_without_changing_decoded_values ... ok
+test qif_legacy::tests::rejects_non_finite_payloads_before_writing ... ok
+test qif_legacy::tests::retired_v1_is_not_opened_by_the_default_artifact_reader ... ok
+test qif_legacy::tests::round_trips_manifest_metadata_and_aligned_payloads ... ok
+test qif_legacy::tests::validates_all_descriptors_and_lengths_before_writing ... ok
+test qif_legacy::tests::rejects_unsupported_versions_and_damaged_artifacts ... ok
+test qif_v2::package::tests::failed_staging_verification_does_not_publish_a_package ... ok
+test qif_v2::package::tests::malformed_index_lengths_return_errors_without_panicking ... ok
+test qif_v2::package::tests::manifest_checksum_must_match_the_global_index ... ok
+test gguf::transcode::tests::grows_header_prefix_and_rejects_truncated_source ... ok
+test qif_v2::package::tests::package_alias_shape_must_match_the_physical_tensor ... ok
+test qif_v2::package::tests::package_open_validates_shard_digest_syntax_before_payload_verification ... ok
+test qif_v2::package::tests::package_checks_compressed_resource_limits_before_accessing_payload ... ok
+test qif_v2::package::tests::package_range_does_not_read_the_unrequested_chunk_tail ... ok
+test qif_v2::package::tests::package_rejects_empty_physical_chunks ... ok
+test qif_v2::package::tests::package_rejects_unreferenced_chunks ... ok
+test qif_v2::package::tests::package_tensor_checksum_hex_case_matches_the_model_manifest_contract ... ok
+test qif_v2::payload::tests::hashes_and_checks_finite_values_across_arbitrary_block_boundaries ... ok
+test qif_v2::signature::tests::independent_point_filters_cover_every_small_order_y ... ok
+test qif_v2::signature::tests::rejects_weak_key_forgery_for_arbitrary_roots ... ok
+test qif_v2::tests::accepts_historical_qif2_package_profile ... ok
+test qif_v2::package::tests::shard_limit_includes_alignment_and_compression_overhead ... ok
+test qif_v2::tests::canonicalizes_output_rows_layout_in_qif2_manifest ... ok
+test qif_v2::tests::deduplicates_shared_payloads_in_single_and_package_profiles ... ok
+test qif_v2::tests::file_reader_loads_control_sections_lazily ... ok
+test qif_v2::tests::package_accepts_multiple_physical_tensors_in_one_shard ... ok
+test qif_v2::tests::package_writer_rejects_non_finite_payloads ... ok
+test qif_v2::tests::plans_deterministic_resharding_without_changing_tensor_order ... ok
+test qif_v2::tests::rejects_json_that_exceeds_the_nesting_limit_before_parsing ... ok
+test qif_v2::tests::rejects_mixed_metadata_array ... ok
+test qif_v2::tests::rejects_noncanonical_manifest_bytes ... ok
+test qif_v2::tests::rejects_unknown_flags_and_detects_payload_corruption_on_verify ... ok
+test qif_v2::tests::backing::lazy_runtime_storage_preserves_aliases_metadata_and_rejects_cold_corruption ... ok
+test qif_v2::tests::resources::declared_decoded_length_cannot_trigger_an_unbounded_allocation ... ok
+test qif_v2::tests::resources::stored_compressed_length_is_checked_before_reading_a_sparse_payload ... ok
+test qif_v2::tests::round_trips_independently_compressed_codecs ... ok
+test qif_v2::tests::round_trips_qif2_package_and_shard_ranges ... ok
+test qif_v2::tests::round_trips_single_file_and_packed_adapter ... ok
+test qif_v2::package::tests::alignment::large_chunk_alignment_preserves_ranges_aliases_and_all_readers ... ok
+test qif_v2::tests::validation::checksum_paths_cannot_bypass_manifest_string_limit ... ok
+test qif_v2::tests::validation::empty_chunks_cannot_disagree_between_memory_and_file_verification ... ok
+test qif_v2::tests::validation::file_range_does_not_read_the_unrequested_chunk_tail ... ok
+test qif_v2::tests::validation::ggml_quantized_projection_preserves_axis_layout_bytes_and_shape ... ok
+test qif_v2::tests::validation::metadata_depth_boundary_round_trips_and_rejects_one_more_level ... ok
+test qif_v2::tests::validation::packed_reader_preserves_native_maps_and_checks_structural_metadata_types ... ok
+test qif_v2::tests::resources::compressed_chunks_bound_range_decoding_and_aliases_share_materialized_storage ... ok
+test qif_v2::tests::validation::rejects_each_incompatible_quantized_encoding_field_on_write_and_read ... ok
+test qif_v2::tests::validation::rejects_noncanonical_json_after_root_validation ... ok
+test qif_v2::tests::validation::rejects_unreferenced_and_overlapping_chunks_with_consistent_root ... ok
+test qif_v2::tests::validation::structural_dimension_order_types_are_rejected_after_control_hash_repair ... ok
+test qif_v2::tests::validation::tensor_checksum_hex_case_matches_the_model_manifest_contract ... ok
+test qif_v2::tests::verifies_ed25519_signature_envelope ... ok
+test safetensors::tests::file_ranges_are_bounded_and_preserve_numeric_decoders ... ok
+test safetensors::tests::loads_tensors_from_a_sharded_index_without_merging_files ... ok
+test safetensors::tests::reads_f32_tensor_and_metadata ... ok
+test safetensors::tests::reads_signed_and_unsigned_packed_integer_tensors ... ok
+test safetensors::tests::rejects_duplicate_json_tensor_keys ... ok
+test safetensors::tests::rejects_invalid_metadata_values ... ok
+test safetensors::tests::rejects_non_finite_floating_tensors ... ok
+test safetensors::tests::rejects_overlapping_tensor_ranges ... ok
+test safetensors::tests::rejects_oversized_headers_before_allocating_them ... ok
+test safetensors::tests::rejects_shard_paths_outside_the_index_directory ... ok
+test safetensors::tests::rejects_tensor_bytes_that_do_not_match_shape ... ok
+test qif_v2::tests::validation::public_readers_bound_compressed_output_to_declared_raw_length ... ok
+test qif_v2::tests::validation::all_core_encodings_round_trip_with_codecs_aliases_and_cross_shard_ranges ... ok
+test gguf::transcode::tests::streaming_matches_owned_eight_encodings_two_layouts_three_codecs_both_profiles ... ok
+
+test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+
+     Running tests/qif_description.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_description-f6ba321a7fb1c4a3)
+
+running 1 test
+test gguf_description_matches_published_controls_without_decoding_payload ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_gpu_common-b030f25b450093ca)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_kernel-d236432c2a0018ff)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_model-862bf85bbb7d540d)
+
+running 8 tests
+test adapters::tests::adapters_expose_semantics_without_format_names ... ok
+test qwen3::tests::rejects_non_finite_and_overflowing_dimensions ... ok
+test llama::tests::parses_gqa_llama_and_adapts_without_qk_norm ... ok
+test qwen3::tests::rejects_sliding_window_configs ... ok
+test qwen3::tests::parses_and_validates_dense_qwen3_config ... ok
+test semantic::tests::rejects_missing_or_mismatched_tensor_semantics ... ok
+test semantic::tests::adapts_qwen3_to_model_semantic_ir ... ok
+test semantic::tests::rejects_duplicate_semantic_roles ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_quant-dfde73881eabda51)
+
+running 25 tests
+test imatrix::tests::prioritizes_active_channels_in_each_output_row ... ok
+test mixed_precision::tests::channel_measurements_use_stored_scales_and_report_unavailable_encodings ... ok
+test mixed_precision::tests::global_budget_beats_greedy_upgrades_and_counts_alias_groups_once ... ok
+test mixed_precision::tests::deterministic_ties_and_overflowing_costs_are_handled ... ok
+test mixed_precision::tests::rejects_invalid_objectives_names_and_empty_choices ... ok
+test providers::tests::finite_weights_have_finite_mean_absolute_value ... ok
+test mixed_precision::tests::state_limits_fail_explicitly_instead_of_claiming_an_approximate_optimum ... ok
+test providers::tests::relative_l2_is_scale_invariant_for_large_and_small_weights ... ok
+test schemes::k_grid_tests::k_quant_keeps_values_resolvable_by_subnormal_f16_scales ... ok
+test schemes::k_grid_tests::k_quant_providers_reject_nonrepresentable_wire_scales ... ok
+test schemes::k_grid_tests::k_quant_reports_subgrid_loss ... ok
+test providers::tests::undefined_or_unrepresentable_metrics_are_errors ... ok
+test schemes::k_grid_tests::q5_k_uses_nearest_points_of_its_stored_f16_codebook ... ok
+test schemes::q4_k::fit_tests::shifted_distributions_improve_after_serialized_affine_grid_fitting ... ok
+test tests::builds_calibration_statistics_and_mixed_precision_assignments ... ok
+test tests::quantizes_and_dequantizes_a_block ... ok
+test tests::quantizes_and_dequantizes_standard_q4_k_blocks ... ok
+test tests::quantizes_and_dequantizes_standard_q6_k_blocks ... ok
+test tests::quantizes_q4_0_and_reports_error ... ok
+test tests::rejects_non_block_aligned_input ... ok
+test tests::rejects_non_finite_quantization_input ... ok
+test tests::weights_imatrix_by_token_rows_across_different_prompt_lengths ... ok
+test schemes::k_grid_tests::q6_k_uses_nearest_points_of_its_stored_f16_codebook ... ok
+test schemes::k_grid_tests::q4_k_uses_nearest_points_of_its_stored_f16_codebook ... ok
+test mixed_precision::tests::exact_frontiers_match_independent_exhaustive_assignments ... ok
+
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_runtime-84e1d4fe91e6294a)
+
+running 46 tests
+test attention::tests::rope_table_paired_measurements ... ignored, measured helper benchmark, separate from deterministic correctness gates
+test batch::tests::rolls_back_every_cache_after_a_shared_operator_error ... ok
+test attention::tests::f16_attention_matches_explicitly_rounded_f32_and_reuses_bounded_decode_workspace ... ok
+test cache::tests::f16_overflow_does_not_append_either_half_of_a_kv_pair ... ok
+test cache::tests::f16_is_physical_half_storage_with_explicit_decoded_views_and_bounded_growth ... ok
+test cache::tests::f16_slice_conversion_preserves_subnormals_ties_and_signed_zero ... ok
+test cache::tests::non_power_of_two_context_does_not_overallocate_its_kv_budget ... ok
+test cache::tests::rejects_partially_advanced_kv_layers ... ok
+test attention::tests::gqa_matches_original_two_exp_softmax_with_causal_masks_and_workspace_reuse ... ok
+test attention::tests::rope_matches_original_position_major_calculation_bit_for_bit ... ok
+test linear::tests::tied_head_sharing_checks_both_physical_orientations_and_preserves_explicit_mismatches ... ok
+test lora::tests::adds_a_low_rank_delta_to_a_packed_base_projection ... ok
+test linear::tests::native_output_rows_reject_unaligned_packed_inner_width ... ok
+test profile::tests::computes_kv_cache_and_checks_budget ... ok
+test lora::tests::validates_all_adapter_targets_before_changing_weights ... ok
+test profile::tests::plans_logits_for_every_prefill_token ... ok
+test profile::tests::validates_inference_profile ... ok
+test provider::tests::rejects_operations_that_do_not_match_the_tensor_dtype ... ok
+test provider::tests::resolves_cpu_scalar_capabilities_for_q4 ... ok
+test provider::tests::resolves_cpu_scalar_k_quant_output_rows ... ok
+test provider::tests::rejects_unsupported_device_or_layout ... ok
+test llama::tests::runs_dense_llama_prefill_and_decode_with_gqa ... ok
+test qwen3::tests::loads_k_quantized_output_rows_from_gguf ... ok
+test qwen3::tests::loads_q4_linear_weight_from_gguf ... ok
+test qwen3::tests::loads_q4_k_linear_weight_from_gguf ... ok
+test qwen3::tests::loads_q5_k_linear_weight_from_gguf ... ok
+test qwen3::tests::loads_q6_k_linear_weight_from_gguf ... ok
+test qwen3::tests::attention_workspace_reuse_matches_fresh_scores ... ok
+test qwen3::tests::rejects_k_quantized_ggml_rows_with_non_block_aligned_input ... ok
+test qwen3::tests::loads_qwen3_from_gguf_with_q8_projection ... ok
+test qwen3::tests::runs_qwen3_with_q8_linear_weights ... ok
+test qwen3::tests::runs_qwen3_prefill_and_decode ... ok
+test qwen3::tests::streams_tokens_and_honors_sink_stop ... ok
+test requirements::tests::unknown_mandatory_features_backends_and_operations_cannot_be_ignored ... ok
+test requirements::tests::registered_features_and_backend_names_match_the_selected_implementation ... ok
+test requirements::tests::version_precedence_is_semantic_and_ignores_build_metadata ... ok
+test scheduler::tests::batches_one_model_within_budget_and_admits_new_requests_between_steps ... ok
+test scheduler::tests::enforces_kv_quota_and_expires_requests_before_decoding ... ok
+test scheduler::tests::schedules_requests_in_order_and_releases_their_quota ... ok
+test session::tests::advances_isolated_requests_and_stops_on_eos_or_cancellation ... ok
+test session::tests::does_not_retry_after_a_decoder_partially_writes_the_cache ... ok
+test tests::appends_and_reads_kv_cache ... ok
+test tests::rejects_non_finite_logits ... ok
+test tests::handles_subnormal_temperature_without_non_finite_sampling ... ok
+test tests::selects_deterministic_highest_logit ... ok
+test linear::tests::non_square_core_matrices_follow_each_layout_and_dimension_order ... ok
+
+test result: ok. 45 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests/k_quant_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/k_quant_conformance-1086b5f593d1252f)
+
+running 2 tests
+test validates_native_k_quant_quality_and_qif_parity ... ignored, requires verified SmolLM2/Qwen3 native-layout conversions
+test probability_error_ignores_constant_logit_shifts ... ok
+
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/last_position.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/last_position-b9eea44cf224f2dc)
+
+running 4 tests
+test chunked_prefill_checks_model_context_before_advancing_any_layer ... ok
+test last_position_projects_one_row_and_preserves_prefill_decode_and_kv ... ok
+test streaming_and_session_wrappers_use_the_optimized_projection ... ok
+test causal_chunks_preserve_logits_kv_and_continuation_at_nonzero_positions ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/numerical_gates.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/numerical_gates-9e4daa801dfc5f19)
+
+running 2 tests
+test generation_selection_is_deterministic_and_honors_eos ... ok
+test quantized_weight_error_and_logits_gates_are_explicit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/optimized_precision_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/optimized_precision_conformance-9104f0b25ab36457)
+
+running 1 test
+test validates_optimized_precision_quality_and_publication ... ignored, requires verified F32 and measured precision artifacts
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qif_metadata.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_metadata-1e398d95b584063a)
+
+running 1 test
+test native_maps_do_not_hide_invalid_model_parameters_behind_defaults ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qif_requirements.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_requirements-300c23f036feed65)
+
+running 2 tests
+test both_dense_loaders_reject_a_known_but_different_backend_before_reading_weights ... ok
+test native_qif_preserves_requirements_for_inspection_but_runtime_enforces_them ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qwen3_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qwen3_conformance-1b9539ca7fffd39a)
+
+running 1 test
+test matches_qwen3_transformers_reference_and_quantized_quality_gates ... ignored, requires pinned Qwen3-0.6B GGUF conversions and Transformers reference
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/smollm2_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/smollm2_conformance-c40258b140b8c4ea)
+
+running 1 test
+test matches_smollm2_transformers_reference ... ignored, requires a pinned SmolLM2-135M GGUF artifact
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_server-6f9145726002fccf)
+
+running 3 tests
+test rate::tests::refills_up_to_one_second_of_burst_capacity ... ok
+test tests::parses_multiple_models_and_rejects_invalid_limits ... ok
+test tests::studio_page_uses_public_runtime_endpoints ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_target_wasi_nn-0ff792b0d1714174)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/host.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/host-0c3e678957501e1c)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_target_wasm-b99613ae80cd7998)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_test_support-8ca73f81b8bd2fad)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_tokenizer-e5392dabc1ff1a4b)
+
+running 6 tests
+test tests::byte_tokenizer_round_trips_utf8_text ... ok
+test tests::byte_level_pretokenization_prevents_cross_word_merges ... ok
+test tests::renders_multi_turn_history_and_tool_messages ... ok
+test tests::renders_qwen3_non_thinking_generation_prompt ... ok
+test tests::gguf_bpe_tokenizer_round_trips_byte_level_text ... ok
+test tests::validates_gguf_pre_tokenizer_modes ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/official_chat_template.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/official_chat_template-e3ce183e206816da)
+
+running 1 test
+test renders_official_qwen3_chat_template_golden_cases ... ignored, requires the pinned official Qwen3 tokenizer_config.json
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tokenizer_golden.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/tokenizer_golden-04c5f016bce38c75)
+
+running 2 tests
+test fixed_qwen3_chat_template_vectors_cover_thinking_modes ... ok
+test fixed_tokenizer_vectors_cover_text_whitespace_and_special_tokens ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_wasm-c95d172259930e92)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/quantinfer_xtask-6c7a517cbd16442b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/qif_bench.rs (/tmp/quantinfer-quantized-reduction-diag-target/debug/deps/qif_bench-8d1390ff1c4e0239)
+
+running 1 test
+test external_formats_use_separate_workers_and_matching_range_payloads ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_autoround
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_awq
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_candle
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_ggml
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_gptq
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_llm_compressor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_adapter_lora
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_ascend
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_cpu
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_cpu_simd
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_cuda
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_kleidiai
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_metal
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_tmac
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_wgpu
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_c
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_format
+
+running 1 test
+test crates/quantinfer-format/src/qif_v2/mmap.rs - qif_v2::mmap::MappedFile::open (line 33) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests quantinfer_gpu_common
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_kernel
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_quant
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_runtime
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_target_wasi_nn
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_target_wasm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_test_support
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_tokenizer
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_wasm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

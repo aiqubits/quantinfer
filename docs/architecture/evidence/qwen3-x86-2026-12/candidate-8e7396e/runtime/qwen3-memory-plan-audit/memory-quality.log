@@ -1,0 +1,14 @@
+
+running 1 test
+test qwen3_requested_heap_fits_generation_plan ... qwen3_heap_audited case="english" chunk=26 repetition=0 peak=7668421 plan=9538668 retained=6193260
+qwen3_heap_audited case="english" chunk=26 repetition=1 peak=7897801 plan=9538668 retained=6193260
+qwen3_heap_audited case="english" chunk=7 repetition=0 peak=7421481 plan=7982188 retained=6193260
+qwen3_heap_audited case="english" chunk=7 repetition=1 peak=7421481 plan=7982188 retained=6193260
+qwen3_heap_audited case="english" chunk=1 repetition=0 peak=7421481 plan=7490668 retained=6193260
+qwen3_heap_audited case="english" chunk=1 repetition=1 peak=7421481 plan=7490668 retained=6193260
+qwen3_heap_audited case="long_prefill" chunk=32 repetition=0 peak=471915981 plan=474524688 retained=470687760
+qwen3_heap_audited case="long_prefill" chunk=32 repetition=1 peak=472785517 plan=474524688 retained=470687760
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 550.72s
+

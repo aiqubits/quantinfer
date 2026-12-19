@@ -1,0 +1,5 @@
+   Compiling quantinfer-backend-cpu-simd v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu-simd)
+    Finished `release` profile [optimized] target(s) in 0.20s
+     Running `/tmp/quantinfer-quantized-reduction-diag-target/release/examples/reduction_order_probe`
+canonical_16_lane_tree=5.9604645e-8 bits=33800000
+Avx2=5.9604645e-8 bits=33800000

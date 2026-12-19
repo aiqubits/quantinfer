@@ -1,0 +1,21 @@
+soak_round=1 requests=4 rss_kib=1019752
+soak_round=2 requests=8 rss_kib=1022276
+soak_round=3 requests=12 rss_kib=1022304
+soak_round=4 requests=16 rss_kib=1022332
+soak_round=5 requests=20 rss_kib=1022332
+soak_round=6 requests=24 rss_kib=1022332
+soak_round=7 requests=28 rss_kib=1022356
+soak_round=8 requests=32 rss_kib=1022364
+soak_round=9 requests=36 rss_kib=1022384
+soak_round=10 requests=40 rss_kib=1022388
+soak_round=11 requests=44 rss_kib=1022436
+soak_round=12 requests=48 rss_kib=1022436
+soak_round=13 requests=52 rss_kib=1022440
+soak_round=14 requests=56 rss_kib=1022444
+soak_round=15 requests=60 rss_kib=1029856
+soak_round=16 requests=64 rss_kib=1022492
+soak_round=17 requests=68 rss_kib=1022492
+soak_round=18 requests=72 rss_kib=1022504
+soak_round=19 requests=76 rss_kib=1022504
+soak_round=20 requests=80 rss_kib=1026392
+qwen3_service_soak_ok

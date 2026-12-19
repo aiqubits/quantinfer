@@ -1,0 +1,416 @@
+{
+  "source_commit": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+  "passed": true,
+  "model_id": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "records": [
+    {
+      "variant": "f32",
+      "profile": "single",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "f32",
+      "profile": "single",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "f32",
+      "profile": "single",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "f32",
+      "profile": "package",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "f32",
+      "profile": "package",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "f32",
+      "profile": "package",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q8_0",
+      "profile": "single",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q8_0",
+      "profile": "single",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q8_0",
+      "profile": "single",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q8_0",
+      "profile": "package",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q8_0",
+      "profile": "package",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q8_0",
+      "profile": "package",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_0",
+      "profile": "single",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        785,
+        4226,
+        374,
+        1447
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_0",
+      "profile": "single",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        785,
+        4226,
+        374,
+        1447
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_0",
+      "profile": "single",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        785,
+        4226,
+        374,
+        1447
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_0",
+      "profile": "package",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        785,
+        4226,
+        374,
+        1447
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_0",
+      "profile": "package",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        785,
+        4226,
+        374,
+        1447
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_0",
+      "profile": "package",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        785,
+        4226,
+        374,
+        1447
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_k",
+      "profile": "single",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_k",
+      "profile": "single",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_k",
+      "profile": "single",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_k",
+      "profile": "package",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_k",
+      "profile": "package",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q4_k",
+      "profile": "package",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q5_k",
+      "profile": "single",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q5_k",
+      "profile": "single",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q5_k",
+      "profile": "single",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q5_k",
+      "profile": "package",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q5_k",
+      "profile": "package",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q5_k",
+      "profile": "package",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q6_k",
+      "profile": "single",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q6_k",
+      "profile": "single",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q6_k",
+      "profile": "single",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q6_k",
+      "profile": "package",
+      "codec": "none",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q6_k",
+      "profile": "package",
+      "codec": "zstd",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    },
+    {
+      "variant": "q6_k",
+      "profile": "package",
+      "codec": "lz4",
+      "tensor_count": 311,
+      "generated": [
+        17,
+        151645
+      ],
+      "prefill_chunk_size": 7
+    }
+  ]
+}

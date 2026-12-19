@@ -1,0 +1,115 @@
+{
+  "head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+  "actual_checkout": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+  "tree": "4f05606e26129836b89a3a31708bf234f3d40e7f",
+  "run": 50513618727,
+  "passed": true,
+  "scope": {
+    "schema_version": 1,
+    "passed": true,
+    "scope": "full",
+    "source_commit": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+    "model_id": "Qwen/Qwen3-0.6B",
+    "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "native_qif_combinations": 36,
+    "native_qif_variants": [
+      "f32",
+      "q8_0",
+      "q4_0",
+      "q4_k",
+      "q5_k",
+      "q6_k"
+    ],
+    "k_qif_comparisons": 6,
+    "sequence_prompt_tokens": {
+      "english": 26,
+      "chinese_history": 46,
+      "thinking": 15,
+      "long_prefill": 2048
+    },
+    "cpu_execution": {
+      "f32": {
+        "records": 8,
+        "isas": [
+          "Avx2",
+          "Scalar"
+        ],
+        "long_prompt_tokens": 256,
+        "requested_threads": [
+          1,
+          4
+        ]
+      },
+      "q8_0": {
+        "records": 8,
+        "isas": [
+          "Avx2",
+          "Scalar"
+        ],
+        "long_prompt_tokens": 256,
+        "requested_threads": [
+          1,
+          4
+        ]
+      },
+      "q4_0": {
+        "records": 8,
+        "isas": [
+          "Avx2",
+          "Scalar"
+        ],
+        "long_prompt_tokens": 256,
+        "requested_threads": [
+          1,
+          4
+        ]
+      }
+    },
+    "report_sha256": {
+      "qwen3-native-qif-quality.json": "f7b2cfd0fe8ac783d2489280c8675222d5b22515652939b8ecb86996d7399e53",
+      "qwen3-k-quant-quality.json": "24a5230f4612b459e39c8029af02e4d4cd570a397a579e55a49ddc062441055f",
+      "qwen3-sequence-quality.json": "13444174ffb00c30aef8951ed46d7896a06c840398ba4ebdd29f82c9ebd35960",
+      "qwen3-f32-cpu-execution.json": "79b51e1077a00c4190e879d8c94f321b2cbdf1f1e8536ca69f18d215c22aee78",
+      "qwen3-q8_0-cpu-execution.json": "8d9a7e17948fa4a331c994c7333132105e1fbfa12a47dbdbc93134c58bb31704",
+      "qwen3-q4_0-cpu-execution.json": "d42f4d7e068c36131bfc4b6cedfe65e031e9222d6b1a83233ba31bfd111de6fc"
+    }
+  },
+  "old_paired_processes_verified": 18,
+  "old_paired": [
+    {
+      "variant": "f32",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "ratios": {
+        "prefill_ms": 0.8679410963760706,
+        "ttft_ms": 0.8680156340064299,
+        "profile_decode_ms": 1.2143613915195246,
+        "profile_decode_tokens_per_sec": 0.8236457097667063,
+        "peak_rss_kib": 0.8974738923251939
+      }
+    },
+    {
+      "variant": "q8_0",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "ratios": {
+        "prefill_ms": 1.0134475034274149,
+        "ttft_ms": 1.0134478912065126,
+        "profile_decode_ms": 1.1805455501349857,
+        "profile_decode_tokens_per_sec": 0.8473372781065088,
+        "peak_rss_kib": 0.8221654239598574
+      }
+    },
+    {
+      "variant": "q4_0",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "ratios": {
+        "prefill_ms": 0.29735038450160056,
+        "ttft_ms": 0.29742583643577025,
+        "profile_decode_ms": 0.46774210605831695,
+        "profile_decode_tokens_per_sec": 2.1372660238230288,
+        "peak_rss_kib": 0.7426793410905222
+      }
+    }
+  ],
+  "cpu_matrix_output_rows": false,
+  "note": "This runtime/full conformance stage passed; separate AWQ failed. New b4 runtime changes require their own acceptance."
+}
