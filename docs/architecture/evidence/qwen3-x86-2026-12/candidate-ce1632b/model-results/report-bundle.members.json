@@ -1,0 +1,81 @@
+{
+  "bundle_sha256": "42d74a223f322f888785e5315cdca0431b611e4423b9d478ae61116f33510631",
+  "original_api_artifacts": [
+    {
+      "id": 17335562991,
+      "name": "qwen3-autoround-acceptance",
+      "size_in_bytes": 134798,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335562991",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335562991/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:24:00Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-19T23:24:00Z",
+      "digest": "sha256:a0acea56c7fc3eb6314ac8ef470518148ec2a732f0eadaed55fb27e6a31632d0",
+      "workflow_run": {
+        "id": 50550653583,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
+      }
+    }
+  ],
+  "files": [
+    {
+      "path": "original-CI/17335562991-qwen3-autoround-acceptance/autoround-acceptance.log",
+      "bytes": 1741,
+      "sha256": "769323bdf08542771624c1d05e708f1d509a0e5c3f3587f80dacbdc757679610",
+      "original_api_artifact_id": 17335562991
+    },
+    {
+      "path": "original-CI/17335562991-qwen3-autoround-acceptance/calibrated/autoround-quality.json",
+      "bytes": 395257,
+      "sha256": "0bff6f242e111dcd9be49ad81d1f9801ed3507d7d910afa392c2a63c6eb7b045",
+      "original_api_artifact_id": 17335562991
+    },
+    {
+      "path": "original-CI/17335562991-qwen3-autoround-acceptance/calibrated/autoround-whole-model-acceptance.json",
+      "bytes": 472840,
+      "sha256": "9f319458d084891a7e1726d097da48ae318a4d8e024bde90d73042461778da1d",
+      "original_api_artifact_id": 17335562991
+    },
+    {
+      "path": "original-CI/17335562991-qwen3-autoround-acceptance/calibrated/autoround-workflow.log",
+      "bytes": 591,
+      "sha256": "88cdf3473a8257e5801c0f3af45b82c76199a852b07cc47241673a373c666dcd",
+      "original_api_artifact_id": 17335562991
+    },
+    {
+      "path": "original-CI/17335562991-qwen3-autoround-acceptance/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744",
+      "original_api_artifact_id": 17335562991
+    },
+    {
+      "path": "original-CI/17335562991-qwen3-autoround-acceptance/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17335562991
+    },
+    {
+      "path": "reviews/gqa-ce1632b-autoround-review.json",
+      "bytes": 2065,
+      "sha256": "4deac5e146368562c955d374367373ff38d682dcf0dea8a122978946a7de21ec",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/gqa-ce1632b-software-contract-observed-test-index.json",
+      "bytes": 71176,
+      "sha256": "3d7ecdff735bb9eac0b551cfe4092cf1123f6fc202c8056060effb1e125cf7c8",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/audit-gqa-autoround.py",
+      "bytes": 5500,
+      "sha256": "0e6c29d2c771e39881d2b3707a4b27edea77ab9711748427bcdc8f6b72d917fa",
+      "original_api_artifact_id": null
+    }
+  ],
+  "append_rule": "Future completed results may be appended with new unique paths; preserve every existing member byte-for-byte and all original API identities. Rebuild index/manifest and retain commit history; never replace original reports."
+}

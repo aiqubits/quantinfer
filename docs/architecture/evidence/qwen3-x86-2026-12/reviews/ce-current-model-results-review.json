@@ -1,0 +1,76 @@
+{
+  "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+  "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+  "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+  "status": "partial_current_model_acceptance_not_release",
+  "autoround": {
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "run": 50550653583,
+    "job": 155978808606,
+    "algorithm": "autoround",
+    "passed": true,
+    "source_tensors": 311,
+    "projection_payloads_verified": 196,
+    "unchanged_nonprojection_payloads": 115,
+    "layer_role_coverage": "28x7exact",
+    "calibration_rows": 319,
+    "iterations": 32,
+    "optimizer_threads": 4,
+    "all196_improved_outputs_and_nonincreasing_MSE": true,
+    "top10": [
+      8,
+      8,
+      8,
+      9,
+      9,
+      8
+    ],
+    "KL": [
+      0.1395677678073071,
+      1.8223894991180987e-05,
+      0.0019776124780205365,
+      0.05209624192418705,
+      0.00018671747424595366,
+      0.04787026884457434
+    ],
+    "single_package_snapshots": 2,
+    "budget_rejections": 2,
+    "backend": {
+      "architecture": "x86_64",
+      "os": "linux",
+      "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "requested_isa": "Avx512",
+      "effective_isa": "Avx512",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "float_native": {
+        "isa": "Avx512",
+        "kernel": "f32_scaled_add"
+      },
+      "q4_output_rows": {
+        "isa": "Avx512",
+        "kernel": "q4_0_output_dot"
+      },
+      "q8_output_rows": {
+        "isa": "Avx512",
+        "kernel": "q8_0_output_dot"
+      }
+    },
+    "all196_payloads_equal_prior_d899": true,
+    "producer_executable_sha256": "d48ee36d30e699e24db5cd576e95abe80eaf34ace122236fb65ef488305a9697",
+    "whole_model_report_sha256": "9f319458d084891a7e1726d097da48ae318a4d8e024bde90d73042461778da1d",
+    "artifact_id": 17335562991,
+    "API_ZIP_sha256": "a0acea56c7fc3eb6314ac8ef470518148ec2a732f0eadaed55fb27e6a31632d0",
+    "quality_serialization_note": "Standalone and outer quality reports checked structurally; F64 roundtrips compared1e-14relative/1e-18absolute only; allqualitythresholds strictunchanged.",
+    "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
+    "AWQ_status": "separate stillrunning; no AWQpass fromARpass"
+  },
+  "GPTQ": "running",
+  "AWQ": "running_no_accepted_artifact_yet",
+  "public_quality": "4variants_passed_3running_no_whole7pass_yet",
+  "F16_KV": "numeric_phase_done_paired_gate_running",
+  "current53_workload": "3groups_done_othersrunning_no_fullpass_yet",
+  "limits": "AutoRound pass is actual current ce/a229 evidence. Old failed AWQ/stability/timeout reports remainfailed. No AWQ quality/containers/budget/parity pass fromthis ARpass. Softwarecontract index is actual CI lines,notunique/globalcompletionpercentage."
+}

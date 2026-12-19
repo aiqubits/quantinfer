@@ -42,7 +42,18 @@
     },
     "memory": "passed_currentcheckout8peaks_below_unpaddedplan_retained_exact",
     "service": "passed_currentcheckout307.19s108requests27disconnects_concurrency4_active512reload",
-    "software_resource_review": "reviews/ce-software-resource-and-52-completion-review.json"
+    "software_resource_review": "reviews/ce-software-resource-and-52-completion-review.json",
+    "autoround": "passed_actualcurrent_source311_196_115_32iterations2containers2budgets",
+    "autoround_top10": [
+      8,
+      8,
+      8,
+      9,
+      9,
+      8
+    ],
+    "autoround_all196payloads_equal_d899": true,
+    "model_results_review": "reviews/ce-current-model-results-review.json"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -52,9 +63,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Newce1632b AWQ/GPTQ/AutoRound actualmodel acceptance stillrunning,plus public7/F16/current53workload as theyfinish. Currentce softwareboth7andmemory8/service307s areDONE/rawaudited. Prior52strict15/19/152+36Kcompletepassed;actualce default2programbytes equal;keeporiginalsource reports.",
-    "IfnewAWQpasses311source196projections56norm59unchanged+2containers2budgets,runactualgeneratedAWQoutputrowCPUparitywithpreparedactualce test. Do not treatbuildasmodelpass.",
-    "Onlyalltrue accepted->refreshmain/all13PRheads/reviews;guard53->52->51->50->49->47->46;verifyactualtrees/programs/mainCI/components;finaldocs/requirementsaudit."
+    "CurrentceAWQ/GPTQ/publicremaining3/F16paired/current53workload stillrunning. AutoRoundpassedraw311/196/115/32/2/2;softwareboth7/memory8/service307s DONE. Prior52complete15/19/152+36Kpassed;ce default2programs actualbyteequal,originalreportsource retained.",
+    "AfterAWQtruequality/container/budget success:verify196projections56foldednorm59unchanged andactualQIFSHA,runpreparedce actualAWQ outputrowCPUparity. Compilationalone notmodelpass.",
+    "Onlyalltrue->refreshheads/reviews/main;guard53->52->51->50->49->47->46/main;verifyactualtrees/programs/mainCI/components;finaldocs/40requirements completionaudit."
   ],
   "files": [
     {
@@ -10188,6 +10199,16 @@
       "sha256": "e35e536720003dcc307573d29eb80518827483cd32f35c1c27e704bfc0bbbdc9"
     },
     {
+      "path": "candidate-ce1632b/model-results/report-bundle.members.json",
+      "bytes": 3459,
+      "sha256": "5c32c42b7548a13df072d976ac7fa115a2660f2f40a28ea583891fb81ed84fb1"
+    },
+    {
+      "path": "candidate-ce1632b/model-results/report-bundle.zip",
+      "bytes": 158134,
+      "sha256": "42d74a223f322f888785e5315cdca0431b611e4423b9d478ae61116f33510631"
+    },
+    {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
       "bytes": 108606,
       "sha256": "f16065b7d2eb884b88b7e44ed8060476aea5c3f591c9b1672eceffbb3b94b18e"
@@ -10279,8 +10300,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 42076,
-      "sha256": "6d95410573320645477de10f3052d1c8da7a5dd34895825624468ccdf6b2aeb7"
+      "bytes": 42457,
+      "sha256": "e873a4e16567db217d5086fa458e3ca619639560512af3ac5c3bb48494054f4d"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14761,6 +14782,11 @@
       "path": "reviews/canonical-b4-software-ci-review.json",
       "bytes": 979,
       "sha256": "09bc115ae160953a38075d7d99dfb6030135b108f4618aaab774db76101a89e5"
+    },
+    {
+      "path": "reviews/ce-current-model-results-review.json",
+      "bytes": 2963,
+      "sha256": "4945edc8a984a06269b53725b3c96b4472fafcfa9d5419710365ee37106ed287"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
