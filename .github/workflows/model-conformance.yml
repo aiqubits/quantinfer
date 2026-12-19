@@ -607,7 +607,7 @@ jobs:
           python -m pip install 'transformers==4.57.6'
           python tests/conformance/qwen3_reference.py qwen3 > qwen3-reference.json
           long_tokens=256
-          if [[ '${{ github.event_name }}' == schedule ]]; then long_tokens=2048; fi
+          if [[ '${{ github.event_name }}' != push ]]; then long_tokens=2048; fi
           python tests/conformance/qwen3_sequence_reference.py qwen3 \
             --long-tokens "$long_tokens" > qwen3-sequence-reference.json
       - name: Recompute GPTQ vectors with pinned upstream implementation
@@ -682,7 +682,7 @@ jobs:
           QUANTINFER_QWEN3_CONVERTER: ${{ github.workspace }}/target/release/quantinfer-convert
           QUANTINFER_QWEN3_REFERENCE: ${{ github.workspace }}/qwen3-reference.json
           QUANTINFER_QWEN3_QIF_REPORT: ${{ github.workspace }}/qwen3-native-qif-quality.json
-          QUANTINFER_QWEN3_QIF_VARIANTS: ${{ github.event_name == 'schedule' && 'f32,q8_0,q4_0,q4_k,q5_k,q6_k' || 'f32,q8_0,q4_0' }}
+          QUANTINFER_QWEN3_QIF_VARIANTS: ${{ github.event_name != 'push' && 'f32,q8_0,q4_0,q4_k,q5_k,q6_k' || 'f32,q8_0,q4_0' }}
         run: |
           cargo test --release --locked -p quantinfer --test qwen3_qif_conformance \
             -- --ignored --nocapture | tee qwen3-native-qif-quality.log
@@ -729,6 +729,12 @@ jobs:
       - name: Remove temporary Qwen3 sequence artifact
         run: |
           rm -- qwen3-sequence-f32.qif
+      - name: Verify the executed Qwen3 acceptance scope
+        env:
+          SCOPE: ${{ github.event_name == 'push' && 'smoke' || 'full' }}
+        run: |
+          python3 tests/conformance/qwen3_scope.py --directory . --scope "$SCOPE" \
+            --commit "$GITHUB_SHA" --output qwen3-scope.json
       - name: Gate sustained Qwen3 CPU service and in-flight registry reload
         shell: bash
         run: |
@@ -834,6 +840,7 @@ jobs:
             qwen3-autoround-reference.json
             qwen3-conformance.log
             qwen3-native-qif-quality.*
+            qwen3-scope.json
             qwen3-sequence-*.json
             qwen3-sequence-quality.log
             qwen3-http-chat-quality.json
