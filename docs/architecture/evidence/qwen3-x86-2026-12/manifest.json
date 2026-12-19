@@ -17,59 +17,22 @@
     "awq_quality": "failed"
   },
   "final_candidate": {
-    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
-    "actual_pr_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
-    "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
-    "pr": 50,
-    "software_ci": "push_and_pr_all7_passed_including_actual_avx2_and_avx512",
-    "affected_q4_gguf_workload": "passed_all8_original_processes",
-    "service": "passed_and_raw_audited",
-    "memory": "passed_and_raw_audited",
-    "full_conformance_run": 50528434919,
-    "full_actual_checkout": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
-    "advanced_quantization": "AWQ_and_GPTQ_pending",
-    "remaining_runtime_jobs": [
-      "full36/2K",
-      "complete_current_source_local15/19"
-    ],
-    "scope_caution": "Runtime kernel changed; historical986-to8e binary identity is not a b4 acceptance proof.",
-    "autoround": "local_and_remote_passed_and_audited",
-    "autoround_all196_projection_payloads_identical_local_remote_avx2_prior_avx512": true,
-    "autoround_generated_output_row_cpu_parity": "all8 Scalar/AVX2 x1/4threads x26/256token rows exact",
-    "cloud_workload_status": "complete_failed18of19_original_referenceF32_decode_spread1.2878",
-    "completed_workload_shards": 4,
-    "completed_workload_cases": 19,
-    "original_workload_samples_audited": 152,
-    "passing_completed_workload_cases": 18,
-    "failed_ci_case_independent_local_measurement": "passed8_original_samples_same_source_artifact_case_threads_fixedcores4_6",
-    "failure_reason_scope": "reference Decode spread1.2878>1.25, cause unproven; independent local measurement does not relabel CI matrix as passed",
-    "f16_kv": "passed_current_source_all4_numeric_inputs_and9_raw_processes_audited",
-    "public_quality_variants_completed_and_audited": 7,
-    "public_q6_k": "passed_and_raw_audited",
-    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_and_audited",
-    "complete_local_workload": {
-      "status": "running_not_yet_accepted",
-      "started_at_utc": "2026-12-19T20:03:43Z",
-      "affinity": [
-        4,
-        6,
-        8,
-        10
-      ],
-      "artifacts": 15,
-      "workloads": 19,
-      "raw_processes_required": 152,
-      "fixed_gates_and_original_samples_unchanged": true,
-      "source_and_runtime_binaries_frozen": true
-    },
-    "all15_expected_inventories_and19case_definitions_verified": true,
-    "k_numerical_rows_per_format": 12,
-    "k_numerical_actual_isas": [
-      "Scalar",
-      "Avx2",
-      "Avx512"
-    ],
-    "k_maximum_logit_full_kv_errors": 0
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_pr_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "pr": 51,
+    "software_ci": "push_and_pr_all7_passed",
+    "down_synthetic_full40_selection_restoration_budget_tests": "passed_actual_rust_runtime",
+    "calibration_run": 50538804185,
+    "advanced_quantization": "AWQ_GPTQ_AutoRound_real_model_running",
+    "full_conformance_run": 50539305672,
+    "full_actual_checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "full_conformance": "running",
+    "workload_run": 50538804088,
+    "workload": "containers_failed_current_decode_spread1.2821_and1.3141_original_limits_retained_other_shards_running",
+    "default_dependency_boundary": "AWQ_not_compiled_by_default_CLI_or_converter_dependency_graphs",
+    "default_binary_identity": "not_yet_measured_no_b4_results_relabelled",
+    "source_review": 6426383777
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -79,9 +42,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current-source AWQ and GPTQ real-model quality/artifact/budget acceptance",
-    "Current-source full36/2K and full19 workload and remaining runtime checks",
-    "AWQ output-row artifact parity after success; source/tree review; guarded PR merges and final audit"
+    "New d899 AWQ/GPTQ/AutoRound real-model quality/artifact/budget acceptance",
+    "New d899 full36/2K and complete runtime gates; b4 complete local matrix still frozen and running",
+    "Generated AWQ output-row CPU parity after actual quality acceptance; source/tree review; guarded51->50->49->47->46 merges and final documentation audit"
   ],
   "files": [
     {
@@ -6095,6 +6058,371 @@
       "sha256": "8a8811813d919a6c5cfd25d9368af4e0e46cf084081111be948d5c1d0004437e"
     },
     {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-autoround-reference.json",
+      "bytes": 15575,
+      "sha256": "6cd585abdf59fa015316fe5e45492d1072d937cfaeea2527669c2c4905de59d0"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-awq-reference.json",
+      "bytes": 29820,
+      "sha256": "e295528463bca24493023dc79960d57d5d32ddbbfabab1d678635c0d36402e95"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-conformance.log",
+      "bytes": 1258,
+      "sha256": "df96314b93ef487d73f2cf723b2a46b01707592049aa2148e3a5ea7254dd1f2e"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-benchmark.txt",
+      "bytes": 1309,
+      "sha256": "58980f97d883ea4b3e4b17bace157182d65ad782dd9d54a8c7ee587d3a7bbb99"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-cpu-execution.json",
+      "bytes": 6338,
+      "sha256": "8c1bb01c9573354c2c7749cb8f925fc9026881850842a5d494dc3f83969f35ae"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-cpu-execution.log",
+      "bytes": 2911,
+      "sha256": "30d6b2245b05c673b9dc1341d0936286393e4201ca64717aad4589bfa872fafe"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-current.txt",
+      "bytes": 1380,
+      "sha256": "bda606e96cb5fd951fbf0bb53859b2f11515a211fbfc38681eb648a5ac91d3fb"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-reference.txt",
+      "bytes": 897,
+      "sha256": "77848d250f8c52ea099fe252616c105d70c5b0c732bcacfdd469711ae1a90f6d"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-samples/current-1.txt",
+      "bytes": 1309,
+      "sha256": "3ae79933cd2f8062b95fbf19e1c8223cdddd6b92c0ee3d5465a81520eb71803c"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-samples/current-2.txt",
+      "bytes": 1309,
+      "sha256": "b1146b61aed2ae26ff4b3b2b1968447d4aa2da1b8d69ecb71a2193d0a3490cb3"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-samples/current-3.txt",
+      "bytes": 1309,
+      "sha256": "d774eb63ff0246f0bf2dad17580810c7fe53ca51fca1678aab245267c2f9c03d"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-samples/reference-1.txt",
+      "bytes": 826,
+      "sha256": "3fe1cac48ecdf37177712fe9bca41aef24e3b947b7bca7af9c831e5529cebcc4"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-samples/reference-2.txt",
+      "bytes": 826,
+      "sha256": "fd8395b75785b82ff07476110a86adc297649e55aab097e7bb4de12b5e7db009"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32-paired-samples/reference-3.txt",
+      "bytes": 826,
+      "sha256": "369deec29bd605d4e7956d95f6596f2c410efa4f391a45354d4e5eb492e2e801"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-f32.inventory",
+      "bytes": 16398,
+      "sha256": "de4ec11323f5161e8d1adfe24a9aa6b61d853a19376c7571fc41ef7d79a8d935"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-gguf.sha256",
+      "bytes": 491,
+      "sha256": "ee5808d62663c612ebde1ca058930e770ca08dbd8a317b1d66fd93eac2ff28ae"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-gptq-reference.json",
+      "bytes": 131871,
+      "sha256": "e1f317be350075bfa0603ea0b58da980ad6a30f1c833fa84c905364e3af48ff8"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-http-chat-quality.json",
+      "bytes": 451,
+      "sha256": "b959df3f38c4863f465d6896966ecabca05b9515eb2ed65a4f674b9ca91c6f46"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-k-quant-artifacts.json",
+      "bytes": 1100,
+      "sha256": "0c0b8d5b89358c2c85dfa88e90bcb78dae47957dc6a989f3bdf9dbfe74e2641d"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-k-quant-quality.json",
+      "bytes": 20723,
+      "sha256": "eabc8a37bf5dd51be90419d2b48abf31cb1d3006b90f75bea0385a84288136df"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-k-quant-quality.log",
+      "bytes": 18856,
+      "sha256": "0f9659fe01ac5131470a2ec6e42959064bbf888c7ffdc6586e36c2f893603815"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-memory-audit.json",
+      "bytes": 8174,
+      "sha256": "063db9c2588c43f72c22b2efb9c67d66edbb25ee29b3606ab35ffec911702e7c"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-memory-audit.log",
+      "bytes": 978,
+      "sha256": "1313ac0fe2b7f93361fe11d95e1f4f541ae9c9afff35039f33c5deba8d3e0ac5"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-native-qif-quality.json",
+      "bytes": 7628,
+      "sha256": "cebba97c87b83e3bfe74f2a0bc59a0a08b57915dcec66bfb9d48f0a50a0cd3d0"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-native-qif-quality.log",
+      "bytes": 2461,
+      "sha256": "3802c0e3d753b71b61a7529394d26ae10169baab5d2fdc4b45441325a90ed764"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-packed-q4-quality.json",
+      "bytes": 443,
+      "sha256": "586aae0a3047a8c6371b1464c4ea058392db750e7024983f94912e37ec771648"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-packed-q4-quality.log",
+      "bytes": 602,
+      "sha256": "ed2ec505d50a7c22afd102aa7fcc95df501cc3ccc2172aee0a8b98c84071547c"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-benchmark.txt",
+      "bytes": 1307,
+      "sha256": "cca83561ed5aab884b55bc5155c522d0f3e876675d5370b7518cc4fba6912329"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-cpu-execution.json",
+      "bytes": 6344,
+      "sha256": "aee3dac25e4aa89efec4c8db577844b66c48e22fe99fd9b0f3d8f6df0e6284bc"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-cpu-execution.log",
+      "bytes": 2909,
+      "sha256": "a8c724fe99428d7de0f854f3edcf72abfc7c70cdfe0bc16fdd0708314e0dab8d"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-current.txt",
+      "bytes": 1378,
+      "sha256": "fb54e0462a3e6dad43c217db5f04b664f8c2a0b990a7bae08492d2e39a428dd1"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-reference.txt",
+      "bytes": 899,
+      "sha256": "35c16a9d3202c937c2da680268b0a1bf236ec32e9445c67a2bb9247cd97ebd90"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-samples/current-1.txt",
+      "bytes": 1307,
+      "sha256": "c1b65b0066618bfc42f855b9a083a47415c8d53354c32f187ca12d5fda2b5f47"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-samples/current-2.txt",
+      "bytes": 1307,
+      "sha256": "4184ca057f4c2c82ac5b7ef05a648c2c4ac5ed411a2f48fb5dfe8ec895b130d2"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-samples/current-3.txt",
+      "bytes": 1307,
+      "sha256": "6ce3c14814e9e22ef0d26bf720540cabaead3b0a79c91a7296aae7227a3bd092"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-samples/reference-1.txt",
+      "bytes": 827,
+      "sha256": "24233a385a5db30c93fed895fd6a61e92d50c95f08a867f136af0e2b1467bf52"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-samples/reference-2.txt",
+      "bytes": 827,
+      "sha256": "ff638915b6bc993c90c990a3211f6943f3a76487cfc6404b6fda9ea454caa8dd"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0-paired-samples/reference-3.txt",
+      "bytes": 827,
+      "sha256": "aba27968cb217f3ddc9d12eaf38401e91f60bc5c2d22c228ec3bed96119b192b"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_0.inventory",
+      "bytes": 16496,
+      "sha256": "572785fc919de49ac77926c559811e4bba1284f5a7e6f1930d4ddfceecf8f84e"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q4_k.inventory",
+      "bytes": 16454,
+      "sha256": "69b3811d42bc9e11a66b2bf92e5f0393034e0d2beda3a4db6d2ee391077a91a2"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q5_k.inventory",
+      "bytes": 16454,
+      "sha256": "2db378f2327ae48a62f220e43ae6ff8f7d275fce83f5f9fc476fa9405d0ea200"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q6_k.inventory",
+      "bytes": 16496,
+      "sha256": "185326504476b699ddf76166041311865cb76539ce6ddd93b9c999b32a2fd993"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-benchmark.txt",
+      "bytes": 1311,
+      "sha256": "b82030488b59019f180f40a3b2e0bcce47fe34d044e4fd9da86ead62af125b55"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-cpu-execution.json",
+      "bytes": 6341,
+      "sha256": "4869011f436d632f2697f8f8f4a3e2d069ef4d744f4b38d9746a65d2fd9aef90"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-cpu-execution.log",
+      "bytes": 2906,
+      "sha256": "bbf8d2ea03d1b71f4e8ef24cbf8fc95e18167fd259b7dcac0d5134fb9cbffbfd"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-current.txt",
+      "bytes": 1383,
+      "sha256": "b5a0deeddeac529dea3066450ef2e01597708c82e73309fae6b1b77f6c5ca051"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-reference.txt",
+      "bytes": 899,
+      "sha256": "07a81cbbd29152e76e491671220fe0e8cccdfb16595cc186a45b7a053091a639"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-samples/current-1.txt",
+      "bytes": 1311,
+      "sha256": "2e8edbac194b115eff8d8657f54a41cc35b26f23a2bd371469625c2f9fdcf4bc"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-samples/current-2.txt",
+      "bytes": 1311,
+      "sha256": "38c5566ba04e922804f826695000ea3d3a4f4dabecc4f0a206a5e7d09db3b420"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-samples/current-3.txt",
+      "bytes": 1311,
+      "sha256": "4f90f33dc8ac5be3caca83fc8e4b6c65ec2463c1226e384ea151f925aacc5ab1"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-samples/reference-1.txt",
+      "bytes": 827,
+      "sha256": "c24694ce44aaf4cf81765bb28a45c7f941d2ddd9d2ffe11d6c30635425af1e89"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-samples/reference-2.txt",
+      "bytes": 827,
+      "sha256": "029a9d42e5c1061f0910bade59f82c7fbe8bbbecc0a618c5e09668503adf6920"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0-paired-samples/reference-3.txt",
+      "bytes": 827,
+      "sha256": "a7197ee9124e93ec3721b989ea1dca5b391237907213bef8752788804fe7677d"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-q8_0.inventory",
+      "bytes": 16510,
+      "sha256": "e492e13812419cc0906e05dac4eb0f6916195bff038e40dbb4352d125ecdb00a"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-scope.json",
+      "bytes": 1811,
+      "sha256": "bce39afd56a5c4fba1038abfe27188cdc261fb2104a4b667b776a2c940adf232"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-sequence-quality.json",
+      "bytes": 22232,
+      "sha256": "592c3997e47c0a94e6193c8eaf8361dff480d3d49c03642d216af01b612ed791"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-sequence-quality.log",
+      "bytes": 636,
+      "sha256": "b087be3d54f116c8a75025010ad79e00a4d9e175ee9de1496f7d82996f54f191"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.json",
+      "bytes": 17914,
+      "sha256": "52ba04659ffc9f3a5a1d640f5d9220e45e66d4e21e4aa99955b4f5e048dd5207"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.log",
+      "bytes": 1535,
+      "sha256": "11ef687c6d5acefebe97a3395a94916bef5c128bc436518e8909b9e75abd49b4"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.samples/chinese_history-cli.log",
+      "bytes": 476,
+      "sha256": "ea0932415ea77dbf3d946783404510342a0afb7a4657060d89618db8eeed517a"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.samples/english-cli.log",
+      "bytes": 308,
+      "sha256": "e2122d6cac21025bfbb5961aced79cbdfae0946a13561e20115391e3444ac352"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.samples/reload-cli.log",
+      "bytes": 2820,
+      "sha256": "56147795f8d6d59543d407c57f8a043b0f74d862311a491db00ba61229dfcd30"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.samples/reload-server.log",
+      "bytes": 251,
+      "sha256": "2e49e9c925a862868e47f821b0507b2628a8a3bef95710cf654a3eabbbd8c5d7"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.samples/soak-server.log",
+      "bytes": 47,
+      "sha256": "f2914bcadc757ffb511eab3a088a575e7d96aa1b758aa2764c64d1ff97393a79"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-service-quality.samples/thinking-cli.log",
+      "bytes": 247,
+      "sha256": "691f411aa5bd3d1c18e5aff1ee14daca7caa88e4123954267f8a4e73932e7b3e"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-conformance/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
+      "path": "candidate-b4d9ee3/full-reference-exclusions.json",
+      "bytes": 399,
+      "sha256": "f5defee66f9d3a0d7451a79c5cfca651fcf2841c66aeac903211c764cf4dacc7"
+    },
+    {
+      "path": "candidate-b4d9ee3/gptq-remote/calibrated/gptq-quality.json",
+      "bytes": 372527,
+      "sha256": "b83bc400bcf0d454752ed27ef07fb9d760a0e5f12060897b86ac76922019d29f"
+    },
+    {
+      "path": "candidate-b4d9ee3/gptq-remote/calibrated/gptq-whole-model-acceptance.json",
+      "bytes": 448957,
+      "sha256": "d99f953133e5d37ee1f82c8cc2de268731f3aeec2e969c04057e9ddabec7aa46"
+    },
+    {
+      "path": "candidate-b4d9ee3/gptq-remote/calibrated/gptq-workflow.log",
+      "bytes": 7959,
+      "sha256": "29a4f63e52200e93df03352a9db8d265b2e0709908d57e883a890a81d8ca4cba"
+    },
+    {
+      "path": "candidate-b4d9ee3/gptq-remote/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "candidate-b4d9ee3/gptq-remote/gptq-acceptance.log",
+      "bytes": 1721,
+      "sha256": "96e6c6fe51f29598a685ccee5bf4e80b909c3b33e4b71c3fa6d4d189a4b0e913"
+    },
+    {
+      "path": "candidate-b4d9ee3/gptq-remote/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
       "path": "candidate-b4d9ee3/local-complete-workload-start/producer-at-start.json",
       "bytes": 1842,
       "sha256": "669694ccb89f5a3faebfc295e0e53818d7e20266ca9ae0ad5270db8b2032657b"
@@ -8246,8 +8574,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 29157,
-      "sha256": "1051b23ce43aec7b1688e436aeb257ab1e10a7ceccfefdd51b3ccc91722de324"
+      "bytes": 29912,
+      "sha256": "465ee285106d0a68f37b2c9b268b3cfddcfc0c069286aa5e89d539f556a4d652"
     },
     {
       "path": "diagnostics/awq-down-scale/README.md",
@@ -12545,6 +12873,11 @@
       "sha256": "4f146db422cc41e88b5ce57bd1f648d16f146fccfadea1555edf38105545ce48"
     },
     {
+      "path": "review-tools/audit-canonical-b4-full.py",
+      "bytes": 7544,
+      "sha256": "8ab65c0eae11f6fabf0a14d9466ae21d9003c06fe21e3add18a353c1ca56abf7"
+    },
+    {
       "path": "reviews/awq-block74-failed-review.json",
       "bytes": 1678,
       "sha256": "2a871e6871176c2ae4be9dc011153f34fc127cf84aee66be22c6e3d5d44c79fc"
@@ -12625,6 +12958,16 @@
       "sha256": "631701175a74a0f301372f37bb65ee450352eb85a3757bfe3a0762a4d008e11f"
     },
     {
+      "path": "reviews/canonical-b4-full-conformance-review.json",
+      "bytes": 4175,
+      "sha256": "c84584a32a640c5521e91338bb8faa5df93221cd9a39b750ca681331d75c1688"
+    },
+    {
+      "path": "reviews/canonical-b4-gptq-review.json",
+      "bytes": 2273,
+      "sha256": "146d0fb42cc506209b8e146e3f44373954bb821b90adca5e7186d2e6ef131c51"
+    },
+    {
       "path": "reviews/canonical-b4-memory-service-review.json",
       "bytes": 574,
       "sha256": "59434e376ace318d3527e77f36dd9bfd15a4c27610963b337759456bf0e6e905"
@@ -12658,6 +13001,21 @@
       "path": "reviews/default-binary-986-to8e-review.json",
       "bytes": 1527,
       "sha256": "a04904550eaca789fa527e4692b5f7b6fd230a34734454be1c247c5f152a2992"
+    },
+    {
+      "path": "reviews/down-context-default-dependency-boundary.json",
+      "bytes": 825,
+      "sha256": "6f3b9fc28cd7d659d13a43c70ae8da44ebf66e3c5301ee705e88ff4bd155a75f"
+    },
+    {
+      "path": "reviews/down-scale-production-software-ci-review.json",
+      "bytes": 11329,
+      "sha256": "149988bc3be2d2e569116b77491aedbbfd336192a484fcf999e16ef7aafdd3ff"
+    },
+    {
+      "path": "reviews/down-scale-rust-reproduction-ci-review.json",
+      "bytes": 1711,
+      "sha256": "15cbdcf8899d9a3f74cb55beedd371ac4780de6de5644cf061081f69db8c6b85"
     },
     {
       "path": "reviews/fullscope-e7a429f-failed-audit.json",
@@ -12964,8 +13322,77 @@
     "torch_all40_losses_verified": true,
     "rust_reproduction_commit": "a459b9e5a66e687004d658ed98549cea97faca8e",
     "rust_ci_run": 50535442696,
-    "rust_runtime_reproduction": "pending",
-    "production_code_changed": false,
-    "scope": "Synthetic independent diagnostic only; currentb4 real acceptance remains separately pending."
+    "rust_runtime_reproduction": "passed_named_nonignored_test_all7CI",
+    "production_code_changed": true,
+    "scope": "Synthetic fullFFN counterexample and production-software regressions passed. Real Qwen3-0.6B acceptance remains separate and pending.",
+    "production_pr": 51,
+    "production_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "production_software_ci": "push_and_pr_all7_passed"
+  },
+  "historical_candidate_b4d9ee3": {
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "actual_pr_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+    "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+    "pr": 50,
+    "software_ci": "push_and_pr_all7_passed_including_actual_avx2_and_avx512",
+    "affected_q4_gguf_workload": "passed_all8_original_processes",
+    "service": "passed_and_raw_audited",
+    "memory": "passed_and_raw_audited",
+    "full_conformance_run": 50528434919,
+    "full_actual_checkout": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "advanced_quantization": "AWQ_pending_GPTQ_AutoRound_passed",
+    "remaining_runtime_jobs": [
+      "complete_current_source_local15/19"
+    ],
+    "scope_caution": "Runtime kernel changed; historical986-to8e binary identity is not a b4 acceptance proof.",
+    "autoround": "local_and_remote_passed_and_audited",
+    "autoround_all196_projection_payloads_identical_local_remote_avx2_prior_avx512": true,
+    "autoround_generated_output_row_cpu_parity": "all8 Scalar/AVX2 x1/4threads x26/256token rows exact",
+    "cloud_workload_status": "complete_failed18of19_original_referenceF32_decode_spread1.2878",
+    "completed_workload_shards": 4,
+    "completed_workload_cases": 19,
+    "original_workload_samples_audited": 152,
+    "passing_completed_workload_cases": 18,
+    "failed_ci_case_independent_local_measurement": "passed8_original_samples_same_source_artifact_case_threads_fixedcores4_6",
+    "failure_reason_scope": "reference Decode spread1.2878>1.25, cause unproven; independent local measurement does not relabel CI matrix as passed",
+    "f16_kv": "passed_current_source_all4_numeric_inputs_and9_raw_processes_audited",
+    "public_quality_variants_completed_and_audited": 7,
+    "public_q6_k": "passed_and_raw_audited",
+    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_and_audited",
+    "complete_local_workload": {
+      "status": "running_not_yet_accepted",
+      "started_at_utc": "2026-12-19T20:03:43Z",
+      "affinity": [
+        4,
+        6,
+        8,
+        10
+      ],
+      "artifacts": 15,
+      "workloads": 19,
+      "raw_processes_required": 152,
+      "fixed_gates_and_original_samples_unchanged": true,
+      "source_and_runtime_binaries_frozen": true
+    },
+    "all15_expected_inventories_and19case_definitions_verified": true,
+    "k_numerical_rows_per_format": 12,
+    "k_numerical_actual_isas": [
+      "Scalar",
+      "Avx2",
+      "Avx512"
+    ],
+    "k_maximum_logit_full_kv_errors": 0,
+    "gptq": "passed_and_raw_audited_all196_payloads_identical_prior986",
+    "gptq_top10": [
+      7,
+      6,
+      9,
+      10,
+      9,
+      8
+    ],
+    "full_conformance": "passed_and_raw_audited_full36_2K",
+    "full_cpu_numerical_rows": 36,
+    "full_original_scalar_paired_processes": 18
   }
 }

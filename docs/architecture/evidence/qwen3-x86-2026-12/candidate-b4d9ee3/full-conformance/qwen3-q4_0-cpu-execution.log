@@ -1,0 +1,19 @@
+
+running 1 test
+qwen3_cpu_ok isa=Scalar threads=1 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(2137.671116), "decode_ms": Number(950.273141), "decode_tokens_per_sec": Number(4.209316066526603)}]
+qwen3_cpu_ok isa=Scalar threads=1 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(21415.436163), "decode_ms": Number(1013.2635430000001), "decode_tokens_per_sec": Number(3.9476403030914136)}]
+qwen3_cpu_ok isa=Scalar threads=4 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(1306.0237610000001), "decode_ms": Number(412.208483), "decode_tokens_per_sec": Number(9.70382746829594)}]
+test qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv has been running for over 60 seconds
+qwen3_cpu_ok isa=Scalar threads=4 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(12913.757264000002), "decode_ms": Number(470.948714), "decode_tokens_per_sec": Number(8.49349383720793)}]
+qwen3_cpu_ok isa=Avx2 threads=1 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(1478.635911), "decode_ms": Number(844.539062), "decode_tokens_per_sec": Number(4.736311415279451)}]
+qwen3_cpu_ok isa=Avx2 threads=1 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(15028.100198), "decode_ms": Number(901.9815799999999), "decode_tokens_per_sec": Number(4.434680362319595)}]
+qwen3_cpu_ok isa=Avx2 threads=4 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(817.9696869999999), "decode_ms": Number(355.444259), "decode_tokens_per_sec": Number(11.253522595226388)}]
+qwen3_cpu_ok isa=Avx2 threads=4 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(8357.219045000002), "decode_ms": Number(393.15312800000004), "decode_tokens_per_sec": Number(10.174152804909134)}]
+qwen3_cpu_ok isa=Avx512 threads=1 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(1412.051444), "decode_ms": Number(705.0892610000001), "decode_tokens_per_sec": Number(5.673040593934106)}]
+qwen3_cpu_ok isa=Avx512 threads=1 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(14382.116711), "decode_ms": Number(746.871166), "decode_tokens_per_sec": Number(5.355676028333915)}]
+qwen3_cpu_ok isa=Avx512 threads=4 case=english max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(814.506352), "decode_ms": Number(332.602932), "decode_tokens_per_sec": Number(12.026352191026385)}]
+qwen3_cpu_ok isa=Avx512 threads=4 case=long_prefill max_error=0 max_kv_error=0 samples=[Object {"prefill_ms": Number(8023.456656), "decode_ms": Number(370.326005), "decode_tokens_per_sec": Number(10.801293849185665)}]
+test qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 128.52s
+

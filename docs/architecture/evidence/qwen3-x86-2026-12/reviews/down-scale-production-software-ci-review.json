@@ -1,0 +1,170 @@
+{
+  "source_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "git_tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+  "run": 50538561397,
+  "check_job": 155940922786,
+  "push_jobs": [
+    {
+      "id": 155940922610,
+      "name": "qif-fuzz",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 155940922786,
+      "name": "check",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 155940922836,
+      "name": "cpu-simd (ubuntu-24.04-arm)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 155940922841,
+      "name": "cpu-simd (ubuntu-latest)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 155940922852,
+      "name": "qif-cross-language (ubuntu-latest)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 155940922889,
+      "name": "qif-cross-language (ubuntu-24.04)",
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "id": 155940922892,
+      "name": "gguf-streaming",
+      "status": "completed",
+      "conclusion": "success"
+    }
+  ],
+  "all7_jobs_passed": true,
+  "fast_named_nonignored_down_tests": 2,
+  "all_features_converter_tests_passed": 33,
+  "all_features_converter_tests_ignored": 6,
+  "original_log_excerpt": [
+    "2026-12-19T20:54:51.7208227Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +d899f01cf244e2ac0c6283533c2452bafd0f4c88:refs/remotes/origin/codex/awq-down-scale-context",
+    "2026-12-19T20:54:52.2346474Z  * [new ref]         d899f01cf244e2ac0c6283533c2452bafd0f4c88 -> origin/codex/awq-down-scale-context",
+    "2026-12-19T20:54:52.2406173Z d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "2026-12-19T20:54:52.2941485Z d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "2026-12-19T20:55:01.4665929Z \u001b[36;1mcargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \\\u001b[0m",
+    "2026-12-19T20:55:01.4666237Z \u001b[36;1m  down_scale_ -- --list | tee awq-down-scale-tests.txt\u001b[0m",
+    "2026-12-19T20:55:01.4666572Z \u001b[36;1mgrep -Fx 'calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn: test' awq-down-scale-tests.txt\u001b[0m",
+    "2026-12-19T20:55:01.4667039Z \u001b[36;1mgrep -Fx 'calibrated::awq::layer::tests::down_scale_search_scores_quantized_compensation_and_restores_weights: test' awq-down-scale-tests.txt\u001b[0m",
+    "2026-12-19T20:55:01.4667456Z \u001b[36;1mcargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \\\u001b[0m",
+    "2026-12-19T20:55:01.4667776Z \u001b[36;1m  down_scale_ -- --test-threads=1 --nocapture | tee awq-down-scale-tests.log\u001b[0m",
+    "2026-12-19T20:55:01.4668096Z \u001b[36;1mgrep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' awq-down-scale-tests.log\u001b[0m",
+    "2026-12-19T20:55:16.8009976Z calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn: test",
+    "2026-12-19T20:55:16.8010612Z calibrated::awq::layer::tests::down_scale_search_scores_quantized_compensation_and_restores_weights: test",
+    "2026-12-19T20:55:16.8214997Z calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn: test",
+    "2026-12-19T20:55:16.8228021Z calibrated::awq::layer::tests::down_scale_search_scores_quantized_compensation_and_restores_weights: test",
+    "2026-12-19T20:55:17.1648629Z test calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn ... awq_down_scale_counterexample ratio=0.225 no_scale=0.06639796380036772 linear_choice=0.07182284016755804",
+    "2026-12-19T20:55:17.7786540Z test calibrated::awq::layer::tests::down_scale_search_scores_quantized_compensation_and_restores_weights ... awq_down_scale_selected ratio=0 full_ffn_loss=0.06639796380036772",
+    "2026-12-19T20:55:17.7900850Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.89s",
+    "2026-12-19T20:55:17.7970077Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.89s",
+    "2026-12-19T20:56:04.1203739Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s",
+    "2026-12-19T20:56:04.1228862Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:06.5884245Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.46s",
+    "2026-12-19T20:56:06.6865380Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s",
+    "2026-12-19T20:56:07.8817415Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s",
+    "2026-12-19T20:56:07.9049111Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+    "2026-12-19T20:56:07.9108705Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:07.9363686Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+    "2026-12-19T20:56:07.9936674Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+    "2026-12-19T20:56:08.0942854Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+    "2026-12-19T20:56:08.3555778Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:08.3637371Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:08.3670338Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:12.3523108Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.98s",
+    "2026-12-19T20:56:13.8978218Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.54s",
+    "2026-12-19T20:56:14.2016166Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s",
+    "2026-12-19T20:56:14.2503956Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+    "2026-12-19T20:56:14.3086338Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s",
+    "2026-12-19T20:56:14.3131920Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.5298805Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.6778204Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.6987365Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.7036633Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.7080165Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.7120213Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.7170333Z test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.7192911Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T20:56:17.7272159Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s",
+    "2026-12-19T20:56:18.1778242Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s",
+    "2026-12-19T20:57:06.4108038Z ##[group]Run cargo check --locked -p quantinfer-convert --features gptq,awq,autoround",
+    "2026-12-19T20:57:06.4108598Z \u001b[36;1mcargo check --locked -p quantinfer-convert --features gptq,awq,autoround\u001b[0m",
+    "2026-12-19T20:57:06.4108953Z \u001b[36;1mcargo test --locked -p quantinfer-convert --features gptq,awq,autoround\u001b[0m",
+    "2026-12-19T20:57:06.4109298Z \u001b[36;1mcargo clippy --locked -p quantinfer-convert --features gptq,awq,autoround --all-targets -- -D warnings\u001b[0m",
+    "2026-12-19T20:57:13.1325733Z test calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn ... ok",
+    "2026-12-19T20:57:13.4999056Z test calibrated::awq::layer::tests::down_scale_search_scores_quantized_compensation_and_restores_weights ... ok",
+    "2026-12-19T20:57:15.6497611Z test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.94s",
+    "2026-12-19T20:58:03.2238408Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.57s",
+    "2026-12-19T21:01:15.2484139Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 192.02s",
+    "2026-12-19T21:04:19.3173571Z test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 184.07s",
+    "2026-12-19T21:04:19.6415431Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s",
+    "2026-12-19T21:04:19.6884759Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s",
+    "2026-12-19T21:04:19.7447317Z test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+    "2026-12-19T21:04:19.7491973Z test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s",
+    "2026-12-19T21:05:19.0662859Z test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s",
+    "2026-12-19T21:05:19.0688606Z test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+  ],
+  "limits": "Synthetic and software validation only; real-model AWQ and source-current runtime gates remain separate.",
+  "pr_software_ci": {
+    "run": 50538804128,
+    "all7_jobs_passed": true,
+    "jobs": [
+      {
+        "id": 155941688496,
+        "name": "check",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 155941688753,
+        "name": "cpu-simd (ubuntu-24.04-arm)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 155941688783,
+        "name": "qif-cross-language (ubuntu-latest)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 155941688784,
+        "name": "gguf-streaming",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 155941688803,
+        "name": "qif-fuzz",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 155941688924,
+        "name": "qif-cross-language (ubuntu-24.04)",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      {
+        "id": 155941688930,
+        "name": "cpu-simd (ubuntu-latest)",
+        "status": "completed",
+        "conclusion": "success"
+      }
+    ]
+  },
+  "review_id": 6426383777
+}

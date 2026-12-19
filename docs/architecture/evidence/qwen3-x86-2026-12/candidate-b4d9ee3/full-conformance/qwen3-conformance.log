@@ -1,0 +1,12 @@
+
+running 1 test
+mixed prefill and decode batch matches independent logits and KV values
+test matches_qwen3_transformers_reference_and_quantized_quality_gates has been running for over 60 seconds
+f32_vs_transformers=Errors { max: 7.662177e-5, mean: 1.2313734302713565e-5, mse: 2.447041214996689e-10 } f32_generated=[17, 151645]
+q8_0_logits=Errors { max: 0.6657952, mean: 0.14548668529568162, mse: 0.030039352915084524 } q8_0_top_10_overlap=10 q8_0_query_weights=Errors { max: 0.0025100708, mean: 0.00015434103228069082, mse: 3.791530291626303e-8 } q8_0_generated=[17, 151645]
+q4_0_logits=Errors { max: 7.855965, mean: 1.39494597528404, mse: 2.99997752771547 } q4_0_top_10_overlap=5 q4_0_query_weights=Errors { max: 0.042053223, mean: 0.002787869739402659, mse: 1.2392491269407263e-5 } q4_0_generated=[785, 4226, 374, 1447, 334, 17, 334, 151645]
+q4_k_logits=Errors { max: 4.4486217, mean: 0.740736183187833, mse: 0.8728684092357895 } q4_k_top_10_overlap=8 q4_k_query_weights=Errors { max: 0.02671814, mean: 0.0019800350739843098, mse: 5.983437390527985e-6 } q4_k_generated=[17, 151645]
+test matches_qwen3_transformers_reference_and_quantized_quality_gates ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 81.61s
+

@@ -1,0 +1,11 @@
+
+running 1 test
+qwen3_sequence_ok case="english" prompt_tokens=26 max_logit_error=0.00007915497
+qwen3_sequence_ok case="chinese_history" prompt_tokens=46 max_logit_error=0.000084877014
+qwen3_sequence_ok case="thinking" prompt_tokens=15 max_logit_error=0.00015330315
+test qwen3_sequence_logits_and_chunked_kv_match_independent_reference has been running for over 60 seconds
+qwen3_sequence_ok case="long_prefill" prompt_tokens=2048 max_logit_error=0.000062942505
+test qwen3_sequence_logits_and_chunked_kv_match_independent_reference ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 280.94s
+

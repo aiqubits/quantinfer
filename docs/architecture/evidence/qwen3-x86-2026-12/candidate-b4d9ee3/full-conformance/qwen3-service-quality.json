@@ -1,0 +1,610 @@
+{
+  "source_commit": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "artifact_sha256": "4e710711bbadf64497fcf63f4c1c5bd6fd6e452ee35ee0089d5e9e5506a7873a",
+  "server_sha256": "4ba8fd6022f834b98df3b03be8e4787796e0b8086bbcb2fbb229b51679c1b51a",
+  "cli_sha256": "ac8aade512a2a0801af544dd289ac8291abbabebc0a033f5e1b87d9ebe59d1d7",
+  "driver_sha256": "80cf6ecc8f1afe81c2182f9857e8f4ef04266cd1cf97a9c42c31a6af8fbd0155",
+  "reference_sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+  "http_helper_sha256": "5d5baa514f14fd14af611c433c2ed808e12f9a0aba299add74bb328f04ed4948",
+  "duration_target_seconds": 300,
+  "minimum_rounds": 10,
+  "reload_tokens": 512,
+  "eos_override": 151935,
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "passed": true,
+  "soak": {
+    "seconds": 303.7789482750004,
+    "rounds": 36,
+    "requests": 144,
+    "disconnects": 36,
+    "concurrency": 4,
+    "samples": [
+      {
+        "round": 1,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1028436,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 4,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 4,
+          "quantinfer_generated_tokens_total": 26,
+          "quantinfer_batched_forward_steps_total": 8
+        }
+      },
+      {
+        "round": 2,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032772,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 8,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 8,
+          "quantinfer_generated_tokens_total": 52,
+          "quantinfer_batched_forward_steps_total": 16
+        }
+      },
+      {
+        "round": 3,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1045444,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 12,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 12,
+          "quantinfer_generated_tokens_total": 78,
+          "quantinfer_batched_forward_steps_total": 24
+        }
+      },
+      {
+        "round": 4,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1038508,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 16,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 16,
+          "quantinfer_generated_tokens_total": 104,
+          "quantinfer_batched_forward_steps_total": 32
+        }
+      },
+      {
+        "round": 5,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032864,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 20,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 20,
+          "quantinfer_generated_tokens_total": 130,
+          "quantinfer_batched_forward_steps_total": 40
+        }
+      },
+      {
+        "round": 6,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032872,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 24,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 24,
+          "quantinfer_generated_tokens_total": 156,
+          "quantinfer_batched_forward_steps_total": 48
+        }
+      },
+      {
+        "round": 7,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032928,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 28,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 28,
+          "quantinfer_generated_tokens_total": 182,
+          "quantinfer_batched_forward_steps_total": 56
+        }
+      },
+      {
+        "round": 8,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032932,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 32,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 32,
+          "quantinfer_generated_tokens_total": 208,
+          "quantinfer_batched_forward_steps_total": 64
+        }
+      },
+      {
+        "round": 9,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032944,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 36,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 36,
+          "quantinfer_generated_tokens_total": 234,
+          "quantinfer_batched_forward_steps_total": 72
+        }
+      },
+      {
+        "round": 10,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032956,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 40,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 40,
+          "quantinfer_generated_tokens_total": 260,
+          "quantinfer_batched_forward_steps_total": 80
+        }
+      },
+      {
+        "round": 11,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1032960,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 44,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 44,
+          "quantinfer_generated_tokens_total": 286,
+          "quantinfer_batched_forward_steps_total": 88
+        }
+      },
+      {
+        "round": 12,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033000,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 48,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 48,
+          "quantinfer_generated_tokens_total": 312,
+          "quantinfer_batched_forward_steps_total": 96
+        }
+      },
+      {
+        "round": 13,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033004,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 52,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 52,
+          "quantinfer_generated_tokens_total": 338,
+          "quantinfer_batched_forward_steps_total": 105
+        }
+      },
+      {
+        "round": 14,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1038336,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 56,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 56,
+          "quantinfer_generated_tokens_total": 364,
+          "quantinfer_batched_forward_steps_total": 113
+        }
+      },
+      {
+        "round": 15,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033032,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 60,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 60,
+          "quantinfer_generated_tokens_total": 390,
+          "quantinfer_batched_forward_steps_total": 121
+        }
+      },
+      {
+        "round": 16,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033036,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 64,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 64,
+          "quantinfer_generated_tokens_total": 416,
+          "quantinfer_batched_forward_steps_total": 129
+        }
+      },
+      {
+        "round": 17,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033040,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 68,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 68,
+          "quantinfer_generated_tokens_total": 442,
+          "quantinfer_batched_forward_steps_total": 137
+        }
+      },
+      {
+        "round": 18,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033044,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 72,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 72,
+          "quantinfer_generated_tokens_total": 468,
+          "quantinfer_batched_forward_steps_total": 145
+        }
+      },
+      {
+        "round": 19,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033044,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 76,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 76,
+          "quantinfer_generated_tokens_total": 494,
+          "quantinfer_batched_forward_steps_total": 153
+        }
+      },
+      {
+        "round": 20,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033048,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 80,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 80,
+          "quantinfer_generated_tokens_total": 520,
+          "quantinfer_batched_forward_steps_total": 161
+        }
+      },
+      {
+        "round": 21,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1046320,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 84,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 84,
+          "quantinfer_generated_tokens_total": 546,
+          "quantinfer_batched_forward_steps_total": 169
+        }
+      },
+      {
+        "round": 22,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033052,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 88,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 88,
+          "quantinfer_generated_tokens_total": 572,
+          "quantinfer_batched_forward_steps_total": 177
+        }
+      },
+      {
+        "round": 23,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033052,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 92,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 92,
+          "quantinfer_generated_tokens_total": 598,
+          "quantinfer_batched_forward_steps_total": 185
+        }
+      },
+      {
+        "round": 24,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033068,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 96,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 96,
+          "quantinfer_generated_tokens_total": 624,
+          "quantinfer_batched_forward_steps_total": 193
+        }
+      },
+      {
+        "round": 25,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1040356,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 100,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 100,
+          "quantinfer_generated_tokens_total": 650,
+          "quantinfer_batched_forward_steps_total": 201
+        }
+      },
+      {
+        "round": 26,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033084,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 104,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 104,
+          "quantinfer_generated_tokens_total": 676,
+          "quantinfer_batched_forward_steps_total": 209
+        }
+      },
+      {
+        "round": 27,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033088,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 108,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 108,
+          "quantinfer_generated_tokens_total": 702,
+          "quantinfer_batched_forward_steps_total": 217
+        }
+      },
+      {
+        "round": 28,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033092,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 112,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 112,
+          "quantinfer_generated_tokens_total": 728,
+          "quantinfer_batched_forward_steps_total": 225
+        }
+      },
+      {
+        "round": 29,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033092,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 116,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 116,
+          "quantinfer_generated_tokens_total": 754,
+          "quantinfer_batched_forward_steps_total": 233
+        }
+      },
+      {
+        "round": 30,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033104,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 120,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 120,
+          "quantinfer_generated_tokens_total": 780,
+          "quantinfer_batched_forward_steps_total": 241
+        }
+      },
+      {
+        "round": 31,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033108,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 124,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 124,
+          "quantinfer_generated_tokens_total": 806,
+          "quantinfer_batched_forward_steps_total": 250
+        }
+      },
+      {
+        "round": 32,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1048828,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 128,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 128,
+          "quantinfer_generated_tokens_total": 832,
+          "quantinfer_batched_forward_steps_total": 258
+        }
+      },
+      {
+        "round": 33,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1048832,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 132,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 132,
+          "quantinfer_generated_tokens_total": 858,
+          "quantinfer_batched_forward_steps_total": 266
+        }
+      },
+      {
+        "round": 34,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1034212,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 136,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 136,
+          "quantinfer_generated_tokens_total": 884,
+          "quantinfer_batched_forward_steps_total": 274
+        }
+      },
+      {
+        "round": 35,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1047044,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 140,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 140,
+          "quantinfer_generated_tokens_total": 910,
+          "quantinfer_batched_forward_steps_total": 282
+        }
+      },
+      {
+        "round": 36,
+        "memory": {
+          "VmHWM": 1334548,
+          "VmRSS": 1033116,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 144,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 144,
+          "quantinfer_generated_tokens_total": 936,
+          "quantinfer_batched_forward_steps_total": 290
+        }
+      }
+    ],
+    "warm_rss_kib": 1032864,
+    "final_rss_kib": 1047044,
+    "maximum_final_rss_kib": 1168918.4000000001,
+    "all_reservations_drained": true,
+    "rss_gate_passed": true
+  },
+  "reload": {
+    "tokens": 512,
+    "first_at": 4252.280738018,
+    "failed_reload_at": 4252.331475098,
+    "successful_reload_at": 4254.694586649,
+    "stream_finished_at": 4338.138111524,
+    "old_stream_bit_exact": true,
+    "new_alias_works": true,
+    "removed_alias_rejected": true,
+    "failed_reload_preserved_registry": true,
+    "metrics_during_reload": {
+      "quantinfer_requests_total": 1,
+      "quantinfer_requests_rejected_total": 0,
+      "quantinfer_requests_finished_total": 0,
+      "quantinfer_generated_tokens_total": 15,
+      "quantinfer_batched_forward_steps_total": 0
+    },
+    "metrics": {
+      "quantinfer_requests_total": 3,
+      "quantinfer_requests_rejected_total": 1,
+      "quantinfer_requests_finished_total": 2,
+      "quantinfer_generated_tokens_total": 520,
+      "quantinfer_batched_forward_steps_total": 0
+    },
+    "memory_before": {
+      "VmHWM": 1334752,
+      "VmRSS": 1002244,
+      "Threads": 6
+    },
+    "memory_during": {
+      "VmHWM": 2338516,
+      "VmRSS": 2001588,
+      "Threads": 7
+    },
+    "memory_after": {
+      "VmHWM": 2338516,
+      "VmRSS": 1101592,
+      "Threads": 6
+    }
+  }
+}

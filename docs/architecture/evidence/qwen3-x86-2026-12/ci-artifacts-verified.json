@@ -706,5 +706,23 @@
     "digest": "sha256:a391667d4708224503a7543f097b7b81b8c712033930ef0f6adb7d3f1c8261c0",
     "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17328734899"
+  },
+  {
+    "run": 50528103236,
+    "id": 17328496753,
+    "name": "qwen3-gptq-acceptance",
+    "digest": "sha256:3d1aeb18a8ff0018e02b94a211b936c44b8fc124f3994dd37e4652f4769c0417",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "expires_at": "2027-03-19T19:11:07Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17328496753"
+  },
+  {
+    "run": 50528434919,
+    "id": 17330215252,
+    "name": "qwen3-conformance-report",
+    "digest": "sha256:05c825e4ca4cd72df31e93e39615f710ba98e1a6b05a2665a755896aacdada42",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "expires_at": "2027-03-19T19:14:20Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330215252"
   }
 ]

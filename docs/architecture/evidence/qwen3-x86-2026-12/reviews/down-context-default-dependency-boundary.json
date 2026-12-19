@@ -1,0 +1,22 @@
+{
+  "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "default_cli_and_converter_do_not_compile_awq_dependency": true,
+  "rows": [
+    {
+      "package": "quantinfer-cli",
+      "features": [
+        "--features",
+        "cpu-simd"
+      ],
+      "awq_dependency_lines": [],
+      "normal_dependency_graph_sha256": "68c27f402852a0d749c678ad851d3119838960a8dcb5f54fa29fc0c6ebab3275"
+    },
+    {
+      "package": "quantinfer-convert",
+      "features": [],
+      "awq_dependency_lines": [],
+      "normal_dependency_graph_sha256": "56b1272c207c529e32479b59c31920f63a6fd469bc6de5cfcbfc716c19ccc9e2"
+    }
+  ],
+  "scope": "Dependency/source boundary only, not an executable-equality or new-source performance acceptance claim. A binary equality proof or fresh acceptance is still required after frozen b4 workload ends."
+}
