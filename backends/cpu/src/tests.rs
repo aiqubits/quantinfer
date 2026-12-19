@@ -375,6 +375,90 @@ fn tiled_native_quantized_matmul_preserves_layouts_and_channel_tails() {
 }
 
 #[test]
+fn x86_output_row_quantized_blocks_are_bit_exact_across_storage_and_isa() {
+    let (rows, inner, columns) = (7, 96, 73);
+    let input = Tensor::from_f32(
+        vec![rows, inner],
+        (0..rows * inner)
+            .map(|i| ((i * 29 % 137) as f32 - 68.) / 19.)
+            .collect(),
+    )
+    .unwrap();
+    let scales = [0.03125_f32, -0.25, 1., 0.0009765625];
+    let q4 = QuantizedTensor4::from_blocks(
+        vec![inner, columns],
+        (0..columns * 3)
+            .map(|i| Q4_0Block {
+                scale: scales[i % 4],
+                values: std::array::from_fn(|j| ((i * 7 + j * 11) % 16) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q8 = QuantizedTensor::from_blocks(
+        vec![inner, columns],
+        (0..columns * 3)
+            .map(|i| Q8_0Block {
+                scale: scales[i % 4],
+                values: std::array::from_fn(|j| ((i * 17 + j * 23) % 256) as u8 as i8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let packed = quantinfer_core::PackedQuantizedTensor4::from_blocks(
+        q4.shape().clone(),
+        q4.blocks()
+            .iter()
+            .map(|b| quantinfer_core::PackedQ4_0Block {
+                scale: b.scale,
+                values: std::array::from_fn(|i| b.values[i] | (b.values[i + 16] << 4)),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let scalar = CpuScalar::new();
+    let expected4 = scalar.matmul_q4_0_output_rows(&input, &q4).unwrap();
+    let expected8 = scalar.matmul_q8_0_output_rows(&input, &q8).unwrap();
+    for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+        for threads in [1, 4] {
+            let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            });
+            if backend.kernel_info(quantinfer_core::DType::Q4_0, true).isa != isa {
+                continue;
+            }
+            for (actual, expected) in [
+                (
+                    backend.matmul_q4_0_output_rows(&input, &q4).unwrap(),
+                    &expected4,
+                ),
+                (
+                    backend
+                        .matmul_q4_0_packed_output_rows(&input, &packed)
+                        .unwrap(),
+                    &expected4,
+                ),
+                (
+                    backend.matmul_q8_0_output_rows(&input, &q8).unwrap(),
+                    &expected8,
+                ),
+            ] {
+                let bits = |t: &Tensor| {
+                    t.as_f32()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(bits(&actual), bits(expected), "{isa:?} threads{threads}");
+            }
+        }
+    }
+}
+
+#[test]
 fn computes_matrix_product() {
     let backend = CpuScalar::new();
     let lhs = Tensor::from_f32(vec![2, 3], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();

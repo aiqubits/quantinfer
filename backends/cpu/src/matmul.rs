@@ -15,6 +15,26 @@ use rayon::prelude::*;
 
 use super::config::CpuScalar;
 
+/// Canonical 32-product tree for Q4/Q8 output rows. Scale is applied after
+/// reduction, matching the x86 SIMD paths. Blocks accumulate in input order.
+fn quantized_block_dot<T: Copy>(
+    input: &[f32; 32],
+    codes: &[T; 32],
+    scale: f32,
+    convert: impl Fn(T) -> f32,
+) -> f32 {
+    let mut products: [f32; 32] = std::array::from_fn(|i| input[i] * convert(codes[i]));
+    for value in &mut products[..16] {
+        *value += 0.0;
+    }
+    for width in [16, 8, 4, 2, 1] {
+        for i in 0..width {
+            products[i] += products[i + width];
+        }
+    }
+    products[0] * scale
+}
+
 impl CpuScalar {
     pub(crate) fn matmul_shared_transpose(
         &self,
@@ -117,9 +137,9 @@ impl CpuScalar {
                         sum += kernel.q4(left, block.scale, &block.unpack_values());
                         continue;
                     }
-                    for (&activation, code) in left.iter().zip(block.unpack_values()) {
-                        sum += activation * (block.scale * (f32::from(code) - 8.0));
-                    }
+                    sum += quantized_block_dot(left, &block.unpack_values(), block.scale, |code| {
+                        f32::from(code) - 8.0
+                    });
                 }
                 Ok(sum)
             });
@@ -480,9 +500,7 @@ impl CpuScalar {
                     .zip(&blocks[output * row_blocks..(output + 1) * row_blocks])
                 {
                     let (scale, codes) = unpack(block);
-                    for (&activation, &code) in left.iter().zip(codes) {
-                        sum += activation * (scale * convert(code));
-                    }
+                    sum += quantized_block_dot(left, codes, scale, &convert);
                 }
                 Ok(sum)
             },
