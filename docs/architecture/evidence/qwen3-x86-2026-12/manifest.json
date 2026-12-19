@@ -43,7 +43,22 @@
     "f16_kv": "passed_current_source_all4_numeric_inputs_and9_raw_processes_audited",
     "public_quality_variants_completed_and_audited": 6,
     "public_q6_k": "still_running",
-    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_and_audited"
+    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_and_audited",
+    "complete_local_workload": {
+      "status": "running_not_yet_accepted",
+      "started_at_utc": "2026-12-19T20:03:43Z",
+      "affinity": [
+        4,
+        6,
+        8,
+        10
+      ],
+      "artifacts": 15,
+      "workloads": 19,
+      "raw_processes_required": 152,
+      "fixed_gates_and_original_samples_unchanged": true,
+      "source_and_runtime_binaries_frozen": true
+    }
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -1879,6 +1894,11 @@
       "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
     },
     {
+      "path": "candidate-9861a20/completed-jobs/qwen3-f16-kv-acceptance/kv-paired.log",
+      "bytes": 210,
+      "sha256": "2f76dfe7682d9812b9a255887803ba4a33b7267bb779da94fdd600ea41d42122"
+    },
+    {
       "path": "candidate-9861a20/completed-jobs/qwen3-f16-kv-acceptance/kv-paired/english-eos.json",
       "bytes": 1093,
       "sha256": "12705ca7a82f89989165afb265a7ffc64f6574e31b80915a83f23c97e2cb1244"
@@ -1972,11 +1992,6 @@
       "path": "candidate-9861a20/completed-jobs/qwen3-f16-kv-acceptance/kv-paired/summary.json",
       "bytes": 25483,
       "sha256": "21e134a7e69f184cfbe54bd041af53c3e4741708cfafe58c7018bd65b5843a86"
-    },
-    {
-      "path": "candidate-9861a20/completed-jobs/qwen3-f16-kv-acceptance/kv-paired.log",
-      "bytes": 210,
-      "sha256": "2f76dfe7682d9812b9a255887803ba4a33b7267bb779da94fdd600ea41d42122"
     },
     {
       "path": "candidate-9861a20/completed-jobs/qwen3-f16-kv-acceptance/kv-quality.json",
@@ -2149,16 +2164,6 @@
       "sha256": "b9408ff7df7ab384ff4d168554a385bda6266d87f83a46ee432872031508d18b"
     },
     {
-      "path": "candidate-9861a20/completed-jobs/qwen3-public-reference/calibration-tokens.jsonl",
-      "bytes": 2995,
-      "sha256": "7318f017a1eba3c38ac2f975067fe7fabdeeb27331d04f2d73735714425ea8c7"
-    },
-    {
-      "path": "candidate-9861a20/completed-jobs/qwen3-public-reference/reference.json",
-      "bytes": 130894,
-      "sha256": "e8c4938255ec5293349e1db355c3302dd54f6ecc5ce8de15ac3fa5bb5778f299"
-    },
-    {
       "path": "candidate-9861a20/completed-jobs/qwen3-public-reference-logs/reference.log",
       "bytes": 727,
       "sha256": "2cadf900e971835007a37185b994351a84f6cb0d78e3d1a302ed0f4fb74c73fb"
@@ -2167,6 +2172,16 @@
       "path": "candidate-9861a20/completed-jobs/qwen3-public-reference-logs/source.sha256",
       "bytes": 355,
       "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
+      "path": "candidate-9861a20/completed-jobs/qwen3-public-reference/calibration-tokens.jsonl",
+      "bytes": 2995,
+      "sha256": "7318f017a1eba3c38ac2f975067fe7fabdeeb27331d04f2d73735714425ea8c7"
+    },
+    {
+      "path": "candidate-9861a20/completed-jobs/qwen3-public-reference/reference.json",
+      "bytes": 130894,
+      "sha256": "e8c4938255ec5293349e1db355c3302dd54f6ecc5ce8de15ac3fa5bb5778f299"
     },
     {
       "path": "candidate-9861a20/completed-jobs/qwen3-service-acceptance/service-quality.json",
@@ -6069,6 +6084,11 @@
       "sha256": "8a8811813d919a6c5cfd25d9368af4e0e46cf084081111be948d5c1d0004437e"
     },
     {
+      "path": "candidate-b4d9ee3/local-complete-workload-start/producer-at-start.json",
+      "bytes": 1842,
+      "sha256": "669694ccb89f5a3faebfc295e0e53818d7e20266ca9ae0ad5270db8b2032657b"
+    },
+    {
       "path": "candidate-b4d9ee3/local-f32-t2-workload/driver.log",
       "bytes": 79,
       "sha256": "c9b6f44c3dc04a5dda579ed7587de46483d4c92b267b6f5c525d1c93657ce9d0"
@@ -6284,6 +6304,16 @@
       "sha256": "b45167a7ace5a9f7ba6186b7d9ada56921b795d050636cc5bf0c2c25f2afbc7a"
     },
     {
+      "path": "candidate-b4d9ee3/public-quality/qwen3-public-reference-logs/reference.log",
+      "bytes": 727,
+      "sha256": "2cadf900e971835007a37185b994351a84f6cb0d78e3d1a302ed0f4fb74c73fb"
+    },
+    {
+      "path": "candidate-b4d9ee3/public-quality/qwen3-public-reference-logs/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
       "path": "candidate-b4d9ee3/public-quality/qwen3-public-reference/calibration-tokens.jsonl",
       "bytes": 2995,
       "sha256": "7318f017a1eba3c38ac2f975067fe7fabdeeb27331d04f2d73735714425ea8c7"
@@ -6294,14 +6324,9 @@
       "sha256": "b14805e061d4f8ada6a864880f35c85b9516c80ccc3849d9389a68e7a4f3df6d"
     },
     {
-      "path": "candidate-b4d9ee3/public-quality/qwen3-public-reference-logs/reference.log",
-      "bytes": 727,
-      "sha256": "2cadf900e971835007a37185b994351a84f6cb0d78e3d1a302ed0f4fb74c73fb"
-    },
-    {
-      "path": "candidate-b4d9ee3/public-quality/qwen3-public-reference-logs/source.sha256",
-      "bytes": 355,
-      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired.log",
+      "bytes": 210,
+      "sha256": "2f76dfe7682d9812b9a255887803ba4a33b7267bb779da94fdd600ea41d42122"
     },
     {
       "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/english-eos.json",
@@ -6397,11 +6422,6 @@
       "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired/summary.json",
       "bytes": 25495,
       "sha256": "de15767d65f70f2ad372e66782eb26e99ad7e6c1e6ee6cdbb3696fca7df36bf5"
-    },
-    {
-      "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-paired.log",
-      "bytes": 210,
-      "sha256": "2f76dfe7682d9812b9a255887803ba4a33b7267bb779da94fdd600ea41d42122"
     },
     {
       "path": "candidate-b4d9ee3/runtime/qwen3-f16-kv-acceptance/kv-quality.json",
@@ -8694,16 +8714,6 @@
       "sha256": "73875294983da7fca1a9eed5df8d146b14d75c2985ae8564ee750440d98f84f3"
     },
     {
-      "path": "integration-2aea/public-quality/qwen3-public-reference/calibration-tokens.jsonl",
-      "bytes": 2995,
-      "sha256": "7318f017a1eba3c38ac2f975067fe7fabdeeb27331d04f2d73735714425ea8c7"
-    },
-    {
-      "path": "integration-2aea/public-quality/qwen3-public-reference/reference.json",
-      "bytes": 130894,
-      "sha256": "ec1dbc45b30315dd93adf93f9a3a10e7a9861f21c82a40a4f0051c3d8397c74e"
-    },
-    {
       "path": "integration-2aea/public-quality/qwen3-public-reference-logs/reference.log",
       "bytes": 727,
       "sha256": "2cadf900e971835007a37185b994351a84f6cb0d78e3d1a302ed0f4fb74c73fb"
@@ -8712,6 +8722,16 @@
       "path": "integration-2aea/public-quality/qwen3-public-reference-logs/source.sha256",
       "bytes": 355,
       "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
+      "path": "integration-2aea/public-quality/qwen3-public-reference/calibration-tokens.jsonl",
+      "bytes": 2995,
+      "sha256": "7318f017a1eba3c38ac2f975067fe7fabdeeb27331d04f2d73735714425ea8c7"
+    },
+    {
+      "path": "integration-2aea/public-quality/qwen3-public-reference/reference.json",
+      "bytes": 130894,
+      "sha256": "ec1dbc45b30315dd93adf93f9a3a10e7a9861f21c82a40a4f0051c3d8397c74e"
     },
     {
       "path": "integration-2aea/public-quality/verified-imatrix.json",
