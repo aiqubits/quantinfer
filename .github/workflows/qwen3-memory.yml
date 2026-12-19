@@ -1,0 +1,87 @@
+name: Qwen3 Memory Plan Audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 8 * * 5'
+  pull_request:
+    paths:
+      - 'crates/quantinfer/**'
+      - 'crates/quantinfer-runtime/**'
+      - 'crates/quantinfer-core/**'
+      - 'crates/quantinfer-model/**'
+      - 'crates/quantinfer-format/**'
+      - 'backends/cpu/**'
+      - 'backends/cpu-simd/**'
+      - 'tools/quantinfer-convert/**'
+      - 'tests/fixtures/qwen3-memory/**'
+      - 'tests/conformance/qwen3_sequence_reference.py'
+      - 'model-zoo/manifests/qwen3-0.6b.json'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/qwen3-memory.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
+jobs:
+  qwen3-memory-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify pinned Qwen3-0.6B source
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < source.sha256
+          sha256sum --check source.sha256
+      - name: Prepare independent 2K reference and matching F32 QIF
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
+          python -m pip install 'transformers==4.57.6'
+          python tests/conformance/qwen3_sequence_reference.py qwen3 --long-tokens 2048 > sequence-reference.json
+          cargo build --release --locked -p quantinfer-convert
+          target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
+            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json --output qwen3-sequence-f32.qif
+          sha256sum qwen3-sequence-f32.qif > artifact.sha256
+      - name: Audit fresh and reused heap, memory plans and independent numerical state
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_MODEL: ${{ github.workspace }}/qwen3-sequence-f32.qif
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/sequence-reference.json
+          QUANTINFER_QWEN3_MEMORY_REPORT: ${{ github.workspace }}/memory-quality.json
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_memory_audit \
+            qwen3_requested_heap_fits_generation_plan -- --exact --ignored --nocapture --test-threads=1 \
+            | tee memory-quality.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-memory-plan-audit
+          path: |
+            source.sha256
+            artifact.sha256
+            sequence-reference.json
+            memory-quality.json
+            memory-quality.log

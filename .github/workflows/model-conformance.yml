@@ -726,6 +726,17 @@ jobs:
               cargo test --release --locked -p quantinfer --features cpu-simd \
               --test qwen3_cpu_execution -- --ignored --nocapture | tee "qwen3-$variant-cpu-execution.log"
           done
+      - name: Audit Qwen3 requested heap against the generation memory plan
+        if: github.event_name != 'push'
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_MODEL: ${{ github.workspace }}/qwen3-sequence-f32.qif
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/qwen3-sequence-reference.json
+          QUANTINFER_QWEN3_MEMORY_REPORT: ${{ github.workspace }}/qwen3-memory-audit.json
+        run: |
+          cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_memory_audit \
+            qwen3_requested_heap_fits_generation_plan -- --exact --ignored --nocapture --test-threads=1 \
+            | tee qwen3-memory-audit.log
       - name: Remove temporary Qwen3 sequence artifact
         run: |
           rm -- qwen3-sequence-f32.qif
@@ -841,6 +852,7 @@ jobs:
             qwen3-conformance.log
             qwen3-native-qif-quality.*
             qwen3-scope.json
+            qwen3-memory-audit.*
             qwen3-sequence-*.json
             qwen3-sequence-quality.log
             qwen3-http-chat-quality.json
