@@ -1,0 +1,9 @@
+prepare=q4_k-single-none
+sample=q4_k-single-none-256-t2
+result=passed failures=[]
+prepare=q5_k-single-none
+sample=q5_k-single-none-256-t2
+result=passed failures=[]
+prepare=q6_k-single-none
+sample=q6_k-single-none-256-t2
+result=passed failures=[]

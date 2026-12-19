@@ -1,0 +1,64 @@
+{
+  "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+  "passed": false,
+  "local_exit_code": 101,
+  "seconds": 5745.38,
+  "local_top10": [
+    6,
+    8,
+    9,
+    9,
+    5,
+    7
+  ],
+  "local_kl": [
+    0.037239165410260525,
+    6.3847239408314485e-06,
+    0.006657119927891607,
+    0.0542977263431354,
+    0.00019505982052930268,
+    0.14543598145540274
+  ],
+  "local_backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "requested_isa": "Avx2",
+    "effective_isa": "Avx2",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx2",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "remote_top10": [
+    9,
+    8,
+    8,
+    10,
+    5,
+    5
+  ],
+  "same_source311_dataset_parameters_as_audited_remote": true,
+  "original_manifests_equal_except_recorded_model_id": {
+    "local": "qwen3-sequence-f32",
+    "remote": "qwen3-f32"
+  },
+  "source_inventory_control_hashes_differ_with_model_ids": true,
+  "scale_context_records_checked": 84,
+  "private_normalizations_recorded": 56,
+  "different_projection_payloads_local_vs_remote": 187,
+  "local_accepted_output": false,
+  "payload_verification_and_artifact_parity_not_reached": true,
+  "local_report_sha256": "b1a830b234c4f114f1033f92506d1b853af663b7400d8b77ffa95eeab77475d7",
+  "note": "Source8e localAVX2 and remoteAVX512 both fail fixed holdouts. Currentcanonicalb4 realAWQ remains separate and pending. Original source controls/model IDs preserved; logical tensor maps identical."
+}

@@ -7,8 +7,11 @@
 `manifest.json` 中的摘要按原始文件计算。模型权重、可执行文件和较大的独立
 sequence-reference 数组不在本目录；报告和 CI 产物表保留对应身份及复现入口。
 
-`failures/awq-block986-local/acceptance.log` 的测试前缀带原始行尾空格；
-该文件按摘要核验，其它文件继续进行正常的行尾空格检查。
+`failures/awq-block986-local/acceptance.log` 与
+`failures/awq-scale8e-local/acceptance.log` 的测试前缀带原始行尾空格；
+这两份日志按摘要核验，其它文件继续进行正常的行尾空格检查。
+`diagnostics/awq-down-scale/counterexample.f32` 是独立生成的 100 KiB 合成夹具，
+不含真实 checkpoint 权重；对应说明与独立参考脚本一起保留。
 
 在仓库根目录核验所有已列文件：
 
