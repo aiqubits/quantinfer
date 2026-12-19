@@ -55,7 +55,16 @@
     "cloud_workload_cases_audited": 12,
     "passing_audited_cloud_workload_cases": 10,
     "cloud_workload_raw_processes_audited": 96,
-    "cloud_workload_full_matrix": "not_complete_native_K_and_GGUF_still_running;containers_failure_preserved"
+    "cloud_workload_full_matrix": "not_complete_native_K_and_GGUF_still_running;containers_failure_preserved",
+    "f16_kv": "passed_direct_current_source4_numeric_inputs9_raw_processes_audited",
+    "f16_rss_ratio": 0.9216175903960605,
+    "public_quality_variants_audited": 6,
+    "public_quality_remaining": [
+      "q6_k"
+    ],
+    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_direct_current_source_and_raw_audited",
+    "exact_failed_CI_container_cases_independent_local_measurement": "passed_both_same26tokens_and2workers_all16_original_samples",
+    "exact_failed_CI_container_local_measurement_limit": "Does not erase original CI stability failures or replace complete15/19 coverage; no failure-cause inference."
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -65,9 +74,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current d899 AWQ/GPTQ real-model quality/artifact/budget acceptance; AutoRound is passed and raw-audited",
-    "Current d899 direct full36/2K and remaining runtime gates; default CLI complete15/19/152 applies via actual byte identity; preserve failed CI stability matrices",
-    "Generated AWQ output-row CPU parity after actual quality acceptance; source/tree review; guarded51->50->49->47->46 merges and final documentation audit"
+    "Current d899 AWQ/GPTQ real-model quality/artifact/budget acceptance; AutoRound passed",
+    "Current d899 direct full36/2K, last Q6_K public variant and remaining workload shards; F16 KV/mixed passed and raw-audited",
+    "Generated AWQ output-row CPU parity after actual quality acceptance; refreshed source/tree review; guarded PR merges and final audit"
   ],
   "files": [
     {
@@ -10226,6 +10235,16 @@
       "sha256": "c6f438589e83af27405282785b5c24f092b66f2d2ba572f21bf0eebed1c048f9"
     },
     {
+      "path": "candidate-d899f01/runtime-public-container-supplement/report-bundle.members.json",
+      "bytes": 24698,
+      "sha256": "4499a4fb08d7465f949a6fb6e49305094aa09f2d79b3548d9820853d0776260d"
+    },
+    {
+      "path": "candidate-d899f01/runtime-public-container-supplement/report-bundle.zip",
+      "bytes": 417417,
+      "sha256": "dc13443afd15394f167bb6b7bbd2b53580b1011b0bf2dadac3769c3248cdc74c"
+    },
+    {
       "path": "candidate-d899f01/workload/baseline.members.json",
       "bytes": 22762,
       "sha256": "6499bfd6b868ec5fd234fca8ea423a891630e3ab8c95ea20b82a4db0f2e950b3"
@@ -10252,8 +10271,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 32183,
-      "sha256": "876e43423c82399055c9d4140e1319c7f64d0b66f50c95ffc47d2b0747cd5369"
+      "bytes": 35600,
+      "sha256": "4dadd4288ea09b02c366e8bbfbc87d861b12374bcd0ee8e2bae54358b2d2bced"
     },
     {
       "path": "diagnostics/awq-down-scale/README.md",
@@ -14749,6 +14768,11 @@
       "path": "reviews/down-context-memory-service-review.json",
       "bytes": 579,
       "sha256": "f7bcdfe396a48e49a1c9cf7fb285bc9efb8942c6d4adc2407af6c7f6fac4b912"
+    },
+    {
+      "path": "reviews/down-context-runtime-public-container-supplement-review.json",
+      "bytes": 15924,
+      "sha256": "30550ea401f88d5a2b14b4e560958e4a439fa1403fa2fec31cc56401cba8a1fd"
     },
     {
       "path": "reviews/down-context-workload-baseline-review.json",
