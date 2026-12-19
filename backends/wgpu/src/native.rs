@@ -296,7 +296,7 @@ impl WgpuBackend {
             let _ = sender.send(result);
         });
         let poll = self.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: submission,
             timeout: Some(GPU_TIMEOUT),
         });
         let validation_error = pollster::block_on(validation_scope.pop());
