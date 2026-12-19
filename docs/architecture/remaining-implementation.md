@@ -63,10 +63,25 @@ SHA-256、父提交和源码阶段，均位于同一临时目录。
 共享 Tensor 的平坦访问可物化兼容转置，CPU 算子直接消费共享布局；不同值的显式 head 保持独立。
 CLI 加载后估算扣除实际共享量，加载前的预算仍保守计入独立 head。
 
-PR 全量审查正在进行：#26/#27 的 action 固定 SHA、上游差异及实际 CI 已核对并合入；
-#29 的 WGPU 31 原生 feature 编译失败已复现，修复返回值适配并补 CI；
-#30/#31/#32 的默认六项作业通过，仍核对合入时的状态；
-#33 已补跑可选 Wasmtime conformance 编译/契约测试。其它后端仅保留软件回归，不扩大硬件验收范围。
+本轮全部七个依赖 PR 已审查并合入主分支：
+
+| PR | 审查结论与验证 | 合入提交 |
+| --- | --- | --- |
+| [#26](https://github.com/aiqubits/quantinfer/pull/26) | setup-node 7.2.0 的官方 tag 与固定 SHA 一致，Node 22 输入未变；实际 CI 六项作业通过 | `e17e800` |
+| [#27](https://github.com/aiqubits/quantinfer/pull/27) | 核对 rust-toolchain 上游全部差异；固定 Rust/nightly 版本未变，实际 CI 六项作业通过 | `0c2f9a7` |
+| [#29](https://github.com/aiqubits/quantinfer/pull/29) | 复现并修复 WGPU 31 的 Option submission index 编译问题；新增 native CI 编译步骤。本地 Clippy 和两个 x86 llvmpipe 软件契约测试通过，修复后 13 checks 全通过 | `020a975` |
+| [#30](https://github.com/aiqubits/quantinfer/pull/30) | 核对 serde_json lock 变更，追查原 fuzz 5 秒超时；保留 221-byte 输入。升级后重放 100 次和 ASan 285432 次/61 秒通过，原因仍无法确定；新增种子后 13 checks 全通过，未放宽超时 | `d4a46c6` |
+| [#31](https://github.com/aiqubits/quantinfer/pull/31) | cc/find-msvc-tools 的 lock 更新，核对本地构建覆盖和两事件全部 13 checks | `59306c7` |
+| [#32](https://github.com/aiqubits/quantinfer/pull/32) | Tokio 补丁 lock 更新，核对服务编译/回归及两事件全部 13 checks | `0e20819` |
+| [#33](https://github.com/aiqubits/quantinfer/pull/33) | 核对 Wasmtime/Cranelift patch 图，补跑可选 host 契约及 Clippy，并加入 PR CI；补齐后的 13 checks 全通过 | `c48b713` |
+
+其它后端保留软件回归，不扩大厂商硬件验收。真实模型仅验收 Qwen3-0.6B。
+`aa21068` 的 ARM CI 曾失败于短任务必须由多个线程执行的调度断言；
+`1e717d4` 改为检查分片覆盖、线程池内执行与池复用，且涵盖单 CPU 路径。
+本地 1/2 CPU affinity 检查及远端两次 ARM 回归均已通过。后续默认 CI 自动取消同一 ref/event 的旧提交，
+模型 CI 的手动阶段验收使用独立 group 保留各批证据。最新主分支依赖整合后，本地 workspace 295 passed / 0 failed / 11 ignored、默认和 SIMD Clippy 通过；可选 Wasmtime host 的隔离构建/契约通过。WGPU 的两个 x86 llvmpipe 软件契约也已在独立 target 通过。`1e717d4` 的全部 13 项远端 checks 已通过；本次依赖/CI 整合提交仍核对自身远端状态。
+跨 worktree 复用 target 曾读取旧 Core 缓存而发生未解析导出错误；使用当前 checkout 的独立 target 重验，不将混合缓存的构建结果作为最终证据。
+
 
 ### 当前后续优先级
 
