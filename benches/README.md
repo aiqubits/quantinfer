@@ -97,6 +97,12 @@ as the independent sequence reference. Eight greedy output tokens and explicit
 EOS override 151935 keep the amount of work fixed; quality and actual EOS
 semantics remain separate model-conformance gates.
 
+K variants now run in both native QIF and GGML GGUF output-row storage, for a
+total of 15 artifacts and 19 workloads with `--long-context`. Before performance
+sampling, CI compares all K variants' available x86 kernels against scalar on
+26/256-token prefill and cached decode, including every retained K/V value.
+GGML K export uses the existing block encodings and standard file types 14/16/18.
+
 All children share a fixed affinity mask containing one hardware thread per
 physical core in one package/NUMA node. One fresh-process warmup per executable
 precedes three recorded alternating pairs. This warms the OS file cache; it does

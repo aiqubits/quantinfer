@@ -117,8 +117,8 @@ impl CpuScalar {
                         sum += kernel.q4(left, block.scale, &block.unpack_values());
                         continue;
                     }
-                    for (index, &activation) in left.iter().enumerate() {
-                        sum += activation * (block.scale * (f32::from(block.code(index)) - 8.0));
+                    for (&activation, code) in left.iter().zip(block.unpack_values()) {
+                        sum += activation * (block.scale * (f32::from(code) - 8.0));
                     }
                 }
                 Ok(sum)
@@ -145,7 +145,19 @@ impl CpuScalar {
         }
         Ok(Tensor::from_f32(
             vec![rows, columns],
-            self.matmul_rows_with(left, rows, inner, columns, value)?,
+            self.matmul_rows_blocks(
+                left,
+                rows,
+                inner,
+                columns,
+                |output, index, left| {
+                    let block = &blocks[index];
+                    for (output, code) in output.iter_mut().zip(block.unpack_values()) {
+                        *output += left * (block.scale * (f32::from(code) - 8.0));
+                    }
+                },
+                value,
+            )?,
         )?)
     }
 
@@ -192,7 +204,6 @@ impl CpuScalar {
         )
     }
 
-    #[cfg(feature = "simd")]
     pub(crate) fn matmul_rows_blocks<F, V>(
         &self,
         lhs: &[f32],
@@ -618,6 +629,11 @@ impl CpuScalar {
                 "expected rank-2 quantized matrix".to_owned(),
             ));
         };
+        if block_size != 256 {
+            return Err(KernelError::InvalidInput(
+                "invalid K-quant block size".to_owned(),
+            ));
+        }
         let row_blocks = input
             .checked_div(block_size)
             .ok_or_else(|| KernelError::InvalidInput("invalid K-quant block size".to_owned()))?;
@@ -634,6 +650,8 @@ impl CpuScalar {
                 "invalid quantized output rows".to_owned(),
             ));
         }
+        #[cfg(feature = "simd")]
+        let dot = self.config.isa.decoded_k_dot();
         self.output_rows_with(
             self.f32_values(lhs, "lhs")?,
             rows,
@@ -644,6 +662,12 @@ impl CpuScalar {
                 for block_index in 0..row_blocks {
                     let mut decoded = [0.0; 256];
                     decode(output_index * row_blocks + block_index, &mut decoded);
+                    #[cfg(feature = "simd")]
+                    if let Some(dot) = dot {
+                        let left = &left[block_index * block_size..(block_index + 1) * block_size];
+                        sum = dot.apply(sum, left.try_into().expect("K-quant block"), &decoded);
+                        continue;
+                    }
                     for (local, &weight) in decoded.iter().enumerate() {
                         sum += left[block_index * block_size + local] * weight;
                     }

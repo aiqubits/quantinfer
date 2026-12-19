@@ -14,8 +14,17 @@ on:
       - "backends/cpu-simd/**"
       - "crates/quantinfer-core/**"
       - "crates/quantinfer-runtime/**"
-      - "crates/quantinfer-models/**"
+      - "crates/quantinfer-model/**"
+      - "crates/quantinfer-format/**"
+      - "crates/quantinfer-kernel/**"
+      - "crates/quantinfer-quant/**"
+      - "crates/quantinfer/**"
       - "apps/quantinfer-cli/**"
+      - "tools/quantinfer-convert/**"
+      - "model-zoo/manifests/qwen3-0.6b.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
@@ -60,6 +69,34 @@ jobs:
             curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
           done < qwen3-source.sha256
           sha256sum --check qwen3-source.sha256
+      - name: Verify K output-row SIMD logits, generated tokens and full KV state
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/k-dispatch-prompts.json
+          QUANTINFER_QWEN3_CPU_SAMPLES: '1'
+        run: |
+          set -euo pipefail
+          mkdir k-simd
+          PYTHONPATH=benches python3 - <<'PY'
+          import json, pathlib, runpy
+          fixture = runpy.run_path('benches/qwen3-workload.py', run_name='fixture')
+          manifest = json.loads(pathlib.Path('model-zoo/manifests/qwen3-0.6b.json').read_text())
+          prompts = dict(source_revision=manifest['source_revision'], cases=[
+              dict(name='english', prompt_tokens=fixture['SHORT']),
+              dict(name='long_prefill', prompt_tokens=fixture['LONG_PATTERN'] * 32)])
+          pathlib.Path('k-dispatch-prompts.json').write_text(json.dumps(prompts))
+          PY
+          for dtype in q4_k q5_k q6_k; do
+            target/release/quantinfer-convert --config qwen3/config.json \
+              --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+              --tokenizer-config qwen3/tokenizer_config.json --quantize "$dtype" \
+              --gguf-layout ggml --tokenizer-pre qwen2 --output-format gguf --output k-model.gguf
+            QUANTINFER_QWEN3_CPU_MODEL="$GITHUB_WORKSPACE/k-model.gguf" \
+              QUANTINFER_QWEN3_CPU_REPORT="$GITHUB_WORKSPACE/k-simd/$dtype-quality.json" \
+              cargo test --release --locked -p quantinfer --features cpu-simd \
+                --test qwen3_cpu_execution -- --ignored --nocapture | tee "k-simd/$dtype-quality.log"
+            rm -- k-model.gguf
+          done
       - name: Gate context, threads, layout, K formats and all QIF publish combinations
         shell: bash
         run: |
@@ -78,3 +115,6 @@ jobs:
             workload-results/**/*.log
             workload.log
             qwen3-source.sha256
+            k-dispatch-prompts.json
+            k-simd/*.json
+            k-simd/*.log
