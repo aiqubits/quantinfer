@@ -18,7 +18,7 @@
 | 常驻权重和内存效率 | 已限制 KV 的几何增长不超出非 2 次幂的逻辑容量，并增加 retained KV / attention workspace 的实际分配量及 CLI profile 字段，13-token 容量回归通过。CPU 已接入 Q4_0 packed 常驻表示，单块 36 → 20 字节；所有 196 投影从 472.5 → 262.5 MiB，两个提示的全 logits、生成和 KV 逐位一致，原生 QIF/旧 GGUF 均通过。Linux 三次独立进程的加载后 RSS 中位数 1722.2 → 1521.9 MiB（-11.6%），预先设置的 ≤0.95 比值通过；峰值约 1842 MiB，未降低。新增 CLI 权重估计/加载后 RSS 字段。后续共享 tied head 已通过单独验收：避免 593.5 MiB 的独立 F32 head，两个 Q4 提示的全 logits/生成/KV 逐位一致；F32 四类独立参考误差仍不超过 0.00013041496。三次配对进程 RSS 中位数 1558380 → 950640 KiB（-39.0%），峰值 1886208 → 1278604 KiB（-32.2%），预声明 RSS/峰值/延迟/吞吐门槛均通过。其它工作区计量继续推进 |
 | 目标工作负载性能门禁 | 现有短提示/单线程基线保留；多上下文、线程、实际 ISA、QIF profile/codec 与 K-quant 的质量/性能/RSS矩阵仍待扩展 |
 | Qwen3 高级量化与 mixed precision | GPTQ 逐层激活复用已通过与全模型重放的两架构/布局/位宽逐位对照。13 条校准（319 rows）和 6 条固定留出（153 rows）的阈值仍为 KL ≤0.5、Top-10 ≥6。pre-EOS GPTQ 本地 196 投影通过（3073.91 秒，最大 KL 0.0577044，最小 Top-10=6）；pre-EOS AutoRound 远端通过（740.51 秒，最大 KL 0.139568，最小 Top-10=8）。AWQ 20 点 profile 在第 5 条 Top-10=5 失败，旧 CI 的 tee 曾吞掉退出码；已补 pipefail，并采用含旧候选的 40 点校准搜索待复验。发现评估器从未填 EOS 的 architecture spec 取值，已改读 artifact tokenizer，补回归和 EOS 记录；质量失败保留诊断但不发布模型。最终 EOS/新搜索 profile 的真实验收、mixed precision、任务/困惑度仍待完成 |
-| 后续 CPU 与服务工作 | GQA/RoPE/工作区优化、KV 低精度、大 GGUF 流式转码仍待实施与测量。Qwen3 基础服务生命周期已实测通过；长时间压力、重载期间的请求保持和更复杂资源组合继续单列 |
+| 后续 CPU 与服务工作 | GQA/RoPE/工作区优化、KV 低精度、大 GGUF 流式转码仍待实施与测量。Qwen3 基础生命周期及 native Q4 的有界压力/重载已实测：服务 ready 后持续 308.41 秒，4 并发共 152 个请求、38 次断开，所有 token 对照 CLI 且每轮配额回收。预热/最终 RSS 中位数 1024260 → 1026696 KiB，增加约 2.4 MiB，满足预声明的 ≤1.10×warm +32 MiB。512-token 流跨失败/成功 registry reload 逐位一致，交换时 finished=0、已生成 20 token；新别名有效、旧别名拒绝新请求。CI 新增同一 gate：普通 300 秒、每周 900 秒；本批远端尚待执行，其它工作区/复杂资源组合继续按实际覆盖记录 |
 
 本轮构建、下载和参考环境位于当前 workspace 与 `/tmp/quantinfer-qwen3-acceptance`；
 未将模型权重加入仓库。Qwen3 来源始终使用 `model-zoo/manifests/qwen3-0.6b.json`
@@ -83,7 +83,23 @@ CLI 加载后估算扣除实际共享量，加载前的预算仍保守计入独�
 跨 worktree 复用 target 曾读取旧 Core 缓存而发生未解析导出错误；使用当前 checkout 的独立 target 重验，不将混合缓存的构建结果作为最终证据。
 
 
+服务压力的新证据为 `qwen3-service-final-quality.json`、`qwen3-service-final-quality.samples/`
+及 `/tmp/quantinfer-qwen3-service-final.log`，均位于当前验收临时目录。
+脚本固定 EOS override 为词表内的保留 ID，以保证 8/512-token 的有界负载；
+官方 EOS 语义由独立聊天/生成门禁验证，不用压力计时替代质量判断。
+报告保留 driver/helper、reference、CLI/server 二进制和 artifact 的 SHA-256。
+初轮压力通过后，reload 因测试夹具重复 context 参数终止；修复 helper 并单独重验后，
+已重新完成整个组合，最终 `passed=true`。有界压力不代表任意时长、精度、codec 或部署环境均已验收。
+
 ### 当前后续优先级
+
+AWQ `bfbbb779` 的 831 行校准输入在本地 AVX2 和远端均未通过固定留出门禁：
+首个提示 KL=0.09899110218、Top-10=5；本地另一提示 Top-10=3。失败报告保留且不发布。
+新增显式 `--refine-group-scales` 模式，在实际 F16 网格上以四个固定初值、最多四次
+最小二乘更新选择 signed group scale；仅接受权重重建 SSE 更低的候选，clipping 和
+生产编码共用此量化器。独立 Torch 完整 40 点搜索、clipping、loss 与 codes 已对照，
+默认旧 profile 保留。整模型复验仍使用相同 831 行输入、六条留出及 KL≤0.5 / Top-10≥6，
+此时尚无新 profile 的整模型通过结论。
 
 AWQ `fa25eaa` 的本地 40 点配置实际失败：第 5 个验证提示（报告 sample 4）
 Top-10 重合 4 < 6，KL 0.0001435996421；完整失败报告与原始日志已保留，未发布模型。
@@ -100,6 +116,13 @@ tokenized 数据相同，最终 196 项中 188 项量化 payload 不同；第 0 
 根因。新增报告字段记录 producer 可执行文件 SHA、CPU 型号、requested/effective ISA、
 实际 kernel 选择与线程数，重读验证使用相同 provenance 格式；未因此忽略本地失败。
 
+注意力批次将 GQA softmax 每个分数的两次 exp 合并为一次，并将 RoPE 的频率
+计算从每位置/每 pair 改为每 pair 一次；不新增持久工作区。原计算的独立逐位对照、
+causal/GQA/极端 softmax/workspace reuse 回归和 runtime 检查已通过。Qwen3 F32
+26/46/15/256-token、完整/分块 logits/token/KV 独立对照通过（59.47 秒），最大误差
+0.00013041496，原门槛 0.001 不变。另保存固定单核的 2K RoPE helper 三组原始计时，
+与整模型性能门禁分开；共享主机计时存在波动，不将 helper 比值扩大为模型加速结论。
+
 `3c591e6` 的 Qwen3 专项远端 run `50475546040` 已完成数值、QIF、2K、驻留与
 线程/ISA 对照，但 Q4_0 原有短提示配对性能失败：Prefill 1.823、Decode 延迟 2.135、
 吞吐 0.468 倍基线。F32/Q8_0 的配对门禁通过。此结果阻止 PR #34 合入，不能将
@@ -115,7 +138,7 @@ Decode 延迟 0.310、吞吐 3.230、峰值 RSS 0.742 倍旧基线），完整�
 4. **P1：补齐 Qwen3 的高级量化验收。** GPTQ/AWQ/AutoRound 整模型校准、独立留出、
    mixed precision、资源预算与任务/困惑度，不能将其它模型的通过直接转记到 Qwen3。
 5. **P2：继续 CPU 和服务优化。** K-quant output-row SIMD、GQA/RoPE/工作区、低精度 KV、
-   大 GGUF 流式转码，以及持续并发和重载中的请求保持。先记录功能与测量收益，再纳入发布门禁。
+   大 GGUF 流式转码，持续并发与重载保持已完成上述有界 profile；继续补齐其余 CPU/工作区测量。先记录功能与测量收益，再纳入发布门禁。
 
 ## 历史方案实施与验收
 

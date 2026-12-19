@@ -5,6 +5,7 @@ mod encoding;
 mod layout;
 mod reader;
 mod spool;
+mod transcode;
 mod types;
 mod writer;
 
@@ -26,6 +27,7 @@ pub use layout::qk_channel;
 pub use reader::{GgufReader, PackedTensorReader};
 pub use spool::GgufSpool;
 pub(crate) use spool::SpoolSource;
+pub use transcode::GgufTranscoder;
 pub use types::{FormatError, GgmlType, GgufTensorInfo, GgufValue, GgufWriter};
 
 #[cfg(test)]
