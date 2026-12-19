@@ -21,7 +21,7 @@
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
 | P0：高级量化整模型质量 | `d899f01` 的 AWQ 也已两端失败，Top-10=7/8/8/9/5/5；196 投影、56 normalization 和六条指标两端相同。GPTQ/AutoRound 通过属于该旧源码。新 #53 的 GQA 搜索通过独立合成/实际 Rust、两套 CI 和堆/服务检查；该源码 AutoRound 整模型已通过并复核，GPTQ/AWQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
-| P0：最终源码验收 | `d899f01` full36/2K 已通过并逐项复核；公开七变体、F16 KV、服务和堆也已通过。新 `ce1632b` 的 SIMD CLI/默认 converter 实际编译后与旧完整 15/19/152 验收程序逐字节相同，高级 AWQ producer 已改变。旧失败均保留；#52 完整数值/性能矩阵已通过且复核全部原始样本，#53 当前矩阵仍在运行 | 审核 #53 软件/模型作业、实际 AWQ 产物 parity 及完整数值/性能矩阵。保持原报告 source 和阈值；新校准为 [50550653583](https://github.com/aiqubits/quantinfer/actions/runs/50550653583)，新完整矩阵为 [50550653766](https://github.com/aiqubits/quantinfer/actions/runs/50550653766)，均仅 Qwen3-0.6B |
+| P0：最终源码验收与 K 性能 | `d899f01` full36/2K 已通过并逐项复核；#52 完整数值/性能矩阵已通过。当前 `ce1632b` 的 F16 KV、服务、堆和 AutoRound 已通过且复核；当前 GGUF 的 Q4_K/Q5_K Prefill/TTFT 比率分别约 1.494/1.419，超出 1.35，三次样本一致，属于真实门禁失败。原程序相同及旧阶段通过不抵消该失败 | 在独立 checkout 诊断并修复 K 性能，保留全部样本、原门槛及 source；完成当前源码的 AWQ/GPTQ、公开七变体、实际 AWQ 产物 parity 和完整矩阵。校准 [50550653583](https://github.com/aiqubits/quantinfer/actions/runs/50550653583)，矩阵 [50550653766](https://github.com/aiqubits/quantinfer/actions/runs/50550653766)，均仅 Qwen3-0.6B |
 | P1：合入与复核 | #46/#47/#49/#50/#51/#52/#53 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #53→#52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
 
@@ -390,7 +390,8 @@ Qwen3 真正验收现在额外要求 28×4=112 条 scale-stage 记录及 head_di
 新 SIMD CLI、默认 converter 在独立 target 实际编译后，与先前完整工作负载程序
 逐字节相同；高级 AWQ producer 不同，需要独立验收。本地新 AWQ 使用原 831 行与
 六条留出、固定核心 12，在隔离 target 执行，源码/程序保持冻结；新 PR 的软件 CI、
-该源码 AutoRound 已通过并复核，GPTQ/AWQ、公开质量、F16 KV 和当前工作负载仍在运行。
+该源码 AutoRound、F16 KV 已通过并复核，GPTQ/AWQ 和公开质量仍在运行；
+当前工作负载已发现下面记录的 GGUF 性能失败，尚未整体通过。
 
 该当前源码的堆审计八项与服务验收已直接通过并复核：全部请求 heap 峰值低于
 未加余量 MemoryPlan，保留量等于 KV+workspace payload；服务持续 307.19 秒，
@@ -403,6 +404,19 @@ Qwen3 真正验收现在额外要求 28×4=112 条 scale-stage 记录及 head_di
 8/8/8/9/9/8；固定 319 行与原六条留出、F32 独立误差、SINGLE/PACKAGE 两份
 快照和两次预算拒绝全部通过。196 个 payload 与先前 `d899f01` 的对应产物相同，
 本次仍保留实际 checkout `a2296de` 与当前 run 50550653583，不转写旧结果。
+
+当前源码的 F16 KV 原始 4 组数值与 9 个进程样本已复核通过，包含 2K、
+full/chunked、完整 KV、实际分配、配对 RSS/计时及 EOS。Prefill 比率 1.01593，
+Decode 比率 0.89358，RSS 比率 0.92158；仅声明 F32 权重、显式 F16 KV 的已测组合。
+
+当前 GGUF 作业 155978809359 已失败：四个用例、32 个原始进程均保留和独立复算。
+Q4_K/Q5_K 的 256-token/2-worker Prefill 比率分别为 1.4935774164/1.4187448807，
+TTFT 同样超出原 1.35 门槛；三次样本一致，不能通过删除异常值处理。
+Q6_K/Q4_0 两项通过。实际 CPU 为 Intel Xeon 6973P-C，affinity=[0,2]。
+当前及参考程序、四份 tensor inventory 与先前 #52 的通过记录相同，但不据此
+推断失败原因或覆盖本次结果。独立分支正在测量 K 块重复解码与 Prefill 行复用。
+两份原始 CI ZIP 的 API 摘要与全部小型报告已追加到现有 model-results 归档，
+原有 9 个 member 的字节和 API 身份保持不变。
 
 ## 其它失败历史
 

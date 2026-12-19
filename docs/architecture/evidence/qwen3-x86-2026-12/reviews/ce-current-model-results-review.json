@@ -69,8 +69,49 @@
   },
   "GPTQ": "running",
   "AWQ": "running_no_accepted_artifact_yet",
-  "public_quality": "4variants_passed_3running_no_whole7pass_yet",
-  "F16_KV": "numeric_phase_done_paired_gate_running",
-  "current53_workload": "3groups_done_othersrunning_no_fullpass_yet",
-  "limits": "AutoRound pass is actual current ce/a229 evidence. Old failed AWQ/stability/timeout reports remainfailed. No AWQ quality/containers/budget/parity pass fromthis ARpass. Softwarecontract index is actual CI lines,notunique/globalcompletionpercentage."
+  "public_quality": "5variants_passed_2running_no_whole7pass_yet",
+  "F16_KV": {
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "run": 50550653688,
+    "passed": true,
+    "numeric_records_verified": 4,
+    "raw_processes_verified": 9,
+    "comparison": {
+      "passed": true,
+      "ratios": {
+        "model_load_ms": 0.9777115095640544,
+        "prefill_ms": 1.0159273356659972,
+        "ttft_ms": 1.0159273671554956,
+        "profile_decode_ms": 0.8935780290961047,
+        "profile_decode_tokens_per_sec": 1.1190964498215628,
+        "peak_rss_kib": 0.9215793677964168,
+        "resident_rss_kib": 0.9215793677964168
+      },
+      "failures": []
+    },
+    "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+    "affinity": [
+      0
+    ],
+    "source_artifact_sha256": "d04640e2087664e846e58d515f3833501162f55e39ade4d4d2dc2f50b0dac276",
+    "scope": "F32 weights, native SINGLE-none, one physical core,2K paired storage. Explicit F16 KV only; no Q4+F16 orHTTP F16 claim."
+  },
+  "current53_workload": "failed_GGUF_2of4_ratio_cases_baseline_still_running_no_full_pass",
+  "limits": "AutoRound pass is actual current ce/a229 evidence. Old failed AWQ/stability/timeout reports remainfailed. No AWQ quality/containers/budget/parity pass fromthis ARpass. Softwarecontract index is actual CI lines,notunique/globalcompletionpercentage.",
+  "GGUF_performance": {
+    "run": 50550653766,
+    "job": 155978809359,
+    "artifact_id": 17336781907,
+    "passed": false,
+    "original_raw_processes": 32,
+    "cases": 4,
+    "q4_k_prefill_ratio": 1.4935774164348576,
+    "q5_k_prefill_ratio": 1.4187448806720657,
+    "unchanged_limit": 1.35,
+    "failure": "Stable Prefill/TTFT ratio regression; cause not yet established. No outlier removed.",
+    "host": "Intel Xeon 6973P-C",
+    "prior52_binary_and_inventory_equality": "Verified, but does not supersede this failure."
+  }
 }

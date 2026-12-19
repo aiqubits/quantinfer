@@ -53,7 +53,10 @@
       8
     ],
     "autoround_all196payloads_equal_d899": true,
-    "model_results_review": "reviews/ce-current-model-results-review.json"
+    "model_results_review": "reviews/ce-current-model-results-review.json",
+    "F16_KV": "passed_currentcheckout4numeric_9originalprocesses_rawaudited",
+    "workload": "FAILED_currentGGUF_Q4K1.49358_Q5K1.41874_Prefill_TTFT_ratios_over1.35; baseline_still_running",
+    "latest_source_review": 6427115309
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -63,9 +66,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "CurrentceAWQ/GPTQ/publicremaining3/F16paired/current53workload stillrunning. AutoRoundpassedraw311/196/115/32/2/2;softwareboth7/memory8/service307s DONE. Prior52complete15/19/152+36Kpassed;ce default2programs actualbyteequal,originalreportsource retained.",
-    "AfterAWQtruequality/container/budget success:verify196projections56foldednorm59unchanged andactualQIFSHA,runpreparedce actualAWQ outputrowCPUparity. Compilationalone notmodelpass.",
-    "Onlyalltrue->refreshheads/reviews/main;guard53->52->51->50->49->47->46/main;verifyactualtrees/programs/mainCI/components;finaldocs/40requirements completionaudit."
+    "Currentce AWQ/GPTQ and final2 public variants remain running; AR/F16/memory/service actualcurrent passes archived.",
+    "CurrentGGUF Q4K/Q5K stable Prefill/TTFT ratio gate failures retained. Investigate in separate worktree; never relax1.35 or erase samples. Old52pass and identical programs do not override this failure.",
+    "After real AWQ quality/containers/budgets pass, verify196projections56norm59unchanged and runactualartifactCPUparity.",
+    "All acceptance gates and anyfix must truly pass before guarded source merges, mainCI and finaldocs/40requirementreview."
   ],
   "files": [
     {
@@ -10200,13 +10204,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 3459,
-      "sha256": "5c32c42b7548a13df072d976ac7fa115a2660f2f40a28ea583891fb81ed84fb1"
+      "bytes": 32121,
+      "sha256": "9a6bb59d7ac72e496b7fe577177f12bac1c72448e7d971e99ca977ef1f011f3a"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 158134,
-      "sha256": "42d74a223f322f888785e5315cdca0431b611e4423b9d478ae61116f33510631"
+      "bytes": 258539,
+      "sha256": "bf95bb8900ca983dfc62aa0c7037dadcbc1fc1ca6fb96e1b11315f5c32c03184"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10300,8 +10304,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 42457,
-      "sha256": "e873a4e16567db217d5086fa458e3ca619639560512af3ac5c3bb48494054f4d"
+      "bytes": 43209,
+      "sha256": "f5f27948974aa6418592a83701c7dfe02729e35bdcdeca227caa87989f4c1b58"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14785,8 +14789,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 2963,
-      "sha256": "4945edc8a984a06269b53725b3c96b4472fafcfa9d5419710365ee37106ed287"
+      "bytes": 4509,
+      "sha256": "c3e9eb2139053b03fbe10e81b440d487a9053f0277ac10347ebd643048fda63b"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
