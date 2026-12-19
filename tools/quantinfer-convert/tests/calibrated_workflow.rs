@@ -405,15 +405,28 @@ fn quality_and_configuration_failures_publish_no_artifact() {
         assert!(!result.status.success(), "{args:?}");
         assert!(!output.exists());
     }
+    let failure_report = root.path().join("failed-quality.json");
     let result = command(&input, &dataset, &output)
         .arg("--validation-dataset")
         .arg(&dataset)
+        .arg("--report")
+        .arg(&failure_report)
         .args(["--maximum-kl", "1e-300"])
         .output()
         .unwrap();
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("failed quality gates"));
     assert!(!output.exists());
+    let failure: Value = serde_json::from_slice(&fs::read(failure_report).unwrap()).unwrap();
+    assert_eq!(failure["quality_status"], "failed");
+    assert_eq!(failure["artifact_parity"], false);
+    assert_eq!(failure["payload_verified"], false);
+    assert_eq!(failure["holdouts"].as_array().unwrap().len(), 1);
+    assert_eq!(failure["quantized_projections"], 14);
+    assert!(failure["quality_error"]
+        .as_str()
+        .unwrap()
+        .contains("failed quality gates"));
     fs::write(&output, b"existing output").unwrap();
     assert!(!command(&input, &dataset, &output)
         .output()

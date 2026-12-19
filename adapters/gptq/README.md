@@ -112,9 +112,10 @@ native/GGML layouts, and four/eight-bit weights.
 Pinned Qwen3-0.6B acceptance is provided separately by
 `qwen3_quantization_conformance` and the `Qwen3 Calibrated Quantization`
 workflow. Its [fixed inputs](../../tests/fixtures/qwen3-calibration/README.md)
-cover 13 calibration conversations and six independent holdouts. The first
-real-model execution is in progress; adding the test does not establish that
-the Qwen3 whole-model quality gates have passed.
+cover 13 calibration conversations and six independent holdouts. The pre-EOS-fix run met its numeric and container gates (maximum KL 0.0577044,
+minimum Top-10 overlap 6). Review found that the evaluator used an architecture
+spec without EOS IDs; it now reads artifact tokenizer IDs and records them.
+The corrected full workflow still needs final real-model acceptance.
 
 The separate whole-model conformance test quantizes all 210 SmolLM2 projections,
 using 13 declared calibration prompts (159 token rows) and four validation

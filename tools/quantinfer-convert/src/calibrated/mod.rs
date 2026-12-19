@@ -127,12 +127,36 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         statistics_bytes: options.statistics_bytes,
     })?;
     let actual = validation::capture(&model, &holdouts, context, eos)?;
-    let quality = validation::compare(
-        &baseline,
-        &actual,
-        options.maximum_kl,
-        options.minimum_top10,
-    )?;
+    let quality = validation::measure(&baseline, &actual)?;
+    let mut report = json!({"schema_version":1,"algorithm":algorithm.id(),"input":options.input,"output":options.output,
+        "source":identity,"calibration_dataset_sha256":dataset.sha256,"calibration_prompts":prompts.len(),"calibration_token_rows":prompts.iter().map(Vec::len).sum::<usize>(),
+        "layers":spec.layers.len(),"eos_token_id":eos,"quantized_projections":records.len(),"projections":records,
+        "validation_dataset_sha256":validation_dataset.as_ref().map(|d|d.sha256.as_str()),"quality_status":if holdouts.is_empty(){"not_evaluated"}else{"passed"},
+        "quality_thresholds":{"maximum_kl":options.maximum_kl,"minimum_top10_overlap":options.minimum_top10},"holdouts":quality,"artifact_parity":false,"payload_verified":false});
+    if let Value::Object(parameters) = algorithm.parameters() {
+        report
+            .as_object_mut()
+            .expect("report object")
+            .extend(parameters);
+    }
+    report
+        .as_object_mut()
+        .expect("report object")
+        .extend(details);
+    if let Err(error) =
+        validation::check_quality(&quality, options.maximum_kl, options.minimum_top10)
+    {
+        report["quality_status"] = json!("failed");
+        report["quality_error"] = json!(error);
+        if let Some(path) = &options.report {
+            if let Err(write_error) = write_report(path, &report) {
+                return Err(format!(
+                    "{error}; could not save failure diagnostics: {write_error}"
+                ));
+            }
+        }
+        return Err(error);
+    }
     manifest.model_id = options.model_id.clone().unwrap_or_else(|| {
         format!(
             "{}-{}{}",
@@ -208,21 +232,8 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
     validation::verify_parity(&parity_reference, &parity)?;
     drop(reloaded);
     drop(artifact_reader);
-    let mut report = json!({"schema_version":1,"algorithm":algorithm.id(),"input":options.input,"output":options.output,
-        "source":identity,"calibration_dataset_sha256":dataset.sha256,"calibration_prompts":prompts.len(),"calibration_token_rows":prompts.iter().map(Vec::len).sum::<usize>(),
-        "layers":spec.layers.len(),"eos_token_id":eos,"quantized_projections":records.len(),"projections":records,
-        "validation_dataset_sha256":validation_dataset.as_ref().map(|d|d.sha256.as_str()),"quality_status":if holdouts.is_empty(){"not_evaluated"}else{"passed"},
-        "quality_thresholds":{"maximum_kl":options.maximum_kl,"minimum_top10_overlap":options.minimum_top10},"holdouts":quality,"artifact_parity":true,"payload_verified":true});
-    if let Value::Object(parameters) = algorithm.parameters() {
-        report
-            .as_object_mut()
-            .expect("report object")
-            .extend(parameters);
-    }
-    report
-        .as_object_mut()
-        .expect("report object")
-        .extend(details);
+    report["artifact_parity"] = json!(true);
+    report["payload_verified"] = json!(true);
     // The complete candidate is verified while private. Publication is the last
     // artifact operation; an optional report is a separate sidecar.
     if prepared.is_dir() {

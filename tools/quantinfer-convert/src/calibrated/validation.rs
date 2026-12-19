@@ -83,12 +83,7 @@ fn log_sum(values: &[f32]) -> f64 {
         .ln()
 }
 
-pub(super) fn compare(
-    reference: &[Snapshot],
-    actual: &[Snapshot],
-    maximum_kl: f64,
-    minimum_top: usize,
-) -> Result<Vec<Value>, String> {
+pub(super) fn measure(reference: &[Snapshot], actual: &[Snapshot]) -> Result<Vec<Value>, String> {
     if reference.len() != actual.len() {
         return Err("validation sample count changed".into());
     }
@@ -116,7 +111,7 @@ pub(super) fn compare(
         let left = top(&source.logits);
         let right = top(&target.logits);
         let overlap = left.iter().filter(|id| right.contains(id)).count();
-        if !kl.is_finite() || kl < -1e-9 || kl > maximum_kl || overlap < minimum_top {
+        if !kl.is_finite() || kl < -1e-9 {
             return Err(format!(
                 "holdout sample {} failed quality gates: KL={kl}, top10_overlap={overlap}",
                 index + 1
@@ -129,6 +124,24 @@ pub(super) fn compare(
         );
     }
     Ok(reports)
+}
+
+pub(super) fn check_quality(
+    reports: &[Value],
+    maximum_kl: f64,
+    minimum_top: usize,
+) -> Result<(), String> {
+    for (index, sample) in reports.iter().enumerate() {
+        let kl = sample["kl"].as_f64().expect("measured finite KL");
+        let overlap = sample["top10_overlap"].as_u64().expect("measured overlap") as usize;
+        if kl > maximum_kl || overlap < minimum_top {
+            return Err(format!(
+                "holdout sample {} failed quality gates: KL={kl}, top10_overlap={overlap}",
+                index + 1
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn verify_parity(expected: &[Snapshot], actual: &[Snapshot]) -> Result<(), String> {
@@ -171,7 +184,8 @@ mod tests {
             forward_sha256: String::new(),
             generated: Vec::new(),
         };
-        assert!(compare(&[sample()], &[sample()], 0.5, 3).is_err());
-        assert!(compare(&[sample()], &[sample()], 0.5, 2).is_ok());
+        let reports = measure(&[sample()], &[sample()]).unwrap();
+        assert!(check_quality(&reports, 0.5, 3).is_err());
+        assert!(check_quality(&reports, 0.5, 2).is_ok());
     }
 }

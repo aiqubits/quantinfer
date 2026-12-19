@@ -155,17 +155,16 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
 }
 
 #[test]
-fn awq_budget_and_quality_failures_leave_no_output() {
+fn awq_failures_leave_no_model_and_quality_failure_keeps_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let input = root.path().join("model.gguf");
     let calibration = root.path().join("calibration.jsonl");
     let output = root.path().join("model.qif");
-    let report = root.path().join("report.json");
     let holdout = root.path().join("holdout.jsonl");
     fs::write(&input, fixture::model("llama", false)).unwrap();
     fs::write(&calibration, "\"a b\"\n").unwrap();
     fs::write(&holdout, "\"b b\"\n").unwrap();
-    for (arguments, message) in [
+    for (index, (arguments, message)) in [
         (
             vec!["--maximum-statistics-bytes", "1"],
             "above the statistics budget",
@@ -180,7 +179,11 @@ fn awq_budget_and_quality_failures_leave_no_output() {
             ],
             "quality gate",
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let report = root.path().join(format!("report-{index}.json"));
         let status = command(&input, &calibration, &output)
             .args(arguments)
             .arg("--report")
@@ -194,7 +197,16 @@ fn awq_budget_and_quality_failures_leave_no_output() {
             status.stderr
         );
         assert!(!output.exists());
-        assert!(!report.exists());
+        if message == "quality gate" {
+            let failure: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+            assert_eq!(failure["quality_status"], "failed");
+            assert_eq!(failure["payload_verified"], false);
+            assert_eq!(failure["artifact_parity"], false);
+            assert_eq!(failure["holdouts"].as_array().unwrap().len(), 1);
+            assert_eq!(failure["quantized_projections"], 14);
+        } else {
+            assert!(!report.exists());
+        }
     }
 }
 

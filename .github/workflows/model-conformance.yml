@@ -306,6 +306,7 @@ jobs:
             -- --ignored --nocapture | tee smollm2-optimized-quality.log
           rm -- smollm2-optimized.gguf
       - name: Gate native mixed-layout QIF against verified SmolLM2 F32
+        shell: bash
         env:
           QUANTINFER_LAYOUT_SOURCE_GGUF: ${{ github.workspace }}/smollm2-f32.gguf
           QUANTINFER_LAYOUT_REPORT: ${{ github.workspace }}/smollm2-layout-quality.json
@@ -314,6 +315,7 @@ jobs:
           cargo test --release --locked -p quantinfer --test qif_layout_conformance \
             -- --ignored --nocapture | tee smollm2-layout-quality.log
       - name: Gate calibrated GPTQ on a real SmolLM2 projection
+        shell: bash
         env:
           QUANTINFER_GPTQ_SOURCE_GGUF: ${{ github.workspace }}/smollm2-f32.gguf
           QUANTINFER_GPTQ_REPORT: ${{ github.workspace }}/smollm2-gptq-quality.json

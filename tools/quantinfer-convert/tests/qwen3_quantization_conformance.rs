@@ -169,6 +169,11 @@ fn whole_model(algorithm: &str) {
     if algorithm == "autoround" {
         command.args(["--iterations", "32", "--threads", "4"]);
     }
+    if algorithm == "awq" {
+        // Refine the calibration-only scale grid; all original 20 ratios are
+        // present in the 40-point grid. Holdout thresholds remain unchanged.
+        command.args(["--grid-points", "40"]);
+    }
     let log_path = root.join(format!("{algorithm}-workflow.log"));
     let log = fs::File::create(&log_path).unwrap();
     command
@@ -186,6 +191,9 @@ fn whole_model(algorithm: &str) {
     assert_eq!(quality["quality_status"], "passed");
     assert_eq!(quality["quantized_projections"], 196);
     assert_eq!(quality["layers"], 28);
+    if algorithm == "awq" {
+        assert_eq!(quality["grid_points"], 40);
+    }
     assert_eq!(quality["eos_token_id"], 151645);
     assert_eq!(quality["calibration_prompts"], 13);
     assert_eq!(

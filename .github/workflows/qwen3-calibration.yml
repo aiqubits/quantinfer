@@ -1,5 +1,9 @@
 name: Qwen3 Calibrated Quantization
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
     inputs:
@@ -89,11 +93,13 @@ jobs:
           python tests/conformance/qwen3_reference.py qwen3 > qwen3-reference.json
           python tests/conformance/qwen3_calibration_prompts.py qwen3 qwen3-f32.qif calibrated
       - name: Accept all projections, holdouts, containers and resource budgets
+        shell: bash
         env:
           QUANTINFER_QWEN3_CALIBRATED_SOURCE: ${{ github.workspace }}/qwen3-f32.qif
           QUANTINFER_QWEN3_CALIBRATED_DIR: ${{ github.workspace }}/calibrated
           QUANTINFER_QWEN3_REFERENCE: ${{ github.workspace }}/qwen3-reference.json
         run: |
+          set -euo pipefail
           cargo test --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd' \
             --test qwen3_quantization_conformance 'qwen3_${{ matrix.algorithm }}_whole_model' \
             -- --ignored --nocapture --test-threads=1 | tee '${{ matrix.algorithm }}-acceptance.log'
