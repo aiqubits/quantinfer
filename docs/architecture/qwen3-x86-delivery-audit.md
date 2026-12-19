@@ -13,15 +13,16 @@
 [#50](https://github.com/aiqubits/quantinfer/pull/50) 统一 x86 Q4/Q8 output-row 的浮点归约顺序，
 [#51](https://github.com/aiqubits/quantinfer/pull/51) 以实际量化 FFN 评价 Down 缩放及 Up 补偿。
 [#52](https://github.com/aiqubits/quantinfer/pull/52) 将超时的三种 K 数值矩阵拆为独立 CI 作业。
+[#53](https://github.com/aiqubits/quantinfer/pull/53) 为 GQA 增加共享 KV 通道的 V/O 缩放搜索。
 已实现、某个源码阶段通过、最终源码验收通过与已经合入 main 分别记录。
 
 ## 剩余优先级
 
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
-| P0：高级量化整模型质量 | `9861a20`、`8e7396e`、`b4d9ee3` 的 AWQ 两端失败均保留。新 #51 的 Down 完整 FFN 修复已通过专项测试及 push/PR 默认 CI；新源码 GPTQ、AutoRound 已通过并复核，AWQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
-| P0：最终源码验收 | `b4d9ee3` full36/2K 与本地完整 15/19/152 已通过，原失败均保留。`d899f01` 的公开七变体、F16 KV、服务和堆审计已复核；原远端矩阵两项波动失败，native K 数值步骤又因 75 分钟预算终止，三项 native K 性能未执行。#52 拆分 CI 后的新完整矩阵正在运行 | 完成 AWQ、full36/2K 及新 CI 完整数值/性能验收；保持原阈值、样本和原报告 source。full 为 [50539305672](https://github.com/aiqubits/quantinfer/actions/runs/50539305672)，新分组为 [50547418815](https://github.com/aiqubits/quantinfer/actions/runs/50547418815)，均仅 Qwen3-0.6B |
-| P1：合入与复核 | #46/#47/#49/#50/#51/#52 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
+| P0：高级量化整模型质量 | `d899f01` 的 AWQ 也已两端失败，Top-10=7/8/8/9/5/5；196 投影、56 normalization 和六条指标两端相同。GPTQ/AutoRound 通过属于该旧源码。新 #53 的 GQA 共享通道搜索已通过独立合成/实际 Rust 与软件检查，真实 AWQ 正在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
+| P0：最终源码验收 | `d899f01` full36/2K 已通过并逐项复核；公开七变体、F16 KV、服务和堆也已通过。新 `ce1632b` 的 SIMD CLI/默认 converter 实际编译后与旧完整 15/19/152 验收程序逐字节相同，高级 AWQ producer 已改变。旧失败均保留；#52 与 #53 的新完整矩阵尚待结束 | 审核 #53 软件/模型作业、实际 AWQ 产物 parity 及完整数值/性能矩阵。保持原报告 source 和阈值；新校准为 [50550653583](https://github.com/aiqubits/quantinfer/actions/runs/50550653583)，新完整矩阵为 [50550653766](https://github.com/aiqubits/quantinfer/actions/runs/50550653766)，均仅 Qwen3-0.6B |
+| P1：合入与复核 | #46/#47/#49/#50/#51/#52/#53 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #53→#52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
 
 集成阶段 `2aea010` 的本地和远端完整工作负载均已通过，公开质量与 mixed precision 已随 #43 合入
@@ -38,6 +39,7 @@ full 范围校验、K output-row SIMD 和两份同时存活 logits 的预算修�
 | x86 归约 #50 | `b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921` | `df64c15b02a602c5ea12d22f777023fefd121843` | `d7e03eb66306342d9725d06ea7cecf52391668c9` |
 | Down 完整 FFN #51 | `d899f01cf244e2ac0c6283533c2452bafd0f4c88` | `eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe` | `91ef6d5191036aead8b5d46dfc6fd71f092771d4` |
 | K 数值 CI 拆分 #52 | `3aa05543b219c060c161f19ef6d30217d9809b77` | `861b27deb0e9de0593ce26198d6b30cb08367ac5` | `b21cccf236b423ec79e69b7e61ab65facc3d86a3` |
+| GQA 共享通道 #53 | `ce1632b8ecf2943b1a2e380851202d890025e354` | `a2296de21438eebba8de88f137b6a89cf0145c73` | `a176ea91b49eccb2796470d8a385f93af56b16a0` |
 
 报告保留原始 checkout SHA，不把旧报告改写为新提交通过。Git tree 相同时同时保留
 head 与 checkout。ZIP 先核对 GitHub API SHA-256，再核对内部报告、执行范围和数据。
@@ -49,14 +51,14 @@ PR 事件的 checkout，不能用于替换手动作业报告里的源码 SHA。`
 测量 driver、数值 harness 与模型夹具均未改变。在独立 target 实际重新编译后，默认
 CLI、默认 converter 及包含 GPTQ/AWQ/AutoRound+cpu-simd 的 converter，分别与
 `d899f01` 的实际程序逐字节相同。模型代码验收仍保留原 source，CI 编排用新 head
-单独验收；此等价证明不将待定的 AWQ 或原超时运行记成通过。
+单独验收；此等价证明不将 AWQ 或原超时运行记成通过。
 
 ## 集成阶段已核验的结果
 
 | 能力 | 实际证据 | 适用边界 |
 | --- | --- | --- |
 | QIF wire core | 默认 CI 的跨语言、资源边界、fuzz 与格式测试通过；详见 [QIF conformance](../formats/qif-conformance.md) | 固定矩阵与 fuzz 不是所有恶意输入的等价性证明 |
-| 原生 QIF 发布、独立参考 | `2aea010`、`9861a20` 及 `b4d9ee3` 的 full 作业均已完成 6 精度×2 profile×3 codec，共 36 组，每组 311 tensors；26/46/15/2048-token 完整/分块 logits 与 KV、36 组 CPU 数值和 18 份旧标量配对样本均已复核 | 新 `d899f01` full 作业仍在运行；这些 CPU dispatch 使用 native row-major，长输入是 256，不能代替高级量化 output-row 产物的检查 |
+| 原生 QIF 发布、独立参考 | `2aea010`、`9861a20`、`b4d9ee3` 及 `d899f01` 的 full 作业均已完成 6 精度×2 profile×3 codec，共 36 组，每组 311 tensors；26/46/15/2048-token 完整/分块 logits 与 KV、36 组 CPU 数值和 18 份旧标量配对样本均已复核 | `d899f01` full 已直接复核；这些 CPU dispatch 使用 native row-major，长输入是 256，不能代替高级量化 output-row 产物的检查 |
 | 工作负载 | `2aea010` 本地及 [远端矩阵](https://github.com/aiqubits/quantinfer/actions/runs/50506545227)各完成 15 个产物、19 项用例、152 个原始进程样本；全部按原门槛复算通过，15 个产物的完整摘要清单两端相同 | 本地 guest affinity 为 2/4/6/8；远端各性能分组使用两个物理核心。每项 current/reference 同机，分组之间可有不同 CPU/ISA；不作独占宿主机或锁频保证 |
 | K SIMD | 同一远端矩阵中三种 K 各完成 12 组 Scalar/AVX2/AVX512×1/4 workers×26/256 输入，logits 与完整 KV 最大差异均 0 | 实际 kernel 单独记录；选择某个 ISA 不代表所有算子都使用该 ISA |
 | 公开质量 | [七变体作业](https://github.com/aiqubits/quantinfer/actions/runs/50506545294)全部通过；各变体的 1024 个 WikiText NLL、32 道 PIQA 的原始/长度归一化评分均已复算 | 冻结的小规模回归集，不是完整排行榜；不替代高级校准算法的留出验收 |
@@ -223,7 +225,7 @@ AutoRound 和 GPTQ 通过不能替代独立的 AWQ 门禁。
 投影、56 项 normalization 摘要及全部六条 KL，与此前 `8e7396e` 的远端 AVX512
 失败报告相同。311 项源 tensor、固定 831 行和参数、原程序摘要均已核对；这支持
 归约一致性的实际效果，同时明确它没有解决 AWQ 质量。payload verification、容器和
-预算后续验收因质量拒绝而未执行；新 `d899f01` 的真实结果继续独立等待。
+预算后续验收因质量拒绝而未执行；后续 `d899f01` 的两端真实失败也已独立保留，见下节。
 
 该阶段的远端 AWQ 也已失败并复核（7852.60 秒，实际 Xeon Platinum 8573C / AVX512）。
 其 196 项私有投影、56 项 normalization 与六条 KL 均与本地 AVX2 完全一致，
@@ -258,7 +260,7 @@ Mixed 的 196 个投影仍选择 46 Q4_K、41 Q5_K、66 Q6_K、43 Q8_0，encoded
 为 1,584,914,432≤1,584,921,856 bytes；原始 imatrix、全部源摘要、两种容器和两次
 预算/frontier 拒绝均已核对。该小规模公开质量回归仍不替代高级 AWQ/GPTQ 留出验收。
 
-## Down 缩放完整 FFN 修复与当前候选
+## Down 缩放完整 FFN 修复阶段
 
 旧 Gate/Up 合成夹具用于检查后续 Down 时，线性与完整 FFN 的最佳候选相同；
 它不证明这一处存在问题。另以独立随机矩阵进行预声明的有限检查，冻结 seed3 的
@@ -288,11 +290,10 @@ FFN 误差选择，完成后恢复原权重再折叠所选变换。临时权重�
 投影摘要与 `b4d9ee3` 相同；311 源 tensor、115 非投影、32 次迭代及改善判据、
 两份容器快照和两次预算拒绝均已核对。GPTQ 随后也已通过并完成复核：六条
 Top-10 为 7/6/9/10/9/8，196 项投影摘要与 `b4d9ee3` 相同；311 项源 tensor、
-115 项未改动非投影、两份容器快照及两次预算拒绝全部核对。AWQ 仍在运行，不提前
-记录为通过。
+115 项未改动非投影、两份容器快照及两次预算拒绝全部核对。AWQ 随后在本地和远端均失败，见下文。
 数据、参数、搜索网格和质量门槛保持不变。
 
-新候选已另行启动 full36/2K、公开质量、F16 KV、堆和服务等验收。其
+该源码已另行完成 full36/2K、公开质量、F16 KV、堆和服务等验收。其
 [工作负载作业](https://github.com/aiqubits/quantinfer/actions/runs/50538804088)的容器分组
 已出现两组 current Decode spread=1.2821/1.3141>1.25，整体不能记为通过；该分组
 五项中的三项通过，全部 40 份进程样本已核对。原始 ZIP 字节及内部文件摘要表保留，
@@ -316,7 +317,9 @@ GitHub 明确以超时终止该步骤，聚合报告因缺少四份完整性能 
 全部输入/线程/采样、数值与性能门槛、15/19/152 聚合条件均保持原值。数值产物分开
 下载，原聚合器仍要求三种完整报告且拒绝缺失/重复；两组 job 都必须成功。27 项工具
 回归和 7 项优化模式下的聚合测试已通过，YAML 与全部七段 Bash 已检查；新 CI 尚待
-结果。旧 `d899f01` AWQ 与 full 作业继续使用冻结的原程序，不因 CI 拆分而重启。
+完整结果。当前已核验 baseline 7 项/56 样本、containers 5 项/40 样本和 native K
+3 项/24 样本全部通过，Q4_K/Q5_K 数值各 12 组差异均为 0；仍缺 GGUF、Q6_K
+和最终严格聚合。旧 `d899f01` AWQ 与 full 作业保持原程序执行至结束，未因拆分重启。
 
 另用新 `d899f01` 默认程序，对上述两项失败用例各做一次独立的完整测量：同为
 26-token、两个实际 workers，固定核心 4/6，AWQ 在核心 12 继续运行，不声称独占
@@ -341,15 +344,50 @@ GitHub 明确以超时终止该步骤，聚合报告因缺少四份完整性能 
 Xeon Platinum 8573C 单核 2K 的 RSS 比率为 0.921618、Prefill 1.015682、Decode
 延迟 0.983326。范围仍为 F32 权重、native/SINGLE-none、显式 F16 KV。
 
-当前公开质量已复算全部七种变体的每 token NLL 和 32 道 PIQA 两种评分：
+该源码的公开质量已复算全部七种变体的每 token NLL 和 32 道 PIQA 两种评分：
 F32/Q8_0/Q4_0/Q4_K/Q5_K/Q6_K/Mixed 均通过，各自 311 项清单与 `b4d9ee3` 相同。
 Mixed 仍选择 46 Q4_K、41 Q5_K、66 Q6_K、43 Q8_0，总 encoded payload 为
 1,584,914,432≤1,584,921,856 bytes；全部 196 项源摘要、原始 imatrix、两种容器及
 两次预算/frontier 拒绝均已核对。五变体、六变体的阶段复核与最终七变体复核分别保留。
 
-本机 `b4d9ee3` 完整矩阵结束并复核后，才以独立 target、固定核心 12/14 构建新修复
-的校准验收程序；新的 AWQ 已固定在核心 12 执行，其源码和程序保持冻结。旧阶段
-AWQ 已终止，失败原始日志、输入及私有候选报告使用无损 ZIP 和内部摘要表保留。
+`d899f01` 的本地 AWQ 在 4833.75 秒后以 exit101 结束，远端也以质量失败结束：
+六条 Top-10 均为 7/8/8/9/5/5，后两条低于 6。两端 311 项源 tensor 相同，
+全部 196 投影 payload、56 normalization 及六条 KL/Top-10 相同，分别为本地
+AVX2 与远端 AVX512；没有接受或发布模型，payload verify、容器 parity 与预算
+验收均未继续执行。失败日志、输入与私有候选报告完整保留，不能据此单独推定根因。
+
+该源码的 [full 作业](https://github.com/aiqubits/quantinfer/actions/runs/50539305672)
+则已通过：36 种原生 QIF 组合、2K 独立序列、36 组 CPU 数值、18 份旧标量配对、
+8 份堆记录与 308.27 秒服务全部复核。三种精度的 Decode 比率分别为
+0.693291/0.763337/0.272689；这些结果保留实际 source `d899f01`。
+
+## GQA 共享 KV 通道缩放与当前候选
+
+旧转换器在 query/KV 宽度不同的 GQA 下跳过 V/O 缩放。共享同一 KV head 的每个
+query head 必须使用相同通道 scale；将 V 对应输出列除以 scale，并将所有对应 O
+输入行乘以 scale，可保持浮点 attention。#53 按此约束合并实际观察统计，保持 token
+行数及原 40 点网格，以实际量化 Q/K、补偿后重新量化 V 和缩放 O 评价完整 attention，
+成功与评估错误均恢复四个临时投影，预算在复制/修改前检查。
+
+生产修改前的 `06651bd` 冻结独立合成数据并以真实 Rust Qwen3 attention 复现全部
+40 项 Torch 损失：identity MSE=0.00297641684，23/40 的 MSE=0.00005866725；
+浮点等价误差<1e-5。夹具摘要为
+`74c306654062af0cb1ccefb01a451caf4e8793cc3631197ca21d2d3b18400a52`，
+未访问 checkpoint、校准文本或留出。它证明合成数据上的改进，不能当作真实失败的
+根因或当前模型通过证明。
+
+`ce1632b` 的 48 项 converter/AWQ adapter 软件测试通过，6 项外部模型测试在此轮
+明确 ignored；其中 3 项具名 GQA 回归实际执行，核对全部候选、所选权重的实际执行、
+恢复、预算拒绝与 head 映射。Clippy、fmt、Torch、两份 YAML/30 段 Bash 检查通过。
+Qwen3 真正验收现在额外要求 28×4=112 条 scale-stage 记录及 head_dim128/repeats2，
+原校准/留出、位宽/分组、40 点搜索、refinement 和质量/资源门槛均不变。
+
+新 SIMD CLI、默认 converter 在独立 target 实际编译后，与先前完整工作负载程序
+逐字节相同；高级 AWQ producer 不同，需要独立验收。本地新 AWQ 使用原 831 行与
+六条留出、固定核心 12，在隔离 target 执行，源码/程序保持冻结；新 PR 的软件 CI、
+三算法校准及公开质量/KV/服务/堆/工作负载作业已启动，尚不记作通过。
+
+## 其它失败历史
 
 还保留以下历史结果：
 
@@ -370,7 +408,7 @@ AWQ 已终止，失败原始日志、输入及私有候选报告使用无损 ZIP
 | P0 基线、Tokenizer/数值、Semantic IR、descriptor、manifest、format/provider、Qwen3、原生 Q4 与 benchmark；P1 分片、GGUF、模板、MemoryPlan、profile、量化、CPU 与门禁 | 对应实现及软件回归已存在，新增的真实 Qwen3 覆盖和本报告各源码阶段分别绑定；当前仍需完成最终源码的质量与完整验收 |
 | P0-14 第二个 Dense 模型 | 当前仅验收 Qwen3-0.6B，不新增其它 checkpoint 验收；既有模型的软件回归保留 |
 | P2-1 GPU/NPU/厂商 Kernel Provider | 本轮不新增厂商硬件实测；现有可选后端的软件回归保留，不计作该硬件已验收 |
-| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，新 Down 修复源码的 GPTQ/AutoRound 已通过并复核；AWQ 真实验收待定 |
+| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，`d899f01` 的 GPTQ/AutoRound 已通过，但 AWQ 两端失败；新 GQA 候选的真实验收仍待完成 |
 | P2-3/4 Streaming、调度、取消/超时/配额、HTTP 生命周期 | 保留既有软件契约；本轮新增 native Q4、并发 4、有界时长、断开及活跃重载实测。未将它扩写为任意模型或 continuous-batch 吞吐验收 |
 | P2-5 QIF 与 v2 方案第 10 节 | 冻结 wire core 的 reader、codec、范围、alias、两 profile、跨语言和资源检查继续通过；QIF benchmark 报告实际加载方式及缓存边界，不声称相对其它格式的通用优势 |
 | P2-6/7 Studio、registry/profile/package、LoRA、绑定与可选 target | 保留已有实现和软件回归；原阶段证据见 [历史实施记录](remaining-implementation.md)。不扩大为本轮新增的硬件或其它真实模型验收 |

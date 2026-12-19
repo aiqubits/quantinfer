@@ -17,65 +17,29 @@
     "awq_quality": "failed"
   },
   "final_candidate": {
-    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
-    "actual_pr_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
-    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
-    "pr": 51,
-    "software_ci": "push_and_pr_all7_passed",
-    "down_synthetic_full40_selection_restoration_budget_tests": "passed_actual_rust_runtime",
-    "calibration_run": 50538804185,
-    "advanced_quantization": "GPTQ_AutoRound_passed_raw_audited_AWQ_running",
-    "full_conformance_run": 50539305672,
-    "full_actual_checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
-    "full_conformance": "running",
-    "workload_run": 50538804088,
-    "workload": "containers_failed_current_decode_spread1.2821_and1.3141_original_limits_retained_other_shards_running",
-    "default_dependency_boundary": "AWQ_not_compiled_by_default_CLI_or_converter_dependency_graphs",
-    "default_binary_identity": "fresh_actual_default_CLI_and_converter_compilation_byte_identical_to_b4_complete_local_workload",
-    "source_review": 6426383777,
-    "containers_failed_raw_processes_audited": 40,
-    "default_binary_identity_review": "reviews/default-binary-b4-to-d899-review.json",
-    "complete_default_cli_workload_evidence": "b4 full15_artifacts19_cases152_processes_applies_via_identical_default_executable_bytes_original_source_reports_preserved",
-    "service": "passed_direct_current_source_and_raw_audited_305.74s_96requests_24disconnects_active512_reload",
-    "memory": "passed_direct_current_source_and_raw_audited8_records",
-    "local_awq": "running_frozen_source_and_isolated_release_target",
-    "local_awq_producer": "candidate-d899f01/awq-producer-at-launch.json",
-    "autoround": "passed_and_raw_audited_current_source",
-    "autoround_top10": [
-      8,
-      8,
-      8,
-      9,
-      9,
-      8
-    ],
-    "autoround_all196_projection_payloads_identical_prior_b4": true,
-    "baseline_workload": "passed_direct_current_source_all7_cases56_raw_processes_audited",
-    "completed_cloud_workload_shards": 3,
-    "cloud_workload_cases_audited": 16,
-    "passing_audited_cloud_workload_cases": 14,
-    "cloud_workload_raw_processes_audited": 128,
-    "cloud_workload_full_matrix": "FAILED_incomplete_nativeK_numerics75min_timeout_and2_container_stability_failures",
-    "f16_kv": "passed_direct_current_source4_numeric_inputs9_raw_processes_audited",
-    "f16_rss_ratio": 0.9216175903960605,
-    "public_quality_variants_audited": 7,
-    "public_quality_remaining": [],
-    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_direct_current_source_and_raw_audited",
-    "exact_failed_CI_container_cases_independent_local_measurement": "passed_both_same26tokens_and2workers_all16_original_samples",
-    "exact_failed_CI_container_local_measurement_limit": "Does not erase original CI stability failures or replace complete15/19 coverage; no failure-cause inference.",
-    "gptq": "passed_current_source_all311source196projections115nonprojections2containers2budgets",
-    "gptq_top10": [
-      7,
-      6,
-      9,
-      10,
-      9,
-      8
-    ],
-    "gptq_all196_projection_payloads_identical_prior_b4": true,
-    "public_quality_all7": "passed_raw_NLL_PIQA_and_all311_inventories_audited",
-    "gguf_workload": "passed_direct_current_source_all4_cases32_raw_processes_audited",
-    "native_K_original_run": "Q4K12_andQ5K12_passed_zero_errors_Q6K9_logged_zero_errors_no_final_report;3native_performance_cases_not_executed"
+    "pr": 53,
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "actual_pr_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "source_review": 6426898839,
+    "GQA_synthetic_before_production": "06651bd15527181e0678771adb6c7d561f373628",
+    "software_local": "48passed_6ignored_3namedGQAactualtests_Clippy_fmt_Torch_YAML_pass",
+    "software_remote": "running",
+    "AWQ_local": "session28961_running_frozen_source_target_original_inputs",
+    "AWQ_remote": "running_calibration50550653583",
+    "quality_status": "NOT_YET_ACCEPTED",
+    "default_programs_byte_equal_to_prior_D899_3aa_b4": true,
+    "actual_default_program_equivalence": "reviews/d899-failure-full-and-gqa-stage-review.json",
+    "new_runtime_public_KV_resource_workload_runs": {
+      "push_CI": 50550588173,
+      "PR_CI": 50550653643,
+      "calibration": 50550653583,
+      "workload": 50550653766,
+      "public": 50550653546,
+      "F16_KV": 50550653688,
+      "service": 50550653743,
+      "memory": 50550653678
+    }
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -85,9 +49,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current model-code d899 AWQ and full36/2K acceptance; corresponding3aa compiled production executables are byte-identical; no report source relabelled",
-    "New3aa CI-only K numerical shards and unchanged full15/19 performance matrix, all raw gates; original failures retained",
-    "Actual generatedAWQ output-row CPU parity after quality/container/budget success; merge52->51->50->49->47->46 with refreshed expectedheads/trees;finaldocs andmainCI"
+    "Newce1632b/PR53 actualAWQ quality311source196projections56foldednorm59unchanged,2containers2budgets; then actualgeneratedAWQoutputrowCPUparity. All original gates and datasets unchanged.",
+    "New53CI/calibration/public/F16/service/memory/workload alreadyauto started; currentdefaultprograms identical viafreshactualbuild; preserve originalreport provenance. Prior52splitmatrixQ6K/GGUF/aggregate stillpending.",
+    "Afteralltrue:refreshexpectedmain/all13PRheads/reviews;guarded53->52->51->50->49->47->46->main;verifyactualmerge tree/programs/mainCI/components;finaldocs andrequirementcompletionaudit."
   ],
   "files": [
     {
@@ -10221,6 +10185,16 @@
       "sha256": "e35e536720003dcc307573d29eb80518827483cd32f35c1c27e704bfc0bbbdc9"
     },
     {
+      "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
+      "bytes": 108606,
+      "sha256": "f16065b7d2eb884b88b7e44ed8060476aea5c3f591c9b1672eceffbb3b94b18e"
+    },
+    {
+      "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.zip",
+      "bytes": 2031710,
+      "sha256": "8368d785ba7a3bfadbe4c08f5b2f1c99cca9c28fae6d70f4280fc057f708064e"
+    },
+    {
       "path": "candidate-d899f01/awq-producer-at-launch.json",
       "bytes": 2542,
       "sha256": "9effbb36c232fbe423f26e6b4ed65d1f953ddaac2ea501fbb8349a498e726216"
@@ -10292,8 +10266,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 37549,
-      "sha256": "bde832f5ecd56a049d35273080970f9a90fc00a37e7ca2d2d07b7f8ba4148358"
+      "bytes": 40191,
+      "sha256": "caa784630ee2ffc665ca085b6044f407bdb62e4d90605640d912f492fbca3299"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14776,6 +14750,11 @@
       "sha256": "09bc115ae160953a38075d7d99dfb6030135b108f4618aaab774db76101a89e5"
     },
     {
+      "path": "reviews/d899-failure-full-and-gqa-stage-review.json",
+      "bytes": 16173,
+      "sha256": "400f487a2d9c0814d7f54dfd831387bff9d4fa3a0c73fbff97d7e124e91c25d5"
+    },
+    {
       "path": "reviews/default-binary-986-to8e-review.json",
       "bytes": 1527,
       "sha256": "a04904550eaca789fa527e4692b5f7b6fd230a34734454be1c247c5f152a2992"
@@ -15266,5 +15245,68 @@
     "limits": "Source-only CI layout change does not turn pendingAWQ or incomplete original75min run into a pass. New orchestration must pass all current numeric and performance groups.",
     "fresh_actual_default_CLI_default_converter_and_calibrated_converter_byte_identical_to_d899": true,
     "production_Rust_model_numeric_harness_Cargo_toolchain_and_input_fixtures_unchanged": true
+  },
+  "historical_candidate_d899f01": {
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_pr_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "pr": 51,
+    "software_ci": "push_and_pr_all7_passed",
+    "down_synthetic_full40_selection_restoration_budget_tests": "passed_actual_rust_runtime",
+    "calibration_run": 50538804185,
+    "advanced_quantization": "GPTQ_AutoRound_passed_AWQ_bothends_FAILED_7_8_8_9_5_5",
+    "full_conformance_run": 50539305672,
+    "full_actual_checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "full_conformance": "passed_raw_audited36_QIF_2K_CPU36_oldpaired18_heap8_service308.267868734s",
+    "workload_run": 50538804088,
+    "workload": "containers_failed_current_decode_spread1.2821_and1.3141_original_limits_retained_other_shards_running",
+    "default_dependency_boundary": "AWQ_not_compiled_by_default_CLI_or_converter_dependency_graphs",
+    "default_binary_identity": "fresh_actual_default_CLI_and_converter_compilation_byte_identical_to_b4_complete_local_workload",
+    "source_review": 6426383777,
+    "containers_failed_raw_processes_audited": 40,
+    "default_binary_identity_review": "reviews/default-binary-b4-to-d899-review.json",
+    "complete_default_cli_workload_evidence": "b4 full15_artifacts19_cases152_processes_applies_via_identical_default_executable_bytes_original_source_reports_preserved",
+    "service": "passed_direct_current_source_and_raw_audited_305.74s_96requests_24disconnects_active512_reload",
+    "memory": "passed_direct_current_source_and_raw_audited8_records",
+    "local_awq": "FAILED_terminal101_4833.75s",
+    "local_awq_producer": "candidate-d899f01/awq-producer-at-launch.json",
+    "autoround": "passed_and_raw_audited_current_source",
+    "autoround_top10": [
+      8,
+      8,
+      8,
+      9,
+      9,
+      8
+    ],
+    "autoround_all196_projection_payloads_identical_prior_b4": true,
+    "baseline_workload": "passed_direct_current_source_all7_cases56_raw_processes_audited",
+    "completed_cloud_workload_shards": 3,
+    "cloud_workload_cases_audited": 16,
+    "passing_audited_cloud_workload_cases": 14,
+    "cloud_workload_raw_processes_audited": 128,
+    "cloud_workload_full_matrix": "FAILED_incomplete_nativeK_numerics75min_timeout_and2_container_stability_failures",
+    "f16_kv": "passed_direct_current_source4_numeric_inputs9_raw_processes_audited",
+    "f16_rss_ratio": 0.9216175903960605,
+    "public_quality_variants_audited": 7,
+    "public_quality_remaining": [],
+    "mixed196_source_choice_budget_containers_and_negative_limits": "passed_direct_current_source_and_raw_audited",
+    "exact_failed_CI_container_cases_independent_local_measurement": "passed_both_same26tokens_and2workers_all16_original_samples",
+    "exact_failed_CI_container_local_measurement_limit": "Does not erase original CI stability failures or replace complete15/19 coverage; no failure-cause inference.",
+    "gptq": "passed_current_source_all311source196projections115nonprojections2containers2budgets",
+    "gptq_top10": [
+      7,
+      6,
+      9,
+      10,
+      9,
+      8
+    ],
+    "gptq_all196_projection_payloads_identical_prior_b4": true,
+    "public_quality_all7": "passed_raw_NLL_PIQA_and_all311_inventories_audited",
+    "gguf_workload": "passed_direct_current_source_all4_cases32_raw_processes_audited",
+    "native_K_original_run": "Q4K12_andQ5K12_passed_zero_errors_Q6K9_logged_zero_errors_no_final_report;3native_performance_cases_not_executed",
+    "remote_awq": "FAILED_all196projections_56norms_6metrics_same_local",
+    "AWQ_payload_parity_and_budget_gates_reached": false
   }
 }
