@@ -1,0 +1,59 @@
+{
+  "run": 50523215405,
+  "job": 155892968270,
+  "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+  "actual_checkout": "b1c7bac23ed06bf9205f28421eaca20b9abe0230",
+  "tree": "0001b9d85314cdb8a48d1558d9761a6ee972ae4d",
+  "passed": false,
+  "seconds": 5948.55,
+  "top10": [
+    9,
+    8,
+    8,
+    10,
+    5,
+    5
+  ],
+  "kl": [
+    0.010132471197060464,
+    1.1891907169174172e-05,
+    0.02208898763222454,
+    0.02511863490462717,
+    0.00016435701748563687,
+    0.13286764427338688
+  ],
+  "failed_samples_zero_based": [
+    4,
+    5
+  ],
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+    "requested_isa": "Avx512",
+    "effective_isa": "Avx512",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx512",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "source311_and_frozen831row_inputs_verified": true,
+  "projection196_source_hashes_and_private_payload_hashes_recorded": true,
+  "normalization56_private_hashes_recorded": true,
+  "scale_context84_records_verified": true,
+  "payload_differences_vs_failed986": 195,
+  "accepted_output": false,
+  "payload_verification_and_artifact_parity_not_reached": true,
+  "report_sha256": "ddd3ccb29aa1cb6b1e9c5ac4d720128ed24ca6043501984ca9ba999c50c03b9a",
+  "scope_caution": "Old8e AVX512 failure is retained. Currentb4 canonical real AWQ remains pending; do not infer its result from a different source."
+}
