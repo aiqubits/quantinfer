@@ -526,6 +526,104 @@ mod tests {
     }
 
     #[test]
+    fn down_scale_linear_proxy_can_worsen_quantized_ffn() {
+        let raw = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-down-scale-context/counterexample.f32"
+        ));
+        let manifest: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-down-scale-context/counterexample.json"
+        )))
+        .unwrap();
+        assert_eq!(
+            quantinfer_format::sha256_hex(raw),
+            manifest["fixture_sha256"]
+        );
+        assert_eq!(raw.len() % 4, 0);
+        let values: Vec<_> = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect();
+        let mut offset = 0;
+        let mut tensor = |rows: usize, cols: usize| {
+            let end = offset + rows * cols;
+            let tensor = Tensor::from_f32(vec![rows, cols], values[offset..end].to_vec()).unwrap();
+            offset = end;
+            tensor
+        };
+        let input = vec![tensor(16, 64)];
+        let originals = [tensor(64, 128), tensor(64, 128), tensor(128, 64)];
+        assert_eq!(offset, values.len());
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 32,
+        };
+        let roles = [GateProjection, UpProjection, DownProjection];
+        for (&role, weight) in roles.iter().zip(&originals) {
+            layer.set_weight(role, weight.clone()).unwrap();
+        }
+        let provider = AwqProvider::new(AwqOptions {
+            grid_points: 40,
+            ..Default::default()
+        })
+        .unwrap()
+        .with_group_scale_refinement(true);
+        let reference = layer.block_reference(&input, Block::FeedForward).unwrap();
+        let down_input = layer.observe(&input, DownProjection).unwrap();
+        let linear_plan = layer
+            .search(&provider, &[DownProjection], &down_input, Block::Linear)
+            .unwrap();
+        let scaled = [
+            originals[0].clone(),
+            linear_plan.output_weight(&originals[1]).unwrap(),
+            linear_plan.input_weight(&originals[2]).unwrap(),
+        ];
+        let mut losses = Vec::new();
+        for weights in [originals.clone(), scaled] {
+            for (&role, weight) in roles.iter().zip(&weights) {
+                let packed = provider.quantize_transformed(weight).unwrap();
+                model::replace_projection(
+                    layer.model,
+                    0,
+                    role,
+                    packing::runtime_weight(packed).unwrap(),
+                )
+                .unwrap();
+            }
+            losses.push(
+                layer
+                    .mean_loss(&input, &reference, Block::FeedForward, &input[0])
+                    .unwrap(),
+            );
+            for (&role, weight) in roles.iter().zip(&originals) {
+                layer.set_weight(role, weight.clone()).unwrap();
+            }
+        }
+        println!(
+            "awq_down_scale_counterexample ratio={} no_scale={} linear_choice={}",
+            linear_plan.ratio, losses[0], losses[1]
+        );
+        assert_eq!(linear_plan.ratio, 9. / 40.);
+        assert!(losses[1] > losses[0] * 1.05);
+        for (actual, key) in losses
+            .iter()
+            .zip(["actual_no_scaling_loss", "actual_linear_choice_loss"])
+        {
+            let expected = manifest[key].as_f64().unwrap();
+            assert!((actual - expected).abs() <= expected * 1e-4 + 1e-7);
+        }
+        for (&role, original) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), original);
+        }
+    }
+
+    #[test]
     fn scale_search_uses_packed_down_projection_and_restores_weights() {
         let raw = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
