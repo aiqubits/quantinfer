@@ -10,6 +10,25 @@ on:
         default: all
   schedule:
     - cron: "30 4 * * 2"
+  pull_request:
+    paths:
+      - "tools/quantinfer-convert/**"
+      - "adapters/gptq/**"
+      - "adapters/awq/**"
+      - "adapters/autoround/**"
+      - "backends/cpu/**"
+      - "backends/cpu-simd/**"
+      - "crates/quantinfer-runtime/**"
+      - "crates/quantinfer-core/**"
+      - "crates/quantinfer-quant/**"
+      - "crates/quantinfer-format/**"
+      - "crates/quantinfer/**"
+      - "tests/fixtures/qwen3-calibration/**"
+      - "tests/conformance/qwen3_calibration_prompts.py"
+      - "tests/conformance/qwen3_reference.py"
+      - "model-zoo/manifests/qwen3-0.6b.json"
+      - "Cargo.lock"
+      - ".github/workflows/qwen3-calibration.yml"
   push:
     branches: [main]
     paths:
