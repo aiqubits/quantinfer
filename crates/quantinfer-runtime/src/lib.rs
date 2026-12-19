@@ -22,7 +22,7 @@ pub mod session;
 mod storage;
 
 pub use batch::DecodeBatchItem;
-pub use cache::KvCache;
+pub use cache::{KvCache, KvStorage};
 pub use calibration::ProjectionObserver;
 pub use error::{Result, RuntimeError, StreamControl, TokenSink};
 pub(crate) use generation::last_logits;

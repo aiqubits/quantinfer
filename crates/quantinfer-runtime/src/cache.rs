@@ -3,11 +3,14 @@
 use quantinfer_core::{Shape, Tensor};
 
 use crate::{Result, RuntimeError};
+mod storage;
+pub use storage::KvStorage;
+pub(crate) use storage::KvValues;
 
 #[derive(Debug, Clone)]
 pub(crate) struct LayerKvCache {
-    pub(crate) keys: Vec<f32>,
-    pub(crate) values: Vec<f32>,
+    pub(crate) keys: KvValues,
+    pub(crate) values: KvValues,
     pub(crate) sequence_length: usize,
 }
 
@@ -19,6 +22,9 @@ pub struct KvCache {
     pub(crate) max_sequence_length: usize,
     pub(crate) num_key_value_heads: usize,
     pub(crate) head_dim: usize,
+    storage: KvStorage,
+    pub(crate) decoded_keys: Vec<f32>,
+    pub(crate) decoded_values: Vec<f32>,
 }
 
 impl KvCache {
@@ -45,8 +51,8 @@ impl KvCache {
         Ok(Self {
             layers: (0..num_layers)
                 .map(|_| LayerKvCache {
-                    keys: Vec::new(),
-                    values: Vec::new(),
+                    keys: KvValues::new(KvStorage::F32),
+                    values: KvValues::new(KvStorage::F32),
                     sequence_length: 0,
                 })
                 .collect(),
@@ -54,7 +60,38 @@ impl KvCache {
             max_sequence_length,
             num_key_value_heads,
             head_dim,
+            storage: KvStorage::F32,
+            decoded_keys: Vec::new(),
+            decoded_values: Vec::new(),
         })
+    }
+
+    pub fn storage(&self) -> KvStorage {
+        self.storage
+    }
+
+    /// Change physical storage only while empty, releasing any previous capacity.
+    pub fn set_storage(&mut self, storage: KvStorage) -> Result<()> {
+        if self.storage == storage {
+            return Ok(());
+        }
+        if self
+            .layers
+            .iter()
+            .any(|l| l.sequence_length != 0 || l.keys.len() != 0 || l.values.len() != 0)
+        {
+            return Err(RuntimeError::InvalidInput(
+                "KV storage can only change on an empty cache".into(),
+            ));
+        }
+        for layer in &mut self.layers {
+            layer.keys = KvValues::new(storage);
+            layer.values = KvValues::new(storage);
+        }
+        self.decoded_keys = Vec::new();
+        self.decoded_values = Vec::new();
+        self.storage = storage;
+        Ok(())
     }
 
     pub fn sequence_length(&self, layer: usize) -> Result<usize> {
@@ -120,6 +157,8 @@ impl KvCache {
         }
         let key_values = key.as_f32()?;
         let value_values = value.as_f32()?;
+        layer_cache.keys.validate_append(key_values)?;
+        layer_cache.values.validate_append(value_values)?;
         let width = self
             .num_key_value_heads
             .checked_mul(self.head_dim)
@@ -134,18 +173,7 @@ impl KvCache {
         // Vec's ordinary amortized growth can exceed a non-power-of-two context
         // budget. Keep growth bounded, while retaining geometric reuse below it.
         for values in [&mut layer_cache.keys, &mut layer_cache.values] {
-            if values.capacity() < required {
-                let target = required
-                    .max(values.capacity().saturating_mul(2))
-                    .min(maximum);
-                values
-                    .try_reserve_exact(target - values.len())
-                    .map_err(|_| {
-                        RuntimeError::InvalidInput(
-                            "cannot allocate KV cache within its capacity".into(),
-                        )
-                    })?;
-            }
+            values.reserve(required, maximum)?;
         }
         layer_cache.keys.extend_from_slice(key_values);
         layer_cache.values.extend_from_slice(value_values);
@@ -165,14 +193,14 @@ impl KvCache {
         let layer_cache = self.layers.get(layer).ok_or_else(|| {
             RuntimeError::InvalidInput("KV layer index is out of bounds".to_owned())
         })?;
-        Ok(&layer_cache.keys)
+        layer_cache.keys.as_f32()
     }
 
     pub fn value_values(&self, layer: usize) -> Result<&[f32]> {
         let layer_cache = self.layers.get(layer).ok_or_else(|| {
             RuntimeError::InvalidInput("KV layer index is out of bounds".to_owned())
         })?;
-        Ok(&layer_cache.values)
+        layer_cache.values.as_f32()
     }
 
     fn tensor_for(&self, layer: usize, keys: bool) -> Result<Tensor> {
@@ -190,12 +218,14 @@ impl KvCache {
                 self.num_key_value_heads,
                 self.head_dim,
             ]),
-            values.clone(),
+            values.decoded(),
         )?)
     }
 
     pub fn clear(&mut self) {
         self.attention_scores.clear();
+        self.decoded_keys.clear();
+        self.decoded_values.clear();
         for layer in &mut self.layers {
             layer.keys.clear();
             layer.values.clear();
@@ -206,7 +236,7 @@ impl KvCache {
     pub fn memory_bytes(&self) -> usize {
         self.layers
             .iter()
-            .map(|layer| (layer.keys.len() + layer.values.len()) * std::mem::size_of::<f32>())
+            .map(|layer| layer.keys.memory_bytes() + layer.values.memory_bytes())
             .sum()
     }
 
@@ -214,14 +244,15 @@ impl KvCache {
     pub fn allocated_bytes(&self) -> usize {
         self.layers
             .iter()
-            .map(|layer| {
-                (layer.keys.capacity() + layer.values.capacity()) * std::mem::size_of::<f32>()
-            })
+            .map(|layer| layer.keys.allocated_bytes() + layer.values.allocated_bytes())
             .sum()
     }
 
     pub fn workspace_allocated_bytes(&self) -> usize {
-        self.attention_scores.capacity() * std::mem::size_of::<f32>()
+        (self.attention_scores.capacity()
+            + self.decoded_keys.capacity()
+            + self.decoded_values.capacity())
+            * std::mem::size_of::<f32>()
     }
 
     /// Configured logical key/value limit, rather than current Vec allocations.
@@ -231,7 +262,7 @@ impl KvCache {
             * self.num_key_value_heads
             * self.head_dim
             * 2
-            * std::mem::size_of::<f32>()
+            * self.storage.element_bytes()
     }
 }
 
@@ -268,5 +299,88 @@ mod tests {
         cache.clear();
         assert_eq!(cache.memory_bytes(), 0);
         assert_eq!(cache.allocated_bytes(), allocated);
+    }
+
+    #[test]
+    fn f16_is_physical_half_storage_with_explicit_decoded_views_and_bounded_growth() {
+        let mut cache = KvCache::new(2, 13, 1, 4).unwrap();
+        let float_capacity = cache.capacity_bytes();
+        cache.set_storage(super::KvStorage::F16).unwrap();
+        assert_eq!(cache.capacity_bytes() * 2, float_capacity);
+        let row = Tensor::from_f32(vec![1, 1, 4], vec![1.0008, -1.0008, 0.0, 65504.0]).unwrap();
+        for position in 1..=13 {
+            for layer in 0..2 {
+                cache.append(layer, &row, &row).unwrap();
+            }
+            assert_eq!(cache.memory_bytes(), position * 2 * 4 * 2 * 2);
+            assert!(cache.allocated_bytes() <= cache.capacity_bytes());
+        }
+        assert_eq!(
+            &cache.keys(0).unwrap().as_f32().unwrap()[..4],
+            &[1.0009766, -1.0009766, 0.0, 65504.0]
+        );
+        assert!(cache.key_values(0).is_err());
+        assert!(cache.set_storage(super::KvStorage::F32).is_err());
+        let cloned = cache.clone();
+        assert_eq!(cloned.values(1).unwrap(), cache.values(1).unwrap());
+        cache.clear();
+        cache.set_storage(super::KvStorage::F32).unwrap();
+        assert_eq!(cache.allocated_bytes(), 0);
+        assert_eq!(cache.capacity_bytes(), float_capacity);
+    }
+
+    #[test]
+    fn f16_overflow_does_not_append_either_half_of_a_kv_pair() {
+        let mut cache = KvCache::new(1, 4, 1, 1).unwrap();
+        cache.set_storage(super::KvStorage::F16).unwrap();
+        let key = Tensor::from_f32(vec![1, 1, 1], vec![1.0]).unwrap();
+        let bad = Tensor::from_f32(vec![1, 1, 1], vec![70000.0]).unwrap();
+        assert!(cache.append(0, &key, &bad).is_err());
+        assert_eq!(cache.sequence_length(0).unwrap(), 0);
+        assert_eq!(cache.memory_bytes(), 0);
+        cache.append(0, &key, &key).unwrap();
+        assert_eq!(cache.sequence_length(0).unwrap(), 1);
+    }
+
+    #[test]
+    fn f16_slice_conversion_preserves_subnormals_ties_and_signed_zero() {
+        let mut cache = KvCache::new(1, 1, 1, 8).unwrap();
+        cache.set_storage(super::KvStorage::F16).unwrap();
+        let subnormal = 2.0_f32.powi(-24);
+        let row = Tensor::from_f32(
+            vec![1, 1, 8],
+            vec![
+                subnormal,
+                subnormal / 2.0,
+                1.0 + 2.0_f32.powi(-11),
+                1.0 + 3.0 * 2.0_f32.powi(-11),
+                -0.0,
+                65519.0,
+                -65519.0,
+                1.0 / 3.0,
+            ],
+        )
+        .unwrap();
+        cache.append(0, &row, &row).unwrap();
+        let expected = [
+            subnormal,
+            0.0,
+            1.0,
+            1.001_953_1,
+            -0.0,
+            65504.0,
+            -65504.0,
+            0.333_251_95,
+        ];
+        let actual = cache.keys(0).unwrap();
+        assert_eq!(
+            actual
+                .as_f32()
+                .unwrap()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            expected.map(f32::to_bits)
+        );
     }
 }
