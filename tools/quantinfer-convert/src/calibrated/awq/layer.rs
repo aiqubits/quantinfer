@@ -631,6 +631,155 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn shared_gqa_output_scales_preserve_float_attention_and_reduce_quantized_loss() {
+        let raw = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-gqa-output-scales/counterexample.f32"
+        ));
+        let meta: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-gqa-output-scales/counterexample.json"
+        )))
+        .unwrap();
+        assert_eq!(quantinfer_format::sha256_hex(raw), meta["fixture_sha256"]);
+        let values: Vec<_> = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|x| f32::from_le_bytes(*x))
+            .collect();
+        let mut offset = 0;
+        let mut matrix = |rows, columns| {
+            let end = offset + rows * columns;
+            let x = Tensor::from_f32(vec![rows, columns], values[offset..end].to_vec()).unwrap();
+            offset = end;
+            x
+        };
+        let input = vec![matrix(12, 64)];
+        let originals = [
+            matrix(64, 64),
+            matrix(64, 16),
+            matrix(64, 16),
+            matrix(64, 64),
+        ];
+        assert_eq!(offset, values.len());
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 32,
+        };
+        let roles = [
+            QueryProjection,
+            KeyProjection,
+            ValueProjection,
+            OutputProjection,
+        ];
+        for (&role, weight) in roles.iter().zip(&originals) {
+            layer.set_weight(role, weight.clone()).unwrap();
+        }
+        let provider = AwqProvider::new(AwqOptions {
+            grid_points: 40,
+            ..Default::default()
+        })
+        .unwrap()
+        .with_group_scale_refinement(true);
+        let reference = layer.block_reference(&input, Block::Attention).unwrap();
+        let observed = layer.observe(&input, OutputProjection).unwrap();
+        let mut means = vec![0f64; 16];
+        for row in observed[0].as_f32().unwrap().chunks_exact(64) {
+            for (channel, &x) in row.iter().enumerate() {
+                let shared = channel / 32 * 8 + channel % 8;
+                means[shared] += f64::from(x).abs() / 48.;
+            }
+        }
+        let mut losses = Vec::new();
+        for index in 0..40 {
+            let s: Vec<_> = means
+                .iter()
+                .map(|x| x.powf(index as f64 / 40.).max(1e-4))
+                .collect();
+            let normalizer = (s.iter().copied().fold(f64::INFINITY, f64::min)
+                * s.iter().copied().fold(0., f64::max))
+            .sqrt();
+            let s: Vec<_> = s.iter().map(|x| (x / normalizer) as f32).collect();
+            let v = Tensor::from_f32(
+                vec![64, 16],
+                originals[2]
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| x / s[i % 16])
+                    .collect(),
+            )
+            .unwrap();
+            let o = Tensor::from_f32(
+                vec![64, 64],
+                originals[3]
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, x)| {
+                        let channel = i / 64;
+                        x * s[channel / 32 * 8 + channel % 8]
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            layer.set_weight(ValueProjection, v.clone()).unwrap();
+            layer.set_weight(OutputProjection, o.clone()).unwrap();
+            let actual = layer.attention(&input[0], None).unwrap();
+            let error = actual
+                .as_f32()
+                .unwrap()
+                .iter()
+                .zip(reference[0].as_f32().unwrap())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0., f32::max);
+            assert!(error < 1e-5, "equivalent GQA transform: {error}");
+            for (&role, weight) in roles.iter().zip([&originals[0], &originals[1], &v, &o]) {
+                model::replace_projection(
+                    layer.model,
+                    0,
+                    role,
+                    packing::runtime_weight(provider.quantize_transformed(weight).unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+            }
+            let loss = layer
+                .mean_loss(&input, &reference, Block::Attention, &input[0])
+                .unwrap();
+            let expected = meta["full_attention_losses"][index].as_f64().unwrap();
+            assert!(
+                (loss - expected).abs() <= expected * 1e-3 + 1e-8,
+                "candidate{index}: {loss} vs{expected}"
+            );
+            losses.push(loss);
+            for (&role, weight) in roles.iter().zip(&originals) {
+                layer.set_weight(role, weight.clone()).unwrap();
+            }
+        }
+        let best = losses
+            .iter()
+            .enumerate()
+            .min_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert_eq!(best, meta["selected_index"].as_u64().unwrap() as usize);
+        assert!(losses[best] < losses[0] * 0.1);
+        println!(
+            "gqa_shared_output_scale no_scale={} best={} ratio={}",
+            losses[0],
+            losses[best],
+            best as f64 / 40.
+        );
+    }
+
     fn down_scale_fixture() -> (Vec<Tensor>, [Tensor; 3], Value) {
         let raw = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
