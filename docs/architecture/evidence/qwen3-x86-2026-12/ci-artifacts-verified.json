@@ -751,5 +751,23 @@
     "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
     "expires_at": "2027-03-19T20:57:19Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330034670"
+  },
+  {
+    "run": 50538804185,
+    "id": 17331057492,
+    "name": "qwen3-autoround-acceptance",
+    "digest": "sha256:1121a8971af9667bfd60e9df9e83e757cd2399f9c7909138932b8cddf4557fdb",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331057492"
+  },
+  {
+    "run": 50528103236,
+    "id": 17331103084,
+    "name": "qwen3-awq-acceptance",
+    "digest": "sha256:1eca292d98ff441e721f5b5c422a05ce8e327485f0513f2c25b5ee66e8f60bab",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "expires_at": "2027-03-19T19:11:07Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331103084"
   }
 ]

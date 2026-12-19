@@ -1,0 +1,68 @@
+{
+  "source_head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "actual_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "run": 50528103236,
+  "job": 155908211903,
+  "passed": false,
+  "accepted_model": false,
+  "test_seconds": 7852.6,
+  "source_tensors_verified": 311,
+  "private_projection_records": 196,
+  "private_normalization_records": 56,
+  "scale_searches": 84,
+  "clipping_searches": 140,
+  "top10": [
+    9,
+    8,
+    8,
+    10,
+    5,
+    5
+  ],
+  "kl": [
+    0.010132471197060464,
+    1.1891907169174172e-05,
+    0.02208898763222454,
+    0.02511863490462717,
+    0.00016435701748563687,
+    0.13286764427338688
+  ],
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "requested_isa": "Avx512",
+    "effective_isa": "Avx512",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx512",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "artifact_id": 17331103084,
+  "zip_sha256": "1eca292d98ff441e721f5b5c422a05ce8e327485f0513f2c25b5ee66e8f60bab",
+  "local_b4_comparison": {
+    "same_projection_payloads": 196,
+    "same_normalization_payloads": 56,
+    "top10_equal": true,
+    "kl_all_exact_equal": true
+  },
+  "quality_report_sha256": "82557e49c4a4938b52935d0d2160619663b0f24eb35a582a070d21d71c9c593b",
+  "scope": "Quality-rejected private candidate only. Payload verification, accepted container parity and resource budget acceptance were not reached. New d899 Down fullFFN fix remains separately pending.",
+  "original_completed_job_excerpt": [
+    "2026-12-19T19:12:58.1035327Z HEAD is now at df64c15 Merge b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921 into 8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+    "2026-12-19T21:26:42.9375176Z quantinfer-convert: holdout sample 5 failed quality gates: KL=0.00016435701748563687, top10_overlap=5",
+    "2026-12-19T21:26:42.9899796Z test qwen3_awq_whole_model ... FAILED",
+    "2026-12-19T21:26:42.9901726Z test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7852.60s"
+  ]
+}

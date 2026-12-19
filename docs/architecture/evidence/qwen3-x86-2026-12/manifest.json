@@ -24,7 +24,7 @@
     "software_ci": "push_and_pr_all7_passed",
     "down_synthetic_full40_selection_restoration_budget_tests": "passed_actual_rust_runtime",
     "calibration_run": 50538804185,
-    "advanced_quantization": "AWQ_GPTQ_AutoRound_real_model_running",
+    "advanced_quantization": "AutoRound_passed_raw_audited_AWQ_GPTQ_running",
     "full_conformance_run": 50539305672,
     "full_actual_checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
     "full_conformance": "running",
@@ -39,7 +39,17 @@
     "service": "passed_direct_current_source_and_raw_audited_305.74s_96requests_24disconnects_active512_reload",
     "memory": "passed_direct_current_source_and_raw_audited8_records",
     "local_awq": "running_frozen_source_and_isolated_release_target",
-    "local_awq_producer": "candidate-d899f01/awq-producer-at-launch.json"
+    "local_awq_producer": "candidate-d899f01/awq-producer-at-launch.json",
+    "autoround": "passed_and_raw_audited_current_source",
+    "autoround_top10": [
+      8,
+      8,
+      8,
+      9,
+      9,
+      8
+    ],
+    "autoround_all196_projection_payloads_identical_prior_b4": true
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -49,8 +59,8 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "New d899 AWQ/GPTQ/AutoRound real-model quality/artifact/budget acceptance",
-    "New d899 full36/2K and complete runtime gates; preserve all failed CI matrices and original limits",
+    "Current d899 AWQ/GPTQ real-model quality/artifact/budget acceptance; AutoRound is passed and raw-audited",
+    "Current d899 direct full36/2K and remaining runtime gates; default CLI complete15/19/152 applies via actual byte identity; preserve failed CI stability matrices",
     "Generated AWQ output-row CPU parity after actual quality acceptance; source/tree review; guarded51->50->49->47->46 merges and final documentation audit"
   ],
   "files": [
@@ -10190,6 +10200,16 @@
       "sha256": "9effbb36c232fbe423f26e6b4ed65d1f953ddaac2ea501fbb8349a498e726216"
     },
     {
+      "path": "candidate-d899f01/calibration/autoround.members.json",
+      "bytes": 1339,
+      "sha256": "fb92af6a789e0ab52937735f279f9cfd8bfcf99a88fbaca86bea071fb296a631"
+    },
+    {
+      "path": "candidate-d899f01/calibration/autoround.zip",
+      "bytes": 134798,
+      "sha256": "1121a8971af9667bfd60e9df9e83e757cd2399f9c7909138932b8cddf4557fdb"
+    },
+    {
       "path": "candidate-d899f01/runtime/report-bundle.members.json",
       "bytes": 3856,
       "sha256": "17489c1dffed529c9eb7674d69f2b1b0af219058e82a7d67b5c9da564f2c220d"
@@ -10216,8 +10236,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 31049,
-      "sha256": "28bb975283ded57d118b40c726235f69238aedacad674b1f6b82d9d530dbabbe"
+      "bytes": 31805,
+      "sha256": "b4f4a188941de32d3fbcddfe7cf0a31c61589816cd06f3528d33b3d056d50b43"
     },
     {
       "path": "diagnostics/awq-down-scale/README.md",
@@ -10433,6 +10453,16 @@
       "path": "failures/awq-canonical-b4-local/report-bundle.zip",
       "bytes": 116196,
       "sha256": "ff565bfe51ac91f31551c459ad17d9466de57a1ef933d68b545d3781f31ec5e9"
+    },
+    {
+      "path": "failures/awq-canonical-b4-remote/acceptance.members.json",
+      "bytes": 1613,
+      "sha256": "d08e819e8f3e9c5e11d46bb382e7160fc4d65e95afa7bbfebc0bedd1a8d6d1a6"
+    },
+    {
+      "path": "failures/awq-canonical-b4-remote/acceptance.zip",
+      "bytes": 116576,
+      "sha256": "1eca292d98ff441e721f5b5c422a05ce8e327485f0513f2c25b5ee66e8f60bab"
     },
     {
       "path": "failures/awq-integration-2aea/awq-acceptance.log",
@@ -14605,6 +14635,11 @@
       "sha256": "974f223cf0eebf8d83ebab514acddbc0e9c906c89d7cbb892b559232cdf04377"
     },
     {
+      "path": "reviews/canonical-b4-awq-remote-failed-review.json",
+      "bytes": 2314,
+      "sha256": "c4010ab15efed8ac76c9b09fbe08ff555411925149e37f011940114e7f4caa63"
+    },
+    {
       "path": "reviews/canonical-b4-complete-local-workload-producer.json",
       "bytes": 1919,
       "sha256": "da14a7f63f041f639c9cd46f888e8e0923cc3be8d07eb7b08c69d7706a8abd65"
@@ -14683,6 +14718,11 @@
       "path": "reviews/default-binary-b4-to-d899-review.json",
       "bytes": 3048,
       "sha256": "796e562cbbe3ccc2c5532ad1f2b88214f573a2926c2c12bde6ddb429db1c4e59"
+    },
+    {
+      "path": "reviews/down-context-autoround-review.json",
+      "bytes": 2276,
+      "sha256": "db826140eab3b9552a46881babcbd4ce80b023bab4c01f1f985ca5ff8826e6f0"
     },
     {
       "path": "reviews/down-context-default-dependency-boundary.json",
@@ -15042,7 +15082,7 @@
     "memory": "passed_and_raw_audited",
     "full_conformance_run": 50528434919,
     "full_actual_checkout": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
-    "advanced_quantization": "local_AWQ_failed_GPTQ_AutoRound_passed_remote_AWQ_pending",
+    "advanced_quantization": "AWQ_failed_local_and_remote_GPTQ_AutoRound_passed",
     "remaining_runtime_jobs": [],
     "scope_caution": "Runtime kernel changed; historical986-to8e binary identity is not a b4 acceptance proof.",
     "autoround": "local_and_remote_passed_and_audited",
@@ -15106,6 +15146,16 @@
       5,
       5
     ],
-    "local_awq_all196projection_and56norm_hashes_identical_prior8e_remote_avx512": true
+    "local_awq_all196projection_and56norm_hashes_identical_prior8e_remote_avx512": true,
+    "remote_awq": "failed_no_accepted_model",
+    "remote_awq_top10": [
+      9,
+      8,
+      8,
+      10,
+      5,
+      5
+    ],
+    "remote_awq_all196projection_and56norm_hashes_and6KL_identical_local_avx2": true
   }
 }

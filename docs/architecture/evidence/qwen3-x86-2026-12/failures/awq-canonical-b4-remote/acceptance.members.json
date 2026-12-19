@@ -1,0 +1,50 @@
+{
+  "bundle_origin": "original GitHub API ZIP bytes",
+  "bundle_sha256": "1eca292d98ff441e721f5b5c422a05ce8e327485f0513f2c25b5ee66e8f60bab",
+  "original_api_artifact_id": 17331103084,
+  "run": 50528103236,
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "actual_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "files": [
+    {
+      "path": "awq-acceptance.log",
+      "bytes": 205,
+      "sha256": "cf77be7d54c54cb20c74423085d2dadd661eb55b379c8fd7deb70d003aaf761e"
+    },
+    {
+      "path": "awq-block-reference.json",
+      "bytes": 281,
+      "sha256": "5c496c29074c3b2a6bd2ffd28617d97d5891fb7cce99211ad9ac6a1da1c4c69e"
+    },
+    {
+      "path": "awq-refined-reference.json",
+      "bytes": 32435,
+      "sha256": "b053b2df1eca73d38c183181164fd2598c061df86a0ab0c534d4944994068c01"
+    },
+    {
+      "path": "awq-scale-reference.json",
+      "bytes": 231,
+      "sha256": "19990246538e1bf9801280ce1fb6f73fb10914ada5028c650856d29767125e10"
+    },
+    {
+      "path": "calibrated/awq-quality.json",
+      "bytes": 604965,
+      "sha256": "82557e49c4a4938b52935d0d2160619663b0f24eb35a582a070d21d71c9c593b"
+    },
+    {
+      "path": "calibrated/awq-workflow.log",
+      "bytes": 541,
+      "sha256": "8a5397e1238b0f04d4ac94154daafeacc8dbf1376a7f1c58ae8ac833ede14282"
+    },
+    {
+      "path": "calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    }
+  ]
+}
