@@ -481,8 +481,10 @@ mod tests {
         .unwrap();
         assert_eq!(quantinfer_format::sha256_hex(raw), manifest["sha256"]);
         let values: Vec<_> = raw
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
             .collect();
         let mut offset = 0;
         let mut padded = |rows: usize, cols: usize, padded_rows: usize, padded_cols: usize| {
