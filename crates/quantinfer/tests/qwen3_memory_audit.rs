@@ -155,6 +155,7 @@ fn qwen3_requested_heap_fits_generation_plan() {
             {
                 failures.push(format!("independent logits error {maximum}"));
             }
+            println!("qwen3_heap_audited case={} chunk={chunk} repetition={repetition} peak={peak} plan={planned} retained={retained}", workload["name"]);
             records.push(json!({"workload":workload,"repetition":repetition,
                 "context_tokens":context,"plan":plan,"non_weight_plan_bytes":planned,
                 "peak_requested_bytes":peak,"retained_requested_bytes":retained,

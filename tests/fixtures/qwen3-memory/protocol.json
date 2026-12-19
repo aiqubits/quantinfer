@@ -15,6 +15,11 @@
       "chunk_tokens": 7
     },
     {
+      "name": "english",
+      "prompt_tokens": 26,
+      "chunk_tokens": 1
+    },
+    {
       "name": "long_prefill",
       "prompt_tokens": 2048,
       "chunk_tokens": 32
@@ -25,5 +30,6 @@
   "repetitions": 2,
   "measurement": "Incremental requested Rust heap bytes relative to the loaded model and empty cache; repeated run includes retained cache allocations in its baseline adjustment.",
   "limits": "Peak must fit the non-weight dense-generation MemoryPlan plus the fixed metadata allowance; retained bytes must match KV/workspace payload counters within that allowance. Both first and cleared-cache reuse are measured. No claim about RSS, allocator metadata, realloc's internal copy peak, non-Rust/native allocations, loading, other threads, models, layouts or KV types.",
-  "artifact_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44"
+  "artifact_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+  "regression_note": "After first3ac6b3f audit, add one-token chunking to expose the retained previous-logits budget. Original cases, data, limits and allowance remain unchanged."
 }
