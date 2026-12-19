@@ -1,0 +1,136 @@
+"""Reject incomplete shards and recompute gates from every process report."""
+import copy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from workload import MEMORY, TIMINGS, digest
+from workload_matrix import (FIXTURE, LIMITS, ROOT, SHARDS, aggregate, check_summary)
+
+CURRENT, REFERENCE = 'a' * 40, 'b' * 40
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+
+
+def fixture(directory):
+    manifest = json.loads((ROOT / 'model-zoo/manifests/qwen3-0.6b.json').read_text())
+    configurations = {'-'.join(c[k] for k in ('dtype', 'profile', 'codec')): c
+                      for c in FIXTURE['configurations'](2, True)}
+    paths = {}
+    for shard, labels in SHARDS.items():
+        base = directory / shard / 'workload-results'
+        entries = []
+        for label in labels:
+            config = configurations[label]
+            entry = {'label': label, 'configuration': config,
+                     'files': [{'path': 'qif.json' if config['profile'] == 'package' else 'temporary-model',
+                                'sha256': 'c' * 64, 'bytes': 4096}], 'cases': []}
+            entries.append(entry)
+            for length, threads in config['workloads']:
+                tokens = FIXTURE['SHORT'] if length == 26 else FIXTURE['LONG_PATTERN'] * (length // 8)
+                case = {'name': f'{label}-{length}-t{threads}', 'tokens': tokens, 'threads': threads}
+                result = {'case': case, 'raw': [], 'status': 'passed', 'failures': [],
+                          'steal_fraction': 0, 'tokens': list(range(8)),
+                          'cli_sha256': {'reference': 'd' * 64, 'current': 'e' * 64}}
+                entry['cases'].append(result)
+                for kind in ('reference', 'current'):
+                    for suffix in ('warmup', '1', '2', '3'):
+                        name = f'{kind}-{suffix}'
+                        path = base / case['name'] / f'{name}.json'
+                        metrics = {k: 100 for k in (*TIMINGS, *MEMORY, 'kv_cache_bytes', 'kv_cache_capacity_bytes')}
+                        metrics.update(decode_tokens=8, max_sequence_length=length + 16,
+                                       prefill_chunk_size=min(128, length),
+                                       cpu_execution={'effective_threads': threads, 'requested_threads': threads,
+                                                      'matmul_dispatch': [{'isa': 'Avx2'}]})
+                        write(path, {'metrics': metrics, 'artifact_sha256': 'c' * 64,
+                                     'artifact_digest_scope': 'manifest' if config['profile'] == 'package' else 'whole_file',
+                                     'cli_sha256': result['cli_sha256'][kind]})
+                        path.with_suffix('.log').write_text('generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]\n')
+                        result['raw'].append({'label': name, 'report': path.name, 'sha256': digest(path),
+                                              'stdout_sha256': digest(path.with_suffix('.log')),
+                                              'cpu_execution': metrics['cpu_execution']})
+        summary = base / 'summary.json'
+        write(summary, {'status': 'passed', 'long_context': True, 'partial_labels': ','.join(labels),
+                        'code_commits': {'current': CURRENT, 'reference': REFERENCE}, 'limits': LIMITS,
+                        'model_id': manifest['model_id'], 'source_revision': manifest['source_revision'],
+                        'source_files': [*manifest['artifacts'], manifest['weights']],
+                        'source_manifest_sha256': digest(ROOT / 'model-zoo/manifests/qwen3-0.6b.json'),
+                        'driver_sha256': digest(ROOT / 'benches/qwen3-workload.py'),
+                        'sampler_sha256': digest(ROOT / 'benches/workload.py'),
+                        'host_before': {'architecture': 'x86_64', 'affinity': [0, 2]}, 'artifacts': entries})
+        paths[shard] = summary
+    return paths
+
+
+class MatrixTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.paths = fixture(self.root)
+
+    def test_complete_matrix_has_twelve_artifacts_sixteen_cases(self):
+        result = aggregate(self.root, CURRENT, REFERENCE)
+        self.assertTrue(result['passed'])
+        self.assertEqual((result['artifacts'], result['workloads']), (12, 16))
+
+    def test_missing_or_duplicate_shard_fails(self):
+        summary = self.paths['gguf']
+        summary.unlink()
+        with self.assertRaises(ValueError):
+            aggregate(self.root, CURRENT, REFERENCE)
+        write(self.root / 'duplicate/summary.json', json.loads(self.paths['baseline'].read_text()))
+        with self.assertRaises(ValueError):
+            aggregate(self.root, CURRENT, REFERENCE)
+
+    def test_old_source_changed_thresholds_or_missing_cases_fail(self):
+        path = self.paths['baseline']
+        original = json.loads(path.read_text())
+        for mutation in ('commit', 'limit', 'case', 'long'):
+            changed = copy.deepcopy(original)
+            if mutation == 'commit': changed['code_commits']['current'] = REFERENCE
+            elif mutation == 'limit': changed['limits']['sample_max_min'] = 2
+            elif mutation == 'case': changed['artifacts'][-1]['cases'].pop()
+            else: changed['long_context'] = False
+            write(path, changed)
+            with self.assertRaises(ValueError):
+                check_summary(path, 'baseline', CURRENT, REFERENCE)
+
+    def test_dropped_raw_sample_or_changed_bytes_fail(self):
+        path = self.paths['baseline']
+        report = json.loads(path.read_text())
+        report['artifacts'][0]['cases'][0]['raw'].pop()
+        write(path, report)
+        with self.assertRaises(ValueError):
+            check_summary(path, 'baseline', CURRENT, REFERENCE)
+
+    def test_green_summary_does_not_hide_noisy_raw_process(self):
+        path = self.paths['baseline']
+        summary = json.loads(path.read_text())
+        case = summary['artifacts'][0]['cases'][0]
+        raw = next(r for r in case['raw'] if r['label'] == 'current-1')
+        report_path = path.parent / case['case']['name'] / raw['report']
+        report = json.loads(report_path.read_text())
+        report['metrics']['prefill_ms'] = 126
+        write(report_path, report)
+        raw['sha256'] = digest(report_path)
+        write(path, summary)
+        with self.assertRaises(ValueError):
+            check_summary(path, 'baseline', CURRENT, REFERENCE)
+
+    def test_changed_raw_bytes_are_rejected(self):
+        path = self.paths['baseline']
+        report = json.loads(path.read_text())
+        raw = report['artifacts'][0]['cases'][0]['raw'][0]
+        (path.parent / report['artifacts'][0]['cases'][0]['case']['name'] / raw['report']).write_text('{}')
+        with self.assertRaises(ValueError):
+            check_summary(path, 'baseline', CURRENT, REFERENCE)
+
+
+
+if __name__ == '__main__':
+    unittest.main()

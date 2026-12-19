@@ -80,6 +80,21 @@ to the first expected token for the fixed prompt.
 
 ## Qwen3 CPU workload matrix
 
+The base CI matrix partitions its 12 artifacts/16 workloads into baseline,
+containers, native K and GGUF jobs. Each reference/current comparison remains
+on one host with one recorded warmup pair and all three measured pairs. Hosts
+may differ across shards. Explicit step timeouts leave time to retain partial
+artifacts. The aggregate job verifies exact coverage and re-reads/re-hashes
+every raw JSON/log, including warmups, then recomputes the unchanged gates.
+It rejects missing/duplicated shards, stale sources, changed limits and noisy
+raw samples even when a cached summary says passed; Python-O is also tested.
+
+The complete1110b22 run failed:15/16 cases passed, but reference PACKAGE-zstd
+prefill/TTFT spread1.7774 exceeded1.25. All samples remain recorded. Partitioning
+reduces wall time and does not waive this instability. The separate K output-row
+SIMD extension adds three GGML K artifacts and its own numerical matrix; its
+15-artifact/19-workload scope must not be attributed to this base profile.
+
 `qwen3-workload.py` adds a Linux x86_64 acceptance matrix for the pinned
 Qwen3-0.6B checkpoint. Both executables must be built in release mode with
 `cpu-simd`, from the declared full commit SHAs, using separate target directories.
