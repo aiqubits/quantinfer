@@ -132,6 +132,111 @@ impl Layer<'_> {
         result
     }
 
+    fn search_gqa_output(
+        &mut self,
+        provider: &AwqProvider,
+        input: &[Tensor],
+        observed: &[Tensor],
+        head_dim: usize,
+        repeats: usize,
+    ) -> Result<AwqScalePlan, String> {
+        let roles = [
+            QueryProjection,
+            KeyProjection,
+            ValueProjection,
+            OutputProjection,
+        ];
+        let width = self.weight(OutputProjection)?.shape().dims()[0];
+        let elements = roles.iter().try_fold(0usize, |sum, &role| {
+            sum.checked_add(
+                self.weight(role)?
+                    .shape()
+                    .num_elements()
+                    .map_err(|e| e.to_string())?,
+            )
+            .ok_or_else(|| "AWQ GQA weights overflow".to_owned())
+        })?;
+        let outputs = input.iter().try_fold(0usize, |sum, x| {
+            sum.checked_add(x.shape().num_elements().map_err(|e| e.to_string())?)
+                .ok_or_else(|| "AWQ GQA outputs overflow".to_owned())
+        })?;
+        let intermediate = input.iter().try_fold(0usize, |sum, x| {
+            let &[rows, _] = x.shape().dims() else {
+                return Err("AWQ GQA input must be a matrix".to_owned());
+            };
+            rows.checked_mul(width)
+                .and_then(|n| sum.checked_add(n))
+                .ok_or_else(|| "AWQ GQA activations overflow".to_owned())
+        })?;
+        let workspace = elements
+            .checked_mul(24)
+            .and_then(|n| outputs.checked_mul(16)?.checked_add(n))
+            .and_then(|n| intermediate.checked_mul(16)?.checked_add(n))
+            .ok_or("AWQ GQA context workspace overflows")?;
+        if workspace > provider.options().maximum_workspace_bytes {
+            return Err("AWQ GQA context exceeds workspace budget".into());
+        }
+        let originals: Vec<_> = roles
+            .iter()
+            .map(|&r| self.weight(r).cloned())
+            .collect::<Result<_, _>>()?;
+        let reference = self.block_reference(input, Block::Attention)?;
+        let bytes = width
+            .checked_mul(size_of::<f64>())
+            .ok_or("AWQ GQA statistics overflow")?;
+        let mut statistics = AwqCalibration::new(width, bytes).map_err(|e| e.to_string())?;
+        for x in observed {
+            statistics.observe_rows(x).map_err(|e| e.to_string())?;
+        }
+        statistics
+            .share_repeated_head_channels(head_dim, repeats)
+            .map_err(|e| e.to_string())?;
+        let result = (|| {
+            for (&role, weight) in roles[..2].iter().zip(&originals) {
+                let packed = provider
+                    .quantize_transformed(weight)
+                    .map_err(|e| e.to_string())?;
+                model::replace_projection(
+                    self.model,
+                    self.index,
+                    role,
+                    packing::runtime_weight(packed)?,
+                )?;
+            }
+            provider
+                .search_scales_with_quantized_weights(&[&originals[3]], &statistics, |candidate| {
+                    let evaluate = || -> Result<f64, String> {
+                        let value =
+                            gqa_value_weight(&originals[2], candidate.scales(), head_dim, repeats)?;
+                        let value = provider
+                            .quantize_transformed(&value)
+                            .map_err(|e| e.to_string())?;
+                        let output = candidate
+                            .into_quantized_weights()
+                            .into_iter()
+                            .next()
+                            .ok_or("AWQ GQA candidate has no output projection")?;
+                        for (role, packed) in [(ValueProjection, value), (OutputProjection, output)]
+                        {
+                            model::replace_projection(
+                                self.model,
+                                self.index,
+                                role,
+                                packing::runtime_weight(packed)?,
+                            )?;
+                        }
+                        self.mean_loss(input, &reference, Block::Attention, &originals[3])
+                    };
+                    evaluate().map_err(QuantizationError::InvalidInput)
+                })
+                .map_err(|e| format!("AWQ layer {} GQA output scale search: {e}", self.index))
+        })();
+        for (&role, weight) in roles.iter().zip(originals) {
+            self.set_weight(role, weight)?;
+        }
+        result
+    }
+
     fn search_down(
         &mut self,
         provider: &AwqProvider,
@@ -330,8 +435,8 @@ impl Layer<'_> {
         )?);
         drop(attention);
         let attention = self.normalized(InputNormalization, hidden)?;
-        // GQA repeats value heads. The one-to-one V/O transform applies when
-        // those two widths match.
+        // GQA shares V channels across several query heads. Use one scale per
+        // shared KV dimension and compensate every corresponding O input.
         if self.weight(ValueProjection)?.shape().dims()[1]
             == self.weight(OutputProjection)?.shape().dims()[0]
         {
@@ -343,6 +448,38 @@ impl Layer<'_> {
                 &observed,
                 Block::Linear,
             )?);
+        } else {
+            let head_dim = match &self.model {
+                quantinfer::cpu::CpuModel::Qwen3(m) => m.config.effective_head_dim(),
+                quantinfer::cpu::CpuModel::Llama(m) => m.config.effective_head_dim(),
+            };
+            let value_width = self.weight(ValueProjection)?.shape().dims()[1];
+            let width = self.weight(OutputProjection)?.shape().dims()[0];
+            let repeats = width
+                .checked_div(value_width)
+                .filter(|&n| n > 0 && width.is_multiple_of(value_width))
+                .ok_or("AWQ GQA projection widths disagree")?;
+            let observed = self.observe(&attention, OutputProjection)?;
+            let plan =
+                self.search_gqa_output(provider, &attention, &observed, head_dim, repeats)?;
+            let value = gqa_value_weight(
+                self.weight(ValueProjection)?,
+                plan.scales(),
+                head_dim,
+                repeats,
+            )?;
+            let output = plan
+                .input_weight(self.weight(OutputProjection)?)
+                .map_err(|e| e.to_string())?;
+            self.set_weight(ValueProjection, value)?;
+            self.set_weight(OutputProjection, output)?;
+            records.push(json!({
+                "layer":self.index,"roles":[OutputProjection],"upstream":ValueProjection,
+                "ratio":plan.ratio,"loss":plan.loss,"candidate_losses":plan.candidate_losses,
+                "quantized_companion_roles":[QueryProjection,KeyProjection,ValueProjection],
+                "objective":"quantized_grouped_query_attention","head_dim":head_dim,
+                "query_heads_per_kv_head":repeats
+            }));
         }
         let residual = self.ffn_residual(hidden, &attention)?;
         let feed_forward = self.normalized(PostAttentionNormalization, &residual)?;
@@ -540,6 +677,52 @@ impl Layer<'_> {
     }
 }
 
+fn gqa_value_weight(
+    weight: &Tensor,
+    scales: &[f32],
+    head_dim: usize,
+    repeats: usize,
+) -> Result<Tensor, String> {
+    let &[rows, columns] = weight.shape().dims() else {
+        return Err("AWQ GQA value weight must be a matrix".into());
+    };
+    let stride = head_dim
+        .checked_mul(repeats)
+        .filter(|&n| {
+            n > 0
+                && rows > 0
+                && columns > 0
+                && columns.is_multiple_of(head_dim)
+                && columns.checked_mul(repeats) == Some(scales.len())
+        })
+        .ok_or("AWQ GQA value/scale dimensions disagree")?;
+    if scales.iter().any(|s| !s.is_finite() || *s <= 0.) {
+        return Err("AWQ GQA scales must be finite and positive".into());
+    }
+    for group in scales.chunks_exact(stride) {
+        if group
+            .chunks_exact(head_dim)
+            .any(|head| head != &group[..head_dim])
+        {
+            return Err("AWQ GQA query heads must share their KV channel scales".into());
+        }
+    }
+    let source = weight.as_f32().map_err(|e| e.to_string())?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(source.len())
+        .map_err(|e| e.to_string())?;
+    for (i, &value) in source.iter().enumerate() {
+        let channel = i % columns;
+        let value = value / scales[channel / head_dim * stride + channel % head_dim];
+        if !value.is_finite() {
+            return Err("AWQ GQA compensation exceeds finite F32".into());
+        }
+        values.push(value);
+    }
+    Tensor::from_f32(vec![rows, columns], values).map_err(|e| e.to_string())
+}
+
 fn guarded_clipping(
     provider: &AwqProvider,
     weight: &Tensor,
@@ -631,8 +814,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn shared_gqa_output_scales_preserve_float_attention_and_reduce_quantized_loss() {
+    fn gqa_output_fixture() -> (Vec<Tensor>, [Tensor; 4], Value) {
         let raw = include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../tests/fixtures/awq-gqa-output-scales/counterexample.f32"
@@ -664,6 +846,12 @@ mod tests {
             matrix(64, 64),
         ];
         assert_eq!(offset, values.len());
+        (input, originals, meta)
+    }
+
+    #[test]
+    fn shared_gqa_output_scales_preserve_float_attention_and_reduce_quantized_loss() {
+        let (input, originals, meta) = gqa_output_fixture();
         let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
         let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
         let mut layer = Layer {
@@ -688,8 +876,8 @@ mod tests {
         .with_group_scale_refinement(true);
         let reference = layer.block_reference(&input, Block::Attention).unwrap();
         let observed = layer.observe(&input, OutputProjection).unwrap();
-        let mut means = vec![0f64; 16];
-        for row in observed[0].as_f32().unwrap().chunks_exact(64) {
+        let mut means = [0f64; 16];
+        for row in observed[0].as_f32().unwrap().as_chunks::<64>().0 {
             for (channel, &x) in row.iter().enumerate() {
                 let shared = channel / 32 * 8 + channel % 8;
                 means[shared] += f64::from(x).abs() / 48.;
@@ -812,6 +1000,163 @@ mod tests {
         let originals = [tensor(64, 128), tensor(64, 128), tensor(128, 64)];
         assert_eq!(offset, values.len());
         (input, originals, manifest)
+    }
+
+    #[test]
+    fn shared_gqa_output_search_scores_full_attention_and_restores_weights() {
+        let (input, originals, meta) = gqa_output_fixture();
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 32,
+        };
+        let roles = [
+            QueryProjection,
+            KeyProjection,
+            ValueProjection,
+            OutputProjection,
+        ];
+        for (&role, weight) in roles.iter().zip(&originals) {
+            layer.set_weight(role, weight.clone()).unwrap();
+        }
+        let provider = AwqProvider::new(AwqOptions {
+            grid_points: 40,
+            ..Default::default()
+        })
+        .unwrap()
+        .with_group_scale_refinement(true);
+        let observed = layer.observe(&input, OutputProjection).unwrap();
+        let plan = layer
+            .search_gqa_output(&provider, &input, &observed, 8, 4)
+            .unwrap();
+        assert_eq!(plan.ratio, 23. / 40.);
+        assert_eq!(plan.candidate_losses.len(), 40);
+        for (actual, expected) in plan
+            .candidate_losses
+            .iter()
+            .zip(meta["full_attention_losses"].as_array().unwrap())
+        {
+            let expected = expected.as_f64().unwrap();
+            assert!((actual - expected).abs() <= expected * 1e-3 + 1e-8);
+        }
+        for (&role, weight) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), weight);
+        }
+        let error = layer
+            .search_gqa_output(&provider, &[], &observed, 8, 4)
+            .unwrap_err();
+        assert!(error.contains("reconstruction loss is not finite"));
+        for (&role, weight) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), weight);
+        }
+        let constrained = AwqProvider::new(AwqOptions {
+            maximum_workspace_bytes: 1,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(layer
+            .search_gqa_output(&constrained, &input, &observed, 8, 4)
+            .unwrap_err()
+            .contains("GQA context exceeds workspace budget"));
+        for (&role, weight) in roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), weight);
+        }
+        let reference = layer.block_reference(&input, Block::Attention).unwrap();
+        let value = gqa_value_weight(&originals[2], plan.scales(), 8, 4).unwrap();
+        let output = plan.input_weight(&originals[3]).unwrap();
+        layer.set_weight(ValueProjection, value.clone()).unwrap();
+        layer.set_weight(OutputProjection, output.clone()).unwrap();
+        let floating = layer.attention(&input[0], None).unwrap();
+        assert!(floating
+            .as_f32()
+            .unwrap()
+            .iter()
+            .zip(reference[0].as_f32().unwrap())
+            .all(|(a, b)| (a - b).abs() < 1e-5));
+        for (&role, weight) in roles
+            .iter()
+            .zip([&originals[0], &originals[1], &value, &output])
+        {
+            model::replace_projection(
+                layer.model,
+                0,
+                role,
+                packing::runtime_weight(provider.quantize_transformed(weight).unwrap()).unwrap(),
+            )
+            .unwrap();
+        }
+        let actual = layer
+            .mean_loss(&input, &reference, Block::Attention, &input[0])
+            .unwrap();
+        assert!((actual - plan.loss).abs() <= 1e-12);
+    }
+
+    #[test]
+    fn shared_gqa_output_statistics_and_compensation_validate_head_mapping() {
+        let x = Tensor::from_f32(vec![1, 4], vec![1., 3., 5., 7.]).unwrap();
+        let mut statistics = AwqCalibration::new(4, 32).unwrap();
+        statistics.observe_rows(&x).unwrap();
+        let original = statistics.clone();
+        for (width, repeats) in [(0, 2), (2, 0), (3, 2), (usize::MAX, 2)] {
+            assert!(statistics
+                .share_repeated_head_channels(width, repeats)
+                .is_err());
+            assert_eq!(statistics, original);
+        }
+        statistics.share_repeated_head_channels(1, 2).unwrap();
+        assert_eq!(statistics.rows(), 1);
+        let weight = Tensor::from_f32(vec![32, 2], vec![1.; 64]).unwrap();
+        let provider = AwqProvider::new(AwqOptions {
+            grid_points: 2,
+            ..Default::default()
+        })
+        .unwrap();
+        let output = Tensor::from_f32(vec![32, 2], vec![1.; 64]).unwrap();
+        // The provider requires a 32-wide matrix; check the inverse mapping
+        // directly, including unequal scales on heads sharing one KV channel.
+        assert_eq!(
+            gqa_value_weight(&weight, &[2., 2., 4., 4.], 1, 2)
+                .unwrap()
+                .as_f32()
+                .unwrap()[..2],
+            [0.5, 0.25]
+        );
+        for scales in [
+            vec![1.; 3],
+            vec![1., 2., 1., 1.],
+            vec![0.; 4],
+            vec![f32::NAN; 4],
+        ] {
+            assert!(gqa_value_weight(&weight, &scales, 1, 2).is_err());
+        }
+        assert!(gqa_value_weight(&weight, &[1.; 4], 0, 2).is_err());
+        assert!(gqa_value_weight(&weight, &[1.; 4], 1, 0).is_err());
+        assert!(gqa_value_weight(&weight, &[1.; 4], usize::MAX, 2).is_err());
+        // Repeated-head statistics retain actual rows and shared channel means.
+        let mut wide = AwqCalibration::new(32, 256).unwrap();
+        let values: Vec<_> = (0..32).map(|i| (i + 1) as f32).collect();
+        wide.observe_rows(&Tensor::from_f32(vec![1, 32], values).unwrap())
+            .unwrap();
+        wide.share_repeated_head_channels(8, 4).unwrap();
+        let mut seen = 0;
+        provider
+            .search_scales_with_quantized_weights(&[&output], &wide, |candidate| {
+                for head in candidate.scales().as_chunks::<8>().0 {
+                    assert_eq!(head, &candidate.scales()[..8]);
+                }
+                if seen == 1 {
+                    let norm = (13f64.sqrt() * 20f64.sqrt()).sqrt();
+                    for (i, &s) in candidate.scales()[..8].iter().enumerate() {
+                        assert!((s - f64::sqrt(13. + i as f64) as f32 / norm as f32).abs() < 1e-6);
+                    }
+                }
+                seen += 1;
+                Ok(0.)
+            })
+            .unwrap();
+        assert_eq!(seen, 2);
     }
 
     #[test]

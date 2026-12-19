@@ -32,6 +32,8 @@ on:
       - "tests/conformance/awq_block_clipping_reference.py"
       - "tests/fixtures/awq-down-scale-context/**"
       - "tests/conformance/awq_down_scale_reference.py"
+      - "tests/fixtures/awq-gqa-output-scales/**"
+      - "tests/conformance/awq_gqa_output_reference.py"
       - "tests/conformance/qwen3_calibration_prompts.py"
       - "tests/conformance/qwen3_reference.py"
       - "model-zoo/manifests/qwen3-0.6b.json"
@@ -56,6 +58,8 @@ on:
       - "tests/conformance/awq_block_clipping_reference.py"
       - "tests/fixtures/awq-down-scale-context/**"
       - "tests/conformance/awq_down_scale_reference.py"
+      - "tests/fixtures/awq-gqa-output-scales/**"
+      - "tests/conformance/awq_gqa_output_reference.py"
       - "tests/conformance/qwen3_calibration_prompts.py"
       - "tests/conformance/qwen3_reference.py"
       - "model-zoo/manifests/qwen3-0.6b.json"
@@ -101,6 +105,7 @@ jobs:
             python tests/conformance/awq_block_clipping_reference.py > awq-block-reference.json
             python tests/conformance/awq_scale_objective_reference.py > awq-scale-reference.json
             python tests/conformance/awq_down_scale_reference.py > awq-down-scale-reference.json
+            python tests/conformance/awq_gqa_output_reference.py > awq-gqa-output-reference.json
           fi
           cargo build --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd'
           target/release/quantinfer-convert --config qwen3/config.json \
@@ -132,3 +137,4 @@ jobs:
             awq-block-reference.json
             awq-scale-reference.json
             awq-down-scale-reference.json
+            awq-gqa-output-reference.json
