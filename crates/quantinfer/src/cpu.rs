@@ -8,8 +8,8 @@ use quantinfer_core::{
 use quantinfer_format::{GgmlType, GgufReader, ModelManifest};
 use quantinfer_model::{ModelSpec, TensorRole};
 use quantinfer_runtime::{
-    ExecutionRequest, ExecutionResolver, InferenceProfile, MemoryPlan, Operation, Result,
-    RuntimeError,
+    ExecutionRequest, ExecutionResolver, InferenceProfile, KvStorage, MemoryPlan, Operation,
+    Result, RuntimeError,
 };
 
 mod chat;
@@ -236,7 +236,7 @@ pub fn validate_memory_budget(
     prefill_tokens: usize,
     budget: usize,
 ) -> Result<()> {
-    validate_memory_budget_impl(reader, spec, context, prefill_tokens, budget, false)
+    validate_memory_budget_impl(reader, spec, context, prefill_tokens, budget, None)
 }
 
 /// Check last-position generation, with activation buffers sized for one prompt chunk.
@@ -247,7 +247,26 @@ pub fn validate_generation_memory_budget(
     prefill_tokens: usize,
     budget: usize,
 ) -> Result<()> {
-    validate_memory_budget_impl(reader, spec, context, prefill_tokens, budget, true)
+    validate_memory_budget_impl(
+        reader,
+        spec,
+        context,
+        prefill_tokens,
+        budget,
+        Some(KvStorage::F32),
+    )
+}
+
+/// Check a generation plan with explicit physical KV storage and decode scratch.
+pub fn validate_generation_memory_budget_with_kv_storage(
+    reader: &GgufReader,
+    spec: &ModelSpec,
+    context: usize,
+    prefill_tokens: usize,
+    budget: usize,
+    storage: KvStorage,
+) -> Result<()> {
+    validate_memory_budget_impl(reader, spec, context, prefill_tokens, budget, Some(storage))
 }
 
 fn validate_memory_budget_impl(
@@ -256,7 +275,7 @@ fn validate_memory_budget_impl(
     context: usize,
     prefill_tokens: usize,
     budget: usize,
-    last_position: bool,
+    generation_storage: Option<KvStorage>,
 ) -> Result<()> {
     let weights = estimated_weight_bytes(reader, spec)?;
     let ggml = reader.uses_ggml_output_rows()?;
@@ -293,8 +312,14 @@ fn validate_memory_budget_impl(
             "the model loading estimate is {loading_bytes} bytes, budget is {budget}"
         )));
     }
-    let plan = if last_position {
-        MemoryPlan::for_dense_generation(spec, weights, context, prefill_tokens)?
+    let plan = if let Some(storage) = generation_storage {
+        MemoryPlan::for_dense_generation_with_kv_storage(
+            spec,
+            weights,
+            context,
+            prefill_tokens,
+            storage,
+        )?
     } else {
         MemoryPlan::for_dense_prefill(spec, weights, context, prefill_tokens)?
     };

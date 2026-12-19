@@ -55,8 +55,13 @@ pub(crate) fn gqa_attention(
         .layers
         .get(layer_index)
         .ok_or_else(|| RuntimeError::InvalidInput("KV layer index is out of bounds".to_owned()))?;
-    let key_values = &layer.keys;
-    let value_values = &layer.values;
+    let maximum_values = cache.max_sequence_length * cache.num_key_value_heads * cache.head_dim;
+    let key_values = layer
+        .keys
+        .decode_into(&mut cache.decoded_keys, maximum_values)?;
+    let value_values = layer
+        .values
+        .decode_into(&mut cache.decoded_values, maximum_values)?;
     let key_tokens = layer.sequence_length;
     let query_dims = query.shape().dims();
     if query_dims.len() != 3
@@ -153,6 +158,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn f16_attention_matches_explicitly_rounded_f32_and_reuses_bounded_decode_workspace() {
+        let mut half = KvCache::new(1, 13, 1, 2).unwrap();
+        half.set_storage(crate::KvStorage::F16).unwrap();
+        let mut float = KvCache::new(1, 13, 1, 2).unwrap();
+        half.append(
+            0,
+            &Tensor::from_f32(vec![2, 1, 2], vec![1.0008, 0.0, 0.0, 1.0008]).unwrap(),
+            &Tensor::from_f32(vec![2, 1, 2], vec![1.0008, 2.0008, -1.0008, 3.0008]).unwrap(),
+        )
+        .unwrap();
+        float
+            .append(
+                0,
+                &Tensor::from_f32(vec![2, 1, 2], vec![1.0009766, 0.0, 0.0, 1.0009766]).unwrap(),
+                &Tensor::from_f32(vec![2, 1, 2], vec![1.0009766, 2.0, -1.0009766, 3.0]).unwrap(),
+            )
+            .unwrap();
+        let query = Tensor::from_f32(vec![1, 2, 2], vec![0.25, 1.0, 1.0, 0.5]).unwrap();
+        for reuse in [false, true] {
+            for _ in 0..2 {
+                assert_eq!(
+                    gqa_attention(&query, &mut half, 0, 2, 1, 2, 1, reuse).unwrap(),
+                    gqa_attention(&query, &mut float, 0, 2, 1, 2, 1, reuse).unwrap()
+                );
+                assert!(half.workspace_allocated_bytes() <= 13 * (2 * 4 * 2 + 4));
+            }
+        }
+        assert_eq!(half.memory_bytes() * 2, float.memory_bytes());
+        assert_eq!(half.keys(0).unwrap(), float.keys(0).unwrap());
+    }
+
+    #[test]
     fn rope_matches_original_position_major_calculation_bit_for_bit() {
         for theta in [0.5_f32, 10000.0, 1000000.0] {
             for head_dim in [2, 8, 128] {
@@ -239,8 +276,8 @@ mod tests {
             }
             for reuse in [false, true] {
                 let mut cache = KvCache::new(1, tokens, kv_heads, head_dim).unwrap();
-                cache.layers[0].keys = keys.clone();
-                cache.layers[0].values = values.clone();
+                cache.layers[0].keys = crate::cache::KvValues::F32(keys.clone());
+                cache.layers[0].values = crate::cache::KvValues::F32(values.clone());
                 cache.layers[0].sequence_length = tokens;
                 for _ in 0..2 {
                     let actual = gqa_attention(
@@ -255,8 +292,8 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(actual.as_f32().unwrap(), expected);
-                    assert_eq!(cache.layers[0].keys, keys);
-                    assert_eq!(cache.layers[0].values, values);
+                    assert_eq!(cache.layers[0].keys.as_f32().unwrap(), keys);
+                    assert_eq!(cache.layers[0].values.as_f32().unwrap(), values);
                 }
                 assert!(cache.workspace_allocated_bytes() <= tokens * 4);
             }

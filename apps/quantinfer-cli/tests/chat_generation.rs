@@ -102,6 +102,58 @@ fn tokens(output: &std::process::Output, key: &str) -> Vec<usize> {
 }
 
 #[test]
+fn f16_kv_reports_physical_capacity_and_its_separate_decode_workspace() {
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("model.gguf");
+    fixture(&model, true);
+    let mut reports = Vec::new();
+    for dtype in ["f32", "f16"] {
+        let path = root.path().join(format!("{dtype}.json"));
+        let result = run(
+            &model,
+            &[
+                "--tokens",
+                "1,2",
+                "--kv-cache-dtype",
+                dtype,
+                "--profile-report",
+                path.to_str().unwrap(),
+            ],
+        );
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(report["metrics"]["kv_cache_dtype"], dtype);
+        reports.push(report);
+    }
+    for field in [
+        "kv_cache_capacity_bytes",
+        "kv_cache_bytes",
+        "kv_cache_allocated_bytes",
+    ] {
+        assert_eq!(
+            reports[1]["metrics"][field].as_u64().unwrap() * 2,
+            reports[0]["metrics"][field].as_u64().unwrap()
+        );
+    }
+    assert!(
+        reports[1]["metrics"]["workspace_allocated_bytes"]
+            .as_u64()
+            .unwrap()
+            >= reports[0]["metrics"]["workspace_allocated_bytes"]
+                .as_u64()
+                .unwrap()
+                + 2 * 2 * 4 * 4
+    );
+    let invalid = run(&model, &["--tokens", "1", "--kv-cache-dtype", "q8"]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("must be f32 or f16"));
+}
+
+#[test]
 fn cli_uses_model_bound_templates_for_prompt_and_structured_messages() {
     let root = tempfile::tempdir().unwrap();
     let model = root.path().join("model.gguf");

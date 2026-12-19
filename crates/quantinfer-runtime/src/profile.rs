@@ -16,6 +16,32 @@ pub struct MemoryPlan {
 }
 
 impl MemoryPlan {
+    /// Include physical KV storage and the retained one-layer F32 decode workspace.
+    pub fn for_dense_generation_with_kv_storage(
+        model: &ModelSpec,
+        weight_bytes: usize,
+        maximum_context_length: usize,
+        prefill_tokens: usize,
+        storage: crate::KvStorage,
+    ) -> Result<Self> {
+        let mut plan = Self::for_dense_generation(
+            model,
+            weight_bytes,
+            maximum_context_length,
+            prefill_tokens,
+        )?;
+        if storage == crate::KvStorage::F16 {
+            let decode_workspace = plan.kv_cache_bytes / model.layers.len();
+            plan.kv_cache_bytes /= 2;
+            plan.temporary_workspace_bytes = plan
+                .temporary_workspace_bytes
+                .checked_add(decode_workspace)
+                .ok_or_else(|| {
+                    RuntimeError::InvalidInput("KV decode workspace overflows usize".into())
+                })?;
+        }
+        Ok(plan)
+    }
     /// Plan last-position generation with at most `prefill_tokens` per chunk.
     pub fn for_dense_generation(
         model: &ModelSpec,
@@ -345,6 +371,20 @@ mod tests {
             plan.total_bytes().unwrap()
         );
         assert!(MemoryPlan::for_dense_generation(&model, 4096, 16, 0).is_err());
+        let half = MemoryPlan::for_dense_generation_with_kv_storage(
+            &model,
+            4096,
+            16,
+            5,
+            crate::KvStorage::F16,
+        )
+        .unwrap();
+        assert_eq!(half.kv_cache_bytes * 2, generation.kv_cache_bytes);
+        assert_eq!(
+            half.temporary_workspace_bytes,
+            generation.temporary_workspace_bytes + 16 * 2 * 4 * 2 * 4
+        );
+        assert_eq!(half.output_logits_bytes, generation.output_logits_bytes);
     }
 
     #[test]

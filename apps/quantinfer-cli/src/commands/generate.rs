@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use quantinfer::cpu::{
-    load_chat_template, load_gguf_tokenizer, validate_generation_memory_budget, CpuModel,
-    ModelSource,
+    load_chat_template, load_gguf_tokenizer, validate_generation_memory_budget_with_kv_storage,
+    CpuModel, ModelSource,
 };
 use quantinfer::model::ModelSpec;
 use quantinfer_format::GgufReader;
-use quantinfer_runtime::{select_token, GenerationConfig};
+use quantinfer_runtime::{select_token, GenerationConfig, KvStorage};
 use quantinfer_tokenizer::{
     ChatMessage, ChatTemplate, ChatTemplateOptions, Qwen3ChatTemplate, ThinkingMode, Tokenizer,
 };
@@ -36,6 +36,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--seed", true),
             ("--max-sequence-length", true),
             ("--prefill-chunk-size", true),
+            ("--kv-cache-dtype", true),
             ("--threads", true),
             ("--memory-budget-bytes", true),
             ("--profile", false),
@@ -47,6 +48,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         ],
     )?;
     let backend = Backend::parse(options.value("--backend"))?;
+    let kv_storage = match options.value("--kv-cache-dtype") {
+        None | Some("f32") => KvStorage::F32,
+        Some("f16") => KvStorage::F16,
+        _ => return Err("--kv-cache-dtype must be f32 or f16".into()),
+    };
+    if kv_storage == KvStorage::F16 && backend != Backend::Cpu {
+        return Err("F16 KV storage currently requires the CPU backend".into());
+    }
     let path = options
         .value("--input")
         .map(PathBuf::from)
@@ -281,6 +290,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 .unwrap_or(prompt_tokens.len())
                 .min(prompt_tokens.len()),
             memory_budget_bytes,
+            kv_storage,
         )?;
     }
     let adapter = lora
@@ -368,6 +378,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut cache = model
         .new_cache(max_sequence_length)
         .map_err(|error| format!("cannot create KV cache: {error}"))?;
+    cache
+        .set_storage(kv_storage)
+        .map_err(|error| error.to_string())?;
     let mut generated = Vec::with_capacity(max_new_tokens);
     let mut first_token_at = None;
     let mut last_token_at = None;
@@ -475,12 +488,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                     "profile_decode_ms": profile_decode_ms,
                     "profile_decode_tokens_per_sec": profile_decode_tokens_per_sec,
                     "kv_cache_bytes": cache.memory_bytes(),
+                    "kv_cache_dtype": kv_storage,
                     "kv_cache_capacity_bytes": cache.capacity_bytes(),
                     "kv_cache_allocated_bytes": cache.allocated_bytes(),
                     "workspace_allocated_bytes": cache.workspace_allocated_bytes(),
                     "prefill_chunk_size": prefill_chunk_size.unwrap_or(prompt_tokens.len()).min(prompt_tokens.len()),
                     "max_sequence_length": max_sequence_length,
                     "peak_rss_kib": peak_rss,
+                    "resident_rss_kib": process_memory_kib("VmRSS:"),
                 }),
             )?;
         }
@@ -570,6 +585,7 @@ fn check_memory_plan(
     requested_context: Option<usize>,
     prompt_length: usize,
     budget: Option<usize>,
+    storage: KvStorage,
 ) -> Result<(), String> {
     let context = requested_context.unwrap_or(spec.max_sequence_length);
     if context == 0 || context > spec.max_sequence_length {
@@ -581,6 +597,13 @@ fn check_memory_plan(
     let Some(budget) = budget else {
         return Ok(());
     };
-    validate_generation_memory_budget(reader, spec, context, prompt_length, budget)
-        .map_err(|error| format!("memory budget check failed: {error}"))
+    validate_generation_memory_budget_with_kv_storage(
+        reader,
+        spec,
+        context,
+        prompt_length,
+        budget,
+        storage,
+    )
+    .map_err(|error| format!("memory budget check failed: {error}"))
 }
