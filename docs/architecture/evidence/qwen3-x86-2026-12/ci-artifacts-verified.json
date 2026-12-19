@@ -462,5 +462,25 @@
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17323167997",
     "expires_at": "2027-03-19T16:18:57Z",
     "status": "failed_real_quality"
+  },
+  {
+    "run": 50506545238,
+    "id": 17321403852,
+    "name": "qwen3-awq-acceptance",
+    "digest": "sha256:ca51a59cf9dc76b8ab7cfd46220270a89555616d0d009852b2bdfb6874fe8741",
+    "head": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17321403852",
+    "expires_at": "2027-03-19T15:43:44Z",
+    "status": "failed_real_awq_quality"
+  },
+  {
+    "run": 50511815115,
+    "id": 17324023232,
+    "name": "qwen3-awq-acceptance",
+    "digest": "sha256:ad9e889b85d3b710e3f3010b77dffbb0082f34c5f4e472fe893272f6e699ebcb",
+    "head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17324023232",
+    "expires_at": "2027-03-19T16:34:43Z",
+    "status": "failed_real_awq_quality"
   }
 ]

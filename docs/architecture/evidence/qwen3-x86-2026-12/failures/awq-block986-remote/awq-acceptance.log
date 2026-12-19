@@ -1,0 +1,11 @@
+
+running 1 test
+test qwen3_awq_whole_model ... FAILED
+
+failures:
+
+failures:
+    qwen3_awq_whole_model
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6683.80s
+

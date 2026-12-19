@@ -1,0 +1,48 @@
+{
+  "run": 50506545238,
+  "head": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "checkout": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+  "tree": "837f9fac9f82f7efb6489d677bde4a356eef9f0e",
+  "passed": false,
+  "top10": [
+    7,
+    9,
+    8,
+    10,
+    5,
+    6
+  ],
+  "kl": [
+    0.011423495709448573,
+    1.123917200359542e-05,
+    0.02197392707838568,
+    0.02009933030272822,
+    0.00022199339002625134,
+    0.0861108678859243
+  ],
+  "seconds": 6659.93,
+  "artifact_id": 17321403852,
+  "api_zip_sha256": "ca51a59cf9dc76b8ab7cfd46220270a89555616d0d009852b2bdfb6874fe8741",
+  "producer": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "Intel(R) Xeon(R) 6973P-C",
+    "requested_isa": "Avx512",
+    "effective_isa": "Avx512",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx512",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "report_sha256": "748b1f4054b26c2fded66fb7122621c0f85df614e46deb111a1cf940a8e7d5a3"
+}

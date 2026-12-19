@@ -13,14 +13,15 @@
       "actual_checkout": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
       "passed": true,
       "scope": "full36 /2K;36 CPU numerical rows;18 original scalar paired processes"
-    }
+    },
+    "awq_quality": "failed"
   },
   "final_candidate": {
     "head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
     "actual_checkout": "7e79ea1fe74d73ecdc45ffe807e519dfa6b0abe1",
     "git_tree": "4f05606e26129836b89a3a31708bf234f3d40e7f",
     "full_conformance_run": 50513618727,
-    "awq_quality": "pending",
+    "awq_quality": "failed_local_and_remote",
     "autoround_report_audited": true,
     "runs": {
       "default_ci": 50511815117,
@@ -69,7 +70,23 @@
       ],
       "failed_sample_zero_based": 4,
       "passed": false
-    }
+    },
+    "awq_local_top10": [
+      6,
+      9,
+      9,
+      9,
+      5,
+      6
+    ],
+    "awq_remote_top10": [
+      7,
+      9,
+      8,
+      9,
+      5,
+      7
+    ]
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -86,8 +103,8 @@
   "files": [
     {
       "path": "README.md",
-      "bytes": 1552,
-      "sha256": "c49a7fead74acccb38f01865213c0b548fbda002c14f3ab0b4e7d70946075246"
+      "bytes": 1735,
+      "sha256": "e2e85e2c7e474df73398a3e404a1cfd0e85d2359909de3bd3e664a5bcc2d6fe4"
     },
     {
       "path": "candidate-9861a20/autoround/autoround-acceptance.log",
@@ -2196,8 +2213,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 18898,
-      "sha256": "fbed7bd741fae21e0dafcbe8474cfe93332413cbbe35a7753ef2f4f799930dec"
+      "bytes": 19730,
+      "sha256": "9b3dd0b88952db8608271f4fdb7a76bdc09ae6430dc1adbea1cc823ea76d917e"
     },
     {
       "path": "failures/awq-bfbbb779-quality.json",
@@ -2240,6 +2257,76 @@
       "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
     },
     {
+      "path": "failures/awq-block986-local/acceptance.log",
+      "bytes": 950,
+      "sha256": "0b4159f8b8c4cbb4c731e39915cfe281d03bcf4a928bee1f9178237dd706a2f6"
+    },
+    {
+      "path": "failures/awq-block986-local/awq-quality.json",
+      "bytes": 600283,
+      "sha256": "14cd799c7789e248b59c8e9de7d129da8291565bfe43c53bcc217c143ab87916"
+    },
+    {
+      "path": "failures/awq-block986-local/awq-workflow.log",
+      "bytes": 540,
+      "sha256": "be8fbc658fd91bc4bd3298600252c0e426f97547729c3e889078643cde6512c5"
+    },
+    {
+      "path": "failures/awq-block986-local/awq_calibration-tokens.jsonl",
+      "bytes": 4338,
+      "sha256": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce"
+    },
+    {
+      "path": "failures/awq-block986-local/calibration-tokens.jsonl",
+      "bytes": 1855,
+      "sha256": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191"
+    },
+    {
+      "path": "failures/awq-block986-local/holdout-tokens.jsonl",
+      "bytes": 882,
+      "sha256": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc"
+    },
+    {
+      "path": "failures/awq-block986-local/preparation.json",
+      "bytes": 1684,
+      "sha256": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a"
+    },
+    {
+      "path": "failures/awq-block986-remote/awq-acceptance.log",
+      "bytes": 205,
+      "sha256": "980a4b844e11d1541a044b775eec4b248de05ea9641a84371cbe005b07f440ee"
+    },
+    {
+      "path": "failures/awq-block986-remote/awq-block-reference.json",
+      "bytes": 281,
+      "sha256": "5c496c29074c3b2a6bd2ffd28617d97d5891fb7cce99211ad9ac6a1da1c4c69e"
+    },
+    {
+      "path": "failures/awq-block986-remote/awq-refined-reference.json",
+      "bytes": 32435,
+      "sha256": "b053b2df1eca73d38c183181164fd2598c061df86a0ab0c534d4944994068c01"
+    },
+    {
+      "path": "failures/awq-block986-remote/calibrated/awq-quality.json",
+      "bytes": 600210,
+      "sha256": "49068882f95fdf644ac2269547e79ad9e7e061e1b353a6e5f8b5c55ade777a93"
+    },
+    {
+      "path": "failures/awq-block986-remote/calibrated/awq-workflow.log",
+      "bytes": 541,
+      "sha256": "8397314adcb29825a84a9cf26d3f32ebdb22c5f99d9c04b4d7e6829259386afe"
+    },
+    {
+      "path": "failures/awq-block986-remote/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "failures/awq-block986-remote/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
       "path": "failures/awq-c6adf786-quality.json",
       "bytes": 570399,
       "sha256": "0b88426decf2dfa0c2f3024d8bcc76a5ebc4bf0af3173a8a91fa9f54694a67bd"
@@ -2278,6 +2365,36 @@
       "path": "failures/awq-c6adf786-workflow.log",
       "bytes": 540,
       "sha256": "bc6a499d0dcf25c1a502c908e9ffa224a5de43b625ccb2101f690ad3511394df"
+    },
+    {
+      "path": "failures/awq-integration-2aea/awq-acceptance.log",
+      "bytes": 205,
+      "sha256": "c59691c6634d8ac1ed9c1f492c27d4039323c274a4a7d6af01b27eaa7b5e360b"
+    },
+    {
+      "path": "failures/awq-integration-2aea/awq-refined-reference.json",
+      "bytes": 32435,
+      "sha256": "b053b2df1eca73d38c183181164fd2598c061df86a0ab0c534d4944994068c01"
+    },
+    {
+      "path": "failures/awq-integration-2aea/calibrated/awq-quality.json",
+      "bytes": 570319,
+      "sha256": "748b1f4054b26c2fded66fb7122621c0f85df614e46deb111a1cf940a8e7d5a3"
+    },
+    {
+      "path": "failures/awq-integration-2aea/calibrated/awq-workflow.log",
+      "bytes": 541,
+      "sha256": "e4176d5a7843ea356162f2996b42ac9b13b26307c4384ace640ab1c8812060c9"
+    },
+    {
+      "path": "failures/awq-integration-2aea/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "failures/awq-integration-2aea/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
     },
     {
       "path": "integration-2aea/f16/kv-quality.json",
@@ -6265,6 +6382,11 @@
       "sha256": "2a871e6871176c2ae4be9dc011153f34fc127cf84aee66be22c6e3d5d44c79fc"
     },
     {
+      "path": "reviews/awq-block986-local-remote-failed-review.json",
+      "bytes": 2509,
+      "sha256": "05f4fe1530588f2838061ff0417b06bc8bb668298ab11bf6f9bb4ed1fc45f2a4"
+    },
+    {
       "path": "reviews/awq-refined831-failed-audit.json",
       "bytes": 3952,
       "sha256": "571d06935593406be846345319ee7ce5677372d116f3c8d8e3b6db506e21fdde"
@@ -6308,6 +6430,11 @@
       "path": "reviews/fullscope-e7a429f-failed-audit.json",
       "bytes": 723,
       "sha256": "27d0aad8acbfc7e19550fd4e35259f6ab1319e3f79f8a15c57381b57464bcbc8"
+    },
+    {
+      "path": "reviews/integration-2aea-awq-failed-review.json",
+      "bytes": 1159,
+      "sha256": "622b352c80c4b3d48f6c5f3c6e0a51eed2be2d77e3e07adf4b83bbd5019fc904"
     },
     {
       "path": "reviews/integration-2aea-f16-review.json",
@@ -6423,7 +6550,12 @@
     "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
     "pr": 49,
     "change": "scale search uses packed current Output/Down companion; frozen synthetic counterexample",
-    "software_status": "CI_pending_local_build_deferred_for_controlled_workload",
-    "real_quality": "pending"
+    "software_status": "remaining_CI_and_local_checks_pending",
+    "real_quality": "pending",
+    "actual_checkout": "b1c7bac23ed06bf9205f28421eaca20b9abe0230",
+    "git_tree": "0001b9d85314cdb8a48d1558d9761a6ee972ae4d",
+    "pr_ci": 50523215434,
+    "calibrated_feature_step": "compile_tests_clippy_passed",
+    "real_model_run": 50523215405
   }
 }
