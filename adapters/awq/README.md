@@ -13,6 +13,11 @@ normalizations, with compensation that preserves the mathematical function
 before quantization. The clipping search evaluates ten shrink factors
 from 1.00 to 0.55 against token-output error for each input group and
 output channel. The Gram matrix retains the within-group correlations.
+The converter checks the complete projection and then the fully quantized
+attention or SwiGLU block on the same calibration inputs before accepting
+clipping. Improving each linear projection can still worsen the combined
+nonlinear block. Reports retain both losses and both acceptance decisions;
+a rejected block keeps its original transformed floating weights.
 
 The signed QIF profile freezes each positive group scale to F16 before
 rounding, with a nearest-even signed code grid. A group can span multiple

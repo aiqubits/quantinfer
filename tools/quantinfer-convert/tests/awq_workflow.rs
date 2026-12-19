@@ -63,7 +63,18 @@ fn check_artifact(path: &Path, original: &GgufReader, report: &Value, bits: usiz
         let baseline = row["projection_loss_before"].as_f64().unwrap();
         let candidate = row["projection_loss_candidate"].as_f64().unwrap();
         assert!(baseline.is_finite() && candidate.is_finite());
-        assert_eq!(row["clipping_applied"], candidate <= baseline);
+        assert_eq!(row["projection_clipping_accepted"], candidate <= baseline);
+        let block_before = row["block_loss_before"].as_f64().unwrap();
+        let block_candidate = row["block_loss_candidate"].as_f64().unwrap();
+        assert!(block_before.is_finite() && block_candidate.is_finite());
+        assert_eq!(
+            row["block_clipping_accepted"],
+            block_candidate <= block_before
+        );
+        assert_eq!(
+            row["clipping_applied"],
+            candidate <= baseline && block_candidate <= block_before
+        );
         assert_ne!(row["role"], "QueryProjection");
         assert_ne!(row["role"], "KeyProjection");
     }

@@ -1,4 +1,4 @@
-use crate::calibrated::layer::Layer;
+use crate::calibrated::{layer::Layer, model, packing};
 use quantinfer::{kernel::KernelBackend, model::TensorRole};
 use quantinfer_adapter_awq::{AwqCalibration, AwqClippingPlan, AwqProvider, AwqScalePlan};
 use quantinfer_backend_cpu::CpuScalar;
@@ -101,7 +101,11 @@ impl Layer<'_> {
                 .map(|(&a, &b)| (f64::from(a) - f64::from(b)).powi(2))
                 .sum::<f64>();
         }
-        Ok(squared / count as f64)
+        let loss = squared / count as f64;
+        if !loss.is_finite() {
+            return Err("AWQ block reconstruction loss is not finite".into());
+        }
+        Ok(loss)
     }
 
     fn fold(
@@ -210,17 +214,71 @@ impl Layer<'_> {
         let residual = self.ffn_residual(hidden, &attention)?;
         let feed_forward = self.normalized(PostAttentionNormalization, &residual)?;
         let down = self.observe(&feed_forward, DownProjection)?;
+        let attention_roles = [
+            QueryProjection,
+            KeyProjection,
+            ValueProjection,
+            OutputProjection,
+        ];
+        let ffn_roles = [GateProjection, UpProjection, DownProjection];
+        let roles: Vec<_> = attention_roles.into_iter().chain(ffn_roles).collect();
+        let elements = roles.iter().try_fold(0usize, |sum, &role| {
+            sum.checked_add(
+                self.weight(role)?
+                    .shape()
+                    .num_elements()
+                    .map_err(|e| e.to_string())?,
+            )
+            .ok_or_else(|| "AWQ block guard size overflows".to_owned())
+        })?;
+        // Include saved floating weights, temporary runtime weights/packing,
+        // and both reference/output buffers. Model and observed inputs are
+        // caller owned, as in the provider's other workspace bounds.
+        let outputs = attention
+            .iter()
+            .chain(&feed_forward)
+            .try_fold(0usize, |sum, x| {
+                sum.checked_add(x.shape().num_elements().map_err(|e| e.to_string())?)
+                    .ok_or_else(|| "AWQ block guard outputs overflow".to_owned())
+            })?;
+        let workspace = elements
+            .checked_mul(24)
+            .and_then(|n| outputs.checked_mul(16)?.checked_add(n))
+            .ok_or("AWQ block guard workspace overflows")?;
+        if workspace > provider.options().maximum_workspace_bytes {
+            return Err("AWQ block guard exceeds workspace budget".into());
+        }
+        let originals: Vec<_> = roles
+            .iter()
+            .map(|&role| self.weight(role).cloned())
+            .collect::<Result<_, _>>()?;
+        let attention_reference = self.block_reference(&attention, Block::Attention)?;
+        let ffn_reference = self.block_reference(&feed_forward, Block::FeedForward)?;
+        let attention_before = self.quantized_block_loss(
+            provider,
+            &attention_roles,
+            &attention,
+            &attention_reference,
+            Block::Attention,
+        )?;
+        let ffn_before = self.quantized_block_loss(
+            provider,
+            &ffn_roles,
+            &feed_forward,
+            &ffn_reference,
+            Block::FeedForward,
+        )?;
         // All observations above use the same transformed floating layer.
-        // Clip projections with linear reconstruction objectives, excluding Q/K.
+        // Projection guards alone omit nonlinear/coupled quantization errors.
+        // Keep those guards and additionally check the fully quantized blocks.
         let mut records = Vec::with_capacity(5);
         for (roles, samples) in [
-            (&[ValueProjection][..], attention),
-            (&[OutputProjection], output),
-            (&[GateProjection, UpProjection], feed_forward),
-            (&[DownProjection], down),
+            (&[ValueProjection][..], &attention),
+            (&[OutputProjection], &output),
+            (&[GateProjection, UpProjection], &feed_forward),
+            (&[DownProjection], &down),
         ] {
-            let input = concatenate(&samples)?;
-            drop(samples);
+            let input = concatenate(samples)?;
             for &role in roles {
                 let (plan, baseline_loss, candidate_loss, accepted) =
                     guarded_clipping(provider, self.weight(role)?, &input)
@@ -228,13 +286,94 @@ impl Layer<'_> {
                 records.push(json!({"layer":self.index,"role":role,"rows":plan.calibration_rows,
                     "group_loss_before":plan.group_loss_before,"group_loss_after":plan.group_loss_after,
                     "projection_loss_before":baseline_loss,"projection_loss_candidate":candidate_loss,
+                    "projection_clipping_accepted":accepted,
                     "clipping_applied":accepted}));
                 if accepted {
                     self.set_weight(role, plan.weights)?;
                 }
             }
         }
+        let attention_candidate = self.quantized_block_loss(
+            provider,
+            &attention_roles,
+            &attention,
+            &attention_reference,
+            Block::Attention,
+        )?;
+        let ffn_candidate = self.quantized_block_loss(
+            provider,
+            &ffn_roles,
+            &feed_forward,
+            &ffn_reference,
+            Block::FeedForward,
+        )?;
+        for (range, block_roles, before, candidate, name) in [
+            (
+                0..2,
+                &attention_roles[..],
+                attention_before,
+                attention_candidate,
+                "attention",
+            ),
+            (
+                2..5,
+                &ffn_roles[..],
+                ffn_before,
+                ffn_candidate,
+                "feed_forward",
+            ),
+        ] {
+            let accepted = candidate <= before;
+            if !accepted {
+                for (&role, original) in roles.iter().zip(&originals) {
+                    if block_roles.contains(&role) {
+                        self.set_weight(role, original.clone())?;
+                    }
+                }
+            }
+            for row in &mut records[range] {
+                row["block"] = json!(name);
+                row["block_loss_before"] = json!(before);
+                row["block_loss_candidate"] = json!(candidate);
+                row["block_clipping_accepted"] = json!(accepted);
+                row["clipping_applied"] =
+                    json!(accepted && row["projection_clipping_accepted"] == true);
+            }
+        }
         Ok(records)
+    }
+
+    fn block_reference(&self, input: &[Tensor], block: Block) -> Result<Vec<Tensor>, String> {
+        input.iter().map(|x| self.evaluate(x, block, x)).collect()
+    }
+
+    fn quantized_block_loss(
+        &mut self,
+        provider: &AwqProvider,
+        roles: &[TensorRole],
+        input: &[Tensor],
+        reference: &[Tensor],
+        block: Block,
+    ) -> Result<f64, String> {
+        let originals: Vec<_> = roles
+            .iter()
+            .map(|&role| self.weight(role).cloned())
+            .collect::<Result<_, _>>()?;
+        let result = (|| {
+            for (&role, weight) in roles.iter().zip(&originals) {
+                let packed = provider
+                    .quantize_transformed(weight)
+                    .map_err(|e| e.to_string())?;
+                let weight = packing::runtime_weight(packed)?;
+                model::replace_projection(self.model, self.index, role, weight)?;
+            }
+            self.mean_loss(input, reference, block, &originals[0])
+        })();
+        // Restore even when quantization or block evaluation fails.
+        for (&role, weight) in roles.iter().zip(originals) {
+            self.set_weight(role, weight)?;
+        }
+        result
     }
 }
 
@@ -321,6 +460,112 @@ fn concatenate(input: &[Tensor]) -> Result<Tensor, String> {
 mod tests {
     use super::*;
     use quantinfer_adapter_awq::AwqOptions;
+
+    mod fixture {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/calibrated_fixture.rs"
+        ));
+    }
+
+    #[test]
+    fn projection_clipping_can_worsen_fully_quantized_swiglu() {
+        let raw = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-block-clipping/counterexample.f32"
+        ));
+        let manifest: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-block-clipping/counterexample.json"
+        )))
+        .unwrap();
+        assert_eq!(quantinfer_format::sha256_hex(raw), manifest["sha256"]);
+        let values: Vec<_> = raw
+            .chunks_exact(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
+            .collect();
+        let mut offset = 0;
+        let mut padded = |rows: usize, cols: usize, padded_rows: usize, padded_cols: usize| {
+            let mut result = vec![0.; padded_rows * padded_cols];
+            for row in 0..rows {
+                result[row * padded_cols..row * padded_cols + cols]
+                    .copy_from_slice(&values[offset + row * cols..offset + (row + 1) * cols]);
+            }
+            offset += rows * cols;
+            Tensor::from_f32(vec![padded_rows, padded_cols], result).unwrap()
+        };
+        let input = padded(12, 32, 12, 64);
+        let gate = padded(32, 64, 64, 128);
+        let up = padded(32, 64, 64, 128);
+        let down = padded(64, 32, 128, 64);
+        assert_eq!(offset, values.len());
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 16,
+        };
+        for (role, weight) in [
+            (GateProjection, gate),
+            (UpProjection, up),
+            (DownProjection, down),
+        ] {
+            layer.set_weight(role, weight).unwrap();
+        }
+        let provider = AwqProvider::default().with_group_scale_refinement(true);
+        let roles = [GateProjection, UpProjection, DownProjection];
+        let inputs = vec![input];
+        let reference = layer.block_reference(&inputs, Block::FeedForward).unwrap();
+        let before = layer
+            .quantized_block_loss(&provider, &roles, &inputs, &reference, Block::FeedForward)
+            .unwrap();
+        let down_input = layer.observe(&inputs, DownProjection).unwrap();
+        for (role, observed) in [
+            (GateProjection, &inputs[0]),
+            (UpProjection, &inputs[0]),
+            (DownProjection, &down_input[0]),
+        ] {
+            let (plan, projection_before, projection_after, accepted) =
+                guarded_clipping(&provider, layer.weight(role).unwrap(), observed).unwrap();
+            assert!(accepted && projection_after < projection_before);
+            layer.set_weight(role, plan.weights).unwrap();
+        }
+        let candidate = layer
+            .quantized_block_loss(&provider, &roles, &inputs, &reference, Block::FeedForward)
+            .unwrap();
+        assert!((before * 2. - manifest["ffn_loss_before"].as_f64().unwrap()).abs() < 1e-6);
+        assert!((candidate * 2. - manifest["ffn_loss_candidate"].as_f64().unwrap()).abs() < 1e-6);
+        assert!(candidate > before * 1.01, "{before} -> {candidate}");
+    }
+
+    #[test]
+    fn quantized_block_evaluation_restores_weights_after_failure() {
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 16,
+        };
+        let roles = [GateProjection, UpProjection, DownProjection];
+        let original: Vec<_> = roles
+            .iter()
+            .map(|&role| layer.weight(role).unwrap().clone())
+            .collect();
+        assert!(layer
+            .quantized_block_loss(
+                &AwqProvider::default(),
+                &roles,
+                &[],
+                &[],
+                Block::FeedForward
+            )
+            .is_err());
+        for (&role, expected) in roles.iter().zip(original) {
+            assert_eq!(layer.weight(role).unwrap(), &expected);
+        }
+    }
 
     #[test]
     fn group_local_improvement_can_worsen_complete_projection_and_is_rejected() {

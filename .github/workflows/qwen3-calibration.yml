@@ -28,6 +28,8 @@ on:
       - "crates/quantinfer-format/**"
       - "crates/quantinfer/**"
       - "tests/fixtures/qwen3-calibration/**"
+      - "tests/fixtures/awq-block-clipping/**"
+      - "tests/conformance/awq_block_clipping_reference.py"
       - "tests/conformance/qwen3_calibration_prompts.py"
       - "tests/conformance/qwen3_reference.py"
       - "model-zoo/manifests/qwen3-0.6b.json"
@@ -48,6 +50,8 @@ on:
       - "crates/quantinfer-format/**"
       - "crates/quantinfer/**"
       - "tests/fixtures/qwen3-calibration/**"
+      - "tests/fixtures/awq-block-clipping/**"
+      - "tests/conformance/awq_block_clipping_reference.py"
       - "tests/conformance/qwen3_calibration_prompts.py"
       - "tests/conformance/qwen3_reference.py"
       - "model-zoo/manifests/qwen3-0.6b.json"
@@ -84,11 +88,13 @@ jobs:
           sha256sum --check qwen3-source.sha256
       - name: Prepare floating QIF and independent reference
         run: |
+          set -euo pipefail
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
           python -m pip install 'transformers==4.57.6'
           if [[ '${{ matrix.algorithm }}' == awq ]]; then
             python tests/conformance/awq_reference.py --refined \
               --check tests/golden/awq-signed-f16-refined-profile.json --output awq-refined-reference.json
+            python tests/conformance/awq_block_clipping_reference.py > awq-block-reference.json
           fi
           cargo build --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd'
           target/release/quantinfer-convert --config qwen3/config.json \
@@ -117,3 +123,4 @@ jobs:
             calibrated/*.log
             *-acceptance.log
             awq-refined-reference.json
+            awq-block-reference.json

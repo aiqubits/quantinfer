@@ -199,6 +199,18 @@ fn whole_model(algorithm: &str) {
     if algorithm == "awq" {
         assert_eq!(quality["grid_points"], 40);
         assert_eq!(quality["refine_group_scales"], true);
+        let clipping = quality["clipping_searches"].as_array().unwrap();
+        assert_eq!(clipping.len(), 28 * 5);
+        for row in clipping {
+            let before = row["block_loss_before"].as_f64().unwrap();
+            let candidate = row["block_loss_candidate"].as_f64().unwrap();
+            assert!(before.is_finite() && candidate.is_finite());
+            assert_eq!(row["block_clipping_accepted"], candidate <= before);
+            assert_eq!(
+                row["clipping_applied"],
+                row["projection_clipping_accepted"] == true && candidate <= before
+            );
+        }
     }
     assert_eq!(quality["eos_token_id"], 151645);
     assert_eq!(
