@@ -261,7 +261,32 @@ fn bounded_k_block_decoding_and_both_matrix_layouts_match_element_oracles() {
                     ]
                 };
                 for (a, e) in actual.iter().zip(&expected) {
-                    assert_eq!(a.as_f32().unwrap(), e, "{isa:?}, output_rows={output_rows}");
+                    let simd_output = output_rows && {
+                        #[cfg(feature = "simd")]
+                        {
+                            isa.decoded_k_dot().is_some()
+                        }
+                        #[cfg(not(feature = "simd"))]
+                        {
+                            false
+                        }
+                    };
+                    if simd_output {
+                        // Lane reductions differ from the sequential scalar order.
+                        // Native row-major and scalar fallbacks retain exact parity.
+                        for (&actual, &expected) in a.as_f32().unwrap().iter().zip(e) {
+                            assert!(
+                                (actual - expected).abs() <= 0.001,
+                                "{isa:?}: {actual} != {expected}"
+                            );
+                        }
+                        assert_eq!(
+                            backend.kernel_info(quantinfer_core::DType::Q4_K, true).name,
+                            "decoded_k_output_dot"
+                        );
+                    } else {
+                        assert_eq!(a.as_f32().unwrap(), e, "{isa:?}, output_rows={output_rows}");
+                    }
                 }
             }
         }

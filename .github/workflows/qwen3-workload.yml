@@ -69,6 +69,34 @@ jobs:
             --reference-cli "$RUNNER_TEMP/workload-reference-target/release/quantinfer-cli" \
             --reference-commit "$WORKLOAD_REFERENCE_COMMIT" \
             --converter target/release/quantinfer-convert --long-context | tee workload.log
+      - name: Verify K output-row SIMD logits, generated tokens and full KV state
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/k-dispatch-prompts.json
+          QUANTINFER_QWEN3_CPU_SAMPLES: '1'
+        run: |
+          set -euo pipefail
+          mkdir k-simd
+          PYTHONPATH=benches python3 - <<'PY'
+          import json, pathlib, runpy
+          fixture = runpy.run_path('benches/qwen3-workload.py', run_name='fixture')
+          manifest = json.loads(pathlib.Path('model-zoo/manifests/qwen3-0.6b.json').read_text())
+          prompts = dict(source_revision=manifest['source_revision'], cases=[
+              dict(name='english', prompt_tokens=fixture['SHORT']),
+              dict(name='long_prefill', prompt_tokens=fixture['LONG_PATTERN'] * 32)])
+          pathlib.Path('k-dispatch-prompts.json').write_text(json.dumps(prompts))
+          PY
+          for dtype in q4_k q5_k q6_k; do
+            target/release/quantinfer-convert --config qwen3/config.json \
+              --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+              --tokenizer-config qwen3/tokenizer_config.json --quantize "$dtype" \
+              --gguf-layout ggml --tokenizer-pre qwen2 --output-format gguf --output k-model.gguf
+            QUANTINFER_QWEN3_CPU_MODEL="$GITHUB_WORKSPACE/k-model.gguf" \
+              QUANTINFER_QWEN3_CPU_REPORT="$GITHUB_WORKSPACE/k-simd/$dtype-quality.json" \
+              cargo test --release --locked -p quantinfer --features cpu-simd \
+                --test qwen3_cpu_execution -- --ignored --nocapture | tee "k-simd/$dtype-quality.log"
+            rm -- k-model.gguf
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -78,3 +106,6 @@ jobs:
             workload-results/**/*.log
             workload.log
             qwen3-source.sha256
+            k-dispatch-prompts.json
+            k-simd/*.json
+            k-simd/*.log

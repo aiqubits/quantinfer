@@ -67,6 +67,16 @@ impl CpuIsa {
         };
         QuantizedDot::for_isa(isa)
     }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn decoded_k_dot(self) -> Option<quantinfer_backend_cpu_simd::DecodedKDot> {
+        use quantinfer_backend_cpu_simd::{DecodedKDot, SimdIsa};
+        DecodedKDot::for_isa(match self {
+            Self::Avx2 => SimdIsa::Avx2,
+            Self::Avx512 => SimdIsa::Avx512,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +153,11 @@ impl CpuScalar {
                     (DType::F32 | DType::F16 | DType::BF16, _) => Some("f32_scaled_add"),
                     (DType::Q8_0, true) => Some("q8_0_output_dot"),
                     (DType::Q4_0, true) => Some("q4_0_output_dot"),
+                    (DType::Q4_K | DType::Q5_K | DType::Q6_K, true)
+                        if isa.decoded_k_dot().is_some() =>
+                    {
+                        Some("decoded_k_output_dot")
+                    }
                     (DType::Q8_0, false) if isa.quantized_add().is_some() => {
                         Some("q8_0_native_add")
                     }
