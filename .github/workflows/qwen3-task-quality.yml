@@ -1,0 +1,183 @@
+name: Qwen3 Public Task Quality
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 6 * * 5"
+  pull_request:
+    paths:
+      - "tests/fixtures/qwen3-quality/**"
+      - "tests/conformance/qwen3_task_reference.py"
+      - "crates/quantinfer/**"
+      - "crates/quantinfer-core/**"
+      - "crates/quantinfer-runtime/**"
+      - "crates/quantinfer-format/**"
+      - "crates/quantinfer-quant/**"
+      - "crates/quantinfer-model/**"
+      - "crates/quantinfer-tokenizer/**"
+      - "backends/cpu/**"
+      - "backends/cpu-simd/**"
+      - "tools/quantinfer-convert/**"
+      - "apps/quantinfer-cli/**"
+      - "model-zoo/manifests/qwen3-0.6b.json"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "rust-toolchain.toml"
+      - ".github/workflows/qwen3-task-quality.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Fetch and verify Qwen3-0.6B
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < source.sha256
+          sha256sum --check source.sha256
+      - name: Freeze public cohorts and compute independent F32 likelihoods
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
+          python -m pip install 'transformers==4.57.6' 'pyarrow==22.0.0'
+          python tests/conformance/qwen3_task_reference.py qwen3 --data public-data \
+            --output quality-reference | tee reference.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-public-reference
+          path: quality-reference
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-public-reference-logs
+          path: |
+            reference.log
+            source.sha256
+  quality:
+    needs: reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [f32, q8_0, q4_0, q4_k, q5_k, q6_k, mixed]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: qwen3-public-reference
+          path: reference
+          digest-mismatch: error
+      - name: Fetch and verify source, then build matching CPU tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < source.sha256
+          sha256sum --check source.sha256
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
+      - name: Publish native or calibrated mixed QIF
+        shell: bash
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          convert=(target/release/quantinfer-convert --config qwen3/config.json \
+            --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+            --tokenizer-config qwen3/tokenizer_config.json)
+          if [[ "$VARIANT" == mixed ]]; then
+            "${convert[@]}" --output calibration-f32.qif
+            target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
+              --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
+            rm -- calibration-f32.qif
+            sha256sum imatrix.json > imatrix.sha256
+            python3 - <<'PY'
+          import json, pathlib
+          p = json.loads(pathlib.Path('tests/fixtures/qwen3-quality/protocol.json').read_text())['mixed_precision']
+          policy = {key:p[key] for key in ('maximum_encoded_weight_bytes','candidates')}
+          policy['importance_weights'] = 'imatrix.json'
+          pathlib.Path('mixed-policy.json').write_text(json.dumps(policy))
+          PY
+            "${convert[@]}" --mixed-precision-optimize mixed-policy.json \
+              --mixed-precision-report mixed-selection.json --output model.qif | tee mixed-selection.log
+            target/release/quantinfer-convert repack-qif --input model.qif --output mixed-package \
+              --qif-codec zstd --max-shard-bytes 67108864
+          else
+            "${convert[@]}" --quantize "$VARIANT" --output model.qif
+          fi
+      - name: Gate every scored token, public task accuracy and perplexity
+        shell: bash
+        env:
+          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/model.qif
+          QUANTINFER_QWEN3_TASK_REFERENCE: ${{ github.workspace }}/reference/reference.json
+          QUANTINFER_QWEN3_TASK_REPORT: ${{ github.workspace }}/task-quality.json
+          QUANTINFER_QWEN3_TASK_VARIANT: ${{ matrix.variant }}
+          QUANTINFER_QWEN3_MIXED_REPORT: ${{ github.workspace }}/mixed-selection.json
+          QUANTINFER_QWEN3_TASK_PACKAGE: ${{ github.workspace }}/mixed-package
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_task_quality \
+            qwen3_public_tasks -- --ignored --nocapture | tee public-quality.log
+      - name: Reject impossible and exhausted mixed policies without publishing
+        if: matrix.variant == 'mixed'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for mode in impossible exhausted; do
+            python3 - "$mode" <<'PY'
+          import json, pathlib, sys
+          p = json.loads(pathlib.Path('mixed-policy.json').read_text())
+          p.update({'maximum_encoded_weight_bytes':1} if sys.argv[1] == 'impossible' else {'max_frontier_states':1})
+          pathlib.Path('rejected-policy.json').write_text(json.dumps(p))
+          PY
+            if target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
+              --tokenizer qwen3/tokenizer.json --mixed-precision-optimize rejected-policy.json \
+              --mixed-precision-report rejected-report.json --output rejected.qif 2> "rejected-$mode.log"; then
+              exit 1
+            fi
+            grep -Ei 'budget|state|limit' "rejected-$mode.log"
+            test ! -e rejected.qif
+            test ! -e rejected-report.json
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-public-quality-${{ matrix.variant }}
+          path: |
+            task-quality.json
+            mixed-selection.json
+            mixed-policy.json
+            mixed-selection.log
+            public-quality.log
+            rejected-*.log
+            imatrix.sha256
+            source.sha256

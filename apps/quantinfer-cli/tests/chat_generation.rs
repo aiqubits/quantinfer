@@ -68,6 +68,58 @@ fn fixture(path: &std::path::Path, with_template: bool) {
     fs::write(path, writer.finish().unwrap()).unwrap();
 }
 
+#[test]
+fn calibration_accepts_exact_tokens_and_rejects_invalid_or_ambiguous_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("model.gguf");
+    fixture(&model, true);
+    let dataset = root.path().join("dataset.jsonl");
+    let invoke = |output: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+            .arg("collect-imatrix")
+            .arg("--input")
+            .arg(&model)
+            .arg("--dataset")
+            .arg(&dataset)
+            .arg("--output")
+            .arg(output)
+            .args(["--max-sequence-length", "16"])
+            .output()
+            .unwrap()
+    };
+    fs::write(&dataset, "{\"text\":\"ab\"}\n").unwrap();
+    let text = root.path().join("text.json");
+    let result = invoke(&text);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    fs::write(&dataset, "{\"tokens\":[0,1]}\n").unwrap();
+    let token = root.path().join("tokens.json");
+    let result = invoke(&token);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read(text).unwrap(), fs::read(token).unwrap());
+    for row in [
+        r#"{"tokens":[4]}"#,
+        r#"{"tokens":[-1]}"#,
+        r#"{"tokens":[0.5]}"#,
+        r#"{"tokens":[]}"#,
+        r#"{"tokens":[0],"text":"a"}"#,
+    ] {
+        // A valid first row cannot cause a partial imatrix to be published.
+        fs::write(&dataset, format!("{{\"tokens\":[0]}}\n{row}\n")).unwrap();
+        let rejected = root.path().join("rejected.json");
+        let result = invoke(&rejected);
+        assert!(!result.status.success(), "accepted {row}");
+        assert!(!rejected.exists());
+    }
+}
+
 fn run(path: &std::path::Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
         .arg("generate")
