@@ -108,7 +108,10 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
     if !holdouts.is_empty() && options.minimum_top10 > spec.vocabulary.size.min(10) {
         return Err("--minimum-top10-overlap exceeds the available vocabulary".into());
     }
-    let baseline = validation::capture(&model, &holdouts, context, spec.vocabulary.eos_token_id)?;
+    // Architecture adapters describe tensor semantics; tokenizer IDs come from
+    // the artifact. In particular Qwen3's architecture spec has no EOS ID.
+    let eos = tokenizer.eos_token_id().or(spec.vocabulary.eos_token_id);
+    let baseline = validation::capture(&model, &holdouts, context, eos)?;
     let ggml = reader.uses_ggml_output_rows().map_err(|e| e.to_string())?;
     let Production {
         payloads,
@@ -123,7 +126,7 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         ggml,
         statistics_bytes: options.statistics_bytes,
     })?;
-    let actual = validation::capture(&model, &holdouts, context, spec.vocabulary.eos_token_id)?;
+    let actual = validation::capture(&model, &holdouts, context, eos)?;
     let quality = validation::compare(
         &baseline,
         &actual,
@@ -197,27 +200,17 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         holdouts.clone()
     };
     let parity_reference = if holdouts.is_empty() {
-        validation::capture(
-            &model,
-            &parity_prompts,
-            context,
-            spec.vocabulary.eos_token_id,
-        )?
+        validation::capture(&model, &parity_prompts, context, eos)?
     } else {
         actual
     };
-    let parity = validation::capture(
-        &reloaded,
-        &parity_prompts,
-        context,
-        spec.vocabulary.eos_token_id,
-    )?;
+    let parity = validation::capture(&reloaded, &parity_prompts, context, eos)?;
     validation::verify_parity(&parity_reference, &parity)?;
     drop(reloaded);
     drop(artifact_reader);
     let mut report = json!({"schema_version":1,"algorithm":algorithm.id(),"input":options.input,"output":options.output,
         "source":identity,"calibration_dataset_sha256":dataset.sha256,"calibration_prompts":prompts.len(),"calibration_token_rows":prompts.iter().map(Vec::len).sum::<usize>(),
-        "layers":spec.layers.len(),"quantized_projections":records.len(),"projections":records,
+        "layers":spec.layers.len(),"eos_token_id":eos,"quantized_projections":records.len(),"projections":records,
         "validation_dataset_sha256":validation_dataset.as_ref().map(|d|d.sha256.as_str()),"quality_status":if holdouts.is_empty(){"not_evaluated"}else{"passed"},
         "quality_thresholds":{"maximum_kl":options.maximum_kl,"minimum_top10_overlap":options.minimum_top10},"holdouts":quality,"artifact_parity":true,"payload_verified":true});
     if let Value::Object(parameters) = algorithm.parameters() {

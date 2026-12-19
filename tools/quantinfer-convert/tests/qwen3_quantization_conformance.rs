@@ -186,6 +186,7 @@ fn whole_model(algorithm: &str) {
     assert_eq!(quality["quality_status"], "passed");
     assert_eq!(quality["quantized_projections"], 196);
     assert_eq!(quality["layers"], 28);
+    assert_eq!(quality["eos_token_id"], 151645);
     assert_eq!(quality["calibration_prompts"], 13);
     assert_eq!(
         quality["calibration_token_rows"],
@@ -199,6 +200,27 @@ fn whole_model(algorithm: &str) {
     for row in quality["holdouts"].as_array().unwrap() {
         assert!(row["kl"].as_f64().unwrap() <= 0.5);
         assert!(row["top10_overlap"].as_u64().unwrap() >= 6);
+        for key in ["source_generated", "quantized_generated"] {
+            let ids = row[key].as_array().unwrap();
+            assert!(!ids.is_empty() && ids.len() <= 8);
+            if let Some(position) = ids.iter().position(|id| id == 151645) {
+                assert_eq!(
+                    position + 1,
+                    ids.len(),
+                    "generation continued past artifact EOS"
+                );
+            }
+        }
+    }
+    if algorithm == "autoround" {
+        assert_eq!(quality["iterations"], 32);
+        for projection in quality["projections"].as_array().unwrap() {
+            assert!(projection["improved_outputs"].as_u64().unwrap() > 0);
+            assert!(
+                projection["best_mse"].as_f64().unwrap()
+                    <= projection["initial_mse"].as_f64().unwrap()
+            );
+        }
     }
     let reader = ModelSource::open(&output)
         .unwrap()

@@ -49,6 +49,72 @@ fn forward(path: &Path) -> Vec<f32> {
 }
 
 #[test]
+fn validation_stops_at_artifact_eos_when_architecture_spec_has_no_id() {
+    let root = tempfile::tempdir().unwrap();
+    let source = GgufReader::open(fixture::model("qwen3", false)).unwrap();
+    let model = CpuModel::from_gguf(&source, None, None).unwrap();
+    assert_eq!(
+        CpuModel::spec_from_gguf(&source, None)
+            .unwrap()
+            .vocabulary
+            .eos_token_id,
+        None
+    );
+    let logits = model
+        .forward_last(&[1, 2, 3], &mut model.new_cache(16).unwrap())
+        .unwrap();
+    let eos = quantinfer::runtime::select_token(
+        &logits,
+        &quantinfer::runtime::GenerationConfig::default(),
+    )
+    .unwrap();
+    let mut writer = quantinfer_format::GgufWriter::new();
+    for (key, value) in source.metadata() {
+        writer.insert_metadata(key, value.clone());
+    }
+    writer.insert_metadata(
+        "tokenizer.ggml.eos_token_id",
+        quantinfer_format::GgufValue::U32(eos as u32),
+    );
+    for tensor in source.tensors() {
+        writer
+            .add_f32_tensor(
+                &tensor.name,
+                tensor.shape.clone(),
+                source.tensor_f32(&tensor.name).unwrap().as_f32().unwrap(),
+            )
+            .unwrap();
+    }
+    let input = root.path().join("source.gguf");
+    fs::write(&input, writer.finish().unwrap()).unwrap();
+    let dataset = root.path().join("tokens.jsonl");
+    fs::write(&dataset, "{\"tokens\":[1,2,3]}\n").unwrap();
+    let output = root.path().join("model.qif");
+    let report = root.path().join("quality.json");
+    success(
+        command(&input, &dataset, &output)
+            .arg("--validation-dataset")
+            .arg(&dataset)
+            .arg("--report")
+            .arg(&report)
+            .output()
+            .unwrap(),
+    );
+    let report: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(report["eos_token_id"], eos);
+    assert_eq!(
+        report["holdouts"][0]["source_generated"],
+        serde_json::json!([eos])
+    );
+    for key in ["source_generated", "quantized_generated"] {
+        let ids = report["holdouts"][0][key].as_array().unwrap();
+        if let Some(position) = ids.iter().position(|id| id.as_u64() == Some(eos as u64)) {
+            assert_eq!(position + 1, ids.len());
+        }
+    }
+}
+
+#[test]
 fn quantizes_both_architectures_and_dimension_profiles_through_all_publication_options() {
     let root = tempfile::tempdir().unwrap();
     let dataset = root.path().join("calibration.jsonl");
