@@ -90,7 +90,13 @@ impl AwqProvider {
                 let (mut best_loss, mut best_bound) = (f64::INFINITY, maximum);
                 for candidate in 0..10 {
                     let bound = maximum * (1. - candidate as f32 / 20.);
-                    let scale = packing::group_scale(bound, self.options.bits)?;
+                    let scale = packing::selected_scale(
+                        bound,
+                        self.options.bits,
+                        start..end,
+                        |i| source[i * n + output].clamp(-bound, bound),
+                        self.refine_group_scales,
+                    )?;
                     errors.clear();
                     for input in start..end {
                         let original = source[input * n + output];

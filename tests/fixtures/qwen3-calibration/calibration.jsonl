@@ -1,0 +1,13 @@
+{"messages":[{"role":"user","content":"Explain why rain falls from clouds in one sentence."}]}
+{"messages":[{"role":"user","content":"What does a computer processor do?"}]}
+{"messages":[{"role":"user","content":"List three vegetables used in soup."}]}
+{"messages":[{"role":"user","content":"Translate the word library into Chinese."}]}
+{"messages":[{"role":"user","content":"Continue the pattern: 3, 6, 9, 12."}]}
+{"messages":[{"role":"user","content":"Write a Python function that adds two numbers."}]}
+{"messages":[{"role":"user","content":"用一句话解释水为什么会结冰。"}]}
+{"messages":[{"role":"user","content":"请列出三种常见水果。"}]}
+{"messages":[{"role":"user","content":"将英文单词 garden 翻译成中文。"}]}
+{"messages":[{"role":"user","content":"一共有四个盒子，每个盒子有三支笔。共有多少支笔？"}],"enable_thinking":true}
+{"messages":[{"role":"system","content":"请简短回答。"},{"role":"user","content":"春天之后是什么季节？"},{"role":"assistant","content":"夏天。"},{"role":"user","content":"再下一个季节呢？"}]}
+{"messages":[{"role":"user","content":"A train travels 10 kilometers in 5 minutes. What is its speed per minute?"}],"enable_thinking":true}
+{"messages":[{"role":"user","content":"Read these observations: the seed received water and sunlight, then grew leaves. Describe a possible explanation."}]}

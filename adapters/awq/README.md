@@ -23,6 +23,18 @@ and [clipping code](https://github.com/mit-han-lab/llm-awq/blob/d6e797a42b9ef777
 The native profile uses symmetric signed F16 grids and supports both
 four-bit and eight-bit output.
 
+The optional `with_group_scale_refinement(true)` provider mode (converter
+`awq --refine-group-scales`) retains the original max-absolute grid as a
+candidate and fits signed group scales on the stored F16 grid. Four fixed
+seeds and at most four least-squares updates use constant extra workspace;
+the selected grid must lower reconstruction SSE. Both scale search and
+clipping use this same production quantizer, including negative scales
+permitted by Q4_0/Q8_0 storage. The default profile remains available.
+The [refined Torch vectors](../../tests/golden/awq-signed-f16-refined-profile.json)
+independently cover the complete 40-point search, clipping and codes for
+both bit widths and both group sizes. Qwen3 uses the explicit refined mode;
+its whole-model holdouts and artifact/resource gates remain separate.
+
 Four [Torch vectors](../../tests/golden/awq-signed-profile.json) cover both
 bit widths and two group sizes, including a final partial group. The
 [independent reference](../../tests/conformance/awq_reference.py) directly

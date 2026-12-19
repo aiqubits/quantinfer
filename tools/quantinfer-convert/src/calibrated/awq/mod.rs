@@ -23,6 +23,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<(), String> {
             ("--grid-points", true),
             ("--maximum-workspace-bytes", true),
             ("--no-clipping", false),
+            ("--refine-group-scales", false),
         ],
     )?;
     let defaults = AwqOptions::default();
@@ -36,7 +37,8 @@ pub(crate) fn run(arguments: &[String]) -> Result<(), String> {
             defaults.maximum_workspace_bytes,
         )?,
     })
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+    .with_group_scale_refinement(arguments.iter().any(|a| a == "--refine-group-scales"));
     execute(
         config,
         &Workflow {
@@ -67,7 +69,8 @@ impl ModelQuantizer for Workflow {
 
     fn parameters(&self) -> Value {
         let o = self.provider.options();
-        json!({"bits": o.bits, "group_size": o.group_size, "grid_points": o.grid_points, "clipping": self.clipping})
+        json!({"bits": o.bits, "group_size": o.group_size, "grid_points": o.grid_points, "clipping": self.clipping,
+            "refine_group_scales":self.provider.refines_group_scales()})
     }
 
     fn produce(&self, ctx: ProductionContext<'_>) -> Result<Production, String> {
