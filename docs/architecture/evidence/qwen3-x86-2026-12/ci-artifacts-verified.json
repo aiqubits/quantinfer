@@ -542,7 +542,7 @@
   {
     "run": 50513618727,
     "id": 17324348660,
-    "name": "qwen3-conversion",
+    "name": "qwen3-conformance-report",
     "digest": "sha256:3a64704d5f613abc288a1828e51e3d80ae4a23804ce80d3ebadf8be2d7195b2e",
     "head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17324348660"
@@ -550,7 +550,7 @@
   {
     "run": 50523215405,
     "id": 17324742632,
-    "name": "qwen3-calibrated-autoround",
+    "name": "qwen3-autoround-acceptance",
     "digest": "sha256:87d5e34167f27154d57213c530acad87a228a6664df7cb8e7e0a1a0f668bf04b",
     "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17324742632"
@@ -570,5 +570,13 @@
     "digest": "sha256:bb1ba935a64b0dd1c1752b87cf0e8e9937f40f78431f5643115d19726c7de61b",
     "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17323723660"
+  },
+  {
+    "run": 50528103236,
+    "id": 17326957388,
+    "name": "qwen3-autoround-acceptance",
+    "digest": "sha256:a73ed79a89419391675d4f193eb607d5239bcdfa05789f2e5501fde056420a44",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326957388"
   }
 ]

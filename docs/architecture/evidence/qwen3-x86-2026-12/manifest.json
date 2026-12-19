@@ -27,9 +27,12 @@
     "memory": "passed_and_raw_audited",
     "full_conformance_run": 50528434919,
     "full_actual_checkout": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
-    "advanced_quantization": "pending_real_model_results",
+    "advanced_quantization": "AWQ_and_GPTQ_pending",
     "remaining_runtime_jobs": "pending",
-    "scope_caution": "Runtime kernel changed; historical986-to8e binary identity is not a b4 acceptance proof."
+    "scope_caution": "Runtime kernel changed; historical986-to8e binary identity is not a b4 acceptance proof.",
+    "autoround": "local_and_remote_passed_and_audited",
+    "autoround_all196_projection_payloads_identical_local_remote_avx2_prior_avx512": true,
+    "autoround_generated_output_row_cpu_parity": "all8 Scalar/AVX2 x1/4threads x26/256token rows exact"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -39,9 +42,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current-source AWQ, GPTQ and AutoRound real-model quality/artifact/budget acceptance",
+    "Current-source AWQ and GPTQ real-model quality/artifact/budget acceptance",
     "Current-source full36/2K and full19 workload and remaining runtime checks",
-    "Generated advanced output-row artifact CPU parity; source/tree review; guarded PR merges and final audit"
+    "AWQ output-row artifact parity after success; source/tree review; guarded PR merges and final audit"
   ],
   "files": [
     {
@@ -5960,6 +5963,96 @@
       "sha256": "8dcae5b12eda0249df8f1ab371fa4a501bd80c396c250a2886a1f98de19d0884"
     },
     {
+      "path": "candidate-b4d9ee3/autoround-cpu/acceptance.log",
+      "bytes": 1899,
+      "sha256": "90f67bb3b4242223306e234d9508a34cd53fe534e288727cd4c769358d3321e0"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-cpu/canonical-b4-autoround-cpu-execution.json",
+      "bytes": 4298,
+      "sha256": "cd8783564ff28ae5ae982936222bc76f317ab7713948bd12ea55aae2520bb8d7"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-cpu/canonical-b4-autoround-cpu-producer.json",
+      "bytes": 632,
+      "sha256": "7aa058dced7fb54988c8f0218902af5e5ca8661f718b4e4ab483e6764aa38fbf"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-cpu/canonical-b4-autoround-cpu-review.json",
+      "bytes": 638,
+      "sha256": "1c37d48b7c229c52bd2675a5a657a7bfcb0e7321003c9fde0f864ac5ff7fa680"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-cpu/canonical-b4-autoround-local-remote-review.json",
+      "bytes": 3268,
+      "sha256": "2c99143fd43af4ad0845efec1ad6b62c79f3c2366c0569161bfe093d275cd97d"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/acceptance.log",
+      "bytes": 1797,
+      "sha256": "0f845c62eb2edb5c7c20dc1bcf3c018ff436600163dda2b7312d61484aa03b40"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/autoround-quality.json",
+      "bytes": 395267,
+      "sha256": "180b09e04b2ec9ee1380b67da6e02e5726ac0a25bdff060fe6d631a2ca8d628d"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/autoround-whole-model-acceptance.json",
+      "bytes": 472849,
+      "sha256": "7ad08f7adef4951c328a992325e2bc878300b126c27f59994b3c51b4ecd2fae4"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/autoround-workflow.log",
+      "bytes": 591,
+      "sha256": "88cdf3473a8257e5801c0f3af45b82c76199a852b07cc47241673a373c666dcd"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/calibration-tokens.jsonl",
+      "bytes": 1855,
+      "sha256": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/holdout-tokens.jsonl",
+      "bytes": 882,
+      "sha256": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-local/preparation.json",
+      "bytes": 1684,
+      "sha256": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-remote/autoround-acceptance.log",
+      "bytes": 1741,
+      "sha256": "b24dd119bdbe59f1ba6b1940619c02317ac214c8b0a94565d2e565e125f161a2"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-remote/calibrated/autoround-quality.json",
+      "bytes": 395237,
+      "sha256": "2bd7692559dd5b0beb73787b5bd5ef3df37ca55323c713b44c7ff747d6a94688"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-remote/calibrated/autoround-whole-model-acceptance.json",
+      "bytes": 472819,
+      "sha256": "2fd46ded2dd9de828a495dd626984512de0ee5d8ad64cdd707e17dc615c3bbca"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-remote/calibrated/autoround-workflow.log",
+      "bytes": 591,
+      "sha256": "88cdf3473a8257e5801c0f3af45b82c76199a852b07cc47241673a373c666dcd"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-remote/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "candidate-b4d9ee3/autoround-remote/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    },
+    {
       "path": "candidate-b4d9ee3/calibration-producer.json",
       "bytes": 978,
       "sha256": "8a8811813d919a6c5cfd25d9368af4e0e46cf084081111be948d5c1d0004437e"
@@ -6031,8 +6124,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 23422,
-      "sha256": "9f7609ead03beaf473e7b2b581a02f53730f55d6810705fae48ae751b38149db"
+      "bytes": 23769,
+      "sha256": "a734af1e851c34cac231110d687fa64bc8607b6bf13fa4152d55037a64f8431e"
     },
     {
       "path": "failures/autoround-8e7396e/autoround-acceptance.log",
@@ -10472,7 +10565,9 @@
     {
       "path": "docs/formats/qif-v2-final-plan.md",
       "source_commit": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
-      "sha256": "d675a4ee6a084e40bd35077e66df19017b68c41db0ad06f4dea8b94e11732e8c"
+      "sha256": "d675a4ee6a084e40bd35077e66df19017b68c41db0ad06f4dea8b94e11732e8c",
+      "current_document_sha256": "90d48c75ddd6ca692037e175fbc45dc378e5dc7d9dfb450872a34103f5aa3e6b",
+      "documentation_correction": "GGUF seekable bounded transcoding now matches merged implementation; collected original plan digest retained."
     }
   ],
   "frozen_protocol_files": [
