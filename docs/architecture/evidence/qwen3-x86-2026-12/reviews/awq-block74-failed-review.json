@@ -1,0 +1,72 @@
+{
+  "run": 50510176887,
+  "source_head": "74c1c6a2c18b2e8b212ef3545c7438860fb86773",
+  "passed": false,
+  "runtime_code_identical_to_candidate986": true,
+  "source_tensors_verified": 311,
+  "quantized_projections": 196,
+  "calibration_rows": 831,
+  "fixed_thresholds": {
+    "maximum_kl": 0.5,
+    "minimum_top10_overlap": 6
+  },
+  "top10": [
+    7,
+    9,
+    8,
+    9,
+    5,
+    7
+  ],
+  "kl": [
+    0.014803849696160573,
+    1.2739389531929197e-05,
+    0.011032471022588903,
+    0.043826542950114365,
+    0.00026048034814000397,
+    0.07799196145299461
+  ],
+  "failed_samples": [
+    {
+      "sample": 4,
+      "kl": 0.00026048034814000397,
+      "top10_overlap": 5
+    }
+  ],
+  "rejected_blocks": [
+    {
+      "layer": 2,
+      "block": "feed_forward"
+    },
+    {
+      "layer": 27,
+      "block": "feed_forward"
+    }
+  ],
+  "report_sha256": "7ed46fc1c22561187b6c4a6b023ab3f10ec880da40ffe33c1a31d6b8e88abe4c",
+  "seconds": 5663.49,
+  "producer": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+    "requested_isa": "Avx512",
+    "effective_isa": "Avx512",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx512",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "artifact_id": 17323167997,
+  "artifact_zip_sha256": "e658b18b3ab0c188f4cfb9a5dc60a4b21bd47a0853efc68b22e49696894e0aea",
+  "note": "Real quality failure. No output was accepted or published. Local/remote986 runs continue separately."
+}

@@ -452,5 +452,15 @@
     "expires_at": "2027-03-19T16:34:43Z",
     "expired": false,
     "size_in_bytes": 49193
+  },
+  {
+    "run": 50510176887,
+    "id": 17323167997,
+    "name": "qwen3-awq-acceptance",
+    "digest": "sha256:e658b18b3ab0c188f4cfb9a5dc60a4b21bd47a0853efc68b22e49696894e0aea",
+    "head": "74c1c6a2c18b2e8b212ef3545c7438860fb86773",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17323167997",
+    "expires_at": "2027-03-19T16:18:57Z",
+    "status": "failed_real_quality"
   }
 ]

@@ -55,7 +55,21 @@
       6,
       8
     ],
-    "gptq_report_audited": true
+    "gptq_report_audited": true,
+    "same_production_code_blocking_failure": {
+      "head": "74c1c6a2c18b2e8b212ef3545c7438860fb86773",
+      "run": 50510176887,
+      "top10": [
+        7,
+        9,
+        8,
+        9,
+        5,
+        7
+      ],
+      "failed_sample_zero_based": 4,
+      "passed": false
+    }
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -2182,13 +2196,48 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 18486,
-      "sha256": "6698d8d654e710887f7246d2ab9a794e302808f4785ba07b1e095d7f97ea17b5"
+      "bytes": 18898,
+      "sha256": "fbed7bd741fae21e0dafcbe8474cfe93332413cbbe35a7753ef2f4f799930dec"
     },
     {
       "path": "failures/awq-bfbbb779-quality.json",
       "bytes": 569759,
       "sha256": "dbef1504e96e791ad6c0dfc61c0b3e9a8669e7b62b42d6cccfc072f26fad5a5a"
+    },
+    {
+      "path": "failures/awq-block74/awq-acceptance.log",
+      "bytes": 205,
+      "sha256": "20a792f11d42ec158b91d3399e575ecd0b8f689d149f175a82af842819d88885"
+    },
+    {
+      "path": "failures/awq-block74/awq-block-reference.json",
+      "bytes": 281,
+      "sha256": "5c496c29074c3b2a6bd2ffd28617d97d5891fb7cce99211ad9ac6a1da1c4c69e"
+    },
+    {
+      "path": "failures/awq-block74/awq-refined-reference.json",
+      "bytes": 32434,
+      "sha256": "7150d014c086de2e2b736be5dfa885db66bfc9a9a27f0bc230d076ff65ca2bc5"
+    },
+    {
+      "path": "failures/awq-block74/calibrated/awq-quality.json",
+      "bytes": 600217,
+      "sha256": "7ed46fc1c22561187b6c4a6b023ab3f10ec880da40ffe33c1a31d6b8e88abe4c"
+    },
+    {
+      "path": "failures/awq-block74/calibrated/awq-workflow.log",
+      "bytes": 541,
+      "sha256": "8397314adcb29825a84a9cf26d3f32ebdb22c5f99d9c04b4d7e6829259386afe"
+    },
+    {
+      "path": "failures/awq-block74/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "failures/awq-block74/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
     },
     {
       "path": "failures/awq-c6adf786-quality.json",
@@ -6211,6 +6260,11 @@
       "sha256": "4f146db422cc41e88b5ce57bd1f648d16f146fccfadea1555edf38105545ce48"
     },
     {
+      "path": "reviews/awq-block74-failed-review.json",
+      "bytes": 1678,
+      "sha256": "2a871e6871176c2ae4be9dc011153f34fc127cf84aee66be22c6e3d5d44c79fc"
+    },
+    {
       "path": "reviews/awq-refined831-failed-audit.json",
       "bytes": 3952,
       "sha256": "571d06935593406be846345319ee7ce5677372d116f3c8d8e3b6db506e21fdde"
@@ -6364,5 +6418,12 @@
       "sha256": "c3b2169a40f764a1faa5205cc1d4d7b1ca22bbf215b0974642d582ae86f1d68e"
     }
   ],
-  "energy_measurement": "unmeasured"
+  "energy_measurement": "unmeasured",
+  "next_awq_candidate": {
+    "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+    "pr": 49,
+    "change": "scale search uses packed current Output/Down companion; frozen synthetic counterexample",
+    "software_status": "CI_pending_local_build_deferred_for_controlled_workload",
+    "real_quality": "pending"
+  }
 }
