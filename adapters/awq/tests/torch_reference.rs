@@ -45,6 +45,20 @@ fn native_awq_matches_independent_torch_scale_clipping_and_code_vectors() {
         "../../../tests/golden/awq-signed-profile.json"
     ))
     .unwrap();
+    check_vectors(reference, false);
+}
+
+#[test]
+fn refined_awq_matches_independent_torch_full_search_clipping_and_codes() {
+    let reference: Value = serde_json::from_str(include_str!(
+        "../../../tests/golden/awq-signed-f16-refined-profile.json"
+    ))
+    .unwrap();
+    assert_eq!(reference["profile"], "awq-signed-f16-group-ls-v1");
+    check_vectors(reference, true);
+}
+
+fn check_vectors(reference: Value, refined: bool) {
     let (weights, inputs) = fixture();
     let x = inputs.as_f32().unwrap();
     let w = weights.as_f32().unwrap();
@@ -56,9 +70,11 @@ fn native_awq_matches_independent_torch_scale_clipping_and_code_vectors() {
         let provider = AwqProvider::new(AwqOptions {
             bits,
             group_size,
+            grid_points: reference["grid_points"].as_u64().unwrap_or(20) as usize,
             ..AwqOptions::default()
         })
-        .unwrap();
+        .unwrap()
+        .with_group_scale_refinement(refined);
         let scales = provider
             .search_scales(&[&weights], &stats, |effective| {
                 let candidate = effective[0].as_f32()?;

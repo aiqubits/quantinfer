@@ -177,7 +177,7 @@ fn whole_model(algorithm: &str) {
     if algorithm == "awq" {
         // Refine the calibration-only scale grid; all original 20 ratios are
         // present in the 40-point grid. Holdout thresholds remain unchanged.
-        command.args(["--grid-points", "40"]);
+        command.args(["--grid-points", "40", "--refine-group-scales"]);
     }
     let log_path = root.join(format!("{algorithm}-workflow.log"));
     let log = fs::File::create(&log_path).unwrap();
@@ -198,6 +198,7 @@ fn whole_model(algorithm: &str) {
     assert_eq!(quality["layers"], 28);
     if algorithm == "awq" {
         assert_eq!(quality["grid_points"], 40);
+        assert_eq!(quality["refine_group_scales"], true);
     }
     assert_eq!(quality["eos_token_id"], 151645);
     assert_eq!(

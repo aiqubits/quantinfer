@@ -86,6 +86,10 @@ jobs:
         run: |
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
           python -m pip install 'transformers==4.57.6'
+          if [[ '${{ matrix.algorithm }}' == awq ]]; then
+            python tests/conformance/awq_reference.py --refined \
+              --check tests/golden/awq-signed-f16-refined-profile.json --output awq-refined-reference.json
+          fi
           cargo build --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd'
           target/release/quantinfer-convert --config qwen3/config.json \
             --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
@@ -112,3 +116,4 @@ jobs:
             calibrated/*.json
             calibrated/*.log
             *-acceptance.log
+            awq-refined-reference.json

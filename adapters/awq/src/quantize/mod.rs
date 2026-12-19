@@ -67,6 +67,7 @@ impl AwqScalePlan {
 #[derive(Debug, Clone, Default)]
 pub struct AwqProvider {
     options: AwqOptions,
+    refine_group_scales: bool,
 }
 impl AwqProvider {
     pub fn new(options: AwqOptions) -> Result<Self> {
@@ -78,7 +79,22 @@ impl AwqProvider {
         {
             return Err(invalid("native AWQ needs bits 4/8, group multiple of 32, 2..=100 grid points and positive workspace"));
         }
-        Ok(Self { options })
+        Ok(Self {
+            options,
+            refine_group_scales: false,
+        })
+    }
+
+    /// Refine signed group scales on their actual F16 grid. The original
+    /// max-absolute encoding remains a candidate; no calibration labels enter
+    /// this bounded, constant-workspace reconstruction fit.
+    pub fn with_group_scale_refinement(mut self, enabled: bool) -> Self {
+        self.refine_group_scales = enabled;
+        self
+    }
+
+    pub fn refines_group_scales(&self) -> bool {
+        self.refine_group_scales
     }
     pub fn options(&self) -> &AwqOptions {
         &self.options
@@ -141,7 +157,12 @@ impl AwqProvider {
             transforms::validate_scales(&scales, calibration.channels())?;
             let mut simulated = buffer(weights.len())?;
             for weight in weights {
-                let packed = packing::quantize(weight, Some(&scales), self.options)?;
+                let packed = packing::quantize(
+                    weight,
+                    Some(&scales),
+                    self.options,
+                    self.refine_group_scales,
+                )?;
                 let restored = packing::dequantize(&packed, self.options.bits)?;
                 simulated.push(transforms::undo_input_weight(&restored, &scales)?);
             }
@@ -179,7 +200,7 @@ impl AwqProvider {
         {
             return Err(invalid("AWQ production exceeds workspace budget"));
         }
-        packing::quantize(weight, None, self.options)
+        packing::quantize(weight, None, self.options, self.refine_group_scales)
     }
 }
 
