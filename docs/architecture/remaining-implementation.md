@@ -97,7 +97,7 @@ MSE 可从约 0.05536 上升至 0.06644。当前增加最终 F16 码表的完整
 与本地失败分开保留。核对发现源 311 项 tensor、全部投影的 core F32 hash 和两份
 tokenized 数据相同，最终 196 项中 188 项量化 payload 不同；第 0 层搜索一致，后续
 微小浮点差异逐层传递。默认 CPU 自动 ISA 分派可能参与此差异，尚不将其作为已证实
-根因。新增报告字段记录 producer 可执行文件 SHA、CPU 型号、requested/available ISA、
+根因。新增报告字段记录 producer 可执行文件 SHA、CPU 型号、requested/effective ISA、
 实际 kernel 选择与线程数，重读验证使用相同 provenance 格式；未因此忽略本地失败。
 
 `3c591e6` 的 Qwen3 专项远端 run `50475546040` 已完成数值、QIF、2K、驻留与

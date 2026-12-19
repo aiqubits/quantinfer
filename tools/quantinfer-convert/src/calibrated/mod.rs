@@ -291,7 +291,7 @@ fn cpu_backend_report(backend: quantinfer::cpu::CpuScalar) -> Value {
         })
     });
     json!({"architecture":std::env::consts::ARCH,"os":std::env::consts::OS,"cpu_model":cpu_model,
-        "requested_isa":format!("{:?}",backend.config().isa),"available_isa":format!("{:?}",backend.config().isa.effective()),
+        "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),
         "requested_threads":backend.config().threads,"effective_threads":backend.effective_threads(),
         "float_native":kernel(quantinfer_core::DType::F32,false),
         "q4_output_rows":kernel(quantinfer_core::DType::Q4_0,true),"q8_output_rows":kernel(quantinfer_core::DType::Q8_0,true)})
