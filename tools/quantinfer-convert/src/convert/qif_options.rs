@@ -1,9 +1,6 @@
 //! Shared QIF publication policy for GGUF and SafeTensors conversion.
 use crate::common::optional_value;
-use quantinfer_format::{
-    qif::{import_gguf_package, import_gguf_with_codec, Codec},
-    GgufReader, GgufSpool,
-};
+use quantinfer_format::{qif::Codec, GgufReader, GgufSpool, GgufTranscoder};
 use std::path::Path;
 
 pub(crate) struct QifOptions {
@@ -57,14 +54,15 @@ impl QifOptions {
             .map_err(|error| error.to_string())
     }
 
-    pub(super) fn publish(
+    pub(super) fn publish_gguf(
         &self,
-        reader: &GgufReader,
+        source: GgufTranscoder<std::fs::File>,
         model_id: &str,
         output: &Path,
     ) -> Result<(), String> {
         if self.package {
-            return import_gguf_package(reader, model_id, output, self.shard_bytes, self.codec)
+            return source
+                .write_qif_package(model_id, output, self.shard_bytes, self.codec)
                 .map_err(|error| error.to_string());
         }
         let parent = output
@@ -73,7 +71,9 @@ impl QifOptions {
             .unwrap_or_else(|| Path::new("."));
         let mut temporary =
             tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
-        import_gguf_with_codec(reader, model_id, temporary.as_file_mut(), self.codec)
+        let mut payload = tempfile::tempfile_in(parent).map_err(|error| error.to_string())?;
+        source
+            .write_qif(model_id, temporary.as_file_mut(), &mut payload, self.codec)
             .map_err(|error| error.to_string())?;
         temporary
             .persist_noclobber(output)
