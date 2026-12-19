@@ -43,6 +43,16 @@ fn check_artifact(path: &Path, original: &GgufReader, report: &Value, bits: usiz
     assert_eq!(report["normalizations"].as_array().unwrap().len(), 4);
     assert_eq!(report["quality_status"], "passed");
     assert_eq!(report["artifact_parity"], true);
+    assert_eq!(
+        report["producer_executable_sha256"],
+        sha256_hex(&fs::read(env!("CARGO_BIN_EXE_quantinfer-convert")).unwrap())
+    );
+    assert_eq!(report["calibration_backend"]["requested_threads"], 1);
+    assert!(report["calibration_backend"]["q4_output_rows"]["kernel"].is_string());
+    assert_eq!(
+        report["calibration_backend"],
+        report["artifact_verification_backend"]
+    );
     let clipping = report["clipping_searches"].as_array().unwrap();
     assert_eq!(clipping.len(), 10);
     for row in clipping {

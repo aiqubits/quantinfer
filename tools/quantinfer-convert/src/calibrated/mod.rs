@@ -52,6 +52,10 @@ trait ModelQuantizer {
 }
 
 fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut executable = fs::File::open(executable).map_err(|e| e.to_string())?;
+    let executable_sha256 =
+        quantinfer_format::sha256_reader(&mut executable).map_err(|e| e.to_string())?;
     let dataset = dataset::read_dataset(&options.dataset, options.dataset_bytes)?;
     let source = ModelSource::open(&options.input).map_err(|e| e.to_string())?;
     let reader = source.open_reader(None).map_err(|e| e.to_string())?;
@@ -61,6 +65,9 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
     let tokenizer = load_gguf_tokenizer(&reader).map_err(|e| e.to_string())?;
     let mut model =
         CpuModel::from_gguf(&reader, package_manifest, None).map_err(|e| e.to_string())?;
+    let calibration_backend = cpu_backend_report(
+        quantinfer::cpu::resolve_backend(&reader, package_manifest).map_err(|e| e.to_string())?,
+    );
     let context = options.context.unwrap_or(spec.max_sequence_length.min(512));
     if context == 0 || context > spec.max_sequence_length {
         return Err("calibration context is outside the model capacity".into());
@@ -129,7 +136,8 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
     let actual = validation::capture(&model, &holdouts, context, eos)?;
     let quality = validation::measure(&baseline, &actual)?;
     let mut report = json!({"schema_version":1,"algorithm":algorithm.id(),"input":options.input,"output":options.output,
-        "source":identity,"calibration_dataset_sha256":dataset.sha256,"calibration_prompts":prompts.len(),"calibration_token_rows":prompts.iter().map(Vec::len).sum::<usize>(),
+        "source":identity,"producer_executable_sha256":executable_sha256,"calibration_backend":calibration_backend,
+        "calibration_dataset_sha256":dataset.sha256,"calibration_prompts":prompts.len(),"calibration_token_rows":prompts.iter().map(Vec::len).sum::<usize>(),
         "layers":spec.layers.len(),"eos_token_id":eos,"quantized_projections":records.len(),"projections":records,
         "validation_dataset_sha256":validation_dataset.as_ref().map(|d|d.sha256.as_str()),"quality_status":if holdouts.is_empty(){"not_evaluated"}else{"passed"},
         "quality_thresholds":{"maximum_kl":options.maximum_kl,"minimum_top10_overlap":options.minimum_top10},"holdouts":quality,"artifact_parity":false,"payload_verified":false});
@@ -218,6 +226,9 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         }
     }
     let reloaded = CpuModel::from_gguf(&artifact_reader, None, None).map_err(|e| e.to_string())?;
+    report["artifact_verification_backend"] = cpu_backend_report(
+        quantinfer::cpu::resolve_backend(&artifact_reader, None).map_err(|e| e.to_string())?,
+    );
     let parity_prompts = if holdouts.is_empty() {
         vec![prompts[0].clone()]
     } else {
@@ -265,6 +276,25 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         }
     );
     Ok(())
+}
+
+fn cpu_backend_report(backend: quantinfer::cpu::CpuScalar) -> Value {
+    let kernel = |dtype, output_rows| {
+        let info = backend.kernel_info(dtype, output_rows);
+        json!({"isa":format!("{:?}",info.isa),"kernel":info.name})
+    };
+    let cpu_model = fs::read_to_string("/proc/cpuinfo").ok().and_then(|text| {
+        text.lines().find_map(|line| {
+            line.strip_prefix("model name")
+                .and_then(|v| v.split_once(':'))
+                .map(|(_, v)| v.trim().to_owned())
+        })
+    });
+    json!({"architecture":std::env::consts::ARCH,"os":std::env::consts::OS,"cpu_model":cpu_model,
+        "requested_isa":format!("{:?}",backend.config().isa),"available_isa":format!("{:?}",backend.config().isa.effective()),
+        "requested_threads":backend.config().threads,"effective_threads":backend.effective_threads(),
+        "float_native":kernel(quantinfer_core::DType::F32,false),
+        "q4_output_rows":kernel(quantinfer_core::DType::Q4_0,true),"q8_output_rows":kernel(quantinfer_core::DType::Q8_0,true)})
 }
 
 fn write_report(path: &Path, value: &Value) -> Result<(), String> {
