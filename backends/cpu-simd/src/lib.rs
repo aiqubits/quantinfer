@@ -84,7 +84,7 @@ type Q4DotFn = unsafe fn(&[f32; 32], f32, &[u8; 32]) -> f32;
 /// Dot product for one bounded, decoded K-quant block. No full weight matrix
 /// is materialized. Only x86 implementations are currently provided.
 #[derive(Debug, Clone, Copy)]
-pub struct DecodedKDot(unsafe fn(&[f32; 256], &[f32; 256]) -> f32);
+pub struct DecodedKDot(unsafe fn(f32, &[f32; 256], &[f32; 256]) -> f32);
 
 impl DecodedKDot {
     pub fn for_isa(isa: SimdIsa) -> Option<Self> {
@@ -101,9 +101,9 @@ impl DecodedKDot {
         }
     }
 
-    pub fn apply(self, input: &[f32; 256], weights: &[f32; 256]) -> f32 {
+    pub fn apply(self, initial: f32, input: &[f32; 256], weights: &[f32; 256]) -> f32 {
         // SAFETY: constructor checks the ISA; both arrays contain 256 values.
-        unsafe { (self.0)(input, weights) }
+        unsafe { (self.0)(initial, input, weights) }
     }
 }
 
@@ -163,32 +163,47 @@ mod x86 {
     use std::arch::x86_64::*;
 
     #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn decoded_k_avx2(input: &[f32; 256], weights: &[f32; 256]) -> f32 {
-        let mut sum = _mm256_setzero_ps();
+    pub(super) unsafe fn decoded_k_avx2(
+        mut sum: f32,
+        input: &[f32; 256],
+        weights: &[f32; 256],
+    ) -> f32 {
         for index in (0..256).step_by(8) {
             // SAFETY: fixed-size arrays; each iteration accesses eight values.
+            let mut products = [0.0; 8];
             unsafe {
                 let left = _mm256_loadu_ps(input.as_ptr().add(index));
                 let right = _mm256_loadu_ps(weights.as_ptr().add(index));
-                sum = _mm256_add_ps(sum, _mm256_mul_ps(left, right));
+                _mm256_storeu_ps(products.as_mut_ptr(), _mm256_mul_ps(left, right));
+            }
+            // Preserve the scalar order, including the accumulator from previous
+            // blocks. Larger KV values amplify even small lane-reduction changes.
+            for value in products {
+                sum += value;
             }
         }
-        // SAFETY: this function is compiled for AVX2.
-        unsafe { horizontal_sum_avx2(sum) }
+        sum
     }
 
     #[target_feature(enable = "avx512f")]
-    pub(super) unsafe fn decoded_k_avx512(input: &[f32; 256], weights: &[f32; 256]) -> f32 {
-        let mut sum = _mm512_setzero_ps();
+    pub(super) unsafe fn decoded_k_avx512(
+        mut sum: f32,
+        input: &[f32; 256],
+        weights: &[f32; 256],
+    ) -> f32 {
         for index in (0..256).step_by(16) {
             // SAFETY: fixed-size arrays; each iteration accesses sixteen values.
+            let mut products = [0.0; 16];
             unsafe {
                 let left = _mm512_loadu_ps(input.as_ptr().add(index));
                 let right = _mm512_loadu_ps(weights.as_ptr().add(index));
-                sum = _mm512_add_ps(sum, _mm512_mul_ps(left, right));
+                _mm512_storeu_ps(products.as_mut_ptr(), _mm512_mul_ps(left, right));
+            }
+            for value in products {
+                sum += value;
             }
         }
-        _mm512_reduce_add_ps(sum)
+        sum
     }
 
     #[target_feature(enable = "avx2")]
@@ -572,11 +587,20 @@ mod tests {
                 let Some(dot) = DecodedKDot::for_isa(isa) else {
                     continue;
                 };
-                let actual = f64::from(dot.apply(input, weights));
+                let actual = f64::from(dot.apply(0.0, input, weights));
                 // Standard accumulation error bound, independent of F32 lane order.
                 assert!(
                     (actual - expected).abs()
                         <= 64.0 * f64::from(f32::EPSILON) * magnitude.max(1.0),
+                    "{isa:?}"
+                );
+                let expected = input
+                    .iter()
+                    .zip(weights)
+                    .fold(1.234_f32, |sum, (&a, &b)| sum + a * b);
+                assert_eq!(
+                    dot.apply(1.234, input, weights).to_bits(),
+                    expected.to_bits(),
                     "{isa:?}"
                 );
             }

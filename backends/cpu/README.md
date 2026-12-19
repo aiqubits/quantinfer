@@ -23,10 +23,12 @@ quantizer APIs and backends that do not request packed weights retain the
 existing logical-code representation.
 
 K output-row dots use one 256-element decoded stack block, checked AVX2 or
-AVX-512 dispatch, and ordinary multiply/add instructions. Their lane reduction
-differs from scalar; real-model regression limits remain 0.001 maximum absolute
-error for logits and every retained K/V value, with exact greedy tokens. Native
-row-major reductions remain unchanged. Unsupported ISAs, including the current
+AVX-512 dispatch, and ordinary multiply/add instructions. Vector products feed
+the original scalar accumulation order, including the prior block accumulator.
+An initial lane-reduction implementation exceeded the fixed 0.001 KV tolerance
+on the 256-token Qwen3 case; the ordered accumulation preserves exact parity.
+Real-model logits, every retained K/V value and greedy tokens are checked.
+Native row-major reductions remain unchanged. Unsupported ISAs, including the current
 NEON K output-row path, use scalar fallback. Kernel availability alone does not
 establish a performance improvement; the workload matrix measures both layouts.
 

@@ -60,15 +60,6 @@ jobs:
             curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
           done < qwen3-source.sha256
           sha256sum --check qwen3-source.sha256
-      - name: Gate context, threads, layout, K formats and all QIF publish combinations
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 benches/qwen3-workload.py --source qwen3 --output workload-results \
-            --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
-            --reference-cli "$RUNNER_TEMP/workload-reference-target/release/quantinfer-cli" \
-            --reference-commit "$WORKLOAD_REFERENCE_COMMIT" \
-            --converter target/release/quantinfer-convert --long-context | tee workload.log
       - name: Verify K output-row SIMD logits, generated tokens and full KV state
         shell: bash
         env:
@@ -97,6 +88,15 @@ jobs:
                 --test qwen3_cpu_execution -- --ignored --nocapture | tee "k-simd/$dtype-quality.log"
             rm -- k-model.gguf
           done
+      - name: Gate context, threads, layout, K formats and all QIF publish combinations
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benches/qwen3-workload.py --source qwen3 --output workload-results \
+            --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
+            --reference-cli "$RUNNER_TEMP/workload-reference-target/release/quantinfer-cli" \
+            --reference-commit "$WORKLOAD_REFERENCE_COMMIT" \
+            --converter target/release/quantinfer-convert --long-context | tee workload.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

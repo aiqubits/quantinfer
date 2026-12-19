@@ -242,7 +242,14 @@ pub(crate) fn run() -> Result<(), String> {
             QuantizationScheme::None => 0,
             QuantizationScheme::Q4_0 => 2,
             QuantizationScheme::Q8_0 => 7,
-            _ => return Err("GGML layout supports F32, Q4_0 and Q8_0 export".to_owned()),
+            // llama_ftype values, pinned llama.cpp include/llama.h:
+            // 0ec4027a2a0183de87c007069adddc06e665f7de.
+            QuantizationScheme::Q4_K => 14,
+            QuantizationScheme::Q5_K => 16,
+            QuantizationScheme::Q6_K => 18,
+            QuantizationScheme::Mixed => {
+                return Err("GGML layout requires a concrete precision".to_owned())
+            }
         })
     } else {
         if tokenizer_pre.is_some() {

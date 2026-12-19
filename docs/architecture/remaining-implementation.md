@@ -85,6 +85,12 @@ CLI 加载后估算扣除实际共享量，加载前的预算仍保守计入独�
 
 ### 当前后续优先级
 
+K output-row SIMD 批次已加入有界 256-element AVX2/AVX-512 乘法与原序累加，
+以及 GGML K 导出与非方形 tensor 坐标回归。初版横向归约在真实 Qwen3-0.6B
+256-token 用例产生 0.0035362244 的 KV 差异，超过固定 0.001 门槛，因此未验收；
+后续原序累加保留跨 block accumulator，CPU 单元恢复逐位检查。真实三种 K 格式
+的 logits/token/全 KV 对照及新增 15-artifact/19-workload 门禁仍按本批结果核对。
+
 新增的 `Qwen3 CPU Workload Matrix` 使用固定共享 head 批次 `3c591e6` 作为同机配对
 基线，两侧都以 release + cpu-simd 构建。矩阵覆盖六种精度、原生/GGML 布局、全部
 六种 QIF profile/codec、26/256/2048-token 输入和单/多线程；维度按代表场景组合，

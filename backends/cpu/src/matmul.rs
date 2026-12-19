@@ -665,7 +665,7 @@ impl CpuScalar {
                     #[cfg(feature = "simd")]
                     if let Some(dot) = dot {
                         let left = &left[block_index * block_size..(block_index + 1) * block_size];
-                        sum += dot.apply(left.try_into().expect("K-quant block"), &decoded);
+                        sum = dot.apply(sum, left.try_into().expect("K-quant block"), &decoded);
                         continue;
                     }
                     for (local, &weight) in decoded.iter().enumerate() {
