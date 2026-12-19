@@ -602,5 +602,77 @@
     "digest": "sha256:9d221905372c83f9866acf3d453b00e2f8ac9897ed7b1fdf697624c44ffcb7e8",
     "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17327755994"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326677042,
+    "name": "qwen3-public-quality-q4_0",
+    "digest": "sha256:5838a10f3b2f20c64d46a7f2320fb5e5fe57acf28cf437004f354f14280212c8",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326677042"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326616643,
+    "name": "qwen3-public-quality-q8_0",
+    "digest": "sha256:f4b9fe56a3bc0e9124b776004626dbf9b6c3508b601d5a24bdfa48ae81fdacc8",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326616643"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326567369,
+    "name": "qwen3-public-quality-f32",
+    "digest": "sha256:a0899ff43698ddae679664b5a2ad81260a7cc7fe384a957fcb30cd789be14ba8",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326567369"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326507243,
+    "name": "qwen3-public-quality-q5_k",
+    "digest": "sha256:52c1d46f0fed71b5a5e41d6acbb78cb86de5f5089a61933ceb90560fbe683018",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326507243"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326357571,
+    "name": "qwen3-public-quality-q4_k",
+    "digest": "sha256:755e0b6457d5d955d6eed4bb3ca39372a4e6e595361473771830a108264bc7fc",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326357571"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326015987,
+    "name": "qwen3-public-reference",
+    "digest": "sha256:ce882df02b47ac6db00f73049fc43b679e24be4969c47ab023259983fcdb25b9",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326015987"
+  },
+  {
+    "run": 50528103234,
+    "id": 17325363600,
+    "name": "qwen3-public-reference-logs",
+    "digest": "sha256:b5e9ea78790e7b37f0d64464a131f884af3d4143643980726e29025404237765",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17325363600"
+  },
+  {
+    "run": 50528103176,
+    "id": 17327243233,
+    "name": "qwen3-workload-gguf",
+    "digest": "sha256:e58ec61a2c5ab3b32573267742069026f8890b8dda555c45f17e818157eaa34d",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17327243233"
+  },
+  {
+    "run": 50528103234,
+    "id": 17326879520,
+    "name": "qwen3-public-quality-mixed",
+    "digest": "sha256:35a35fdc93672b2b1084df5a7fc7858e3029ee227d89560ceb3941e93e7cfb65",
+    "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17326879520"
   }
 ]

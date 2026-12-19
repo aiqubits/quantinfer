@@ -1,0 +1,47 @@
+
+running 1 test
+public_perplexity_window=1/8
+public_perplexity_window=2/8
+public_perplexity_window=3/8
+test qwen3_public_tasks_perplexity_and_mixed_container_parity has been running for over 60 seconds
+public_perplexity_window=4/8
+public_perplexity_window=5/8
+public_perplexity_window=6/8
+public_perplexity_window=7/8
+public_perplexity_window=8/8
+public_piqa_question=1/32
+public_piqa_question=2/32
+public_piqa_question=3/32
+public_piqa_question=4/32
+public_piqa_question=5/32
+public_piqa_question=6/32
+public_piqa_question=7/32
+public_piqa_question=8/32
+public_piqa_question=9/32
+public_piqa_question=10/32
+public_piqa_question=11/32
+public_piqa_question=12/32
+public_piqa_question=13/32
+public_piqa_question=14/32
+public_piqa_question=15/32
+public_piqa_question=16/32
+public_piqa_question=17/32
+public_piqa_question=18/32
+public_piqa_question=19/32
+public_piqa_question=20/32
+public_piqa_question=21/32
+public_piqa_question=22/32
+public_piqa_question=23/32
+public_piqa_question=24/32
+public_piqa_question=25/32
+public_piqa_question=26/32
+public_piqa_question=27/32
+public_piqa_question=28/32
+public_piqa_question=29/32
+public_piqa_question=30/32
+public_piqa_question=31/32
+public_piqa_question=32/32
+test qwen3_public_tasks_perplexity_and_mixed_container_parity ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 272.75s
+
