@@ -120,14 +120,16 @@ impl<F: Read + Seek + Write> GgufSpool<F> {
             scratch,
             controls,
             names,
+            payload_start: 0,
         })
     }
 }
 
 pub(crate) struct SpoolSource<F> {
-    scratch: F,
+    pub(super) scratch: F,
     pub controls: GgufControls,
-    names: BTreeMap<String, usize>,
+    pub(super) names: BTreeMap<String, usize>,
+    pub(super) payload_start: u64,
 }
 
 impl<F: Read + Seek> SpoolSource<F> {
@@ -150,8 +152,12 @@ impl<F: Read + Seek> SpoolSource<F> {
             FormatError::Invalid(format!("cannot allocate spooled tensor {name}: {error}"))
         })?;
         data.resize(tensor.size, 0);
+        let offset = self
+            .payload_start
+            .checked_add(tensor.offset)
+            .ok_or_else(|| FormatError::Invalid("GGUF tensor offset overflows u64".to_owned()))?;
         self.scratch
-            .seek(SeekFrom::Start(tensor.offset))
+            .seek(SeekFrom::Start(offset))
             .and_then(|_| self.scratch.read_exact(&mut data))
             .map_err(|error| {
                 FormatError::Io(format!("cannot read spooled tensor {name}: {error}"))
