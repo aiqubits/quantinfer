@@ -859,5 +859,35 @@
     "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
     "run": 50538804092,
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331454531"
+  },
+  {
+    "id": 17331838732,
+    "name": "qwen3-gptq-acceptance",
+    "digest": "sha256:384eabf796842af2300a740c408583e9612db2e5c19e1e5b284d63aab41d7a6e",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "run": 50538804185,
+    "label": "gptq",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331838732"
+  },
+  {
+    "id": 17331554897,
+    "name": "qwen3-public-quality-q6_k",
+    "digest": "sha256:f61607f8cf04f40d5a08a78ecc94fcae0289ca702bd27288daba702687886505",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "run": 50538804079,
+    "label": "q6_k",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17331554897"
+  },
+  {
+    "id": 17332605514,
+    "name": "qwen3-workload-gguf",
+    "digest": "sha256:150566ba955ba967a27dd0af7dad571909b85a6e79ecf431fdd60049832b6b9d",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "run": 50538804088,
+    "label": "gguf",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17332605514"
   }
 ]

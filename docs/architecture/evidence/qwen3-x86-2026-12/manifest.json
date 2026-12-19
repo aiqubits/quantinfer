@@ -24,7 +24,7 @@
     "software_ci": "push_and_pr_all7_passed",
     "down_synthetic_full40_selection_restoration_budget_tests": "passed_actual_rust_runtime",
     "calibration_run": 50538804185,
-    "advanced_quantization": "AutoRound_passed_raw_audited_AWQ_GPTQ_running",
+    "advanced_quantization": "GPTQ_AutoRound_passed_raw_audited_AWQ_running",
     "full_conformance_run": 50539305672,
     "full_actual_checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
     "full_conformance": "running",
@@ -51,20 +51,30 @@
     ],
     "autoround_all196_projection_payloads_identical_prior_b4": true,
     "baseline_workload": "passed_direct_current_source_all7_cases56_raw_processes_audited",
-    "completed_cloud_workload_shards": 2,
-    "cloud_workload_cases_audited": 12,
-    "passing_audited_cloud_workload_cases": 10,
-    "cloud_workload_raw_processes_audited": 96,
-    "cloud_workload_full_matrix": "not_complete_native_K_and_GGUF_still_running;containers_failure_preserved",
+    "completed_cloud_workload_shards": 3,
+    "cloud_workload_cases_audited": 16,
+    "passing_audited_cloud_workload_cases": 14,
+    "cloud_workload_raw_processes_audited": 128,
+    "cloud_workload_full_matrix": "nativeK_shard_still_running;containers_failure_preserved",
     "f16_kv": "passed_direct_current_source4_numeric_inputs9_raw_processes_audited",
     "f16_rss_ratio": 0.9216175903960605,
-    "public_quality_variants_audited": 6,
-    "public_quality_remaining": [
-      "q6_k"
-    ],
+    "public_quality_variants_audited": 7,
+    "public_quality_remaining": [],
     "mixed196_source_choice_budget_containers_and_negative_limits": "passed_direct_current_source_and_raw_audited",
     "exact_failed_CI_container_cases_independent_local_measurement": "passed_both_same26tokens_and2workers_all16_original_samples",
-    "exact_failed_CI_container_local_measurement_limit": "Does not erase original CI stability failures or replace complete15/19 coverage; no failure-cause inference."
+    "exact_failed_CI_container_local_measurement_limit": "Does not erase original CI stability failures or replace complete15/19 coverage; no failure-cause inference.",
+    "gptq": "passed_current_source_all311source196projections115nonprojections2containers2budgets",
+    "gptq_top10": [
+      7,
+      6,
+      9,
+      10,
+      9,
+      8
+    ],
+    "gptq_all196_projection_payloads_identical_prior_b4": true,
+    "public_quality_all7": "passed_raw_NLL_PIQA_and_all311_inventories_audited",
+    "gguf_workload": "passed_direct_current_source_all4_cases32_raw_processes_audited"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -74,8 +84,8 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current d899 AWQ/GPTQ real-model quality/artifact/budget acceptance; AutoRound passed",
-    "Current d899 direct full36/2K, last Q6_K public variant and remaining workload shards; F16 KV/mixed passed and raw-audited",
+    "Current d899 AWQ whole-model quality/artifact/budget acceptance; GPTQ and AutoRound passed",
+    "Current d899 direct full36/2K and nativeK workload shard; all7 public,F16KV,mixed,memory,service passed and raw-audited",
     "Generated AWQ output-row CPU parity after actual quality acceptance; refreshed source/tree review; guarded PR merges and final audit"
   ],
   "files": [
@@ -10225,6 +10235,16 @@
       "sha256": "1121a8971af9667bfd60e9df9e83e757cd2399f9c7909138932b8cddf4557fdb"
     },
     {
+      "path": "candidate-d899f01/gptq-public-gguf-completion/report-bundle.members.json",
+      "bytes": 20695,
+      "sha256": "2e141556587e50392e9ce1adedabed88d8112187fc0e12153e25d9604652be09"
+    },
+    {
+      "path": "candidate-d899f01/gptq-public-gguf-completion/report-bundle.zip",
+      "bytes": 237647,
+      "sha256": "c49b7b7ebd8183b3806c3f0375301edfe23fc408c103a6142c5e19552d3c327f"
+    },
+    {
       "path": "candidate-d899f01/runtime/report-bundle.members.json",
       "bytes": 3856,
       "sha256": "17489c1dffed529c9eb7674d69f2b1b0af219058e82a7d67b5c9da564f2c220d"
@@ -10271,8 +10291,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 35600,
-      "sha256": "4dadd4288ea09b02c366e8bbfbc87d861b12374bcd0ee8e2bae54358b2d2bced"
+      "bytes": 36793,
+      "sha256": "51b145e31da2fabf75d09d3d4e3f5ca8977a6ef5af8ecfbcee151bfeb257985b"
     },
     {
       "path": "diagnostics/awq-down-scale/README.md",
@@ -14763,6 +14783,11 @@
       "path": "reviews/down-context-default-dependency-boundary.json",
       "bytes": 825,
       "sha256": "6f3b9fc28cd7d659d13a43c70ae8da44ebf66e3c5301ee705e88ff4bd155a75f"
+    },
+    {
+      "path": "reviews/down-context-gptq-public-gguf-review.json",
+      "bytes": 24050,
+      "sha256": "21c19ee814d1e4d80572fb4f6758cbaef997a77c7143b0e93d49c214cd5e7953"
     },
     {
       "path": "reviews/down-context-memory-service-review.json",

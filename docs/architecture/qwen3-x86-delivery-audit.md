@@ -18,7 +18,7 @@
 
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
-| P0：高级量化整模型质量 | `9861a20`、`8e7396e`、`b4d9ee3` 的 AWQ 两端失败均保留。新 #51 的 Down 完整 FFN 修复已通过专项测试及 push/PR 默认 CI；新源码 AutoRound 已通过并复核，AWQ/GPTQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
+| P0：高级量化整模型质量 | `9861a20`、`8e7396e`、`b4d9ee3` 的 AWQ 两端失败均保留。新 #51 的 Down 完整 FFN 修复已通过专项测试及 push/PR 默认 CI；新源码 GPTQ、AutoRound 已通过并复核，AWQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
 | P0：最终源码验收 | `b4d9ee3` full36/2K、公开质量、F16 KV、服务和堆审计均已复核通过；其本地完整 15/19 矩阵已核验通过全部 152 份原始样本，远端 18/19 失败仍保留。新 `d899f01` 已启动自己的全部验收，容器性能分组已因两组 current Decode 波动超限失败 | 当前候选 full36/2K、完整工作负载和数值/质量验收完成；报告绑定实际源码、二进制、输入与产物。新 full 作业为 [50539305672](https://github.com/aiqubits/quantinfer/actions/runs/50539305672)，仅选择 Qwen3-0.6B |
 | P1：合入与复核 | #46/#47/#49/#50/#51 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 最终源码通过后按 #51→#50→#49→#47→#46 合入；核对每次 merge tree 与测试 tree，并记录所有组件最终状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
@@ -278,7 +278,10 @@ FFN 误差选择，完成后恢复原权重再折叠所选变换。临时权重�
 [作业 50538804185](https://github.com/aiqubits/quantinfer/actions/runs/50538804185)
 中，AutoRound 已通过并完成原始报告复核：六条 Top-10 为 8/8/8/9/9/8，196 项
 投影摘要与 `b4d9ee3` 相同；311 源 tensor、115 非投影、32 次迭代及改善判据、
-两份容器快照和两次预算拒绝均已核对。AWQ/GPTQ 仍在运行，不提前记录为通过。
+两份容器快照和两次预算拒绝均已核对。GPTQ 随后也已通过并完成复核：六条
+Top-10 为 7/6/9/10/9/8，196 项投影摘要与 `b4d9ee3` 相同；311 项源 tensor、
+115 项未改动非投影、两份容器快照及两次预算拒绝全部核对。AWQ 仍在运行，不提前
+记录为通过。
 数据、参数、搜索网格和质量门槛保持不变。
 
 新候选已另行启动 full36/2K、公开质量、F16 KV、堆和服务等验收。其
@@ -289,8 +292,11 @@ FFN 误差选择，完成后恢复原权重再折叠所选变换。临时权重�
 
 随后新源码 baseline 分组七项用例全部通过，56 份原始进程数据已复算，三个产物的
 定义、输入/实际线程及完整 payload 清单均核对，清单与本地完整 `b4d9ee3` 相同。
-当前远端已核验两个分组、12 项用例、96 份进程数据，其中 10 项通过、两项失败；
-native K 和 GGUF 两个分组尚未完成，不能将局部结果写成完整矩阵通过。
+GGUF 分组四项随后也完成并复核，32 份原始进程数据全部通过；
+Q4_K/Q5_K/Q6_K/Q4_0 的 Decode 比率分别为 0.960582/0.973288/0.959028/0.932276，
+四个预期产物的定义、输入/线程和清单均已核对。当前远端已核验三个分组、16 项
+用例、128 份进程数据，其中 14 项通过、两项失败；native K 分组尚未完成，不能将
+局部结果写成完整矩阵通过。
 
 另用新 `d899f01` 默认程序，对上述两项失败用例各做一次独立的完整测量：同为
 26-token、两个实际 workers，固定核心 4/6，AWQ 在核心 12 继续运行，不声称独占
@@ -315,11 +321,11 @@ native K 和 GGUF 两个分组尚未完成，不能将局部结果写成完整�
 Xeon Platinum 8573C 单核 2K 的 RSS 比率为 0.921618、Prefill 1.015682、Decode
 延迟 0.983326。范围仍为 F32 权重、native/SINGLE-none、显式 F16 KV。
 
-当前公开质量已复算六种变体的每 token NLL 和 32 道 PIQA 两种评分：
-F32/Q8_0/Q4_0/Q4_K/Q5_K/Mixed 均通过，各自 311 项清单与 `b4d9ee3` 相同。
+当前公开质量已复算全部七种变体的每 token NLL 和 32 道 PIQA 两种评分：
+F32/Q8_0/Q4_0/Q4_K/Q5_K/Q6_K/Mixed 均通过，各自 311 项清单与 `b4d9ee3` 相同。
 Mixed 仍选择 46 Q4_K、41 Q5_K、66 Q6_K、43 Q8_0，总 encoded payload 为
 1,584,914,432≤1,584,921,856 bytes；全部 196 项源摘要、原始 imatrix、两种容器及
-两次预算/frontier 拒绝均已核对。Q6_K 尚在运行，当前不记为七变体全部完成。
+两次预算/frontier 拒绝均已核对。五变体、六变体的阶段复核与最终七变体复核分别保留。
 
 本机 `b4d9ee3` 完整矩阵结束并复核后，才以独立 target、固定核心 12/14 构建新修复
 的校准验收程序；新的 AWQ 已固定在核心 12 执行，其源码和程序保持冻结。旧阶段
@@ -344,7 +350,7 @@ AWQ 已终止，失败原始日志、输入及私有候选报告使用无损 ZIP
 | P0 基线、Tokenizer/数值、Semantic IR、descriptor、manifest、format/provider、Qwen3、原生 Q4 与 benchmark；P1 分片、GGUF、模板、MemoryPlan、profile、量化、CPU 与门禁 | 对应实现及软件回归已存在，新增的真实 Qwen3 覆盖和本报告各源码阶段分别绑定；当前仍需完成最终源码的质量与完整验收 |
 | P0-14 第二个 Dense 模型 | 当前仅验收 Qwen3-0.6B，不新增其它 checkpoint 验收；既有模型的软件回归保留 |
 | P2-1 GPU/NPU/厂商 Kernel Provider | 本轮不新增厂商硬件实测；现有可选后端的软件回归保留，不计作该硬件已验收 |
-| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，`b4d9ee3` GPTQ/AutoRound 已通过；新 Down 修复源码的三算法真实验收待定 |
+| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，新 Down 修复源码的 GPTQ/AutoRound 已通过并复核；AWQ 真实验收待定 |
 | P2-3/4 Streaming、调度、取消/超时/配额、HTTP 生命周期 | 保留既有软件契约；本轮新增 native Q4、并发 4、有界时长、断开及活跃重载实测。未将它扩写为任意模型或 continuous-batch 吞吐验收 |
 | P2-5 QIF 与 v2 方案第 10 节 | 冻结 wire core 的 reader、codec、范围、alias、两 profile、跨语言和资源检查继续通过；QIF benchmark 报告实际加载方式及缓存边界，不声称相对其它格式的通用优势 |
 | P2-6/7 Studio、registry/profile/package、LoRA、绑定与可选 target | 保留已有实现和软件回归；原阶段证据见 [历史实施记录](remaining-implementation.md)。不扩大为本轮新增的硬件或其它真实模型验收 |
