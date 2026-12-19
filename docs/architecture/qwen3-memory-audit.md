@@ -15,7 +15,8 @@ cache 重复一次，基线加回已保留的 KV/attention 容量，避免复用
 实际请求峰值须小于非权重 generation MemoryPlan 加固定 64 KiB 元数据余量；
 结束时存活分配与 KV/工作区容量计数的差值也不得超过该余量。失败结果保留在
 JSON 中并返回非零。报告记录源码、测试可执行文件、计数器源码、模型、协议与
-参考摘要；完整 Model Conformance 执行此测试并保留 JSON/日志，push smoke 不执行。
+参考摘要。独立 `Qwen3 Memory Plan Audit` 在相关 PR、手动和每周执行；完整
+Model Conformance 同样执行此测试并保留 JSON/日志，push smoke 不执行。
 
 此测量不是进程 RSS 或严格 OOM 上限：allocator 元数据、realloc 内部复制、非 Rust
 分配、模型加载和系统/其它进程不在计数内。原子计数覆盖本进程全部 Rust 线程，
