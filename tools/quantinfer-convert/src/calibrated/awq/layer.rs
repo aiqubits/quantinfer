@@ -291,6 +291,32 @@ fn guarded_clipping(
     Ok((plan, baseline, candidate, candidate <= baseline))
 }
 
+fn concatenate(input: &[Tensor]) -> Result<Tensor, String> {
+    let width = input
+        .first()
+        .ok_or("AWQ has no observations")?
+        .shape()
+        .dims()[1];
+    let rows = input
+        .iter()
+        .try_fold(0usize, |sum, t| sum.checked_add(t.shape().dims()[0]))
+        .ok_or("AWQ clipping row count overflows")?;
+    let mut values = Vec::new();
+    values
+        .try_reserve_exact(
+            rows.checked_mul(width)
+                .ok_or("AWQ clipping shape overflows")?,
+        )
+        .map_err(|e| e.to_string())?;
+    for tensor in input {
+        if tensor.shape().dims()[1] != width {
+            return Err("AWQ clipping observation width changed".into());
+        }
+        values.extend_from_slice(tensor.as_f32().map_err(|e| e.to_string())?);
+    }
+    Tensor::from_f32(vec![rows, width], values).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,30 +355,4 @@ mod tests {
             assert!((error * error - measured).abs() < 0.0001);
         }
     }
-}
-
-fn concatenate(input: &[Tensor]) -> Result<Tensor, String> {
-    let width = input
-        .first()
-        .ok_or("AWQ has no observations")?
-        .shape()
-        .dims()[1];
-    let rows = input
-        .iter()
-        .try_fold(0usize, |sum, t| sum.checked_add(t.shape().dims()[0]))
-        .ok_or("AWQ clipping row count overflows")?;
-    let mut values = Vec::new();
-    values
-        .try_reserve_exact(
-            rows.checked_mul(width)
-                .ok_or("AWQ clipping shape overflows")?,
-        )
-        .map_err(|e| e.to_string())?;
-    for tensor in input {
-        if tensor.shape().dims()[1] != width {
-            return Err("AWQ clipping observation width changed".into());
-        }
-        values.extend_from_slice(tensor.as_f32().map_err(|e| e.to_string())?);
-    }
-    Tensor::from_f32(vec![rows, width], values).map_err(|e| e.to_string())
 }
