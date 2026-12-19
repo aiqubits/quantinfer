@@ -14,8 +14,17 @@ on:
       - "backends/cpu-simd/**"
       - "crates/quantinfer-core/**"
       - "crates/quantinfer-runtime/**"
-      - "crates/quantinfer-models/**"
+      - "crates/quantinfer-model/**"
+      - "crates/quantinfer-format/**"
+      - "crates/quantinfer-kernel/**"
+      - "crates/quantinfer-quant/**"
+      - "crates/quantinfer/**"
       - "apps/quantinfer-cli/**"
+      - "tools/quantinfer-convert/**"
+      - "model-zoo/manifests/qwen3-0.6b.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
