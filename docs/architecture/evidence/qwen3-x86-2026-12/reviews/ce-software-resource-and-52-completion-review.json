@@ -1,0 +1,150 @@
+{
+  "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+  "actual_PR_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+  "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+  "status": "software_and_resources_passed_AWQ_remaining",
+  "software_CI": {
+    "push": 50550588173,
+    "PR": 50550653643,
+    "all7_each_passed": true,
+    "named_GQA_actual_nonignored": 3,
+    "CI_excerpt": "reviews/gqa-ce1632b-actual-CI-named-tests-excerpt.json",
+    "review": 6426957219
+  },
+  "resources": {
+    "source_head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "memory": {
+      "run": 50550653678,
+      "records": 8,
+      "all_peak_below_unpadded_plan": true,
+      "retained_payload_exact": true
+    },
+    "service": {
+      "run": 50550653743,
+      "seconds": 307.18957520400005,
+      "rounds": 27,
+      "requests": 108,
+      "disconnects": 27,
+      "warm_rss_kib": 1026412,
+      "final_rss_kib": 1026636,
+      "stream_reload_order_verified": true
+    },
+    "passed": true
+  },
+  "prior_52_workload": {
+    "run": 50547418815,
+    "head": "3aa05543b219c060c161f19ef6d30217d9809b77",
+    "actual_checkout": "861b27deb0e9de0593ce26198d6b30cb08367ac5",
+    "all8_jobs_succeeded": true,
+    "artifacts": 15,
+    "cases": 19,
+    "original_raw_processes": 152,
+    "K_numerical_rows": 36,
+    "max_K_logits_error": 0.0,
+    "max_K_KV_error": 0.0,
+    "all15_inventories_equal_previous_full_b4_local": true,
+    "all3_K_numeric_performance_GGUF_file_sha256_match": true,
+    "remote_aggregate_matches_independent": true,
+    "review": 6426957170
+  },
+  "original_new_API_artifacts": [
+    {
+      "id": 17335207854,
+      "name": "qwen3-k-numerics-q6_k",
+      "size_in_bytes": 2587,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335207854",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335207854/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:04:12Z",
+      "expires_at": "2027-03-19T22:23:08Z",
+      "updated_at": "2026-12-19T23:04:12Z",
+      "digest": "sha256:56c62cd18fb0f8f92777a7273bbf9d2f2c14001e7363178cbb2f77ed0017af42",
+      "workflow_run": {
+        "id": 50547418815,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/qwen3-k-numeric-ci-shards",
+        "head_sha": "3aa05543b219c060c161f19ef6d30217d9809b77"
+      }
+    },
+    {
+      "id": 17335073899,
+      "name": "qwen3-workload-complete",
+      "size_in_bytes": 2833,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335073899",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335073899/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:10:06Z",
+      "expires_at": "2027-03-19T22:23:08Z",
+      "updated_at": "2026-12-19T23:10:06Z",
+      "digest": "sha256:4ea00aabce3a354a12907f2630adfe99686e2d82feae2c8535aefca1b0d0ae7c",
+      "workflow_run": {
+        "id": 50547418815,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/qwen3-k-numeric-ci-shards",
+        "head_sha": "3aa05543b219c060c161f19ef6d30217d9809b77"
+      }
+    },
+    {
+      "id": 17334469580,
+      "name": "qwen3-workload-gguf",
+      "size_in_bytes": 55819,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334469580",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334469580/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:05:42Z",
+      "expires_at": "2027-03-19T22:23:08Z",
+      "updated_at": "2026-12-19T23:05:42Z",
+      "digest": "sha256:a827c5cea8833b8c61694203c1443eea9801638a473e37011c7a97865f6a01c2",
+      "workflow_run": {
+        "id": 50547418815,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/qwen3-k-numeric-ci-shards",
+        "head_sha": "3aa05543b219c060c161f19ef6d30217d9809b77"
+      }
+    },
+    {
+      "id": 17335485954,
+      "name": "qwen3-memory-plan-audit",
+      "size_in_bytes": 18097620,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335485954",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335485954/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:07:17Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-19T23:07:17Z",
+      "digest": "sha256:e4eb19714baa7c25518593dcd1f70d60bf851d4ab0d7ec9dc97a090dd76a62a8",
+      "workflow_run": {
+        "id": 50550653678,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
+      }
+    },
+    {
+      "id": 17335905362,
+      "name": "qwen3-service-acceptance",
+      "size_in_bytes": 18400584,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335905362",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335905362/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:09:15Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-19T23:09:15Z",
+      "digest": "sha256:8113492b3ef8d48e035f4f436319970929ee310d4c71ef282f9c93bf751381d1",
+      "workflow_run": {
+        "id": 50550653743,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
+      }
+    }
+  ],
+  "limits": "Prior52modelreports retain actual861b checkout; ce SIMDCLI/defaultconverter byteequivalence is separate; newce AWQproducer stillpending. Original failed AWQs/stability/timeout reports remainfailed. Prepared CPUtest is not actualacceptedAWQparity."
+}
