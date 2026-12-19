@@ -88,11 +88,16 @@ fn whole_model(algorithm: &str) {
         preparation["source_revision"],
         "c1899de289a04d12100db370d81485cdf75e47ca"
     );
-    let dataset = root.join("calibration-tokens.jsonl");
+    let calibration_key = if algorithm == "awq" {
+        "awq_calibration"
+    } else {
+        "calibration"
+    };
+    let dataset = root.join(format!("{calibration_key}-tokens.jsonl"));
     let holdout = root.join("holdout-tokens.jsonl");
     assert_eq!(
         hash_file(&dataset),
-        preparation["calibration"]["tokens_sha256"]
+        preparation[calibration_key]["tokens_sha256"]
     );
     assert_eq!(hash_file(&holdout), preparation["holdout"]["tokens_sha256"]);
     let prompts = tokens(&holdout);
@@ -195,10 +200,13 @@ fn whole_model(algorithm: &str) {
         assert_eq!(quality["grid_points"], 40);
     }
     assert_eq!(quality["eos_token_id"], 151645);
-    assert_eq!(quality["calibration_prompts"], 13);
+    assert_eq!(
+        quality["calibration_prompts"],
+        if algorithm == "awq" { 21 } else { 13 }
+    );
     assert_eq!(
         quality["calibration_token_rows"],
-        preparation["calibration"]["rows"]
+        preparation[calibration_key]["rows"]
     );
     assert_eq!(quality["holdouts"].as_array().unwrap().len(), 6);
     assert_eq!(quality["artifact_parity"], true);

@@ -49,6 +49,25 @@ def main():
                          "prompts": count, "rows": sum(map(len, tokens)),
                          "lengths": list(map(len, tokens))}
     assert token_sets[0].isdisjoint(token_sets[1])
+    # Preserve the original 13/6 development fixtures. AWQ additionally uses
+    # a public calibration cohort selected independently of these holdouts.
+    extra_path = repo / "tests/fixtures/qwen3-calibration/wikitext-validation-512.json"
+    extra = json.loads(extra_path.read_text())
+    assert extra["model_source_revision"] == manifest["source_revision"]
+    assert extra["tokenizer_sha256"] == next(r["sha256"] for r in manifest["artifacts"] if r["path"] == "tokenizer.json")
+    rows = extra["rows"]
+    assert len(rows) == 8 and all(len(row) == 64 for row in rows)
+    assert all(isinstance(token,int) and 0 <= token < len(tokenizer) for row in rows for token in row)
+    assert {tuple(row) for row in rows}.isdisjoint(token_sets[1])
+    original = [json.loads(line)["tokens"] for line in (args.output_dir / "calibration-tokens.jsonl").read_text().splitlines()]
+    combined = original + rows
+    output = args.output_dir / "awq_calibration-tokens.jsonl"
+    with output.open("x") as target:
+        for row in combined:
+            target.write(json.dumps({"tokens":row},separators=(",", ":")) + "\n")
+    report["awq_calibration"] = {"original_fixture_sha256":report["calibration"]["fixture_sha256"],
+        "extra_fixture_sha256":digest(extra_path),"extra_source_sha256":extra["source_sha256"],
+        "tokens_sha256":digest(output),"prompts":len(combined),"rows":sum(map(len,combined)),"lengths":list(map(len,combined))}
     with (args.output_dir / "preparation.json").open("x") as target:
         json.dump(report, target, ensure_ascii=False, indent=2)
         target.write("\n")

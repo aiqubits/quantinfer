@@ -35,3 +35,21 @@ Quality failures retain diagnostic sidecars with all sample measurements and
 projection records while publishing no model. Failure reports explicitly mark
 quality failed and artifact/payload verification false. Task accuracy and
 perplexity remain separate acceptance items.
+
+The 40-point AWQ profile also failed locally (fifth input Top-10 4), while the
+same profile passed on a remote CPU (Top-10 6). Source tensor/token data match,
+but later-layer quantized payloads differ; backend provenance is now reported.
+The complete-projection clipping guard fixes an independently reproduced loss
+problem, but did not resolve this Qwen3 failure.
+
+The next AWQ calibration profile appends eight raw 64-token WikiText validation
+windows to the unchanged 13 conversations (21 samples / 831 rows). These first
+512 validation tokens were selected independently for the public task/mixed
+precision protocol before its model scores were evaluated. The six development
+holdouts and every KL/Top-10 gate remain unchanged. This is an explicit
+calibration-data expansion, not a change to expected validation results.
+`wikitext-validation-512.json` records source revision/SHA, tokenizer SHA,
+selection and attribution. Its derived data retain CC-BY-SA-3.0 / GFDL licensing:
+[WikiText / Salesforce](https://huggingface.co/datasets/Salesforce/wikitext),
+[CC-BY-SA-3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+GPTQ and AutoRound continue using the original 13 calibration conversations.
