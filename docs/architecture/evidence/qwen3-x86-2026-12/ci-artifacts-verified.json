@@ -724,5 +724,14 @@
     "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
     "expires_at": "2027-03-19T19:14:20Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330215252"
+  },
+  {
+    "run": 50538804088,
+    "id": 17330576317,
+    "name": "qwen3-workload-containers",
+    "digest": "sha256:d6ec3841c0e4d63b01130697401270f50235d0f4b48ee41f9f395e9214dceffd",
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "expires_at": "2027-03-19T20:57:19Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17330576317"
   }
 ]
