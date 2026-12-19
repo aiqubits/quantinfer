@@ -21,6 +21,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 -m unittest discover -s benches -p 'test_*.py'
       - run: cargo test --locked -p quantinfer-adapter-candle --features candle
+      - name: Compile native WGPU API without requiring an adapter
+        run: cargo check --locked -p quantinfer-backend-wgpu --features native
       - name: Check calibrated quantization workflow feature
         run: |
           cargo check --locked -p quantinfer-convert --features gptq,awq,autoround
