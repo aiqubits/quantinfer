@@ -1,0 +1,254 @@
+"""Bounded Qwen3 CPU service soak and registry reload across an active stream."""
+import argparse
+import concurrent.futures
+import hashlib
+import json
+from pathlib import Path
+import platform
+import signal
+import statistics
+import subprocess
+import tempfile
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+
+from http_smoke import request, server
+from qwen3_http_chat import metrics
+
+
+EOS_OVERRIDE = 151935
+
+
+def digest(path):
+    with Path(path).open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def memory(process):
+    status = Path(f"/proc/{process.pid}/status")
+    result = {}
+    for line in status.read_text().splitlines():
+        name, _, value = line.partition(":")
+        if name in ("VmRSS", "VmHWM", "Threads"):
+            result[name] = int(value.split()[0])
+    return result
+
+
+def cli_tokens(args, prompt, count, context, samples, label):
+    result = subprocess.run([
+        args.cli, "generate", "--backend", "cpu", "--input", str(args.model),
+        "--tokens", ",".join(map(str, prompt)), "--max-new-tokens", str(count),
+        "--max-sequence-length", str(context), "--eos-token-id", str(EOS_OVERRIDE),
+    ], capture_output=True, text=True, timeout=600)
+    (samples / f"{label}-cli.log").write_text(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stderr
+    values = [json.loads(line.partition("=")[2]) for line in result.stdout.splitlines()
+              if line.startswith("generated_tokens=")]
+    assert len(values) == 1 and len(values[0]) == count, values
+    return values[0]
+
+
+def body(model, prompt, count):
+    return {"model": model, "tokens": prompt, "max_new_tokens": count,
+            "eos_token_id": EOS_OVERRIDE}
+
+
+def stream(base, payload, first=None, disconnect=False):
+    query = urllib.request.Request(base + "/v1/generate",
+                                   data=json.dumps({**payload, "stream": True}).encode(),
+                                   headers={"Content-Type": "application/json"})
+    events = []
+    with urllib.request.urlopen(query, timeout=180) as response:
+        for line in response:
+            if not line.startswith(b"data: "):
+                continue
+            event = json.loads(line[6:])
+            events.append(event)
+            if first is not None:
+                first.set()
+            if disconnect:
+                break
+    assert events
+    assert len({event["request_id"] for event in events}) == 1
+    return {"tokens": [event["token_id"] for event in events],
+            "request_id": events[0]["request_id"], "finished_at": time.monotonic(),
+            "finish_reason": events[-1].get("finish_reason")}
+
+
+def wait_finished(base, count):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        state = metrics(base)
+        if state["quantinfer_requests_finished_total"] == count:
+            return state
+        assert state["quantinfer_requests_finished_total"] < count, state
+        time.sleep(0.05)
+    raise AssertionError(f"request reservations did not drain: {state}, expected={count}")
+
+
+def soak(args, cases, expected, samples):
+    rows, seen, completed = [], set(), 0
+    with server(args.server, "--model", f"qwen3={args.model}", "--max-requests", "4",
+                "--max-batch-sequences", "4", "--max-batch-tokens", "256",
+                "--requests-per-second", "10000", "--request-timeout-ms", "120000") as (base, process, log):
+        try:
+            start = time.monotonic()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                while len(rows) < args.minimum_rounds or time.monotonic() - start < args.duration_seconds:
+                    work = []
+                    for index in range(4):
+                        case_index = (len(rows) + index) % len(cases)
+                        payload = body("qwen3", cases[case_index]["prompt_tokens"], 8)
+                        if index == 0:
+                            future = pool.submit(lambda p=payload: json.loads(request(base, "/v1/generate", p)))
+                        else:
+                            future = pool.submit(stream, base, payload, disconnect=index == 3)
+                        work.append((future, case_index, index == 3))
+                    for future, case_index, disconnected in work:
+                        result = future.result(timeout=180)
+                        assert result["request_id"] not in seen
+                        seen.add(result["request_id"])
+                        if disconnected:
+                            assert result["tokens"] == expected[case_index][:1], result
+                        else:
+                            assert result["tokens"] == expected[case_index], result
+                            assert result["finish_reason"] == "length", result
+                        completed += 1
+                    state = wait_finished(base, completed)
+                    assert state["quantinfer_requests_total"] == completed, state
+                    assert state["quantinfer_requests_rejected_total"] == 0, state
+                    rows.append({"round": len(rows) + 1, "memory": memory(process), "metrics": state})
+                    print(f"soak_round={len(rows)} requests={completed} rss_kib={rows[-1]['memory']['VmRSS']}", flush=True)
+            assert state["quantinfer_batched_forward_steps_total"] > 0, state
+            active_seconds = time.monotonic() - start
+        finally:
+            (samples / "soak-server.log").write_text(log.read_text())
+    warm = statistics.median(row["memory"]["VmRSS"] for row in rows[:5])
+    final = statistics.median(row["memory"]["VmRSS"] for row in rows[-5:])
+    # Fixed before execution: allow 10% plus 32 MiB after five warm-up rounds.
+    limit = warm * 1.10 + 32 * 1024
+    assert final <= limit, (warm, final, limit)
+    return {"seconds": active_seconds, "rounds": len(rows), "requests": completed,
+            "disconnects": len(rows), "concurrency": 4, "samples": rows,
+            "warm_rss_kib": warm, "final_rss_kib": final, "maximum_final_rss_kib": limit,
+            "all_reservations_drained": True, "rss_gate_passed": True}
+
+
+def reload_during_stream(args, thinking, english, expected_english, samples):
+    expected = cli_tokens(args, thinking["prompt_tokens"], args.reload_tokens, 1024, samples, "reload")
+    with tempfile.TemporaryDirectory() as root:
+        registry = Path(root) / "registry.json"
+        registry.write_text(json.dumps({"qwen3": {"path": str(args.model)}}))
+        with server(args.server, "--model-registry", str(registry),
+                    "--max-requests", "2", "--request-timeout-ms", "180000",
+                    "--requests-per-second", "10000", context_length=1024) as (base, process, log):
+            def ids():
+                return [entry["id"] for entry in json.loads(request(base, "/v1/models"))["data"]]
+
+            def reload(entries, message):
+                offset = len(log.read_text())
+                registry.write_text(json.dumps(entries))
+                process.send_signal(signal.SIGHUP)
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    if message in log.read_text()[offset:]:
+                        return time.monotonic()
+                    time.sleep(0.05)
+                raise AssertionError(log.read_text())
+
+            try:
+                before = memory(process)
+                first = threading.Event()
+                with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                    old = pool.submit(stream, base, body("qwen3", thinking["prompt_tokens"], args.reload_tokens), first)
+                    assert first.wait(timeout=120), "stream never produced its first token"
+                    first_at = time.monotonic()
+                    failed_at = reload({"replacement": {"path": str(Path(root) / "missing.qif")}},
+                                       "model registry reload failed")
+                    assert ids() == ["qwen3"]
+                    assert not old.done(), "stream completed before reload overlap was established"
+                    assert metrics(base)["quantinfer_requests_finished_total"] == 0
+                    succeeded_at = reload({"replacement": {"path": str(args.model), "revision": "2"}},
+                                          "model registry reloaded")
+                    during = memory(process)
+                    assert ids() == ["replacement"]
+                    assert not old.done(), "stream completed before the successful registry swap"
+                    active_state = metrics(base)
+                    assert active_state["quantinfer_requests_finished_total"] == 0, active_state
+                    try:
+                        request(base, "/v1/generate", body("qwen3", english["prompt_tokens"], 8))
+                    except urllib.error.HTTPError as error:
+                        assert error.code == 404, error.code
+                    else:
+                        raise AssertionError("removed model still admitted a new request")
+                    new = json.loads(request(base, "/v1/generate", body("replacement", english["prompt_tokens"], 8)))
+                    assert new["tokens"] == expected_english, new
+                    previous = old.result(timeout=600)
+                assert previous["tokens"] == expected, previous
+                assert previous["finish_reason"] == "length", previous
+                assert previous["request_id"] != new["request_id"]
+                assert first_at <= failed_at < succeeded_at < previous["finished_at"]
+                state = wait_finished(base, 2)
+                assert state["quantinfer_generated_tokens_total"] == args.reload_tokens + 8, state
+                after = memory(process)
+                return {"tokens": args.reload_tokens, "first_at": first_at, "failed_reload_at": failed_at,
+                        "successful_reload_at": succeeded_at, "stream_finished_at": previous["finished_at"],
+                        "old_stream_bit_exact": True, "new_alias_works": True, "removed_alias_rejected": True,
+                        "failed_reload_preserved_registry": True, "metrics_during_reload": active_state, "metrics": state,
+                        "memory_before": before, "memory_during": during, "memory_after": after}
+            finally:
+                (samples / "reload-server.log").write_text(log.read_text())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--server", required=True)
+    parser.add_argument("--cli", required=True)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--reference", type=Path, required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--duration-seconds", type=int, default=300)
+    parser.add_argument("--minimum-rounds", type=int, default=10)
+    parser.add_argument("--reload-tokens", type=int, default=512)
+    args = parser.parse_args()
+    if not 1 <= args.duration_seconds <= 3600 or args.minimum_rounds < 10:
+        parser.error("duration must be 1..3600 seconds and minimum-rounds at least 10")
+    if not 128 <= args.reload_tokens <= 768:
+        parser.error("reload-tokens must be 128..768")
+    if platform.machine().lower() not in ("x86_64", "amd64") or not hasattr(signal, "SIGHUP"):
+        parser.error("this acceptance profile requires x86_64 Linux with SIGHUP")
+    if args.report.exists():
+        parser.error("report already exists; use a new evidence destination")
+    args.model = args.model.resolve()
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    samples = args.report.with_suffix(".samples")
+    samples.mkdir(exist_ok=False)
+    reference = json.loads(args.reference.read_text())
+    assert reference["source_revision"] == "c1899de289a04d12100db370d81485cdf75e47ca"
+    cases = {case["name"]: case for case in reference["cases"]}
+    chosen = [cases[name] for name in ("english", "chinese_history", "thinking")]
+    report = {"source_revision": reference["source_revision"], "artifact_sha256": digest(args.model),
+              "server_sha256": digest(args.server), "cli_sha256": digest(args.cli),
+              "driver_sha256": digest(__file__), "reference_sha256": digest(args.reference),
+              "http_helper_sha256": digest(Path(__file__).with_name("http_smoke.py")),
+              "duration_target_seconds": args.duration_seconds, "minimum_rounds": args.minimum_rounds,
+              "reload_tokens": args.reload_tokens, "eos_override": EOS_OVERRIDE,
+              "platform": platform.platform(), "passed": False}
+    try:
+        expected = [cli_tokens(args, case["prompt_tokens"], 8, 64, samples, case["name"]) for case in chosen]
+        report["soak"] = soak(args, chosen, expected, samples)
+        report["reload"] = reload_during_stream(args, cases["thinking"], cases["english"], expected[0], samples)
+        report["passed"] = True
+        print("qwen3_service_soak_ok", flush=True)
+    except Exception:
+        report["error"] = traceback.format_exc()
+        raise
+    finally:
+        args.report.write_text(json.dumps(report, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

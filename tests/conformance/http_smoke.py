@@ -14,12 +14,12 @@ import urllib.request
 
 
 @contextlib.contextmanager
-def server(binary, *args):
+def server(binary, *args, context_length=64):
     with tempfile.TemporaryDirectory() as logs:
         log_path = Path(logs) / "server.log"
         with log_path.open("w") as log:
             process = subprocess.Popen(
-                [binary, "--bind", "127.0.0.1:0", "--context-length", "64", *args],
+                [binary, "--bind", "127.0.0.1:0", "--context-length", str(context_length), *args],
                 stdout=log, stderr=log,
             )
         try:

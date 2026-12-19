@@ -729,6 +729,23 @@ jobs:
       - name: Remove temporary Qwen3 sequence artifact
         run: |
           rm -- qwen3-sequence-f32.qif
+      - name: Gate sustained Qwen3 CPU service and in-flight registry reload
+        shell: bash
+        run: |
+          # Native row-major Q4 keeps scalar/SIMD arithmetic identical, without
+          # changing the CLI build used by the subsequent paired benchmarks.
+          target/release/quantinfer-convert --config qwen3/config.json \
+            --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+            --tokenizer-config qwen3/tokenizer_config.json --quantize q4_0 \
+            --output qwen3-service-model.qif
+          duration=300
+          if [[ '${{ github.event_name }}' == schedule ]]; then duration=900; fi
+          python3 tests/conformance/qwen3_service_soak.py \
+            --cli target/release/quantinfer-cli --server target/release/quantinfer-server \
+            --model qwen3-service-model.qif --reference qwen3-sequence-reference.json \
+            --duration-seconds "$duration" --report qwen3-service-quality.json \
+            | tee qwen3-service-quality.log
+          rm -- qwen3-service-model.qif
       - name: Record Qwen3 F32, Q8_0 and Q4_0 benchmarks
         run: |
           manifest=model-zoo/manifests/qwen3-0.6b.json
@@ -820,6 +837,9 @@ jobs:
             qwen3-sequence-*.json
             qwen3-sequence-quality.log
             qwen3-http-chat-quality.json
+            qwen3-service-*.json
+            qwen3-service-*.log
+            qwen3-service-*.samples/*.log
             qwen3-*-cpu-execution.*
             qwen3-packed-q4-quality.*
             qwen3-*-benchmark.txt
