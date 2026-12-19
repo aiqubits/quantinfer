@@ -153,6 +153,6 @@ fn qwen3_sequence_logits_and_chunked_kv_match_independent_reference() {
     }
     if let Some(path_out) = env::var_os("QUANTINFER_QWEN3_SEQUENCE_REPORT") {
         let digest = sha256_reader(&mut fs::File::open(path).unwrap()).unwrap();
-        fs::write(path_out, serde_json::to_vec_pretty(&json!({"source_revision":reference["source_revision"],"artifact_sha256":digest,"cases":reports})).unwrap()).unwrap();
+        fs::write(path_out, serde_json::to_vec_pretty(&json!({"source_commit":env::var("GITHUB_SHA").ok(),"passed":true,"source_revision":reference["source_revision"],"artifact_sha256":digest,"cases":reports})).unwrap()).unwrap();
     }
 }

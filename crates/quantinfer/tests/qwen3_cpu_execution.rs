@@ -172,6 +172,6 @@ fn qwen3_native_cpu_dispatch_preserves_logits_tokens_and_kv() {
     }
     if let Some(output) = env::var_os("QUANTINFER_QWEN3_CPU_REPORT") {
         let digest = sha256_reader(&mut fs::File::open(path).unwrap()).unwrap();
-        fs::write(output, serde_json::to_vec_pretty(&json!({"source_revision":reference["source_revision"],"artifact_sha256":digest,"output_rows":output_rows,"cache_state":"uncontrolled","workloads":reports})).unwrap()).unwrap();
+        fs::write(output, serde_json::to_vec_pretty(&json!({"source_commit":env::var("GITHUB_SHA").ok(),"passed":true,"source_revision":reference["source_revision"],"artifact_sha256":digest,"output_rows":output_rows,"cache_state":"uncontrolled","workloads":reports})).unwrap()).unwrap();
     }
 }

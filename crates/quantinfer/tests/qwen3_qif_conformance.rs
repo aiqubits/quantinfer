@@ -208,6 +208,6 @@ fn default_qwen3_qif_publication_preserves_all_weights_prompt_logits_generation_
         fs::remove_file(baseline).unwrap();
     }
     if let Some(path) = env::var_os("QUANTINFER_QWEN3_QIF_REPORT") {
-        fs::write(path, serde_json::to_vec_pretty(&json!({"model_id":manifest["model_id"],"source_revision":manifest["source_revision"],"records":reports})).unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec_pretty(&json!({"source_commit":env::var("GITHUB_SHA").ok(),"passed":true,"model_id":manifest["model_id"],"source_revision":manifest["source_revision"],"records":reports})).unwrap()).unwrap();
     }
 }
