@@ -43,7 +43,7 @@ fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head()
 }
 
 #[test]
-fn decode_uses_output_parallelism_and_reuses_the_worker_pool() {
+fn decode_partitions_outputs_and_reuses_the_worker_pool() {
     use std::collections::HashSet;
     use std::sync::{Arc, Mutex};
     let backend = CpuScalar::with_config(CpuRuntimeConfig {
@@ -66,9 +66,13 @@ fn decode_uses_output_parallelism_and_reuses_the_worker_pool() {
             1,
             inner,
             columns,
-            |output, index, left, _| {
+            |output, index, left, start| {
                 if index == 0 {
-                    observed.lock().unwrap().insert(std::thread::current().id());
+                    observed.lock().unwrap().insert((
+                        start,
+                        output.len(),
+                        std::thread::current().id(),
+                    ));
                 }
                 for value in output {
                     *value += left;
@@ -78,10 +82,26 @@ fn decode_uses_output_parallelism_and_reuses_the_worker_pool() {
         )
         .unwrap();
     assert_eq!(output, vec![512.0; columns]);
-    let observed = observed.into_inner().unwrap();
-    assert!(observed.is_subset(&workers));
+    let mut observed: Vec<_> = observed.into_inner().unwrap().into_iter().collect();
+    observed.sort_by_key(|(start, _, _)| *start);
+    let mut covered = 0;
+    for (start, length, _) in &observed {
+        assert_eq!(*start, covered);
+        assert!(*length <= 256);
+        covered += length;
+    }
+    assert_eq!(covered, columns);
+    assert!(observed.len() > 1);
+    // Rayon may let one worker finish short tasks before others wake up.
+    // Assert pool dispatch and independent partitions, not scheduling timing.
     if backend.effective_threads() > 1 {
-        assert!(observed.len() > 1);
+        assert!(observed
+            .iter()
+            .all(|(_, _, worker)| workers.contains(worker)));
+    } else {
+        assert!(observed
+            .iter()
+            .all(|(_, _, worker)| *worker == std::thread::current().id()));
     }
 }
 
