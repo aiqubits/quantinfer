@@ -101,6 +101,22 @@ typed metadata and nonprojection bytes, and publishes only after quality gates,
 full verification and exact reload parity. See the
 [workflow and resource boundaries](../../tools/quantinfer-convert/README.md).
 
+The workflow retains corpus hidden states between layers and observes each
+projection group through the current layer's actual attention/FFN blocks.
+Q/K/V, output, gate/up, and down inputs therefore still reflect previously
+quantized groups, without replaying the entire model for each observation.
+The statistics budget also bounds retained activation workspace. A separate
+full-model replay oracle checks exact payloads and outputs on Qwen3/Llama,
+native/GGML layouts, and four/eight-bit weights.
+
+Pinned Qwen3-0.6B acceptance is provided separately by
+`qwen3_quantization_conformance` and the `Qwen3 Calibrated Quantization`
+workflow. Its [fixed inputs](../../tests/fixtures/qwen3-calibration/README.md)
+cover 13 calibration conversations and six independent holdouts. The pre-EOS-fix run met its numeric and container gates (maximum KL 0.0577044,
+minimum Top-10 overlap 6). Review found that the evaluator used an architecture
+spec without EOS IDs; it now reads artifact tokenizer IDs and records them.
+The corrected full workflow still needs final real-model acceptance.
+
 The separate whole-model conformance test quantizes all 210 SmolLM2 projections,
 using 13 declared calibration prompts (159 token rows) and four validation
 inputs. It keeps KL <= 0.5 nats and Top-10 overlap >= 6 per input; the stricter

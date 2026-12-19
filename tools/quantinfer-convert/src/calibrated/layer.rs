@@ -1,12 +1,11 @@
 //! Shared dense layer execution for sequential offline calibration.
 use super::model;
 use quantinfer::{
-    cpu::CpuModel,
+    cpu::{CpuModel, CpuScalar},
     kernel::KernelBackend,
     model::{ModelSpec, TensorRole},
     runtime::{LinearWeight, ProjectionObserver, RuntimeError},
 };
-use quantinfer_backend_cpu::CpuScalar;
 use quantinfer_core::Tensor;
 use std::mem::size_of;
 use TensorRole::*;

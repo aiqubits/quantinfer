@@ -17,7 +17,7 @@
 | 最后位置 logits / 分块 Prefill | 已增加 `forward_last`、`prefill_last`、`generate_stream_with_prefill`，接入 facade、CLI、流式 API 与 DecodeSession；MemoryPlan 区分完整 forward 和最后位置生成，CLI 接受 `--prefill-chunk-size`。Dense 分块 Prefill 已进一步改为整个 prompt 仅投影最后一行一次，专项 spy 验证通过；最新路径的 26/46/15/256-token 独立参考已通过（136.62 秒，含并发开发负载），logits 最大误差仍为 0.00013041496；2K 参考另列于上行 |
 | 常驻权重和内存效率 | 已限制 KV 的几何增长不超出非 2 次幂的逻辑容量，并增加 retained KV / attention workspace 的实际分配量及 CLI profile 字段，13-token 容量回归通过。CPU 已接入 Q4_0 packed 常驻表示，单块 36 → 20 字节；所有 196 投影从 472.5 → 262.5 MiB，两个提示的全 logits、生成和 KV 逐位一致，原生 QIF/旧 GGUF 均通过。Linux 三次独立进程的加载后 RSS 中位数 1722.2 → 1521.9 MiB（-11.6%），预先设置的 ≤0.95 比值通过；峰值约 1842 MiB，未降低。新增 CLI 权重估计/加载后 RSS 字段。后续共享 tied head 已通过单独验收：避免 593.5 MiB 的独立 F32 head，两个 Q4 提示的全 logits/生成/KV 逐位一致；F32 四类独立参考误差仍不超过 0.00013041496。三次配对进程 RSS 中位数 1558380 → 950640 KiB（-39.0%），峰值 1886208 → 1278604 KiB（-32.2%），预声明 RSS/峰值/延迟/吞吐门槛均通过。其它工作区计量继续推进 |
 | 目标工作负载性能门禁 | 现有短提示/单线程基线保留；多上下文、线程、实际 ISA、QIF profile/codec 与 K-quant 的质量/性能/RSS矩阵仍待扩展 |
-| Qwen3 高级量化与 mixed precision | 已有算法实现保留；Qwen3 整模型校准、留出质量、容器 parity、资源预算以及任务/困惑度验收仍待完成 |
+| Qwen3 高级量化与 mixed precision | GPTQ 逐层激活复用已通过与全模型重放的两架构/布局/位宽逐位对照。13 条校准（319 rows）和 6 条固定留出（153 rows）的阈值仍为 KL ≤0.5、Top-10 ≥6。pre-EOS GPTQ 本地 196 投影通过（3073.91 秒，最大 KL 0.0577044，最小 Top-10=6）；pre-EOS AutoRound 远端通过（740.51 秒，最大 KL 0.139568，最小 Top-10=8）。AWQ 20 点 profile 在第 5 条 Top-10=5 失败，旧 CI 的 tee 曾吞掉退出码；已补 pipefail，并采用含旧候选的 40 点校准搜索待复验。发现评估器从未填 EOS 的 architecture spec 取值，已改读 artifact tokenizer，补回归和 EOS 记录；质量失败保留诊断但不发布模型。最终 EOS/新搜索 profile 的真实验收、mixed precision、任务/困惑度仍待完成 |
 | 后续 CPU 与服务工作 | GQA/RoPE/工作区优化、KV 低精度、大 GGUF 流式转码仍待实施与测量。Qwen3 基础服务生命周期已实测通过；长时间压力、重载期间的请求保持和更复杂资源组合继续单列 |
 
 本轮构建、下载和参考环境位于当前 workspace 与 `/tmp/quantinfer-qwen3-acceptance`；
@@ -85,11 +85,27 @@ CLI 加载后估算扣除实际共享量，加载前的预算仍保守计入独�
 
 ### 当前后续优先级
 
+AWQ `fa25eaa` 的本地 40 点配置实际失败：第 5 个验证提示（报告 sample 4）
+Top-10 重合 4 < 6，KL 0.0001435996421；完整失败报告与原始日志已保留，未发布模型。
+后续找到独立的裁剪目标反例：两组误差的交叉项使 group-local loss 下降时，完整投影
+MSE 可从约 0.05536 上升至 0.06644。当前增加最终 F16 码表的完整投影重建检查，
+仅接受不增加校准投影 MSE 的裁剪，并在报告中保留候选 loss 与实际采用标记。
+该修复不能直接声称解决 Qwen3 留出失败；固定数据、40 点配置及 KL/Top-10 门槛不变，
+仍须重新执行整模型验收。
+
+同一 `fa25eaa` 的远端 AWQ 40 点配置实际通过（2382.32 秒，第 5 个提示 Top-10=6），
+与本地失败分开保留。核对发现源 311 项 tensor、全部投影的 core F32 hash 和两份
+tokenized 数据相同，最终 196 项中 188 项量化 payload 不同；第 0 层搜索一致，后续
+微小浮点差异逐层传递。默认 CPU 自动 ISA 分派可能参与此差异，尚不将其作为已证实
+根因。新增报告字段记录 producer 可执行文件 SHA、CPU 型号、requested/effective ISA、
+实际 kernel 选择与线程数，重读验证使用相同 provenance 格式；未因此忽略本地失败。
+
 `3c591e6` 的 Qwen3 专项远端 run `50475546040` 已完成数值、QIF、2K、驻留与
 线程/ISA 对照，但 Q4_0 原有短提示配对性能失败：Prefill 1.823、Decode 延迟 2.135、
 吞吐 0.468 倍基线。F32/Q8_0 的配对门禁通过。此结果阻止 PR #34 合入，不能将
-数值或 RSS 通过抵消性能失败。正在将 packed Q4 scalar 路径改为每块解码一次再累加，
-保留原有加法顺序、尾块及驻留压缩；修复后的性能与完整远端验收另行核对，门槛不变。
+数值或 RSS 通过抵消性能失败。`7bc22c5` 已将 packed Q4 scalar 路径改为每块解码一次再累加，
+保留原有加法顺序、尾块及驻留压缩；本地同 artifact 三次固定单核配对通过（Prefill 0.212、
+Decode 延迟 0.310、吞吐 3.230、峰值 RSS 0.742 倍旧基线），完整远端验收另行核对，门槛不变。
 
 1. **P0：固化交付证据。** QIF 36 组、2K 上下文、CPU 线程/ISA、服务基础生命周期和 Packed 驻留已分别通过；
    继续补齐完整产物清单、源码阶段归档和本批远端 CI，不能将此前提交的 CI 转记为本批通过。
