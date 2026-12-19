@@ -15,6 +15,16 @@ enum Block {
     Linear,
 }
 
+impl Block {
+    fn quantized_companions(self) -> &'static [TensorRole] {
+        match self {
+            Self::Attention => &[OutputProjection],
+            Self::FeedForward => &[DownProjection],
+            Self::Linear => &[],
+        }
+    }
+}
+
 impl Layer<'_> {
     fn evaluate(&self, input: &Tensor, block: Block, linear: &Tensor) -> Result<Tensor, String> {
         match block {
@@ -46,34 +56,80 @@ impl Layer<'_> {
         for x in input {
             statistics.observe_rows(x).map_err(|e| e.to_string())?;
         }
+        let companions: Vec<_> = block
+            .quantized_companions()
+            .iter()
+            .filter(|role| !roles.contains(role))
+            .map(|&role| Ok((role, self.weight(role)?.clone())))
+            .collect::<Result<_, String>>()?;
+        if !companions.is_empty() {
+            let elements = originals
+                .iter()
+                .chain(companions.iter().map(|(_, w)| w))
+                .try_fold(0usize, |sum, w| {
+                    sum.checked_add(w.shape().num_elements().map_err(|e| e.to_string())?)
+                        .ok_or_else(|| "AWQ scale context size overflows".to_owned())
+                })?;
+            let outputs = input.iter().try_fold(0usize, |sum, x| {
+                sum.checked_add(x.shape().num_elements().map_err(|e| e.to_string())?)
+                    .ok_or_else(|| "AWQ scale context outputs overflow".to_owned())
+            })?;
+            let workspace = elements
+                .checked_mul(24)
+                .and_then(|n| outputs.checked_mul(16)?.checked_add(n))
+                .ok_or("AWQ scale context workspace overflows")?;
+            if workspace > provider.options().maximum_workspace_bytes {
+                return Err("AWQ scale context exceeds workspace budget".into());
+            }
+        }
         let reference: Vec<_> = input
             .iter()
             .map(|x| self.evaluate(x, block, &originals[0]))
             .collect::<Result<_, _>>()?;
-        let result = provider.search_scales(&weights, &statistics, |candidate| {
-            let evaluate = || -> Result<f64, String> {
-                let linear = if matches!(block, Block::Linear) {
-                    candidate
-                        .into_iter()
-                        .next()
-                        .ok_or("AWQ candidate has no projection")?
-                } else {
-                    for (&role, weight) in roles.iter().zip(candidate) {
-                        self.set_weight(role, weight)?;
-                    }
-                    // The block path reads the temporary weights from the model.
-                    return self.mean_loss(input, &reference, block, &originals[0]);
-                };
-                self.mean_loss(input, &reference, block, &linear)
-            };
-            evaluate().map_err(QuantizationError::InvalidInput)
-        });
+        let result = (|| {
+            // Scale candidates must see the packed companion used by the
+            // eventual block, rather than an unquantized downstream weight.
+            for (role, weight) in &companions {
+                let packed = provider
+                    .quantize_transformed(weight)
+                    .map_err(|e| e.to_string())?;
+                model::replace_projection(
+                    self.model,
+                    self.index,
+                    *role,
+                    packing::runtime_weight(packed)?,
+                )?;
+            }
+            provider
+                .search_scales(&weights, &statistics, |candidate| {
+                    let evaluate = || -> Result<f64, String> {
+                        let linear = if matches!(block, Block::Linear) {
+                            candidate
+                                .into_iter()
+                                .next()
+                                .ok_or("AWQ candidate has no projection")?
+                        } else {
+                            for (&role, weight) in roles.iter().zip(candidate) {
+                                self.set_weight(role, weight)?;
+                            }
+                            // The block path reads the temporary weights from the model.
+                            return self.mean_loss(input, &reference, block, &originals[0]);
+                        };
+                        self.mean_loss(input, &reference, block, &linear)
+                    };
+                    evaluate().map_err(QuantizationError::InvalidInput)
+                })
+                .map_err(|e| format!("AWQ layer {} {roles:?} scale search: {e}", self.index))
+        })();
         if !matches!(block, Block::Linear) {
             for (&role, original) in roles.iter().zip(originals) {
                 self.set_weight(role, original)?;
             }
         }
-        result.map_err(|e| format!("AWQ layer {} {roles:?} scale search: {e}", self.index))
+        for (role, original) in companions {
+            self.set_weight(role, original)?;
+        }
+        result
     }
 
     fn mean_loss(
@@ -148,7 +204,8 @@ impl Layer<'_> {
         self.fold(roles, upstream, &plan)?;
         Ok(
             json!({"layer":self.index,"roles":roles,"upstream":upstream,"ratio":plan.ratio,
-            "loss":plan.loss,"candidate_losses":plan.candidate_losses}),
+            "loss":plan.loss,"candidate_losses":plan.candidate_losses,
+            "quantized_companion_roles":block.quantized_companions()}),
         )
     }
 
@@ -466,6 +523,115 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/tests/support/calibrated_fixture.rs"
         ));
+    }
+
+    #[test]
+    fn scale_search_uses_packed_down_projection_and_restores_weights() {
+        let raw = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-scale-objective/counterexample.f32"
+        ));
+        let manifest: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/awq-scale-objective/counterexample.json"
+        )))
+        .unwrap();
+        assert_eq!(
+            quantinfer_format::sha256_hex(raw),
+            manifest["fixture_sha256"]
+        );
+        let values: Vec<_> = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        let mut offset = 0;
+        let mut tensor = |rows: usize, cols: usize| {
+            let end = offset + rows * cols;
+            let result = Tensor::from_f32(vec![rows, cols], values[offset..end].to_vec()).unwrap();
+            offset = end;
+            result
+        };
+        let input = vec![tensor(8, 64)];
+        let originals = [tensor(64, 128), tensor(64, 128), tensor(128, 64)];
+        assert_eq!(offset, values.len());
+        let reader = quantinfer_format::GgufReader::open(fixture::model("qwen3", false)).unwrap();
+        let mut model = quantinfer::cpu::CpuModel::from_gguf(&reader, None, None).unwrap();
+        let mut layer = Layer {
+            model: &mut model,
+            index: 0,
+            context: 16,
+        };
+        let all_roles = [GateProjection, UpProjection, DownProjection];
+        for (&role, w) in all_roles.iter().zip(&originals) {
+            layer.set_weight(role, w.clone()).unwrap();
+        }
+        let provider = AwqProvider::new(AwqOptions {
+            grid_points: 40,
+            ..Default::default()
+        })
+        .unwrap()
+        .with_group_scale_refinement(true);
+        let reference = layer.block_reference(&input, Block::FeedForward).unwrap();
+        let mut stats = AwqCalibration::new(64, 64 * 8).unwrap();
+        stats.observe_rows(&input[0]).unwrap();
+        let packed_down =
+            packing::runtime_weight(provider.quantize_transformed(&originals[2]).unwrap()).unwrap();
+        let mut actual_losses = Vec::new();
+        // Reproduce the previous floating-companion objective, while separately
+        // measuring every candidate against the packed downstream projection.
+        let old = provider
+            .search_scales(&[&originals[0], &originals[1]], &stats, |candidate| {
+                let result = (|| -> Result<f64, String> {
+                    for (&role, w) in all_roles[..2].iter().zip(candidate) {
+                        layer.set_weight(role, w)?;
+                    }
+                    let loss =
+                        layer.mean_loss(&input, &reference, Block::FeedForward, &input[0])?;
+                    model::replace_projection(layer.model, 0, DownProjection, packed_down.clone())?;
+                    actual_losses.push(layer.mean_loss(
+                        &input,
+                        &reference,
+                        Block::FeedForward,
+                        &input[0],
+                    )?);
+                    layer.set_weight(DownProjection, originals[2].clone())?;
+                    Ok(loss)
+                })();
+                result.map_err(QuantizationError::InvalidInput)
+            })
+            .unwrap();
+        for (&role, w) in all_roles.iter().zip(&originals) {
+            layer.set_weight(role, w.clone()).unwrap();
+        }
+        let plan = layer
+            .search(&provider, &all_roles[..2], &input, Block::FeedForward)
+            .unwrap();
+        let old_index = manifest["selected_with_floating_down"].as_u64().unwrap() as usize;
+        let new_index = manifest["selected_with_packed_down"].as_u64().unwrap() as usize;
+        assert_eq!(old.ratio, old_index as f64 / 40.);
+        assert_eq!(plan.ratio, new_index as f64 / 40.);
+        assert!(actual_losses[old_index] > plan.loss * 1.02);
+        for (got, key) in [
+            (actual_losses[old_index], "actual_loss_at_old_selection"),
+            (plan.loss, "actual_best_loss"),
+        ] {
+            let expected = manifest[key].as_f64().unwrap();
+            assert!(
+                (got - expected).abs() < expected * 1e-4,
+                "{key}: {got} vs {expected}"
+            );
+        }
+        for (&role, w) in all_roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), w);
+        }
+        assert!(layer
+            .search(&provider, &all_roles[..2], &[], Block::FeedForward)
+            .is_err());
+        for (&role, w) in all_roles.iter().zip(&originals) {
+            assert_eq!(layer.weight(role).unwrap(), w);
+        }
     }
 
     #[test]

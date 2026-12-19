@@ -95,6 +95,7 @@ jobs:
             python tests/conformance/awq_reference.py --refined \
               --check tests/golden/awq-signed-f16-refined-profile.json --output awq-refined-reference.json
             python tests/conformance/awq_block_clipping_reference.py > awq-block-reference.json
+            python tests/conformance/awq_scale_objective_reference.py > awq-scale-reference.json
           fi
           cargo build --release --locked -p quantinfer-convert --features '${{ matrix.algorithm }},quantinfer/cpu-simd'
           target/release/quantinfer-convert --config qwen3/config.json \
@@ -124,3 +125,4 @@ jobs:
             *-acceptance.log
             awq-refined-reference.json
             awq-block-reference.json
+            awq-scale-reference.json

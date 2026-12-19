@@ -154,6 +154,15 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
                         let scales = report["scale_searches"].as_array().unwrap();
                         assert_eq!(scales.len(), if kv_heads == 2 { 6 } else { 8 });
                         for row in scales {
+                            let companions = row["quantized_companion_roles"].as_array().unwrap();
+                            let expected = if row["roles"][0] == "QueryProjection" {
+                                vec![serde_json::json!("OutputProjection")]
+                            } else if row["roles"][0] == "GateProjection" {
+                                vec![serde_json::json!("DownProjection")]
+                            } else {
+                                Vec::new()
+                            };
+                            assert_eq!(companions, &expected);
                             let losses = row["candidate_losses"].as_array().unwrap();
                             assert_eq!(losses.len(), 5);
                             let min = losses

@@ -8,6 +8,11 @@ model-level calibration, artifact publication and quality validation.
 The provider searches channel scales from mean absolute calibration
 activations. For each ratio it evaluates the active model operation with
 simulated quantized weights and selects the minimum reconstruction loss.
+For attention and SwiGLU scale search, the converter also packs the companion
+Output or Down projection at that search stage. Leaving that projection in
+floating point can select a worse candidate for quantized execution. The
+floating block remains the reconstruction reference; reports identify the
+quantized companion roles and temporary weights are restored on errors.
 The converter folds the winning scales into adjacent projections and
 normalizations, with compensation that preserves the mathematical function
 before quantization. The clipping search evaluates ten shrink factors

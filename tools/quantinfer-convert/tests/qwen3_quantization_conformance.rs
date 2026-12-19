@@ -199,6 +199,14 @@ fn whole_model(algorithm: &str) {
     if algorithm == "awq" {
         assert_eq!(quality["grid_points"], 40);
         assert_eq!(quality["refine_group_scales"], true);
+        for row in quality["scale_searches"].as_array().unwrap() {
+            let expected = match row["roles"][0].as_str().unwrap() {
+                "QueryProjection" => json!(["OutputProjection"]),
+                "GateProjection" => json!(["DownProjection"]),
+                _ => json!([]),
+            };
+            assert_eq!(row["quantized_companion_roles"], expected);
+        }
         let clipping = quality["clipping_searches"].as_array().unwrap();
         assert_eq!(clipping.len(), 28 * 5);
         for row in clipping {
