@@ -5034,7 +5034,7 @@
       "software_local": "46passed_1existingignored_runtime_lib;231F32_F16_BF16_layout_fixtures;Clippy_fmt_pass",
       "default_converter_byte_equal_f0": true,
       "synthetic_large_transpose_median_ratio": 0.5355358961448301,
-      "real_model_acceptance": "IN_PROGRESS_latestAWQ_and_manualfull_and_independentcompletecloud_pending",
+      "real_model_acceptance": "IN_PROGRESS_manualfull_and_independentcompletecloud_pending",
       "workflows": {
         "push": 50568774606,
         "PR": 50568880315,
@@ -12854,7 +12854,147 @@
         "all_thresholds_inputs_warmups_samples_unchanged": true,
         "source_verified_via_GitHub_REST_run_head_sha": true,
         "no_original_records_replaced": true
-      }
+      },
+      "AWQ_remote": {
+        "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "actual_checkout": "9f334c3afa1ad35884555e21c1a1ebca1eba5343",
+        "tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+        "run": 50568880305,
+        "job": 156035906452,
+        "passed": true,
+        "source_tensors": 311,
+        "projection_payloads_verified": 196,
+        "normalization_payloads_verified": 56,
+        "untouched_payloads_verified": 59,
+        "GQA_scale_records": 112,
+        "clipping_records": 140,
+        "original_inputs_parameters_verified": true,
+        "source_file_identity": {
+          "remote": "33ec8fa23aece93bcc3e0c2152b22e9548f1a20f34d1762b8f2adadf0ae3edc5",
+          "local": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+          "whole_file_equal": false,
+          "logical_source_tensor_hashes_verified": 311
+        },
+        "top10": [
+          7,
+          7,
+          8,
+          10,
+          6,
+          6
+        ],
+        "KL": [
+          0.026455304495052567,
+          7.2412468129651265e-06,
+          0.0017985657833404494,
+          0.06957874882545408,
+          0.00011149381317836023,
+          0.22631868983289452
+        ],
+        "single_package_snapshots": 2,
+        "budget_rejections": 2,
+        "backend": {
+          "architecture": "x86_64",
+          "os": "linux",
+          "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+          "requested_isa": "Avx512",
+          "effective_isa": "Avx512",
+          "requested_threads": 1,
+          "effective_threads": 1,
+          "float_native": {
+            "isa": "Avx512",
+            "kernel": "f32_scaled_add"
+          },
+          "q4_output_rows": {
+            "isa": "Avx512",
+            "kernel": "q4_0_output_dot"
+          },
+          "q8_output_rows": {
+            "isa": "Avx512",
+            "kernel": "q8_0_output_dot"
+          }
+        },
+        "producer_executable_sha256": "dfb1aa065c97b65444a26dcb50daf4404b4b0e7e3b32189750a587531d38bd23",
+        "quality_report_sha256": "2da075b2b1c2212199046d3572e8d9c33bb572f9d9ac1761686bee84c0a87f3f",
+        "whole_model_report_sha256": "69c8acf9736da870cd5b1e94bc0f1a15b92b5527faee7c07282ecdfc15d93724",
+        "payloads_equal_accepted_local_ce": 311,
+        "API_artifact": {
+          "id": 17346242696,
+          "name": "qwen3-awq-acceptance",
+          "size_in_bytes": 265902,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346242696",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346242696/zip",
+          "expired": false,
+          "created_at": "2026-12-20T03:51:04Z",
+          "expires_at": "2027-03-20T02:10:39Z",
+          "updated_at": "2026-12-20T03:51:04Z",
+          "digest": "sha256:b902d4b9ac89f8dc12e0e99ac0895cf5a823851dc894835a6c9a05769bf42414",
+          "workflow_run": {
+            "id": 50568880305,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/gguf-float-transpose-tiles",
+            "head_sha": "eba56783502acc1250fcc7d5526bcec89b2853c7"
+          }
+        },
+        "artifact_identity_scope": "Complete logical tensor payload map; remote harness does not record output whole-file SHA."
+      },
+      "independent_K_numerics": {
+        "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "actual_checkout": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+        "run": 50574283068,
+        "numerical_formats_audited": [
+          "q4_k",
+          "q5_k",
+          "q6_k"
+        ],
+        "all3formats_complete": true,
+        "rows": 32,
+        "records": [
+          {
+            "scheme": "q4_k",
+            "rows": 12,
+            "ISAs": [
+              "Avx2",
+              "Avx512",
+              "Scalar"
+            ],
+            "max_logit_error": 0.0,
+            "max_KV_error": 0.0,
+            "artifact_sha256": "43d07cb1b38e034e0ceb9f886b53411e0e45cdc7aa521433491315830aa78e6b",
+            "report_sha256": "6915c73d4d2b3cc3040a0ada7ef18f691bab59ff72f400b4588f556a4088885d"
+          },
+          {
+            "scheme": "q5_k",
+            "rows": 8,
+            "ISAs": [
+              "Avx2",
+              "Scalar"
+            ],
+            "max_logit_error": 0.0,
+            "max_KV_error": 0.0,
+            "artifact_sha256": "f7f95c6b9e6b5c44e383fc8bdf5db5a18f8f204cd24a0b42997e7313beb1cdb9",
+            "report_sha256": "64475d3d45fb6ae7fc5388df64728d1774ae15803e12507fff7d2dcfcefbaa75"
+          },
+          {
+            "scheme": "q6_k",
+            "rows": 12,
+            "ISAs": [
+              "Avx2",
+              "Avx512",
+              "Scalar"
+            ],
+            "max_logit_error": 0.0,
+            "max_KV_error": 0.0,
+            "artifact_sha256": "3691182a982a5ead5a25934b6cf91be2e5883fe4912e7535a85b0512a18ca6e7",
+            "report_sha256": "4eb4dc83a4342a27a7e1d3ed0ee8535849afc7261f56cf081ddc57832ec9e6fe"
+          }
+        ],
+        "quality_gates_passed": true,
+        "scope": "OnlylistedactualKnumerics;differentjobs/hosts mayexposedifferentISAs. No fullperformance/quality acceptance claim."
+      },
+      "source_plan40_review": "next-candidate-eba5678/AWQ-and-independent-progress/eba5678-two-plan40-source-review.json"
     },
     "AWQ_remote": {
       "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
