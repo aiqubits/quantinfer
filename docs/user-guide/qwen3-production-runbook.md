@@ -9,7 +9,9 @@
 [验收范围](../architecture/qwen3-acceptance-scope.md)与
 [交付核验](../architecture/qwen3-x86-delivery-audit.md)。本文的支持表只描述本流程。
 当前源码 `77c4197` 的原始必需验收已通过，已合入相同整树的 main `299284e`；
-main 流水线与最终交付仍待完成。`<APPROVED_COMMIT>` 应填写实际批准用于部署的提交。
+实际 main 的本轮 Qwen 模型门禁与 CI 也已核验，既有其它 checkpoint 失败单独保留。
+交付文档的实际发布状态由 [PR #57](https://github.com/aiqubits/quantinfer/pull/57)记录；
+`<APPROVED_COMMIT>` 应填写实际批准用于部署的提交。
 
 ## 1. 支持范围
 

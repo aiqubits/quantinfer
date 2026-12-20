@@ -6,7 +6,9 @@ commit 判断覆盖范围；工作流绿色、准备阶段列出的 artifact 或
 
 当前验收源码为 `77c4197`，已随 [PR #56](https://github.com/aiqubits/quantinfer/pull/56)
 合入相同整树的 main `299284e`；其独立本地/云端完整性能、公开七变体、F16、三种高级
-校准与手动 full 报告均已核验。main 流水线及最终发布仍待完成，完整状态与源码边界见
+校准与手动 full 报告均已核验。实际 main 的本轮 Qwen smoke、三种校准与 CI 也已核验；
+既有 SmolLM2 GPTQ 失败单独保留，Model Conformance 不记为全绿。文档发布与最终检查
+通过 [PR #57](https://github.com/aiqubits/quantinfer/pull/57) 的实际记录闭合，源码边界见
 [交付核验](qwen3-x86-delivery-audit.md)。
 
 `Model Conformance` 的 main push 为 smoke；手动执行与定时执行为 full：

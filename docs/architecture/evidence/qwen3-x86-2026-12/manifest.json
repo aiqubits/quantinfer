@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "scoped_acceptance_verified_main366f_publication_tracked_externally",
+  "status": "scoped_source77_main299_runtime_verified_publication_tracked_by_PR57",
   "scope": "Qwen3-0.6B Dense / x86 CPU only",
   "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
   "main_at_collection": "bbe509cb7ef248834d4aaa0300ffa45c1499eb5e",
@@ -79,7 +79,7 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Documentation publication and resulting final-main verification are tracked by actual PR48 merge/check records; this source/main-CI snapshot is frozen before publication."
+    "Own final evidence/documentation commit, its actualpush/PRCI, guardedmerge andresultingmainCI are tracked by PR57; this snapshot intentionally precedes them and does not invent futureSHA/results."
   ],
   "files": [
     {
@@ -10214,13 +10214,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 1136891,
-      "sha256": "0a377cb3484912dc0f074108d82e9787a3272e0338fada7b42cb76c4e768d51e"
+      "bytes": 3232572,
+      "sha256": "2fee142c625bd772be85244fa7e93ca8df2f371cda7f7a97199fd79d67dbc9fc"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 12272955,
-      "sha256": "d70709429332c50a91fe15323ce8d9ad076aabf3758de77f34ae843aaeaa1c43"
+      "bytes": 25802823,
+      "sha256": "9cb7bc2a8d86f050e13a9a1a79fa49b84624352e211ff0521e069a8ed3bbddba"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10314,8 +10314,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 77220,
-      "sha256": "9d067035724588600fca56d3255e6a0d956b574a0718151538517799f0eaf296"
+      "bytes": 111057,
+      "sha256": "dff71734a491fefddded47d81711c25b87471e379eb9ba9014454a33b1665296"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14799,8 +14799,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 789303,
-      "sha256": "f2c145c2e7a46a75e1a407bfefe69c3cda967116fb09a171af33a33902f92b5f"
+      "bytes": 789919,
+      "sha256": "c79c484e4543666e70196cff276ad36b05e74c87a8969109f4f12dea6d035ffc"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -30087,5 +30087,105 @@
     "snapshot_frozen_before_documentation_publication": true,
     "actual_merge_and_resulting_main_CI": "Authoritative actual PR/check records; not predeclared by this snapshot"
   },
-  "pending_scope": "Documentation publication bookkeeping at the source snapshot freeze; follow PR48 for current actual integration/check state."
+  "pending_scope": "Current_delivery is the current source/runtime snapshot; older candidate/publication sections retain their historical identity. Own final publication is resolved by actual PR57 final-head/merge/mainCI records.",
+  "current_delivery": {
+    "status": "All38 in-scope implementation and original source77/main299284e Qwen runtime requirements independently verified; own final documentation publication tracked externally by PR57",
+    "scope": "New real-model acceptance Qwen3-0.6B Dense / x86 CPU only; preserve existing other-model/backend software regressions and their actual failures",
+    "source_head": "77c41977a93166bf25a9b945ee56808ed47421a1",
+    "source_PR": 56,
+    "actual_source_PR_checkout": "9b2b271e754e0fe4a3afc079e6b7f8f2105c0575",
+    "source_tree": "930cd46c6c15678c59feebe28c0fc23ee002bbd7",
+    "actual_source_main_merge": "299284ee763e3c7a71aaa09fe2787a7d7be939a6",
+    "source_main_tree_equal_accepted_source": true,
+    "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "requirements": {
+      "original_plan_rows": 40,
+      "in_scope_implementation_and_bounded_runtime_verified": 38,
+      "outside_new_acceptance": [
+        "P0-14 secondcheckpoint",
+        "P2-1 otherhardware"
+      ],
+      "review_member": "stability-followup/candidate77/two-plan40-current-main-runtime-verified-review.json"
+    },
+    "source77": {
+      "qualification_member": "stability-followup/candidate77/premerge-all-required-scopes-qualification.json",
+      "local_full": "15 artifacts/19 cases/152 original processes, originalfirstattempt passed",
+      "cloud_full": "15/19/152 andstrictaggregate,8API496members,K36 actualScalar/Avx2/Avx512 rows verified",
+      "public": "7variants each2433rawNLL andPIQA32,all311inventories; mixed196 projections/1584914432bytes<=original1584921856",
+      "F16_KV": "F32weights/nativeSINGLEnone/onephysicalcore/2K;4numericcases/fullKV/EOS/9paired;RSSratio.9215988486,decodelatencyratio1.0511375585",
+      "memory": "8actualfresh/reuse requestedRustheap records,not universalRSS/OOM bound",
+      "service": "308.965346seconds/concurrency4/84requests21disconnects/active512reload",
+      "full_manual": "Directsource77 full36QIF/independent2K/CPU36/paired18/heap8/service301.987592s/active512reload/interop",
+      "calibrated": "Original3algorithms/311source/196projections,6holdouts,2containers2budgets;AWQ831/grid40/112GQA/140clip;GPTQ319/group32/damping.01/actorderfalse;AutoRound319/32iterations/4threads"
+    },
+    "actual_source_main": {
+      "terminal_review_member": "stability-followup/candidate77/main-push/main-in-scope-terminal-review.json",
+      "runs": 10,
+      "actual_workflow_conclusions": "9success;ModelConformancefailed onlyunchangedknownSmolLM2GPTQ",
+      "jobs": {
+        "success": 25,
+        "failure": 1,
+        "skipped": 2
+      },
+      "all26executed_actual_checkout_logs_verified": true,
+      "Qwen_smoke": "Original18QIF/independent256/K6/paired18/service308.999841s84requests21disconnects/active512reload/interop;CPUdispatch+heap explicitlyskipped,fullsource77 coverage keptseparate",
+      "Qwen_calibrated": "All3 originaljobs passedandrawreviewed;all311outputtensorhashes equalacceptedsource77",
+      "smoke_review_member": "stability-followup/candidate77/main-push/main-smoke-source-gates-review.json",
+      "calibrated_review_members": [
+        "stability-followup/candidate77/main-push/gptq-source-gates-review.json",
+        "stability-followup/candidate77/main-push/awq-source-gates-review.json",
+        "stability-followup/candidate77/main-push/autoround-source-gates-review.json"
+      ],
+      "default_paired_decode_ratios": {
+        "reference": "3cd5745116c3e5e6edf3ec20b943ddec201b4686",
+        "cpu": "AMD EPYC7763",
+        "F32": 0.5984094952171948,
+        "Q8_0": 1.169409652397687,
+        "Q4_0": 0.4407950082006403,
+        "original_gates_passed": true,
+        "not_an_isolated_or_universal_speedup_claim": true
+      }
+    },
+    "historical_failures_preserved": [
+      "main366f defaultScalarF32 paireddecode1.398928>1.35, subsequentQ8/Q4steps unexecuted",
+      "7208 firstfull15/19/152 failed18of19, currentQ4GGUFspread1.3195>1.25",
+      "74 firstfull15/19/152 failed18of19, reference nativeQ4spread2.1058>1.25",
+      "SmolLM2GPTQ oldmain366f andnewmain299 bothfailedKL.6397892039456728/top10=5;entire subprocesslogbyteequal;test/provider/fixtures/workflow unchanged;publicationparity notexecuted"
+    ],
+    "historical_stability_root_cause_established": false,
+    "known_legacy_failure_review_member": "stability-followup/candidate77/main-push/smollm2-GPTQ-known-failure-source-review.json",
+    "diagnostic": "Independent77 8processes32phases,perfdenied/unavailable,acceptance_resultnull;oldspikenotreproduced andnotexplained",
+    "initial_documentation_CI": {
+      "head": "11e109aac97076847b0619b3f56d695848b05edf",
+      "actual_PR_checkout": "2ff555a2f8c98f6aab691a13e08093c75bb23f68",
+      "all14_source_and_raw_verified": true,
+      "API_ZIPs": 4,
+      "members": 723,
+      "review_member": "stability-followup/candidate77/docs-CI/CI-draft-head11-both-source-and-artifact-review.json",
+      "does_not_substitute_finalhead_CI": true
+    },
+    "documentation_snapshot_member_prefix": "stability-followup/final-documents/",
+    "publication": {
+      "PR": 57,
+      "url": "https://github.com/aiqubits/quantinfer/pull/57",
+      "status_at_freeze": "Draft before final evidence commit; actual final head/push andPRchecks/merge/resultingmainCI determine publication externally",
+      "own_future_commit_or_CI_result_prefilled": false
+    },
+    "archive_policy": {
+      "old_bundle_members_preserved": 3970,
+      "old_global_API_rows_preserved": 202,
+      "new_original_API_downloads_verified": 90,
+      "global_API_rows_expected": 292,
+      "large_independent_arrays_identity_only": 14,
+      "all_actual_timing_quality_failure_and_source_records_retained": true
+    },
+    "limits": "Finite specified model/workload/quality/resource/interop matrices, no newothercheckpoint/vendorhardware acceptance, no exclusivehost/lockedclock/energy/SLA/universalformatadvantage claim. OriginalP0-15 permits energyunmeasured whenreliablemeasurement unavailable.",
+    "input_snapshot": {
+      "directory": "/tmp/quantinfer-stability-next/archive-final-inputs-source77-main299",
+      "original_source_files": 1749,
+      "manifest_member": "stability-followup/source-input-freeze.json",
+      "manifest_sha256": "5559aafe3902aefc6ad67c97eb482b239fa16a14f84745f5aa0f5a4b916b3ef2",
+      "original_API_ZIPs_unchanged": true
+    }
+  }
 }

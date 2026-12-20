@@ -14,7 +14,10 @@
 `930cd46c6c15678c59feebe28c0fc23ee002bbd7` 与源码相同。
 全部原始必需验收现已通过复核；源码已随 #56 合入 main
 `299284ee763e3c7a71aaa09fe2787a7d7be939a6`，其整树与上述验收源码相同。
-**实际 main 的后续流水线仍待终态，最终证据与文档尚待发布。**
+实际 main 的十条原始流水线均已到终态，本轮 Qwen3-0.6B/x86 范围的门禁已复核。
+其 Model Conformance 因下述既有 SmolLM2 GPTQ 失败保持 failed，其余九条成功。
+本报告在最终证据提交前冻结；文档与证据的实际发布、最终提交及检查由
+[交付 PR #57](https://github.com/aiqubits/quantinfer/pull/57)记录，不预填自身未来结果。
 下文 EBA/main 366f5c8 及早期阶段的通过、失败均是各自源码的历史记录，
 不能替代本节候选的报告。
 
@@ -36,7 +39,24 @@
 main 的原始 [AutoRound](https://github.com/aiqubits/quantinfer/actions/runs/50629582247/job/156225094820)
 已成功并复核：原 319 行、32 次迭代、4 线程、196 投影、115 未变 tensor、两容器与
 两预算拒绝；Top-10=8/8/8/9/9/8，6 个原始 API ZIP 成员已核验。
-main 的原始 Qwen smoke、GPTQ 与 AWQ 仍在运行。保留的既有
+main 的原始 [Qwen smoke](https://github.com/aiqubits/quantinfer/actions/runs/50629582213/job/156225757630)
+已成功并复核：18 组原生 QIF、26/46/15/256-token 独立输入、六组 K QIF 对照、
+18 个默认配对进程、309.000 秒/84 请求/21 次断连的服务检查、512-token 活跃重载和
+llama.cpp 双向互操作；60 个原始 API ZIP 成员已核验。此 main push 的 CPU dispatch
+与堆审计按原配置跳过，完整 36 组/2K/CPU 36/heap 8 依据上文独立 source77 full。
+该 runner 为 AMD EPYC 7763；相对原默认参考 `3cd5745` 的 Decode 延迟比为
+F32=0.598409、Q8_0=1.169410、Q4_0=0.440795，均通过原门槛。Q8_0 在此观测中
+较慢约 16.9%；这些比值不单独归因于本轮 Scalar F32 改动，也不作所有配置均提速的结论。
+main 的原始 [GPTQ](https://github.com/aiqubits/quantinfer/actions/runs/50629582247/job/156225095084)
+也已成功并复核：319 行、4-bit/group32、damping=0.01、无 activation order；
+311 源、196 投影、115 未变 tensor、六条留出、两容器/两预算，Top-10=7/6/9/10/9/8，
+6 个原始 API ZIP 成员已核验，311 个产物 tensor hash 与 source77 相同。
+main 的原始 [AWQ](https://github.com/aiqubits/quantinfer/actions/runs/50629582247/job/156225095144)
+也已成功并复核：原 831 行、40 点搜索、112 个 GQA scale 与 140 个 clipping 记录，
+196 投影/56 norm/59 未变 tensor、六条留出、两容器/两预算；Top-10=7/7/8/10/6/6。
+11 个原始 API ZIP 成员已核验，311 个产物 tensor hash 与 source77 相同。
+本轮未重启该任务，也未改变原 180 分钟预算、输入、网格、位数、group 或门槛。
+保留的既有
 [SmolLM2 GPTQ 作业](https://github.com/aiqubits/quantinfer/actions/runs/50629582213/job/156225095278)
 失败：holdout 1 的 KL=0.6397892039456728>0.5、Top-10=5<6。它与
 [旧 main 366f 作业](https://github.com/aiqubits/quantinfer/actions/runs/50579952032/job/156070662480)
@@ -44,10 +64,12 @@ main 的原始 Qwen smoke、GPTQ 与 AWQ 仍在运行。保留的既有
 两次失败及各自 API/源码均保留，后续产物 parity 未执行，不计通过；
 本轮未增加该 checkpoint 验收，亦不声称实际 main 的 Model Conformance 全绿。
 
-本轮后续顺序为：检查实际 main 的原始流水线；完成两份方案 40 项的当前源码/执行证据
-对照及最终证据发布。当前源码对照的既有 98 个
+两份方案的 40 项已逐项绑定当前实现与执行证据：38 项在本轮范围内完成限定验收，
+第二个 checkpoint 和其它硬件的新增验收两项按用户范围排除。既有 98 个源码/契约
 文件中 95 个字节未变，变更的 20 个路径另行绑定；QIF 第 10 节字节未变。
-该源码对照与上述原始运行相互绑定；main 与发布检查完成前不作整体完成声明。
+实际 main 共 28 作业：25 成功、上述一个既有失败、两个原配置跳过；26 个已执行作业
+均已核对 checkout 和原日志。最终文档提交的 CI、合入后的 main CI 和源码/协议一致性
+按 #57 的实际记录核验，初稿 CI 不替代最终提交的检查。
 
 ### 后续改动与测量范围
 
@@ -82,10 +104,14 @@ Scalar F32 行主序回退改为直接遍历同一连续 RHS 行，移除内层�
 原始分片汇总在不同解包目录的遍历顺序可能不同；独立复核按四个唯一分片名核对每个
 完整对象及主字段，host/source、case 顺序和原始比值仍逐项严格一致，未排序或删除样本。
 
-本轮原始报告与复核工具正在追加整理到既有 [证据入口](evidence/qwen3-x86-2026-12/manifest.json)。
-目前本地打包预备检查保留原 3970 个 bundle 成员的全部字节和原 202 条 API 身份，
-尚未发布该候选的最终归档。大体积独立 oracle 数组只在明确白名单下保存原 API、成员路径、
-字节数和 SHA-256；原始计时、逐 token 质量、失败及 source 身份均保留。
+本 PR 的原始报告与复核工具追加到既有 [证据入口](evidence/qwen3-x86-2026-12/manifest.json)，
+以 `current_delivery` 为本轮入口，较早 candidate/publication 字段保留各自历史身份。
+原 3970 个 bundle 成员的全部字节和原 202 条 API 身份均保留；当前数量、成员路径和
+摘要以索引为准。原始计时、逐 token 质量、失败及 source 身份完整保留；大体积独立
+oracle 数组只按明确白名单保存原 API、路径、字节数和 SHA-256。
+本地报告/源码输入先冻结，再归档和独立复核，后续状态更新不改写已归档字节。
+本报告与归档均冻结在自身最终提交前，实际发布状态通过 #57 的最终 head、merge 和
+对应 CI 记录闭合，不循环追加自身未来的提交或检查结果。
 
 ---
 

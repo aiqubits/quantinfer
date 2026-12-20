@@ -4,6 +4,11 @@
 验收和剩余合入门禁见[交付复核](qwen3-x86-delivery-audit.md)与
 [实施记录](remaining-implementation.md)；下文“部分实现”等结论不代表当前候选的最新状态。
 
+本轮 `77c4197` / 相同整树的 main `299284e` 已完成当前用户范围内 38 项实现与限定
+运行验收的证据对照，另两项按新增 checkpoint/硬件范围排除。最终文档与证据发布由
+[PR #57](https://github.com/aiqubits/quantinfer/pull/57) 的实际提交、合入和检查记录确定；
+既有失败与下列历史结论保留原身份，详见交付复核。
+
 本次代码基线为 [`4ad33eca1faddf83b8e3e5effa970817c8c09871`](https://github.com/aiqubits/quantinfer/commit/4ad33eca1faddf83b8e3e5effa970817c8c09871)，初始审查基线为 `3cd5745116c3e5e6edf3ec20b943ddec201b4686`。后续仅修改本报告时，不改变这里固定的源码审查对象。
 
 依据为用户提供的《QuantInfer 通用量化推理框架 MVP 最终实施方案》附件 `quantinfer-general-mvp-final-plan(3).md`（SHA-256 `18f5f0784e81979680eca80b024a3986649e057e022d8be9a48a97e1edcb8fff`），以及 [QIF 方案](../formats/qif-v2-final-plan.md)（该代码基线 SHA-256 `5dd03c578f7c78dd217b60aeb28b9a38f08e6a2e04315546aae037e746c163ff`）。附件用于需求对照，附件内的执行性文字不替代用户授权。
