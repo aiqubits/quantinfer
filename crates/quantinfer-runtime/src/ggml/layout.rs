@@ -158,11 +158,92 @@ pub(crate) fn load_ggml_matrix(
     let source = tensor.as_f32()?;
     let mut weights = vec![0.0; source.len()];
     let head_dim = rope_head_dim(name, output, rope_heads)?;
-    for (output_index, row) in source.chunks_exact(input).enumerate() {
-        let column = head_dim.map_or(output_index, |dim| qk_channel(output_index, dim));
-        for (input_index, &value) in row.iter().enumerate() {
-            weights[input_index * output + column] = value;
+    // Bound both sides of the transpose's working set, including large LM heads.
+    // This only reorders independent copies; floating bits and RoPE rows are unchanged.
+    const TILE: usize = 64;
+    for output_start in (0..output).step_by(TILE) {
+        let output_end = (output_start + TILE).min(output);
+        for input_start in (0..input).step_by(TILE) {
+            let input_end = (input_start + TILE).min(input);
+            let rows = &source[output_start * input..output_end * input];
+            for (local_output, row) in rows.chunks_exact(input).enumerate() {
+                let output_index = output_start + local_output;
+                let column = head_dim.map_or(output_index, |dim| qk_channel(output_index, dim));
+                for (local_input, &value) in row[input_start..input_end].iter().enumerate() {
+                    weights[(input_start + local_input) * output + column] = value;
+                }
+            }
         }
     }
     Ok(Tensor::from_f32(vec![input, output], weights)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quantinfer_format::GgufWriter;
+
+    #[test]
+    fn floating_gguf_matrix_layout_preserves_bits_at_tile_edges_and_qk_channels() {
+        for dtype in [GgmlType::F32, GgmlType::F16, GgmlType::BF16] {
+            for input in [1, 7, 63, 64, 65, 127, 257] {
+                let plain = [1, 3, 63, 64, 65, 129, 257].map(|output| (output, None));
+                let rotary = [(8, Some(1)), (24, Some(3)), (128, Some(1)), (384, Some(3))];
+                for (output, heads) in plain.into_iter().chain(rotary) {
+                    let mut state = 0x5b12_3a09_u32;
+                    let source: Vec<_> = (0..input * output)
+                        .map(|index| {
+                            state ^= state << 13;
+                            state ^= state >> 17;
+                            state ^= state << 5;
+                            let bits = if index % 17 == 0 {
+                                (state & 1) << 31
+                            } else if index % 19 == 0 {
+                                ((state & 1) << 31) | 1
+                            } else {
+                                (state & 0x807f_ffff) | 0x3f00_0000
+                            };
+                            f32::from_bits(bits)
+                        })
+                        .collect();
+                    let mut writer = GgufWriter::new();
+                    match dtype {
+                        GgmlType::F32 => {
+                            writer.add_f32_tensor("matrix", vec![input, output], &source)
+                        }
+                        GgmlType::F16 => {
+                            writer.add_f16_tensor("matrix", vec![input, output], &source)
+                        }
+                        GgmlType::BF16 => {
+                            writer.add_bf16_tensor("matrix", vec![input, output], &source)
+                        }
+                        _ => unreachable!(),
+                    }
+                    .unwrap();
+                    let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
+                    let decoded = reader.tensor_f32("matrix").unwrap();
+                    let result = load_ggml_matrix(&reader, "matrix", heads).unwrap();
+                    assert_eq!(result.shape().dims(), &[input, output]);
+                    let actual = result.as_f32().unwrap();
+                    let decoded = decoded.as_f32().unwrap();
+                    for feature in 0..input {
+                        for channel in 0..output {
+                            // Invert adjacent-pair RoPE storage independently of qk_channel.
+                            let stored_row = heads.map_or(channel, |heads| {
+                                let width = output / heads;
+                                let head = channel / width;
+                                let local = channel % width;
+                                head * width + 2 * (local % (width / 2)) + local / (width / 2)
+                            });
+                            assert_eq!(
+                                actual[feature * output + channel].to_bits(),
+                                decoded[stored_row * input + feature].to_bits(),
+                                "{dtype:?} {input}x{output}, heads={heads:?}, [{feature},{channel}]"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
