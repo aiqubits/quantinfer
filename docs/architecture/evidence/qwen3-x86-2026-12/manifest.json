@@ -79,8 +79,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current EBA source has passed all bounded original gates; guarded stack merges, actual main CI/equivalence and final40 delivery audit/docs48 remain pending.",
-    "First EBA complete PR cloud matrix remains failed18of19; reference Prefill/TTFT spread1.2697 cause unproven. All raw retained; one independent FULL originalscope run passed all15/19/152 and strictaggregation, without changing original outcome."
+    "Source integrated into actualmain366f5c8 with acceptedtreee5e335f; actualmain CI50579951974 and related automaticpush workflows are queued/in_progress and must be reviewed.",
+    "Onlydocs PR48 remains open; source14PRs resolved (12 markedmerged,38/45 integrated via46 and closed without individualmerge).",
+    "Final current-main40item delivery audit, docs48 guardedmerge, actualfinalmain/docsCI and clean checkout remain pending."
   ],
   "files": [
     {
@@ -10215,13 +10216,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 790603,
-      "sha256": "70e47da72846f6e1053702f979cef275a039ed04275754593bb0513def49fe90"
+      "bytes": 793215,
+      "sha256": "3f74aa2013b3d4395b4f7585a95300df6bda16cca94affb584a68e0934d91168"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 10764808,
-      "sha256": "6ba36785b50bbb2b9597d9f85c085d04715a08e3f9d88b39af594b64177bd1a0"
+      "bytes": 10901566,
+      "sha256": "591f4d12598495433cd81a4d6ea15d67aae3d908c1522375a63bf993a3e621d7"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -14800,8 +14801,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 764368,
-      "sha256": "29cc4cd61812dc84aa05a0ef5ee3a156c3dfde3d5cc936ca6c9e697c5d156e63"
+      "bytes": 782908,
+      "sha256": "15eec3d2e50edca603e79493b37de58bddf3149310aca43a18237c0f63324462"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -29459,6 +29460,420 @@
           "Actual main CI; preserve original report source and prove source/protocol equivalence",
           "Accurate component PR states; final40 delivery audit and docs48 merge"
         ]
+      },
+      "main_integration": {
+        "actual_main": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+        "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+        "PR46_merged": true,
+        "all9_guarded_merges": [
+          {
+            "PR": 55,
+            "at_utc": "2026-12-20T04:12:38.294466+00:00",
+            "expected_head_sha": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "verified_base_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+            "actual_merge_sha": "b365c284f9f8ed36189cc084258f31b85addfe24",
+            "actual_parents": [
+              "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+              "eba56783502acc1250fcc7d5526bcec89b2853c7"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 54,
+            "at_utc": "2026-12-20T04:13:39.944634+00:00",
+            "expected_head_sha": "b365c284f9f8ed36189cc084258f31b85addfe24",
+            "verified_base_sha": "ce1632b8ecf2943b1a2e380851202d890025e354",
+            "actual_merge_sha": "893e3d856a0ab40044e1a771d66cbbee400c5bd0",
+            "actual_parents": [
+              "ce1632b8ecf2943b1a2e380851202d890025e354",
+              "b365c284f9f8ed36189cc084258f31b85addfe24"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 53,
+            "at_utc": "2026-12-20T04:13:49.594774+00:00",
+            "expected_head_sha": "893e3d856a0ab40044e1a771d66cbbee400c5bd0",
+            "verified_base_sha": "3aa05543b219c060c161f19ef6d30217d9809b77",
+            "actual_merge_sha": "ad6351b7d52cabccf01cf6bf46b0689d45960399",
+            "actual_parents": [
+              "3aa05543b219c060c161f19ef6d30217d9809b77",
+              "893e3d856a0ab40044e1a771d66cbbee400c5bd0"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 52,
+            "at_utc": "2026-12-20T04:14:42.865925+00:00",
+            "expected_head_sha": "ad6351b7d52cabccf01cf6bf46b0689d45960399",
+            "verified_base_sha": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+            "actual_merge_sha": "fd8ad40049f566a3838418bd93114f9680de9f1f",
+            "actual_parents": [
+              "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+              "ad6351b7d52cabccf01cf6bf46b0689d45960399"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 51,
+            "at_utc": "2026-12-20T04:14:53.495184+00:00",
+            "expected_head_sha": "fd8ad40049f566a3838418bd93114f9680de9f1f",
+            "verified_base_sha": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+            "actual_merge_sha": "3eebda472bd6336e7341879774733c40b07bba00",
+            "actual_parents": [
+              "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+              "fd8ad40049f566a3838418bd93114f9680de9f1f"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 50,
+            "at_utc": "2026-12-20T04:15:04.555928+00:00",
+            "expected_head_sha": "3eebda472bd6336e7341879774733c40b07bba00",
+            "verified_base_sha": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+            "actual_merge_sha": "7803c3fc507374ea3cdf017ac4c5d886fd2230f1",
+            "actual_parents": [
+              "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+              "3eebda472bd6336e7341879774733c40b07bba00"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 49,
+            "at_utc": "2026-12-20T04:15:45.079206+00:00",
+            "expected_head_sha": "7803c3fc507374ea3cdf017ac4c5d886fd2230f1",
+            "verified_base_sha": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+            "actual_merge_sha": "c591a07ab112fb4f91ddca60b25866c00b71eec6",
+            "actual_parents": [
+              "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+              "7803c3fc507374ea3cdf017ac4c5d886fd2230f1"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 47,
+            "at_utc": "2026-12-20T04:15:53.918498+00:00",
+            "expected_head_sha": "c591a07ab112fb4f91ddca60b25866c00b71eec6",
+            "verified_base_sha": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+            "actual_merge_sha": "c1f89dcd4f982d5dc4fd2ad6f641bc22c43a78b7",
+            "actual_parents": [
+              "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+              "c591a07ab112fb4f91ddca60b25866c00b71eec6"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          },
+          {
+            "PR": 46,
+            "at_utc": "2026-12-20T04:17:18.855177+00:00",
+            "expected_head_sha": "c1f89dcd4f982d5dc4fd2ad6f641bc22c43a78b7",
+            "verified_base_sha": "bbe509cb7ef248834d4aaa0300ffa45c1499eb5e",
+            "actual_merge_sha": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+            "actual_parents": [
+              "bbe509cb7ef248834d4aaa0300ffa45c1499eb5e",
+              "c1f89dcd4f982d5dc4fd2ad6f641bc22c43a78b7"
+            ],
+            "actual_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+            "equals_accepted_EBA_tree": true,
+            "accepted_source_head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+            "original_report_sources_preserved": true
+          }
+        ],
+        "source_protocol_equivalence": {
+          "at_utc": "2026-12-20T04:18:29.047001+00:00",
+          "actual_main": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+          "actual_main_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+          "accepted_source": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+          "tree_equal_to_accepted_source": true,
+          "all13_protocol_hashes_equal": true,
+          "all98_source_trace_hashes_equal": true,
+          "clean_main_checkout": "/opt/rust/project/quantinfer",
+          "component38_45_heads_contained_in_main": true,
+          "original_report_sources_preserved": true,
+          "main_CI": "new actual main runs queued/in_progress, NOT claimed passed",
+          "main_release_acceptance_passed": false
+        },
+        "component_PR_state": {
+          "at_utc": "2026-12-20T04:19:20.598700+00:00",
+          "all14_source_PRs_resolved": true,
+          "individually_or_indirectly_marked_merged": 12,
+          "integrated_via46_closed_without_individual_merge": [
+            38,
+            45
+          ],
+          "only_open_PR": 48,
+          "rows": [
+            {
+              "PR": 55,
+              "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+              "base_ref": "codex/k-prefill-row-reuse",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:12:11Z",
+              "merge_commit_sha": "b365c284f9f8ed36189cc084258f31b85addfe24",
+              "closed_at": "2026-12-20T04:12:11Z"
+            },
+            {
+              "PR": 54,
+              "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+              "base_ref": "codex/awq-gqa-output-scales",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:13:36Z",
+              "merge_commit_sha": "893e3d856a0ab40044e1a771d66cbbee400c5bd0",
+              "closed_at": "2026-12-20T04:13:36Z"
+            },
+            {
+              "PR": 53,
+              "head": "893e3d856a0ab40044e1a771d66cbbee400c5bd0",
+              "base_ref": "codex/qwen3-k-numeric-ci-shards",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:13:46Z",
+              "merge_commit_sha": "ad6351b7d52cabccf01cf6bf46b0689d45960399",
+              "closed_at": "2026-12-20T04:13:46Z"
+            },
+            {
+              "PR": 52,
+              "head": "ad6351b7d52cabccf01cf6bf46b0689d45960399",
+              "base_ref": "codex/awq-down-scale-context",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:14:39Z",
+              "merge_commit_sha": "fd8ad40049f566a3838418bd93114f9680de9f1f",
+              "closed_at": "2026-12-20T04:14:39Z"
+            },
+            {
+              "PR": 51,
+              "head": "fd8ad40049f566a3838418bd93114f9680de9f1f",
+              "base_ref": "codex/x86-quantized-reduction-order",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:14:50Z",
+              "merge_commit_sha": "3eebda472bd6336e7341879774733c40b07bba00",
+              "closed_at": "2026-12-20T04:14:50Z"
+            },
+            {
+              "PR": 50,
+              "head": "3eebda472bd6336e7341879774733c40b07bba00",
+              "base_ref": "codex/awq-quantized-scale-objective",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:15:00Z",
+              "merge_commit_sha": "7803c3fc507374ea3cdf017ac4c5d886fd2230f1",
+              "closed_at": "2026-12-20T04:15:00Z"
+            },
+            {
+              "PR": 49,
+              "head": "7803c3fc507374ea3cdf017ac4c5d886fd2230f1",
+              "base_ref": "codex/awq-block-clipping-guard",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:15:41Z",
+              "merge_commit_sha": "c591a07ab112fb4f91ddca60b25866c00b71eec6",
+              "closed_at": "2026-12-20T04:15:41Z"
+            },
+            {
+              "PR": 48,
+              "head": "6f92a33e2563496ee10f234082094cc1373019e3",
+              "base_ref": "main",
+              "state": "open",
+              "draft": true,
+              "merged_at": null,
+              "merge_commit_sha": "af732473eb94e158145ca4abd506762d561e6f68",
+              "closed_at": null
+            },
+            {
+              "PR": 47,
+              "head": "c591a07ab112fb4f91ddca60b25866c00b71eec6",
+              "base_ref": "codex/qwen3-x86-final-integration",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:15:50Z",
+              "merge_commit_sha": "c1f89dcd4f982d5dc4fd2ad6f641bc22c43a78b7",
+              "closed_at": "2026-12-20T04:15:50Z"
+            },
+            {
+              "PR": 46,
+              "head": "c1f89dcd4f982d5dc4fd2ad6f641bc22c43a78b7",
+              "base_ref": "main",
+              "state": "closed",
+              "draft": false,
+              "merged_at": "2026-12-20T04:17:14Z",
+              "merge_commit_sha": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+              "closed_at": "2026-12-20T04:17:14Z"
+            },
+            {
+              "PR": 45,
+              "head": "bf7215455f6b8b331e3926dee77f63f2be9cb494",
+              "base_ref": "codex/qwen3-full-conformance",
+              "state": "closed",
+              "draft": true,
+              "merged_at": null,
+              "merge_commit_sha": "0b1baf85d177c98b2f81a01cca59eceb3cd6e467",
+              "closed_at": "2026-12-20T04:18:53Z"
+            },
+            {
+              "PR": 40,
+              "head": "e7a429f70037d7d02b9b3de1fed53b5667a1dcf8",
+              "base_ref": "main",
+              "state": "closed",
+              "draft": true,
+              "merged_at": "2026-12-20T04:17:16Z",
+              "merge_commit_sha": "b5d082312e461defcde7acaea38b60b4457508a8",
+              "closed_at": "2026-12-20T04:17:16Z"
+            },
+            {
+              "PR": 38,
+              "head": "a58475af03318f6b79773ae1c75259145bdd4bda",
+              "base_ref": "codex/qwen3-workload-matrix",
+              "state": "closed",
+              "draft": true,
+              "merged_at": null,
+              "merge_commit_sha": null,
+              "closed_at": "2026-12-20T04:18:51Z"
+            },
+            {
+              "PR": 37,
+              "head": "064820153b9489012fa3a891610b54e10cf4b0e2",
+              "base_ref": "main",
+              "state": "closed",
+              "draft": true,
+              "merged_at": "2026-12-20T04:17:15Z",
+              "merge_commit_sha": "a0e16e1e54b165761c1179dd1441aac2644400a6",
+              "closed_at": "2026-12-20T04:17:16Z"
+            },
+            {
+              "PR": 35,
+              "head": "c6adf786d27cf8236120a60510de69efe459d4aa",
+              "base_ref": "main",
+              "state": "closed",
+              "draft": true,
+              "merged_at": "2026-12-20T04:17:15Z",
+              "merge_commit_sha": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+              "closed_at": "2026-12-20T04:17:15Z"
+            }
+          ]
+        },
+        "actual_main_workflows": {
+          "workflow_runs": [
+            {
+              "id": 50579951957,
+              "name": "WGPU Conformance",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 144,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951957/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951957/logs",
+              "workflow_id": 413315389
+            },
+            {
+              "id": 50579951954,
+              "name": "Qwen3 Calibrated Quantization",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 23,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951954/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951954/logs",
+              "workflow_id": 460243726
+            },
+            {
+              "id": 50579952058,
+              "name": "GGUF Interoperability",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 170,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952058/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952058/logs",
+              "workflow_id": 413093178
+            },
+            {
+              "id": 50579952042,
+              "name": "Metal Conformance",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 91,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952042/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952042/logs",
+              "workflow_id": 414143476
+            },
+            {
+              "id": 50579951968,
+              "name": "GGML Conformance",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 58,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951968/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951968/logs",
+              "workflow_id": 413058219
+            },
+            {
+              "id": 50579951974,
+              "name": "CI",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 632,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951974/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951974/logs",
+              "workflow_id": 401678600
+            },
+            {
+              "id": 50579951990,
+              "name": "Performance Regression",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 79,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951990/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579951990/logs",
+              "workflow_id": 412772260
+            },
+            {
+              "id": 50579952032,
+              "name": "Model Conformance",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 266,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952032/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952032/logs",
+              "workflow_id": 412082603
+            },
+            {
+              "id": 50579952055,
+              "name": "CUDA Conformance",
+              "status": "queued",
+              "conclusion": null,
+              "run_number": 95,
+              "jobs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952055/jobs",
+              "logs_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/runs/50579952055/logs",
+              "workflow_id": 414092998
+            }
+          ]
+        },
+        "actual_main_CI": "50579951974 queued; NOT accepted yet",
+        "main_release_acceptance_passed": false
       }
     },
     "AWQ_remote": "PASSED_actual_currentf0_fixed831_6holdouts196proj56norm59unchanged112scales140clipping2containers2budgets",

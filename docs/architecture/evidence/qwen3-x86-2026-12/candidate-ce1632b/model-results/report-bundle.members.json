@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "6ba36785b50bbb2b9597d9f85c085d04715a08e3f9d88b39af594b64177bd1a0",
+  "bundle_sha256": "591f4d12598495433cd81a4d6ea15d67aae3d908c1522375a63bf993a3e621d7",
   "original_api_artifacts": [
     {
       "id": 17335562991,
@@ -18106,6 +18106,72 @@
     },
     {
       "path": "review-tools/append-eba-complete-independent-cloud.py",
+      "bytes": 4148,
+      "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/eba-guarded-stack-merges.json",
+      "bytes": 5655,
+      "sha256": "46421c30c2dcd42f30e4040d1165071cc8c605d93d6da3dba7a5352b678c0cda",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/main-immediate-premerge-46.json",
+      "bytes": 205,
+      "sha256": "ac64e8eab46c6ea908157650d1d67362a1da48294bf4978136d45236ecab41b0",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/main366f-source-protocol-equivalence-review.json",
+      "bytes": 637,
+      "sha256": "4831b7277cf8384d548e77651156c7da44e6c5cd06149d81fbfc25539375394e",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/all15-post-source-merge-PR-state-review.json",
+      "bytes": 5118,
+      "sha256": "2cf1cbab6ae72d0d0009f90cf40188b45b376cdae124b3dad52e5f898103d2d2",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/component38-45-integrated-closure-review.json",
+      "bytes": 551,
+      "sha256": "5d7432b64308f202e11d0b65dfa617525a5af595634d363e2d156ad8474b3726",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/main366f-push-workflows-initial.json",
+      "bytes": 3455,
+      "sha256": "d676aa49819481cf4ec62bcdd9c626981a93bbefbb266b22dd1413a2ca83f7ec",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/main366f-CI-initial-jobs.json",
+      "bytes": 1438,
+      "sha256": "ebeb262e9bb204e025a9b204eb38d5f301be2cb4b3f7ea0590cb4cbffcd31f4b",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/eba-archive-2793-verification.json",
+      "bytes": 267,
+      "sha256": "83403f1cff36ba8ac197d9b1b698cd6fd55589171b7c8872d7f2e54feefdbdad",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/main-integration-366f5c8/quantinfer-verify-guarded-stack-merge.py",
+      "bytes": 1347,
+      "sha256": "4f14b1fb41d76adb1e31375ccdd2ad0ecbdedc40d6c7a3c6807c97e311150287",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "main-integration-366f5c8/main366f-integration-append-config.json",
+      "bytes": 1408365,
+      "sha256": "f528fffc98e084e2a2b678490635b9f1b9d1269f5d606402ca8d3f98413af558",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/append-actual-main366f-integration.py",
       "bytes": 4148,
       "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
       "original_api_artifact_id": null
