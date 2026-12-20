@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "6e03f11951a0629f8dc6cd5b3e5b32d352f13b329b5692c02922a62107505a0b",
+  "bundle_sha256": "fad413c1e3c47ce092621e2f564fdc6621ad7761dca2a9fcb656b58b1146c935",
   "original_api_artifacts": [
     {
       "id": 17335562991,
@@ -1287,6 +1287,25 @@
       "digest": "sha256:34cc6d4815b8e2a7e391c7208da12a11736c3cc366ead3a92e011939bb55dd1b",
       "workflow_run": {
         "id": 50574283068,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/gguf-float-transpose-tiles",
+        "head_sha": "eba56783502acc1250fcc7d5526bcec89b2853c7"
+      }
+    },
+    {
+      "id": 17346004012,
+      "name": "qwen3-conformance-report",
+      "size_in_bytes": 19835534,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346004012",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346004012/zip",
+      "expired": false,
+      "created_at": "2026-12-20T03:54:29Z",
+      "expires_at": "2027-03-20T02:11:29Z",
+      "updated_at": "2026-12-20T03:54:29Z",
+      "digest": "sha256:1007d2765ff94b49cfc419205bd9dde8708f7a71474a9fff8b2206fc0577e15e",
+      "workflow_run": {
+        "id": 50568960506,
         "repository_id": 1422902917,
         "head_repository_id": 1422902917,
         "head_branch": "codex/gguf-float-transpose-tiles",
@@ -16732,6 +16751,504 @@
       "bytes": 4148,
       "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
       "original_api_artifact_id": null
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-autoround-reference.json",
+      "bytes": 15575,
+      "sha256": "6cd585abdf59fa015316fe5e45492d1072d937cfaeea2527669c2c4905de59d0",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-awq-reference.json",
+      "bytes": 29823,
+      "sha256": "588f32b60f6a41b3445a56a49198e98d250915d7099968b63dcff011a23dfd39",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-conformance.log",
+      "bytes": 1259,
+      "sha256": "52b0601d40c8594517adc2bc4d4c084a5195b63c595f9b4a4e8181978021f688",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-benchmark.txt",
+      "bytes": 1302,
+      "sha256": "cfbd988e003c0fdb7c22eff2fa9db1819beed87a1b2f5e260cc06f29ffc63c4a",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-cpu-execution.json",
+      "bytes": 6324,
+      "sha256": "bc7f5eab711d3e6d2d107981ec50dae326328d20b042bb6c93a0c37a9d3f144f",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-cpu-execution.log",
+      "bytes": 2897,
+      "sha256": "105f662b588e4a9b6c2b83da507bc022c1bd8d3c690016d6524f20e661f99f4e",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-current.txt",
+      "bytes": 1374,
+      "sha256": "645e69b6f9e4ff887790db52a0d832d6540aab36e7b0673d47dbde593f2c2659",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-reference.txt",
+      "bytes": 891,
+      "sha256": "eaee52d0e246c0ba1225dc42064d8c79a3e0c2ef474830e7db36081d00bd34c4",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-samples/current-1.txt",
+      "bytes": 1302,
+      "sha256": "1c2ffcd053fcdcab1b75481b57cbe416aff4d71a17ae4e8afbbc055be81b18d3",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-samples/current-2.txt",
+      "bytes": 1302,
+      "sha256": "0467ac2322bc4f66e5db7c55c140e8a18fbe89ed10738f73d36f3f928008ac94",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-samples/current-3.txt",
+      "bytes": 1302,
+      "sha256": "a2bf06ec22c52e0676f54d49c78c05fd6b9ac064e578ddd714e09e42802ad48d",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-samples/reference-1.txt",
+      "bytes": 819,
+      "sha256": "900ea3aa767d6be837a90a6fdc69b38f58cfc16d3ea88d3c5a30e267bbe54071",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-samples/reference-2.txt",
+      "bytes": 819,
+      "sha256": "68ca8a92f3a4cfcec3751f3b33688110336654b550d0871a1a452dcdf0c72291",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32-paired-samples/reference-3.txt",
+      "bytes": 819,
+      "sha256": "3860266b03cb167fc09f4efea08511a9bea28a3475935a362294b5c451f6aaf1",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-f32.inventory",
+      "bytes": 16398,
+      "sha256": "de4ec11323f5161e8d1adfe24a9aa6b61d853a19376c7571fc41ef7d79a8d935",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-gguf.sha256",
+      "bytes": 491,
+      "sha256": "ee5808d62663c612ebde1ca058930e770ca08dbd8a317b1d66fd93eac2ff28ae",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-gptq-reference.json",
+      "bytes": 131878,
+      "sha256": "bc9421583c0fb126aa3f532d6cca240140a29451d15ff5dfe009e88224b262bf",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-http-chat-quality.json",
+      "bytes": 451,
+      "sha256": "b959df3f38c4863f465d6896966ecabca05b9515eb2ed65a4f674b9ca91c6f46",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-k-quant-artifacts.json",
+      "bytes": 1100,
+      "sha256": "8e1ee5efaa493ae389d94b0793dd0602bb7ffc81915258786d650176d97df184",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-k-quant-quality.log",
+      "bytes": 18856,
+      "sha256": "1cce72bd6bed4c4d7b7b8221b76d70700736b5b28904f860392315de83d2edce",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-k-quant-quality.json",
+      "bytes": 20723,
+      "sha256": "77845e975f6aa72b87e280444de112b070e5c18800220b6bb10856b7659b99e4",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-memory-audit.json",
+      "bytes": 8172,
+      "sha256": "8a9969d94830bcb525f585887cf483b2b0bcc481aab65e5ec1829697f3e02b16",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-memory-audit.log",
+      "bytes": 978,
+      "sha256": "a2aa43fbe9868d72f5f38da1037d4f2e576785e0d1345574bd124002bc16c5e7",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-native-qif-quality.json",
+      "bytes": 7628,
+      "sha256": "68a5b8bea1a2ccad4f3349565bfc37811ea5c9f233122c79f2c9f16278b3b740",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-native-qif-quality.log",
+      "bytes": 2461,
+      "sha256": "3afd9dbfebba5ebfde7d424b4e13968a93fa8e70b46d00f2164e282f1ec8c385",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-packed-q4-quality.json",
+      "bytes": 443,
+      "sha256": "586aae0a3047a8c6371b1464c4ea058392db750e7024983f94912e37ec771648",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-packed-q4-quality.log",
+      "bytes": 602,
+      "sha256": "dc4869680f9a575dcd5032c0a37b393d968c5164b382e4c8747a3745b705e6b3",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-benchmark.txt",
+      "bytes": 1300,
+      "sha256": "aaf21892262187dc4edb6fd478c4cac7edf95d66b36ab140f8de32585bb938e8",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-cpu-execution.json",
+      "bytes": 6329,
+      "sha256": "e49a81e5a26cdcfb455e4f2c6a34476aacf957810ddcd3d63b91b1e79ecf1495",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-cpu-execution.log",
+      "bytes": 2894,
+      "sha256": "41bcbe5800e5b7f741e19fc886da4f06bf19c5a2849f75c952ea3a0f0929196b",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-current.txt",
+      "bytes": 1372,
+      "sha256": "d82afbf8b821672abd73ae287daaae4c43c0cf007eb92784266c60900b1296dd",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-reference.txt",
+      "bytes": 892,
+      "sha256": "486cc38c2d7b49e8d286c661eb2d56be173c2856196deb4546cc730e0ed37790",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-samples/current-1.txt",
+      "bytes": 1300,
+      "sha256": "3bdea45d9f35996ab928c3d11093c12836a1b33dfd232f35216b582dfd31fb4d",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-samples/current-2.txt",
+      "bytes": 1300,
+      "sha256": "c1dd9d4aaed340b802c241912498d6fbec2ecb1a8c43f70cc4433fce29b07f72",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-samples/current-3.txt",
+      "bytes": 1300,
+      "sha256": "7c35f2b09b47fc6cba639dfb206997724c045cc28553dfbf4740449f4309fe5a",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-samples/reference-1.txt",
+      "bytes": 820,
+      "sha256": "248bdaa9ebb90fb7a980f92c69a2fe00fe30243db036ea6eca4add2e8c748b39",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-samples/reference-2.txt",
+      "bytes": 820,
+      "sha256": "fd74d73a56d3c8c94dbc9b1762b01de4378a4580ad1663b09562a55336f29b47",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0-paired-samples/reference-3.txt",
+      "bytes": 820,
+      "sha256": "59724cfe6e8cfeb16fa1605580f1c6825039b28520b63512affb56483672127d",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_0.inventory",
+      "bytes": 16496,
+      "sha256": "572785fc919de49ac77926c559811e4bba1284f5a7e6f1930d4ddfceecf8f84e",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q4_k.inventory",
+      "bytes": 16454,
+      "sha256": "69b3811d42bc9e11a66b2bf92e5f0393034e0d2beda3a4db6d2ee391077a91a2",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q5_k.inventory",
+      "bytes": 16454,
+      "sha256": "2db378f2327ae48a62f220e43ae6ff8f7d275fce83f5f9fc476fa9405d0ea200",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q6_k.inventory",
+      "bytes": 16496,
+      "sha256": "185326504476b699ddf76166041311865cb76539ce6ddd93b9c999b32a2fd993",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-benchmark.txt",
+      "bytes": 1304,
+      "sha256": "0fd313ca4698e13bf54d747f38accca014b2c2d0fbfcb4dadad24ecd3db544ca",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-cpu-execution.json",
+      "bytes": 6331,
+      "sha256": "11f3216c4ebdd7344bf9752e65e38ff35b0ce578e9aa12898de6052e975400ca",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-current.txt",
+      "bytes": 1374,
+      "sha256": "f3d5f2b013c213ee16afde467863f3d5fd975a435545cbed57d3da8176efd1f1",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-cpu-execution.log",
+      "bytes": 2896,
+      "sha256": "19530ad6c1b8163a4c161837f7be96ea18c9f0cc1b5ec1540569edd54abdcd14",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-reference.txt",
+      "bytes": 892,
+      "sha256": "9c63eef4e5687908b06f617b6827eb19eaf80f15a45e3595da450faa655840bb",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-samples/current-1.txt",
+      "bytes": 1304,
+      "sha256": "e34e7e864974e79ad129fdd2e2cc1ecfc5405236d0de0fa50ef0109976d7e80a",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-samples/current-2.txt",
+      "bytes": 1304,
+      "sha256": "7e6c410ce0a2f54de539beec45e009376e235b24e43330876e2bb320307bce06",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-samples/current-3.txt",
+      "bytes": 1304,
+      "sha256": "6be877b2f5b976349743bfd83217539b00e11a278b5a31f8d54f87ba6840a312",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-samples/reference-1.txt",
+      "bytes": 820,
+      "sha256": "a169ac0056d2641db67546a0a29e7f8ff28534ff5a992e9e4a2a5fd6b1def8cf",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-samples/reference-2.txt",
+      "bytes": 820,
+      "sha256": "13bfa9a7df5bfa30183eec25592efd68ed6fec80f9b8af490b09252ea50cf48e",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0-paired-samples/reference-3.txt",
+      "bytes": 820,
+      "sha256": "c069782b6607fe70f21a3096ba301a719776564518e03d62f34fd0889efd9828",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-q8_0.inventory",
+      "bytes": 16510,
+      "sha256": "e492e13812419cc0906e05dac4eb0f6916195bff038e40dbb4352d125ecdb00a",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-reference.json",
+      "bytes": 3079980,
+      "sha256": "b95e73f674e6bc5bac58a1debdcf9569347dad89bd822de3e47e78a62ddb8181",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-scope.json",
+      "bytes": 1811,
+      "sha256": "7a56d8f16da372f4bec9e78011c2012146a70d89c9e39f4b0f3b68741ea184d1",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-sequence-quality.json",
+      "bytes": 22229,
+      "sha256": "4d9ce0660e019f2d0b7e4f7d10d718cd669e5dd8fc6e5d47d5bbdb851c3da15c",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-sequence-quality.log",
+      "bytes": 635,
+      "sha256": "1e60223e89845dffa6001ee708924956bea6685d57d219e2c82ed3d4da78fddf",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.json",
+      "bytes": 17035,
+      "sha256": "d5afc520c82c4780fa8810cb3d7e566a55fbfe1f27ff48386c393a26d393a5fc",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.log",
+      "bytes": 1449,
+      "sha256": "82efdded0b9b2b01f5e0d70382711ae9518545580f7ae20c3311f0d7aaa11b51",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.samples/chinese_history-cli.log",
+      "bytes": 476,
+      "sha256": "2e19e415f1771b3e53a09187add3221c57295e6a2aac9db90551ebe6a1278f75",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.samples/english-cli.log",
+      "bytes": 308,
+      "sha256": "9d9ff6611b71c40ddbf12847abbb4be1ab407def0499ec64020fcd0a3ffcee1d",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.samples/reload-cli.log",
+      "bytes": 2820,
+      "sha256": "fdf7a132b42901defe8b95b9b8b909e10a5f34227aafe233ad7f5ac3b9d53876",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.samples/reload-server.log",
+      "bytes": 251,
+      "sha256": "361da26b38020b41d19778f679e3ab726f6f72da6ea7b45c06739bde3c2b62da",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.samples/soak-server.log",
+      "bytes": 47,
+      "sha256": "6b99c67ea1244ee2ed237a71925c7cc586a2df055076b5a3f123d4fd28556f51",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-service-quality.samples/thinking-cli.log",
+      "bytes": 247,
+      "sha256": "c7fe0e10e1660a8de5543a82919350c01f83f78630663d4bbeee309ad671ad83",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17346004012
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba5678-full-conformance-review.json",
+      "bytes": 4839,
+      "sha256": "932dde31d0c4940b95299759628df3e1ddd84b1818620a4b35b2700c7d7692ea",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba-full-api.json",
+      "bytes": 796,
+      "sha256": "a400717594e910986122ffecdec67da07dde46da3e6ce21f0fe8fd5dfa436e1f",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba-full-final-jobs.json",
+      "bytes": 9403,
+      "sha256": "8583be76114e0c3ba05e50ad3dea03c03cc1023ab8577a9379b3a73d093f88cb",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba-full-checkout-proof.json",
+      "bytes": 293,
+      "sha256": "3f9a8692a1d016678e8300b8ca4f083aa3ef03c7c642d4c1bf70bb4c7b0d58a0",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba-full-api-verified-extracted.json",
+      "bytes": 13003,
+      "sha256": "121527c954c4fdc980b1e5b002f238623982b7b24bf32f32d110a3d3a866fdbd",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba5678-two-plan40-source-review.json",
+      "bytes": 46073,
+      "sha256": "20191ebd89e15b12e09c91c747d939a998ffa6e3a011fd1dd359138ea15c503a",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/all15-PR-head-ancestry-0355-review.json",
+      "bytes": 4462,
+      "sha256": "0d1cb96d5d0f1a4abc8a0bbea44c76f29c15d6778419ee49ac47164e426a6cdc",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/all15-reviews-and-threads-0356.json",
+      "bytes": 37384,
+      "sha256": "136ea21172b6bebe5189bb896a432428b141e08a49b45517c6ce4d64a3b8e5c8",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/main-merge-requirements-0359.json",
+      "bytes": 599,
+      "sha256": "8084256a091aa6d14f01975aecaf08eaa3196cd882d34e18e880df95881b5f63",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba-archive-2573-verification.json",
+      "bytes": 267,
+      "sha256": "40df659b362de0f97bbb396e9df601ce90f91f49a922f9b1fc5d73f2fb5fad51",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/eba-manual-full/quantinfer-review-eba-two-plans.py",
+      "bytes": 18258,
+      "sha256": "797f9d0e53fb30988747023417a1ced28db76f8228c562d8471f4b5592513f8e",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/eba-manual-full/quantinfer-verify-delivery-archive.py",
+      "bytes": 2491,
+      "sha256": "76cecd796ec00d9363221a15d0b4fe71a7514969b48d11e7a23af399b4eb9c54",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/eba-manual-full/quantinfer-verify-extract-eba-artifacts.py",
+      "bytes": 1862,
+      "sha256": "db5fe226355dd0b555913792245618477bd5487d9b690fa1b8038ea3055834ec",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/eba-manual-full/quantinfer-audit-eba-full-conformance.py",
+      "bytes": 7484,
+      "sha256": "ffdbc84fc84115aa37d3cced0dd52bbb0dd981f295a5b92f2d38b84601f15b99",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-eba5678/manual-full/eba-manual-full-append-config.json",
+      "bytes": 863621,
+      "sha256": "9461b2b6c1c5dff9cbc0979fc5369575d8c4673d8cb2a14f1160ad9d576885af",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/append-eba-manual-full.py",
+      "bytes": 4148,
+      "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
+      "original_api_artifact_id": null
     }
   ],
   "append_rule": "Future completed results may be appended with new unique paths; preserve every existing member byte-for-byte and all original API identities. Rebuild index/manifest and retain commit history; never replace original reports.",
@@ -16790,6 +17307,13 @@
       "bytes": 42742655,
       "sha256": "2acdd2e47c152dc1bbef165f156570457d222486bda149bb5f03fd6fe2576ef1",
       "original_api_artifact_id": 17342009351,
+      "reason": "Large independent array; exact original identity retained."
+    },
+    {
+      "path": "original-CI/17346004012-qwen3-conformance-report/qwen3-sequence-reference.json",
+      "bytes": 42839460,
+      "sha256": "03301605e419dc715ce39e227baab8315dd113d8b050744490d31b6f4e36059f",
+      "original_api_artifact_id": 17346004012,
       "reason": "Large independent array; exact original identity retained."
     }
   ]

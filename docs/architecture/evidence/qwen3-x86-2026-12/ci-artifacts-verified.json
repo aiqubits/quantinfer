@@ -1627,5 +1627,14 @@
     "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
     "expires_at": "2027-03-20T03:11:52Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17344957015"
+  },
+  {
+    "run": 50568960506,
+    "id": 17346004012,
+    "name": "qwen3-conformance-report",
+    "digest": "sha256:1007d2765ff94b49cfc419205bd9dde8708f7a71474a9fff8b2206fc0577e15e",
+    "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+    "expires_at": "2027-03-20T02:11:29Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346004012"
   }
 ]

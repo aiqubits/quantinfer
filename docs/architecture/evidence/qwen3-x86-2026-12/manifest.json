@@ -79,7 +79,7 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Latest source eba5678 independent complete cloud50574283068 and manual Qwen-only full50568960506 remain in progress; current AWQ directly passed and raw audited.",
+    "Only latest source eba5678 independent complete cloud50574283068 still running baseline156053037083 then strictaggregate; same original15/19/152 and gates.",
     "First eba5678 complete PR cloud matrix remains failed18of19, reference Prefill/TTFT spread1.2697 cause unproven; all raw retained.",
     "Guarded PR merges, actual main CI/equivalence and final40 delivery audit remain pending."
   ],
@@ -10216,13 +10216,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 727804,
-      "sha256": "c608c282334475f204d2aed4b221906c634fb2a60c61e5747649cd3e25805a1e"
+      "bytes": 750364,
+      "sha256": "6c529e2e118507526590001b028192d8cd9fbe6c11a611e50a7a4a431df5c76b"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 8855133,
-      "sha256": "6e03f11951a0629f8dc6cd5b3e5b32d352f13b329b5692c02922a62107505a0b"
+      "bytes": 10463156,
+      "sha256": "fad413c1e3c47ce092621e2f564fdc6621ad7761dca2a9fcb656b58b1146c935"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10316,8 +10316,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 67800,
-      "sha256": "b5fba82a35ee64693235e0816f1ba3e517626d4ccdf803b1cc919a470d7568e7"
+      "bytes": 68179,
+      "sha256": "492b423c9a03e05e6e7f9c1f2b90888b1cd345e40ac4a74d4297d5b792fc312f"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14801,8 +14801,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 510122,
-      "sha256": "f41f78eee02c35a78c289c768a03afddd4014da0bd94c674076cc9e38d1a4f02"
+      "bytes": 515922,
+      "sha256": "db2d683d471e2ad03f98f3df2e6b5ddb2a7fd8b497836fa10c0032fff7220947"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15411,7 +15411,7 @@
       "software_local": "46passed_1existingignored_runtime_lib;231F32_F16_BF16_layout_fixtures;Clippy_fmt_pass",
       "default_converter_byte_equal_f0": true,
       "synthetic_large_transpose_median_ratio": 0.5355358961448301,
-      "real_model_acceptance": "IN_PROGRESS_manualfull_and_independentcompletecloud_pending",
+      "real_model_acceptance": "IN_PROGRESS_independentcompletecloud_pending",
       "workflows": {
         "push": 50568774606,
         "PR": 50568880315,
@@ -23371,7 +23371,169 @@
         "quality_gates_passed": true,
         "scope": "OnlylistedactualKnumerics;differentjobs/hosts mayexposedifferentISAs. No fullperformance/quality acceptance claim."
       },
-      "source_plan40_review": "next-candidate-eba5678/AWQ-and-independent-progress/eba5678-two-plan40-source-review.json"
+      "source_plan40_review": "next-candidate-eba5678/manual-full/eba5678-two-plan40-source-review.json",
+      "full_conformance": {
+        "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "actual_checkout": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+        "run": 50568960506,
+        "passed": true,
+        "scope": {
+          "schema_version": 1,
+          "passed": true,
+          "scope": "full",
+          "source_commit": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+          "model_id": "Qwen/Qwen3-0.6B",
+          "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+          "native_qif_combinations": 36,
+          "native_qif_variants": [
+            "f32",
+            "q8_0",
+            "q4_0",
+            "q4_k",
+            "q5_k",
+            "q6_k"
+          ],
+          "k_qif_comparisons": 6,
+          "sequence_prompt_tokens": {
+            "english": 26,
+            "chinese_history": 46,
+            "thinking": 15,
+            "long_prefill": 2048
+          },
+          "cpu_execution": {
+            "f32": {
+              "records": 12,
+              "isas": [
+                "Avx2",
+                "Avx512",
+                "Scalar"
+              ],
+              "long_prompt_tokens": 256,
+              "requested_threads": [
+                1,
+                4
+              ]
+            },
+            "q8_0": {
+              "records": 12,
+              "isas": [
+                "Avx2",
+                "Avx512",
+                "Scalar"
+              ],
+              "long_prompt_tokens": 256,
+              "requested_threads": [
+                1,
+                4
+              ]
+            },
+            "q4_0": {
+              "records": 12,
+              "isas": [
+                "Avx2",
+                "Avx512",
+                "Scalar"
+              ],
+              "long_prompt_tokens": 256,
+              "requested_threads": [
+                1,
+                4
+              ]
+            }
+          },
+          "report_sha256": {
+            "qwen3-native-qif-quality.json": "68a5b8bea1a2ccad4f3349565bfc37811ea5c9f233122c79f2c9f16278b3b740",
+            "qwen3-k-quant-quality.json": "77845e975f6aa72b87e280444de112b070e5c18800220b6bb10856b7659b99e4",
+            "qwen3-sequence-quality.json": "4d9ce0660e019f2d0b7e4f7d10d718cd669e5dd8fc6e5d47d5bbdb851c3da15c",
+            "qwen3-f32-cpu-execution.json": "bc7f5eab711d3e6d2d107981ec50dae326328d20b042bb6c93a0c37a9d3f144f",
+            "qwen3-q8_0-cpu-execution.json": "11f3216c4ebdd7344bf9752e65e38ff35b0ce578e9aa12898de6052e975400ca",
+            "qwen3-q4_0-cpu-execution.json": "e49a81e5a26cdcfb455e4f2c6a34476aacf957810ddcd3d63b91b1e79ecf1495"
+          }
+        },
+        "cpu_numerical": [
+          {
+            "variant": "f32",
+            "rows": 12,
+            "max_logit_error": 0.0,
+            "max_kv_error": 0.0
+          },
+          {
+            "variant": "q8_0",
+            "rows": 12,
+            "max_logit_error": 0.0,
+            "max_kv_error": 0.0
+          },
+          {
+            "variant": "q4_0",
+            "rows": 12,
+            "max_logit_error": 0.0,
+            "max_kv_error": 0.0
+          }
+        ],
+        "old_paired_processes_verified": 18,
+        "old_paired": [
+          {
+            "variant": "f32",
+            "cpu": "Intel(R) Xeon(R) 6973P-C",
+            "ratios": {
+              "prefill_ms": 0.5120816870810476,
+              "ttft_ms": 0.5121182597284879,
+              "profile_decode_ms": 0.6907314860384157,
+              "profile_decode_tokens_per_sec": 1.4475703324808182,
+              "peak_rss_kib": 0.8974760286409635
+            }
+          },
+          {
+            "variant": "q8_0",
+            "cpu": "Intel(R) Xeon(R) 6973P-C",
+            "ratios": {
+              "prefill_ms": 0.7108718287510065,
+              "ttft_ms": 0.7108924606624019,
+              "profile_decode_ms": 0.7635761441242117,
+              "profile_decode_tokens_per_sec": 1.3097238895558223,
+              "peak_rss_kib": 0.8222001031786789
+            }
+          },
+          {
+            "variant": "q4_0",
+            "cpu": "Intel(R) Xeon(R) 6973P-C",
+            "ratios": {
+              "prefill_ms": 0.16295801323308765,
+              "ttft_ms": 0.16301449297297504,
+              "profile_decode_ms": 0.27388056992198173,
+              "profile_decode_tokens_per_sec": 3.6520650813516897,
+              "peak_rss_kib": 0.7426979511867162
+            }
+          }
+        ],
+        "memory_records_verified": 8,
+        "service_seconds": 308.3375024139996,
+        "service_requests": 136,
+        "service_disconnects": 34,
+        "active512_reload_verified": true,
+        "api_artifact": {
+          "id": 17346004012,
+          "name": "qwen3-conformance-report",
+          "size_in_bytes": 19835534,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346004012",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17346004012/zip",
+          "expired": false,
+          "created_at": "2026-12-20T03:54:29Z",
+          "expires_at": "2027-03-20T02:11:29Z",
+          "updated_at": "2026-12-20T03:54:29Z",
+          "digest": "sha256:1007d2765ff94b49cfc419205bd9dde8708f7a71474a9fff8b2206fc0577e15e",
+          "workflow_run": {
+            "id": 50568960506,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/gguf-float-transpose-tiles",
+            "head_sha": "eba56783502acc1250fcc7d5526bcec89b2853c7"
+          }
+        },
+        "cpu_matrix_output_rows": false,
+        "note": "Direct EBA runtime/full conformance; separate from current AWQ quality and complete15/19/152 workload acceptance. Actual CPU dispatch long inputs are256; independent sequence long input is2048."
+      }
     },
     "AWQ_remote": "PASSED_actual_currentf0_fixed831_6holdouts196proj56norm59unchanged112scales140clipping2containers2budgets",
     "AWQ_remote_review": "next-candidate-f0fdc85/AWQ-remote-review.json"

@@ -18,8 +18,8 @@
 云端完整矩阵与 full 已通过，本地两轮完整矩阵均在加载稳定性失败。
 [#55](https://github.com/aiqubits/quantinfer/pull/55) 将浮点 GGUF 矩阵转置分块，
 本地完整 15/19/152、两端软件、GPTQ/AutoRound、公开七变体、F16 KV 与资源检查
-均已通过并独立复核，最新 AWQ 校准也已直接通过；首轮云端矩阵有一项参考侧
-稳定性失败，独立完整复验及手动 full 仍在运行。
+均已通过并独立复核，最新 AWQ 校准与手动 full 也已直接通过；首轮云端矩阵
+有一项参考侧稳定性失败，独立完整复验仍在运行。
 已实现、某个源码阶段通过、最终源码验收通过与已经合入 main 分别记录。
 
 ## 剩余优先级
@@ -27,7 +27,7 @@
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
 | 已完成：高级量化整模型质量 | #55 的 GPTQ/AWQ/AutoRound 均已直接通过并独立复核。AWQ Top-10=7/7/8/10/6/6，311 源、196 投影、56 归一化、59 未改 tensor、两容器和两预算检查通过；实际已接受 AWQ 产物在 #55 的八组 CPU parity 也通过。旧失败保留 | 原 831/319 行、40 点搜索、32 次 AutoRound 迭代、六条留出、4-bit/32、KL≤0.5、Top-10≥6 均保持不变；不替代剩余的综合验收 |
-| P0：最终源码综合验收 | #55 本地完整 15/19/152 已按原门槛全部通过；软件两端各七作业、三种 K 数值 32 行、公开七变体、F16 KV、堆与服务已直接复核。首轮云端完整 15/19/152 为 18 通过、1 项 PACKAGE-zstd 的 reference Prefill/TTFT spread=1.2697 失败，原因未确定；全部样本保留 | 完成正在运行的独立完整云端矩阵及 Qwen-only full；各阶段 source 分列，保留 #54 两次本地加载稳定性失败及 #55 首轮云端失败，原输入、样本数和门槛保持不变 |
+| P0：最终源码综合验收 | #55 本地完整 15/19/152、软件两端各七作业、三种 K 数值 32 行、公开七变体、F16 KV、堆与服务均已直接复核。手动 full 的 36 组 QIF、2K、36 组 CPU 数值、18 份旧标量配对、8 次堆审计及 308 秒服务也已通过。首轮云端完整 15/19/152 为 18 通过、1 项 PACKAGE-zstd 的 reference Prefill/TTFT spread=1.2697 失败，原因未确定；全部样本保留 | 完成正在运行的独立完整云端矩阵；各阶段 source 分列，保留 #54 两次本地加载稳定性失败及 #55 首轮云端失败，原输入、样本数和门槛保持不变 |
 | P1：合入与复核 | #46/#47/#49/#50/#51/#52/#53/#54/#55 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #55→#54→#53→#52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
 
@@ -639,6 +639,18 @@ Scalar/AVX2/AVX512，Q5_K 为 8 行 Scalar/AVX2；实际 logits 与完整 KV 差
 本次追加保留此前全部 2318 个成员原字节，新增 255 个成员；当前为 2573 个成员、
 177 个唯一 API 身份。剩余模型门禁为独立完整云端矩阵与 Qwen-only full。
 
+`eba5678` 的 [Qwen-only full](https://github.com/aiqubits/quantinfer/actions/runs/50568960506)
+随后成功结束并从原始数据独立复核：36 组原生 QIF、26/46/15/2048-token
+完整与分块序列、Scalar/AVX2/AVX512 的 36 组 CPU 数值、packed Q4 精确对照、
+HTTP、18 份旧标量配对进程、8 次堆审计及 308.338 秒服务均通过。
+F32/Q8_0/Q4_0 的同机 Decode 比率分别为 0.690731/0.763576/0.273881，
+这属于该 runner 的原门槛配对记录，不推断跨 CPU 或跨运行的普遍加速。
+外部 GGUF 生成及校准导出互操作步骤均实际成功。API ZIP `17346004012` 的 SHA-256
+为 `1007d2765ff94b49cfc419205bd9dde8708f7a71474a9fff8b2206fc0577e15e`，
+68 个成员已全部核验；42 MB sequence reference 数组保留准确身份与摘要，
+其余 67 个原始成员均追加归档。当前共 2656 个成员、178 个唯一 API 身份，
+此前 2573 个成员原字节全部保留。唯一未完成的源码模型门禁为独立完整云端矩阵。
+
 ## 其它失败历史
 
 还保留以下历史结果：
@@ -660,7 +672,7 @@ Scalar/AVX2/AVX512，Q5_K 为 8 行 Scalar/AVX2；实际 logits 与完整 KV 差
 | P0 基线、Tokenizer/数值、Semantic IR、descriptor、manifest、format/provider、Qwen3、原生 Q4 与 benchmark；P1 分片、GGUF、模板、MemoryPlan、profile、量化、CPU 与门禁 | 对应实现及软件回归已存在，新增的真实 Qwen3 覆盖和本报告各源码阶段分别绑定；当前仍需完成最终源码的质量与完整验收 |
 | P0-14 第二个 Dense 模型 | 当前仅验收 Qwen3-0.6B，不新增其它 checkpoint 验收；既有模型的软件回归保留 |
 | P2-1 GPU/NPU/厂商 Kernel Provider | 本轮不新增厂商硬件实测；现有可选后端的软件回归保留，不计作该硬件已验收 |
-| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，`d899f01` 的 AWQ 两端失败；新 GQA 候选的 GPTQ/AutoRound 及本地 AWQ 已直接通过并复核，远端及新运行时实际产物验证继续完成 |
+| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，`d899f01` 的 AWQ 两端失败保留；最新 #55 的三算法均已直接通过并复核，已接受 AWQ 产物的八组新 runtime CPU 检查也已通过 |
 | P2-3/4 Streaming、调度、取消/超时/配额、HTTP 生命周期 | 保留既有软件契约；本轮新增 native Q4、并发 4、有界时长、断开及活跃重载实测。未将它扩写为任意模型或 continuous-batch 吞吐验收 |
 | P2-5 QIF 与 v2 方案第 10 节 | 冻结 wire core 的 reader、codec、范围、alias、两 profile、跨语言和资源检查继续通过；QIF benchmark 报告实际加载方式及缓存边界，不声称相对其它格式的通用优势 |
 | P2-6/7 Studio、registry/profile/package、LoRA、绑定与可选 target | 保留已有实现和软件回归；原阶段证据见 [历史实施记录](remaining-implementation.md)。不扩大为本轮新增的硬件或其它真实模型验收 |
