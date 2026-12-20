@@ -158,10 +158,21 @@ pub(crate) fn load_ggml_matrix(
     let source = tensor.as_f32()?;
     let mut weights = vec![0.0; source.len()];
     let head_dim = rope_head_dim(name, output, rope_heads)?;
-    for (output_index, row) in source.chunks_exact(input).enumerate() {
-        let column = head_dim.map_or(output_index, |dim| qk_channel(output_index, dim));
-        for (input_index, &value) in row.iter().enumerate() {
-            weights[input_index * output + column] = value;
+    // Bound both sides of the transpose's working set, including large LM heads.
+    // This only reorders independent copies; floating bits and RoPE rows are unchanged.
+    const TILE: usize = 64;
+    for output_start in (0..output).step_by(TILE) {
+        let output_end = (output_start + TILE).min(output);
+        for input_start in (0..input).step_by(TILE) {
+            let input_end = (input_start + TILE).min(input);
+            let rows = &source[output_start * input..output_end * input];
+            for (local_output, row) in rows.chunks_exact(input).enumerate() {
+                let output_index = output_start + local_output;
+                let column = head_dim.map_or(output_index, |dim| qk_channel(output_index, dim));
+                for (local_input, &value) in row[input_start..input_end].iter().enumerate() {
+                    weights[(input_start + local_input) * output + column] = value;
+                }
+            }
         }
     }
     Ok(Tensor::from_f32(vec![input, output], weights)?)
