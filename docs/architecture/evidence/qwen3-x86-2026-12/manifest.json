@@ -71,10 +71,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Currentf0completecloud15/19/152+32KnumericrowsDONErawaudited;oldceGGUFfailuresandfirstf0localmodelloadstabilityfailurebothpreserved.",
-    "Finishfirstlocal24406all19cases, auditalloutcomes;thenactualAWQartifactCPUparityfollowedbycompleteisolated15/19/152repeat,nootheragent-scheduledlocalmodelwork,unchangedgates.",
-    "CurrentceAWQlocalDONE311/196/56/59/112/140/6holdouts2containers2budgets;remoteceandcurrentf0AWQstillpending. Currentf0GPTQ/public7/F16/manualfullstillrunning;AR/resources/softwarealreadyrawaudited.",
-    "OnlyALLactualacceptance->guard54stackmerges/mainCI/componentclosure/finaldocs40requirementaudit."
+    "Onlylivelocalhandle28492completeisolated15/19/152, f0sourceandmodeltargetFROZEN. ActualAWQCPUparityalreadyPASSED8rowszeroerrors;firstmatrixall152retained18pass1loadstabilityfailure.",
+    "Currentf0cloudfull15/19/152/K32/F16/GPTQ/AR/resources/softwareDONErawaudited. CurrentceAWQlocalaccepted;remoteceandf0AWQ/publicmixed/manualfullpending.",
+    "Public6variants/reference8APIZIPsprefetchedandverified;awaitactualmixedthenstrictall7audit, no partialwholepass.",
+    "OnlyALLactualacceptance->guard54stackmerges/mainCI/components/final40requirementsaudit."
   ],
   "files": [
     {
@@ -10209,13 +10209,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 206961,
-      "sha256": "80a25318c8af67513406cf93f597c8780502dd1a5d1d9676d30fc5aa0e91dcf6"
+      "bytes": 295772,
+      "sha256": "362753576c3ee62075bc84f2f331277f1f7f5eb8dd0ab613309c16d885c5d6ab"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 3552074,
-      "sha256": "bf49c470feb8fd61ff267e466eed4251b0e81eb1c170cd21e5c415970fd3457a"
+      "bytes": 4004161,
+      "sha256": "914df874bb2520960554582fdb7f540b322a6c5f367d0045f572b830d143ef48"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10309,8 +10309,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 51536,
-      "sha256": "48d96cd1c1115c487d8f0617b075406601fb0d9d2097d76c752904fcaa1f015e"
+      "bytes": 52290,
+      "sha256": "acc4f9ceecc705853fc59f6c7b407154d6bfb720c013fa1a7ae3c1597fe3f3c2"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14794,8 +14794,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 60330,
-      "sha256": "db44574cf6d11a5e6a49f64ace05730cb4768e3bf76b48665eb9824c0c808186"
+      "bytes": 109316,
+      "sha256": "44717b7758b456fe925ad2ba5ebeeda39f973883bebf734e12a43a9ba79a4a3d"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15385,6 +15385,11 @@
     "autoround": "passed_actual2022_311source196projections115unchanged32iterations2containers2budgets",
     "software": "bothpushandPRall7passed_actualnamedregressionnonignored",
     "complete_cloud_workload": "PASSED_actual2022_all8jobs15artifacts19cases152raw_all3Knumerics32_rows_numeric_performanceGGUFwholehashesmatch",
-    "complete_cloud_review": "next-candidate-f0fdc85/complete-cloud-workload-review.json"
+    "complete_cloud_review": "next-candidate-f0fdc85/complete-cloud-workload-review.json",
+    "F16_KV": "passed_actual2022_4numeric9pairedprocesses2K_fullKVandallocations_originalgates",
+    "actual_AWQ_CPU_parity": "PASSED_actualacceptedQIF21a8_onf0_ScalarAvx2_x1_4threads_x26_256tokens_8rows_allKVlogitserrors0",
+    "first_complete_local_workload": "TERMINAL_FAILED_full15_19_152_18pass1currentmodelloadspread1.4486_failure_preserved",
+    "isolated_complete_local_workload": "RUNNING_session28492_afterallotherlocalmodelteststerminated",
+    "GPTQ": "passed_actual2022_311source196proj115unchanged319rows6holdouts2containers2budgets"
   }
 }

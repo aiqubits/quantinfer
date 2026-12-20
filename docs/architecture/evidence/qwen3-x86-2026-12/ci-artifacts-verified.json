@@ -1240,5 +1240,23 @@
     "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
     "expires_at": "2027-03-19T23:58:37Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338089390"
+  },
+  {
+    "run": 50556647273,
+    "id": 17339715681,
+    "name": "qwen3-f16-kv-acceptance",
+    "digest": "sha256:625f48c1a0c7a80f1d73e0ff7eb3e88afc1cce57c841baa1c22964ec9e1c9192",
+    "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+    "expires_at": "2027-03-19T23:58:38Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17339715681"
+  },
+  {
+    "run": 50556647241,
+    "id": 17339199808,
+    "name": "qwen3-gptq-acceptance",
+    "digest": "sha256:d6533afe36917f5e72b2353ec6a7ab311f7bfb3bed7034c00beae379b3122b87",
+    "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+    "expires_at": "2027-03-19T23:58:37Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17339199808"
   }
 ]
