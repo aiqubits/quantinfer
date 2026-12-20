@@ -152,7 +152,7 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
                         let report: Value =
                             serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
                         let scales = report["scale_searches"].as_array().unwrap();
-                        assert_eq!(scales.len(), if kv_heads == 2 { 6 } else { 8 });
+                        assert_eq!(scales.len(), 8);
                         for row in scales {
                             let companions = row["quantized_companion_roles"].as_array().unwrap();
                             let expected = if row["roles"][0] == "QueryProjection" {
@@ -164,6 +164,15 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
                                 vec![
                                     serde_json::json!("GateProjection"),
                                     serde_json::json!("UpProjection"),
+                                ]
+                            } else if row["roles"][0] == "OutputProjection" && kv_heads == 2 {
+                                assert_eq!(row["objective"], "quantized_grouped_query_attention");
+                                assert_eq!(row["head_dim"], 8);
+                                assert_eq!(row["query_heads_per_kv_head"], 4);
+                                vec![
+                                    serde_json::json!("QueryProjection"),
+                                    serde_json::json!("KeyProjection"),
+                                    serde_json::json!("ValueProjection"),
                                 ]
                             } else {
                                 Vec::new()

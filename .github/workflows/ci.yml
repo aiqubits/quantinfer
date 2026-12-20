@@ -29,6 +29,18 @@ jobs:
           cargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \
             down_scale_ -- --test-threads=1 --nocapture | tee awq-down-scale-tests.log
           grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored;' awq-down-scale-tests.log
+      - name: Verify shared GQA scales with actual quantized attention
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \
+            shared_gqa_output_ -- --list | tee awq-gqa-output-tests.txt
+          grep -Fx 'calibrated::awq::layer::tests::shared_gqa_output_scales_preserve_float_attention_and_reduce_quantized_loss: test' awq-gqa-output-tests.txt
+          grep -Fx 'calibrated::awq::layer::tests::shared_gqa_output_search_scores_full_attention_and_restores_weights: test' awq-gqa-output-tests.txt
+          grep -Fx 'calibrated::awq::layer::tests::shared_gqa_output_statistics_and_compensation_validate_head_mapping: test' awq-gqa-output-tests.txt
+          cargo test --locked -p quantinfer-convert --features awq --bin quantinfer-convert \
+            shared_gqa_output_ -- --test-threads=1 --nocapture | tee awq-gqa-output-tests.log
+          grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' awq-gqa-output-tests.log
       - run: cargo check --workspace --locked
       - run: cargo test --workspace --locked
       - run: cargo run --locked -p quantinfer-xtask -- bench

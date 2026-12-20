@@ -13,6 +13,14 @@ Output or Down projection at that search stage. Leaving that projection in
 floating point can select a worse candidate for quantized execution. The
 floating block remains the reconstruction reference; reports identify the
 quantized companion roles and temporary weights are restored on errors.
+For grouped-query attention, V/O scaling shares one channel scale among every
+query head using the same KV head. Calibration statistics are averaged across
+those repeated channels. Each of the unchanged grid candidates quantizes Q, K,
+the compensated V and the scaled O, and scores the complete attention block.
+Reports record the head mapping and objective. The independent
+[GQA fixture](../../tests/fixtures/awq-gqa-output-scales/README.md) checks all
+forty losses and floating equivalence on synthetic inputs; real-model quality
+gates remain separate.
 Down scale search evaluates the complete quantized SwiGLU block. Folding a
 Down input scale changes the Up projection before its final quantization;
 the search therefore quantizes Gate and each compensated Up candidate alongside
