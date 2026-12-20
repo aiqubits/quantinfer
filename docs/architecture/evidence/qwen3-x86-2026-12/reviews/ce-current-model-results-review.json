@@ -131,7 +131,7 @@
     "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
     "AWQ_status": "separate stillrunning; no AWQpass fromGPTQpass"
   },
-  "AWQ": "running_no_accepted_artifact_yet",
+  "AWQ": "local_full_model_passed_ce_actualartifact_CPUparity_on_f0_and_remote_AWQ_pending",
   "public_quality": {
     "complete": true,
     "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
@@ -664,7 +664,7 @@
       ],
       "limitation": "Independent localkernelmeasurements. Real Qwen3CPU/wholemodelnumerics/performancepending; originalceCI failure retained."
     },
-    "scope": "Currentf0softwareboth7/all3Knumerics32zeroerrors/containers/resources/AutoRoundpassed;fullperformanceandremainingmodelgatespending.",
+    "scope": "Actualcurrentcompletecloud15/19/152andall3Knumerics/resources/AR/softwarepassed;firstlocalstabilityfailureretained,isolatedrepeat/actualAWQCPUparityandremainingmodelgatespending.",
     "resources": {
       "source_head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
       "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
@@ -963,6 +963,932 @@
         "2026-12-20T00:02:03.2933687Z test tests::k_prefill_reuses_decoding_without_changing_order_or_worker_tails ... ok"
       ],
       "scope": "Actual software CI only; separate from full performance and model quality acceptance."
+    },
+    "first_local_workload_incident": {
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "snapshot_utc": "2026-12-20T00:42:13.974083+00:00",
+      "case": {
+        "name": "q4_k-gguf-none-256-t4",
+        "tokens": [
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624,
+          785,
+          14796,
+          27455,
+          3267,
+          279,
+          11340,
+          14126,
+          624
+        ],
+        "threads": 4
+      },
+      "passed": false,
+      "raw_processes_verified": 8,
+      "failures": [
+        "current: unstable model_load_ms spread=1.4486"
+      ],
+      "limits": {
+        "latency_ratio": 1.35,
+        "minimum_throughput_ratio": 0.7,
+        "memory_ratio": 1.1,
+        "sample_max_min": 1.25,
+        "steal_fraction": 0.01
+      },
+      "model_load_ms": {
+        "reference": [
+          1689.8916530000001,
+          1592.9395710000001,
+          1449.4928599999998
+        ],
+        "current": [
+          2176.312914,
+          1652.310787,
+          1502.3115919999998
+        ]
+      },
+      "source_artifact": [
+        {
+          "path": "temporary-model",
+          "bytes": 1498607040,
+          "sha256": "43d07cb1b38e034e0ceb9f886b53411e0e45cdc7aa521433491315830aa78e6b"
+        }
+      ],
+      "CLI_SHA": {
+        "current": "48c7cc203bfb360534325e2a2d5be132626e57c7603aa5f67737844287ea305f",
+        "reference": "866e3063582effca82d920c8cc5d0fdabc4a6c5c30e267e0e7db4d7dbd3ce542"
+      },
+      "scope": "OnecompletedcaseincidentinSTILLRUNNINGfirstmatrix;notfullmatrixacceptance. Causeunproven;alloriginalsamplesretained. NextafterwholefirstmatrixandAWQCPUparity: complete15/19/152repeatwithoutotherlocalmodelwork,unchangedgates."
+    },
+    "complete_cloud_workload": {
+      "GitHub_all8_terminal_success": true,
+      "GitHub_jobs": [
+        {
+          "id": 155997459535,
+          "name": "qwen3-k-numerics (q5_k)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 155997459747,
+          "name": "qwen3-k-numerics (q4_k)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 155997459765,
+          "name": "qwen3-cpu-workloads (baseline, f32-single-none,q8_0-single-none,q4_0-single-none)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 155997459782,
+          "name": "qwen3-cpu-workloads (native-k, q4_k-single-none,q5_k-single-none,q6_k-single-none)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 155997459814,
+          "name": "qwen3-k-numerics (q6_k)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 155997459860,
+          "name": "qwen3-cpu-workloads (gguf, q4_k-gguf-none,q5_k-gguf-none,q6_k-gguf-none,q4_0-gguf-none)",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 155997459872,
+          "name": "qwen3-cpu-workloads (containers, q4_0-single-lz4,q4_0-single-zstd,q4_0-package-none,q4_0-package-...",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "id": 156009653857,
+          "name": "qwen3-cpu-workload-complete",
+          "status": "completed",
+          "conclusion": "success"
+        }
+      ],
+      "passed": true,
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "run": 50556647208,
+      "artifacts": 15,
+      "workloads": 19,
+      "original_raw_processes": 152,
+      "all15inventories_equal_prior_b4": true,
+      "all7source_checksum_files_equal": true,
+      "all3_numeric_performance_GGUF_wholefile_hashes_equal": true,
+      "remote_aggregate_equals_independent_by_shard": true,
+      "aggregate_comparison_note": "Allglobalfieldsandcomplete4shardobjectsareexactlyequal;onlyfilesystemdiscoveryorderofoutershardarrayisnormalizedbyuniqueshardname.",
+      "K_numerics": {
+        "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+        "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+        "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+        "run": 50556647208,
+        "numerical_formats_audited": [
+          "q4_k",
+          "q5_k",
+          "q6_k"
+        ],
+        "all3formats_complete": true,
+        "rows": 32,
+        "records": [
+          {
+            "scheme": "q4_k",
+            "rows": 8,
+            "ISAs": [
+              "Avx2",
+              "Scalar"
+            ],
+            "max_logit_error": 0.0,
+            "max_KV_error": 0.0,
+            "artifact_sha256": "43d07cb1b38e034e0ceb9f886b53411e0e45cdc7aa521433491315830aa78e6b",
+            "report_sha256": "7ad37ef304c2c48deedd635334d24e352d7c50cca825d5e9439b99a69d419432"
+          },
+          {
+            "scheme": "q5_k",
+            "rows": 12,
+            "ISAs": [
+              "Avx2",
+              "Avx512",
+              "Scalar"
+            ],
+            "max_logit_error": 0.0,
+            "max_KV_error": 0.0,
+            "artifact_sha256": "f7f95c6b9e6b5c44e383fc8bdf5db5a18f8f204cd24a0b42997e7313beb1cdb9",
+            "report_sha256": "00bf18ec8b99e01badcf933ea95972b25b999777732c5315e8995ff3b876d048"
+          },
+          {
+            "scheme": "q6_k",
+            "rows": 12,
+            "ISAs": [
+              "Avx2",
+              "Avx512",
+              "Scalar"
+            ],
+            "max_logit_error": 0.0,
+            "max_KV_error": 0.0,
+            "artifact_sha256": "3691182a982a5ead5a25934b6cf91be2e5883fe4912e7535a85b0512a18ca6e7",
+            "report_sha256": "a1be901bc76fc530d59f554f864e44a2354cc84a6fff75bb8336592b59402ad0"
+          }
+        ],
+        "quality_gates_passed": true,
+        "scope": "OnlylistedactualKnumerics;differentjobs/hosts mayexposedifferentISAs. No fullperformance/quality acceptance claim."
+      },
+      "cases": [
+        {
+          "name": "f32-single-none-26-t2",
+          "ratios": {
+            "model_load_ms": 1.0245593963659183,
+            "prefill_ms": 1.0249382123011783,
+            "ttft_ms": 1.0249102158566943,
+            "profile_decode_ms": 0.9682340753061578,
+            "profile_decode_tokens_per_sec": 1.0328081044697768,
+            "peak_rss_kib": 1.000056989167309,
+            "resident_rss_kib_after_load": 1.0000717729677484,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q8_0-single-none-256-t2",
+          "ratios": {
+            "model_load_ms": 0.9838174983705434,
+            "prefill_ms": 0.90734289287033,
+            "ttft_ms": 0.9073487469515858,
+            "profile_decode_ms": 0.9301317198299153,
+            "profile_decode_tokens_per_sec": 1.0751165439050514,
+            "peak_rss_kib": 1.0002095557418273,
+            "resident_rss_kib_after_load": 1.0001471084824758,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-none-26-t1",
+          "ratios": {
+            "model_load_ms": 0.9940322394907256,
+            "prefill_ms": 0.9857608062580284,
+            "ttft_ms": 0.9857650933401796,
+            "profile_decode_ms": 1.0139084737356523,
+            "profile_decode_tokens_per_sec": 0.9862823182802607,
+            "peak_rss_kib": 1.0000813117461071,
+            "resident_rss_kib_after_load": 1.000172516083969,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-none-26-t2",
+          "ratios": {
+            "model_load_ms": 1.003005043077634,
+            "prefill_ms": 0.972642474940739,
+            "ttft_ms": 0.9726433408502853,
+            "profile_decode_ms": 1.035337188638942,
+            "profile_decode_tokens_per_sec": 0.9658689081907739,
+            "peak_rss_kib": 0.999974981235927,
+            "resident_rss_kib_after_load": 1.0000462811030049,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-none-256-t1",
+          "ratios": {
+            "model_load_ms": 0.9993924565445191,
+            "prefill_ms": 0.963223741398786,
+            "ttft_ms": 0.963225146799737,
+            "profile_decode_ms": 1.003977666339342,
+            "profile_decode_tokens_per_sec": 0.996038092805545,
+            "peak_rss_kib": 0.9999562190797251,
+            "resident_rss_kib_after_load": 1.0000336572846986,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.0103327301312781,
+            "prefill_ms": 0.8956632919296874,
+            "ttft_ms": 0.8956642159705976,
+            "profile_decode_ms": 0.954044856244202,
+            "profile_decode_tokens_per_sec": 1.0481687453739965,
+            "peak_rss_kib": 1.0000969549878649,
+            "resident_rss_kib_after_load": 1.0001346421674022,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-none-2048-t2",
+          "ratios": {
+            "model_load_ms": 0.948240914516678,
+            "prefill_ms": 0.6466748446324924,
+            "ttft_ms": 0.6466751623288467,
+            "profile_decode_ms": 0.7033698145491609,
+            "profile_decode_tokens_per_sec": 1.4217272042602087,
+            "peak_rss_kib": 0.9971407131758726,
+            "resident_rss_kib_after_load": 1.000126220127903,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-lz4-26-t2",
+          "ratios": {
+            "model_load_ms": 1.020783685096832,
+            "prefill_ms": 1.0306674100987245,
+            "ttft_ms": 1.030685764574775,
+            "profile_decode_ms": 0.9900698465116408,
+            "profile_decode_tokens_per_sec": 1.0100297504497753,
+            "peak_rss_kib": 1.0001431029065444,
+            "resident_rss_kib_after_load": 1.000088209350191,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-single-zstd-26-t2",
+          "ratios": {
+            "model_load_ms": 1.0072002021397914,
+            "prefill_ms": 1.0262798004306692,
+            "ttft_ms": 1.026276405273734,
+            "profile_decode_ms": 0.9455484223456238,
+            "profile_decode_tokens_per_sec": 1.057587296819023,
+            "peak_rss_kib": 1.0001055812090291,
+            "resident_rss_kib_after_load": 1.0001131359181399,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-package-none-26-t2",
+          "ratios": {
+            "model_load_ms": 1.0150875554693177,
+            "prefill_ms": 1.0263604016842713,
+            "ttft_ms": 1.0263537920832226,
+            "profile_decode_ms": 1.000267272152351,
+            "profile_decode_tokens_per_sec": 0.9997327992629651,
+            "peak_rss_kib": 1.0000969468012246,
+            "resident_rss_kib_after_load": 1.0000420723138932,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-package-lz4-26-t2",
+          "ratios": {
+            "model_load_ms": 1.0130489088812415,
+            "prefill_ms": 1.02617251177699,
+            "ttft_ms": 1.0261603340806549,
+            "profile_decode_ms": 0.9672731729158942,
+            "profile_decode_tokens_per_sec": 1.0338341101567505,
+            "peak_rss_kib": 1.0000684354109701,
+            "resident_rss_kib_after_load": 1.0000378022605751,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-package-zstd-26-t2",
+          "ratios": {
+            "model_load_ms": 1.0044319586375805,
+            "prefill_ms": 1.0299138097574743,
+            "ttft_ms": 1.0299037418450865,
+            "profile_decode_ms": 0.9624480066063791,
+            "profile_decode_tokens_per_sec": 1.0390171657438727,
+            "peak_rss_kib": 1.0001521550117998,
+            "resident_rss_kib_after_load": 1.0001298908079208,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_k-single-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.018741118532909,
+            "prefill_ms": 0.960015082151376,
+            "ttft_ms": 0.9600156967776273,
+            "profile_decode_ms": 0.9312495639698892,
+            "profile_decode_tokens_per_sec": 1.0738260061427893,
+            "peak_rss_kib": 0.9998217719619155,
+            "resident_rss_kib_after_load": 0.9999015571097167,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q5_k-single-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.0135578118375599,
+            "prefill_ms": 0.9578363070630209,
+            "ttft_ms": 0.9578369069500893,
+            "profile_decode_ms": 0.9743210805920727,
+            "profile_decode_tokens_per_sec": 1.0263557054439618,
+            "peak_rss_kib": 0.9998624058339927,
+            "resident_rss_kib_after_load": 0.9999116387793299,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q6_k-single-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.0147345417861078,
+            "prefill_ms": 0.9937119703170205,
+            "ttft_ms": 0.993712044599894,
+            "profile_decode_ms": 0.9816807050555731,
+            "profile_decode_tokens_per_sec": 1.0186611541309554,
+            "peak_rss_kib": 0.9999093143539742,
+            "resident_rss_kib_after_load": 0.9999546536673847,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_k-gguf-none-256-t2",
+          "ratios": {
+            "model_load_ms": 0.9970606078031178,
+            "prefill_ms": 0.3873532514396497,
+            "ttft_ms": 0.38735659396593164,
+            "profile_decode_ms": 1.323362509388606,
+            "profile_decode_tokens_per_sec": 0.7556508461630823,
+            "peak_rss_kib": 1.000071092131788,
+            "resident_rss_kib_after_load": 1.0000592955153724,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q5_k-gguf-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.005488627298884,
+            "prefill_ms": 0.36086148151880965,
+            "ttft_ms": 0.3608644190906863,
+            "profile_decode_ms": 1.2904201883207653,
+            "profile_decode_tokens_per_sec": 0.7749413788242947,
+            "peak_rss_kib": 1.0000462448033884,
+            "resident_rss_kib_after_load": 1.0000936409960282,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q6_k-gguf-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.0006304405752109,
+            "prefill_ms": 0.2784612216727014,
+            "ttft_ms": 0.2784623152071621,
+            "profile_decode_ms": 1.0885829328504415,
+            "profile_decode_tokens_per_sec": 0.9186254623536233,
+            "peak_rss_kib": 1.0000338139973626,
+            "resident_rss_kib_after_load": 1.0001181260681613,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        },
+        {
+          "name": "q4_0-gguf-none-256-t2",
+          "ratios": {
+            "model_load_ms": 1.0016741318352298,
+            "prefill_ms": 0.9032979969982862,
+            "ttft_ms": 0.9033004180601628,
+            "profile_decode_ms": 0.894654813778157,
+            "profile_decode_tokens_per_sec": 1.1177495326683227,
+            "peak_rss_kib": 1.0000228938004794,
+            "resident_rss_kib_after_load": 1.0000717985810472,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw_processes": 8
+        }
+      ],
+      "API_artifacts": [
+        {
+          "id": 17339166609,
+          "name": "qwen3-workload-complete",
+          "size_in_bytes": 2893,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17339166609",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17339166609/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:39:26Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:39:26Z",
+          "digest": "sha256:a45d98b092e06a8da290571be3194175fd9ec265e4b959d0937e9e269e7d7c62",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17338777774,
+          "name": "qwen3-workload-gguf",
+          "size_in_bytes": 55940,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338777774",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338777774/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:39:10Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:39:10Z",
+          "digest": "sha256:3861bc9b045bac83530d744f02cac908189b819b35fa8c8f1731bd3e266911ed",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17338238066,
+          "name": "qwen3-workload-baseline",
+          "size_in_bytes": 97711,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338238066",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338238066/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:36:39Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:36:39Z",
+          "digest": "sha256:3f7037e5fa2ec2aae62644d3a648a6a540461177b5045da465f7985de33b3edd",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17338089390,
+          "name": "qwen3-workload-native-k",
+          "size_in_bytes": 43255,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338089390",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338089390/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:35:35Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:35:35Z",
+          "digest": "sha256:58cdb9bc800177c9d081a69223e5e3e56d8a86850f681edef2109da04a61d29f",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17338051084,
+          "name": "qwen3-k-numerics-q6_k",
+          "size_in_bytes": 2582,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338051084",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338051084/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:14:36Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:14:36Z",
+          "digest": "sha256:8dea1467b38bc2511a73d615206f202c5288f0f5c5bd7ab0d1e37586986d5303",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17337727887,
+          "name": "qwen3-workload-containers",
+          "size_in_bytes": 73864,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337727887",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337727887/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:10:10Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:10:10Z",
+          "digest": "sha256:37abfbd81894444489be6061f2e932dab2159c6c4a20617e7e6231874ec12d3b",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17337232788,
+          "name": "qwen3-k-numerics-q5_k",
+          "size_in_bytes": 2574,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337232788",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337232788/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:06:03Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:06:03Z",
+          "digest": "sha256:5cbeaf14a42194b15533c90ba91223b6f7d06eb22fccfac9a259957ab9cba709",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        },
+        {
+          "id": 17337023251,
+          "name": "qwen3-k-numerics-q4_k",
+          "size_in_bytes": 2318,
+          "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337023251",
+          "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337023251/zip",
+          "expired": false,
+          "created_at": "2026-12-20T00:05:56Z",
+          "expires_at": "2027-03-19T23:58:37Z",
+          "updated_at": "2026-12-20T00:05:56Z",
+          "digest": "sha256:31f7a4b319eff38475329ecce5ccda6220112b94f2a3d6705670c1508736d446",
+          "workflow_run": {
+            "id": 50556647208,
+            "repository_id": 1422902917,
+            "head_repository_id": 1422902917,
+            "head_branch": "codex/k-prefill-row-reuse",
+            "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+          }
+        }
+      ],
+      "scope": "Full original15/19/152 on actualcurrentPRtree. OldceGGUF/baseline and earlier failures remain failed. AWQ and other model quality gates are separate."
     }
+  },
+  "AWQ_local": {
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "local_session": 28961,
+    "producer_exit_code": 0,
+    "source_tensors": 311,
+    "projection_records": 196,
+    "normalization_records": 56,
+    "GQA_scale_records": 112,
+    "clipping_records": 140,
+    "original_inputs_parameters_verified": true,
+    "top10": [
+      7,
+      7,
+      8,
+      10,
+      6,
+      6
+    ],
+    "KL": [
+      0.026455304495052567,
+      7.2412468129651265e-06,
+      0.0017985657833404494,
+      0.06957874882545408,
+      0.00011149381317836023,
+      0.22631868983289452
+    ],
+    "quality_failures": [],
+    "quality_report_sha256": "222e647cf1978cf10d3c310ec704ad438d56d7f53a52f068102c142f46453499",
+    "backend": {
+      "architecture": "x86_64",
+      "os": "linux",
+      "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+      "requested_isa": "Avx2",
+      "effective_isa": "Avx2",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "float_native": {
+        "isa": "Avx2",
+        "kernel": "f32_scaled_add"
+      },
+      "q4_output_rows": {
+        "isa": "Avx2",
+        "kernel": "q4_0_output_dot"
+      },
+      "q8_output_rows": {
+        "isa": "Avx2",
+        "kernel": "q8_0_output_dot"
+      }
+    },
+    "passed": true,
+    "published_artifact": true,
+    "actual_projection_payloads_verified": 196,
+    "actual_normalization_payloads_verified": 56,
+    "actual_untouched_payloads_verified": 59,
+    "containers_verified": 2,
+    "budget_rejections_verified": 2,
+    "output_QIF_sha256": "21a8a6a1e86882f936277f569338982bd5c0f444472a0dd03967a414a583db11",
+    "output_QIF_path": "/tmp/quantinfer-qwen3-acceptance/calibrated-gqa-ce1632b-awq/awq-model.qif",
+    "scope": "Actual ce AWQ artifact accepted; separate current f0 runtime CPU parity still required."
   }
 }

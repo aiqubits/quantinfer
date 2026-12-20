@@ -25,9 +25,9 @@
     "GQA_synthetic_before_production": "06651bd15527181e0678771adb6c7d561f373628",
     "software_local": "48passed_6ignored_3namedGQAactualtests_Clippy_fmt_Torch_YAML_pass",
     "software_remote": "push_and_PR_all7each_passed_actual3namedGQAnonignored_tests_verified",
-    "AWQ_local": "session28961_running_frozen_source_target_original_inputs",
-    "AWQ_remote": "running_calibration50550653583",
-    "quality_status": "NOT_YET_ACCEPTED",
+    "AWQ_local": "PASSED_terminal0_actual311_196_56_59_112scales140clipping_6holdouts2containers2budgets",
+    "AWQ_remote": "stillrunning50550653583",
+    "quality_status": "LOCAL_AWQ_ACCEPTED_remote_and_final_runtime_acceptance_pending",
     "default_programs_byte_equal_to_prior_D899_3aa_b4": true,
     "actual_default_program_equivalence": "reviews/d899-failure-full-and-gqa-stage-review.json",
     "new_runtime_public_KV_resource_workload_runs": {
@@ -58,7 +58,8 @@
     "workload": "TERMINAL_FAILED_GGUF2ratio_cases_and_baseline1reference_stability_case;aggregatefailed",
     "latest_source_review": 6427115309,
     "public_quality": "passed_actualcurrent7variants_1024WikiNLL_32PIQA_bothscorings_311inventories_mixed196selectionandbudget_rawaudited",
-    "GPTQ": "passed_actualce311source196projections115unchanged319rows6holdouts2containers2budgets"
+    "GPTQ": "passed_actualce311source196projections115unchanged319rows6holdouts2containers2budgets",
+    "AWQ_local_QIF_sha256": "21a8a6a1e86882f936277f569338982bd5c0f444472a0dd03967a414a583db11"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -70,10 +71,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Currentce AWQ28961 andremote50550653583 stillrunning;ceGPTQ/AR/public7/F16/memory/servicealreadyrawaudited.",
-    "Currentruntimef0:both7software/all3K32numerics/containers5_40/heap8/service300s/AutoRoundDONErawaudited;fullperformance/local24406/public7/GPTQ/AWQ/F16/manualfullstillrunning.",
-    "AfteractualAWQquality/containers/budgetspassverify311/196/56/59,QIFwholeSHAandcurrentf0CPUparitywithactualartifact.",
-    "OnlyALLtrue->guard54stackmerges/mainCI/componentstates/finaldocs40requirementaudit;oldfailedresultsretained."
+    "Currentf0completecloud15/19/152+32KnumericrowsDONErawaudited;oldceGGUFfailuresandfirstf0localmodelloadstabilityfailurebothpreserved.",
+    "Finishfirstlocal24406all19cases, auditalloutcomes;thenactualAWQartifactCPUparityfollowedbycompleteisolated15/19/152repeat,nootheragent-scheduledlocalmodelwork,unchangedgates.",
+    "CurrentceAWQlocalDONE311/196/56/59/112/140/6holdouts2containers2budgets;remoteceandcurrentf0AWQstillpending. Currentf0GPTQ/public7/F16/manualfullstillrunning;AR/resources/softwarealreadyrawaudited.",
+    "OnlyALLactualacceptance->guard54stackmerges/mainCI/componentclosure/finaldocs40requirementaudit."
   ],
   "files": [
     {
@@ -10208,13 +10209,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 130142,
-      "sha256": "528dec43cd0b8589bfa65a1067972982e79babc4c06d66e430d457033ae5b2c0"
+      "bytes": 206961,
+      "sha256": "80a25318c8af67513406cf93f597c8780502dd1a5d1d9676d30fc5aa0e91dcf6"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 1178671,
-      "sha256": "7c8db563f21f14f13b0644ab60916b6348769b633090c045cc41d4fd6bd3cc60"
+      "bytes": 3552074,
+      "sha256": "bf49c470feb8fd61ff267e466eed4251b0e81eb1c170cd21e5c415970fd3457a"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10308,8 +10309,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 50028,
-      "sha256": "f0e185f2039098281f4003642486a5f36ace19394d72e7fcc9418c40a4a2ecde"
+      "bytes": 51536,
+      "sha256": "48d96cd1c1115c487d8f0617b075406601fb0d9d2097d76c752904fcaa1f015e"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14793,8 +14794,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 29886,
-      "sha256": "eed96564fa2541a0f3eb62ef0eb28a26041e59fe6f26174b4c48a842fb5980f0"
+      "bytes": 60330,
+      "sha256": "db44574cf6d11a5e6a49f64ace05730cb4768e3bf76b48665eb9824c0c808186"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15382,6 +15383,8 @@
     "all3_numerics": "passed_actual2022_32rows_Q4K8_Q5K12_Q6K12_actualavailableISAs",
     "all3_max_logit_and_KV_errors": 0,
     "autoround": "passed_actual2022_311source196projections115unchanged32iterations2containers2budgets",
-    "software": "bothpushandPRall7passed_actualnamedregressionnonignored"
+    "software": "bothpushandPRall7passed_actualnamedregressionnonignored",
+    "complete_cloud_workload": "PASSED_actual2022_all8jobs15artifacts19cases152raw_all3Knumerics32_rows_numeric_performanceGGUFwholehashesmatch",
+    "complete_cloud_review": "next-candidate-f0fdc85/complete-cloud-workload-review.json"
   }
 }
