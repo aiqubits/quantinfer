@@ -2,6 +2,12 @@ name: Qwen3 CPU Workload Matrix
 
 on:
   workflow_dispatch:
+    inputs:
+      resource_diagnostics:
+        description: "Separate Q4 phase/perf diagnostic only; does not run or satisfy acceptance"
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: "30 5 * * 4"
   pull_request:
@@ -9,6 +15,12 @@ on:
       - "benches/workload.py"
       - "benches/qwen3-workload.py"
       - "benches/test_workload.py"
+      - "benches/process_telemetry.py"
+      - "benches/test_process_telemetry.py"
+      - "benches/resource_diagnostic.py"
+      - "benches/test_resource_diagnostic.py"
+      - "benches/fixtures/qwen3-resource-diagnostic.json"
+      - "benches/fixtures/reference-phase-resources-3c591.json"
       - "benches/workload_matrix.py"
       - "benches/test_workload_matrix.py"
       - ".github/workflows/qwen3-workload.yml"
@@ -42,6 +54,7 @@ env:
 
 jobs:
   qwen3-cpu-workloads:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.resource_diagnostics) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -111,6 +124,7 @@ jobs:
   # Keep every format's complete numerical matrix within the original 75-minute
   # step budget; a sequential three-format run can exhaust it during Q6_K.
   qwen3-k-numerics:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.resource_diagnostics) }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
@@ -179,7 +193,7 @@ jobs:
 
   qwen3-cpu-workload-complete:
     needs: [qwen3-cpu-workloads, qwen3-k-numerics]
-    if: always()
+    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.resource_diagnostics) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -209,3 +223,69 @@ jobs:
         with:
           name: qwen3-workload-complete
           path: workload-complete.json
+
+  qwen3-resource-diagnostic:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.resource_diagnostics }}
+    name: Qwen3 Q4 resource diagnostic (not acceptance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORKLOAD_REFERENCE_COMMIT }}
+          path: diagnostic-reference
+          persist-credentials: false
+      - name: Prepare a separately identified observer copy of the reference algorithm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C diagnostic-reference rev-parse HEAD)" = "$WORKLOAD_REFERENCE_COMMIT"
+          python3 benches/resource_diagnostic.py prepare-reference \
+            --reference diagnostic-reference --manifest reference-observer.json
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
+          cargo build --release --locked --manifest-path diagnostic-reference/Cargo.toml \
+            --target-dir "$RUNNER_TEMP/diagnostic-reference-target" -p quantinfer-cli --features cpu-simd
+      - name: Try to install perf tools for optional hardware counters
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends linux-tools-generic
+      - name: Fetch and verify pinned Qwen3-0.6B source for the original Q4 artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > qwen3-source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < qwen3-source.sha256
+          sha256sum --check qwen3-source.sha256
+      - name: Observe the original Q4 256-token case without replacing acceptance samples
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benches/resource_diagnostic.py run \
+            --source qwen3 --converter target/release/quantinfer-convert \
+            --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
+            --reference-cli "$RUNNER_TEMP/diagnostic-reference-target/release/quantinfer-cli" \
+            --reference-manifest reference-observer.json --output resource-diagnostic
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-resource-diagnostic-not-acceptance
+          path: |
+            qwen3-source.sha256
+            reference-observer.json
+            reference-observer.patch
+            benches/fixtures/reference-phase-resources-3c591.json
+            resource-diagnostic/**/*.json
+            resource-diagnostic/**/*.log
+            resource-diagnostic/**/*.csv

@@ -1,0 +1,38 @@
+{
+  "model_id": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "reference_commit": "3c591e6704056afc9a070ac5d2977138a04b1419",
+  "case": "q4_0-single-none-256-t2",
+  "token_pattern": [
+    785,
+    14796,
+    27455,
+    3267,
+    279,
+    11340,
+    14126,
+    624
+  ],
+  "expected_generated_tokens": [
+    785,
+    14796,
+    27455,
+    3267,
+    279,
+    11340,
+    14126,
+    624
+  ],
+  "artifact_sha256": "fba36a64821e183b83e74e63314484551411e5dcb6af16b95e6e2ff1550af14c",
+  "original_failure": {
+    "run": 50604823512,
+    "job": 156147715504,
+    "head": "74b2cf4fb40b9b4f75cde00aab704f67c8fdd747",
+    "actual_checkout": "d6f6aab60ddeea78baf5a88a37edb857072027a4",
+    "failures": [
+      "reference: unstable prefill_ms spread=2.1058",
+      "reference: unstable ttft_ms spread=2.1058"
+    ],
+    "unchanged_acceptance_result": "failed"
+  }
+}

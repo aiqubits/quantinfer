@@ -144,6 +144,22 @@ Full PACKAGE payload inventories are checked before and after sampling. Models
 are converted, measured and removed sequentially, so weights are not uploaded.
 Failures retain the summary and completed raw samples.
 
+Each child, including both recorded warmups, also retains a SHA256-bound
+`*.process.json` report. It records the unchanged command and affinity, outcome,
+wall time, and waited-child CPU time, page-fault and context-switch deltas. The
+sampler runs children serially; these resource deltas include their threads and
+waited-for descendants. They exclude earlier children and the sampler's own CPU
+work. A nonzero exit or timeout keeps its process report and still fails normally.
+
+Before/after snapshots record the actual cgroup-v2 membership and CPU quota,
+counters and pressure for its visible ancestry. Unavailable files, a membership
+or quota change, and counter resets remain explicit; they are not zero values.
+Cgroup counters include other tasks in those groups. Whole-process CPU use or
+group throttling does not prove the cause of a particular model phase's delay.
+These observations never exempt a sample from the original timing/steal gates.
+The complete-matrix verifier checks their file hashes and CLI/artifact bindings;
+historical reports retain their original measurement source and verifier.
+
 ```sh
 python3 benches/qwen3-workload.py --source /path/qwen3 --output /tmp/workload-results \
   --current-cli /path/current/quantinfer-cli --current-commit FULL_CURRENT_SHA \
@@ -163,6 +179,60 @@ budgets and artifact publication checks documented in
 Its one-prompt probability comparison is not a task-accuracy/perplexity
 benchmark. No K-format timing, RSS regression or llama.cpp parity gate is
 implied by these quality rows.
+
+## Optional generation phase resource observations
+
+For a separate CPU diagnostic run, add `--trace-phase-resources` together with
+`--profile-report NEW_REPORT.json`. The report adds `diagnostics.phase_resources`
+for `model_read`, `model_setup`, `prefill` and `decode_loop`. Without the flag,
+the observer performs no procfs reads and the diagnostics field is absent.
+Existing workload/paired drivers do not enable this flag or change their gates.
+
+On Linux, the observer uses the process-wide user/system clock ticks and minor/
+major page faults from [proc stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html).
+Worker threads are included; waited-for child process fields are excluded.
+The clock frequency comes from the process's Linux `AT_CLKTCK` auxv entry,
+not a hard-coded tick rate. Missing files/units, changed process identity and
+decreasing counters remain explicitly unavailable; short phases may record zero
+ticks. These are CPU accounting times, not cycles, instructions or frequency.
+
+Observation windows enclose the existing wall timers and include counter-read
+overhead. Model read/setup exclude tokenization and cache initialization between
+phases. `decode_loop` includes token selection and the final forward and is not
+the first-to-last-token interval used by `profile_decode_ms`. Only successful
+generation publishes this profile; the workload's separate process report
+continues to preserve failed/timeout outcomes. Instrumented runs are diagnostic
+data and do not replace original acceptance samples or establish a historical
+failure's cause. Keep the fixed reference and original failure records intact.
+
+### Manual Qwen3 resource diagnostic
+
+The workload workflow also has an explicit `resource_diagnostics=true` manual
+mode. It runs only the separately named **not acceptance** diagnostic job.
+PR, scheduled and default manual runs keep the complete original matrix and
+strict aggregate. A successful diagnostic workflow does not satisfy acceptance.
+
+This mode observes the original Qwen3-0.6B Q4 SINGLE-none, 256-token/two-worker
+case with one retained warmup and three samples per binary, in the original
+alternating order. The complete artifact SHA and all generated tokens must match
+the preserved failed observation. The original `3c591e6` reference is retained;
+a clean diagnostic copy gets only the recorded CLI observer patch and module.
+Its identity is base commit + patch/module hashes, never the unmodified reference
+identity. Builds use distinct target directories. The QIF converter output keeps
+the original `temporary-model` basename because it is part of the model ID.
+
+`benches/resource_diagnostic.py` keeps the eight profile/log/process records and
+the optional raw [perf stat](https://man7.org/linux/man-pages/man1/perf-stat.1.html)
+CSV. A no-model preflight probes user cycles/instructions/reference cycles and
+software counters; missing tools or permissions are explicit unavailable data.
+Counter values, units, run times and running percentages stay as original text,
+without rescaling or treating unsupported counters as zero. The perf wrapper is
+included in whole-child resource usage; the CLI phase counters exclude it.
+No kernel or frequency controls are changed. Failed children are retained and
+propagated without retry. The report has `acceptance_result: null` and never
+turns a historical failure into a pass. This targeted diagnostic does not replay
+the preceding full matrix or its host history, and by itself cannot establish
+why a historical timing varied.
 
 ## QIF / SafeTensors / GGUF storage measurements
 

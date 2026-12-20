@@ -67,6 +67,7 @@ def main():
               "source_manifest_sha256": digest(manifest_path),
               "code_commits": {"current": args.current_commit, "reference": args.reference_commit},
               "driver_sha256": digest(Path(__file__)), "sampler_sha256": digest(ROOT / "benches/workload.py"),
+              "process_telemetry_sha256": digest(ROOT / "benches/process_telemetry.py"),
               "converter_sha256": digest(args.converter), "host_before": host_report(cpus),
               "cache_policy": "warm OS file cache after one recorded process warmup per executable/case",
               "isolation": "fixed physical-core affinity; no exclusive-host claim; spread and steal gates apply",

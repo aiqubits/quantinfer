@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 import re
 import statistics
-import subprocess
 import time
+
+from process_telemetry import run_profiled
 
 LATENCY_LIMIT = 1.35
 THROUGHPUT_MINIMUM = 0.70
@@ -174,15 +175,19 @@ def sample_pair(*, current, reference, model, case, cpus, directory):
                        "--prefill-chunk-size", "128", "--temperature", "0", "--eos-token-id", "151935",
                        "--profile", "--profile-report", str(report_path)]
             started = time.monotonic()
+            process_path = directory / f"{label}.process.json"
             with (directory / f"{label}.log").open("w") as output:
-                subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=True,
-                               timeout=3600, preexec_fn=lambda: os.sched_setaffinity(0, cpus))
+                run_profiled(command, stdout=output, cpus=cpus, report_path=process_path,
+                             binding={"label": label, "cli_sha256": hashes[kind],
+                                      "artifact_sha256": artifact_hash, "artifact_digest_scope": scope},
+                             timeout=3600)
             text = (directory / f"{label}.log").read_text()
             row = validate_sample(json.loads(report_path.read_text()), generated_tokens(text), case,
                                   hashes[kind], artifact_hash, scope)
             raw.append({"label": label, "wall_seconds": time.monotonic() - started,
                         "report": report_path.name, "sha256": digest(report_path),
                         "stdout_sha256": digest(directory / f"{label}.log"),
+                        "process_report": process_path.name, "process_sha256": digest(process_path),
                         "cpu_execution": row["metrics"]["cpu_execution"]})
             if index:
                 samples[kind].append(row)

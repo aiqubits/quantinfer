@@ -457,9 +457,23 @@ impl CpuScalar {
                 },
             );
         }
-        self.matmul_rows_with(lhs_values, rows, inner, columns, |index| {
-            Ok(rhs_values[index])
-        })
+        self.matmul_rows_accumulate(
+            lhs_values,
+            rows,
+            inner,
+            columns,
+            |output, index, left, column_start| {
+                let start = index * columns + column_start;
+                // Borrow one contiguous row segment instead of looking up each
+                // element through the generic fallible weight accessor. Each
+                // output still accumulates products in inner-dimension order.
+                let right = &rhs_values[start..start + output.len()];
+                for (value, &weight) in output.iter_mut().zip(right) {
+                    *value += left * weight;
+                }
+                Ok(())
+            },
+        )
     }
 
     pub(crate) fn matmul_output_rows<B, T>(

@@ -769,6 +769,129 @@ fn threaded_f32_matmul_matches_scalar_reference() {
 }
 
 #[test]
+fn f32_scalar_row_major_keeps_rounding_order_across_tiles_and_worker_tails() {
+    // Repeating [large, 1, -large, 1] rounds to 1, rather than the result of a
+    // reassociated or F64 reduction. Powers of two keep scaling exact.
+    let large = 1_073_741_824.0_f32;
+    for inner in [1, 3, 4, 5, 31, 32, 33, 127, 128, 129, 1023, 1024, 1025] {
+        for rows in [1, 3, 5] {
+            let left = Tensor::from_f32(
+                vec![rows, inner],
+                (0..rows * inner)
+                    .map(|i| {
+                        [large, 1.0, -large, 1.0][i % inner % 4] * (1 << (i / inner % 3)) as f32
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            for columns in [1, 3, 31, 32, 33, 255, 256, 257] {
+                let coefficient = |column: usize| {
+                    let value = (1 << (column % 3)) as f32;
+                    if column.is_multiple_of(2) {
+                        value
+                    } else {
+                        -value
+                    }
+                };
+                let right = Tensor::from_f32(
+                    vec![inner, columns],
+                    (0..inner * columns)
+                        .map(|i| coefficient(i % columns))
+                        .collect(),
+                )
+                .unwrap();
+                for threads in [1, 4] {
+                    let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                        isa: CpuIsa::Scalar,
+                        threads,
+                        workspace_reuse: true,
+                    });
+                    let actual = backend.matmul(&left, &right).unwrap();
+                    for (i, value) in actual.as_f32().unwrap().iter().enumerate() {
+                        let base = match inner % 4 {
+                            0 => 1.0,
+                            1 | 2 => large,
+                            _ => 0.0,
+                        };
+                        let expected = if base == 0.0 {
+                            0.0_f32 // Exact cancellation yields +0 for either coefficient sign.
+                        } else {
+                            base * (1 << (i / columns % 3)) as f32 * coefficient(i % columns)
+                        };
+                        assert_eq!(value.to_bits(), expected.to_bits(),
+                                   "rows={rows} inner={inner} columns={columns} threads={threads} output={i}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Diagnose the scalar row-major path with actual kernel outputs and retained
+/// bits. This probe is separate from real-model acceptance and its fixed gates.
+#[test]
+#[ignore = "manual release-mode scalar F32 row-major measurement"]
+fn f32_row_major_kernel_probe() {
+    use std::io::Write;
+    use std::time::Instant;
+    let mut bits = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(
+            std::env::var("QUANTINFER_F32_PROBE_OUTPUT").expect("set new output bit archive path"),
+        )
+        .unwrap();
+    let backend = CpuScalar::new();
+    for (rows, inner, columns) in [
+        (1, 1024, 1024),
+        (1, 1024, 2048),
+        (1, 1024, 3072),
+        (1, 3072, 1024),
+        (5, 17, 33),
+        (26, 1024, 3072),
+    ] {
+        let lhs = Tensor::from_f32(
+            vec![rows, inner],
+            (0..rows * inner)
+                .map(|i| (i * 13 % 67) as f32 / 31.0 - 1.0)
+                .collect(),
+        )
+        .unwrap();
+        let rhs = Tensor::from_f32(
+            vec![inner, columns],
+            (0..inner * columns)
+                .map(|i| (i * 17 % 101) as f32 / 47.0 - 1.0)
+                .collect(),
+        )
+        .unwrap();
+        let run = || backend.matmul(&lhs, &rhs).unwrap();
+        let expected = run();
+        let expected_bits: Vec<_> = expected
+            .as_f32()
+            .unwrap()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        for value in &expected_bits {
+            bits.write_all(&value.to_le_bytes()).unwrap();
+        }
+        for sample in 0..3 {
+            let start = Instant::now();
+            let actual = std::hint::black_box(run());
+            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let actual_bits: Vec<_> = actual
+                .as_f32()
+                .unwrap()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect();
+            assert_eq!(actual_bits, expected_bits);
+            println!("{{\"kind\":\"f32_row_major\",\"rows\":{rows},\"inner\":{inner},\"outputs\":{columns},\"threads\":1,\"sample\":{sample},\"elapsed_ms\":{elapsed_ms}}}");
+        }
+    }
+}
+
+#[test]
 #[cfg(feature = "simd")]
 fn f32_matmul_dispatch_matches_scalar_with_threads_and_tail_columns() {
     let lhs = Tensor::from_f32(

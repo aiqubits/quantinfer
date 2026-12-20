@@ -4,6 +4,7 @@ pub(crate) mod common;
 mod generate;
 mod inspect;
 mod package;
+mod phase_resources;
 
 use quantinfer_tokenizer::{ChatMessage, Qwen3ChatTemplate, ThinkingMode};
 use std::env;
