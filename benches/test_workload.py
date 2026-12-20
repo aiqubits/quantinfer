@@ -116,8 +116,15 @@ print("generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]")
             self.assertEqual(result["status"], "passed")
             self.assertEqual(len(result["raw"]), 8)
             self.assertEqual(result["cli_sha256"]["current"], digest(cli))
-            for path in (root / "samples").glob("*.json"):
+            for raw in result["raw"]:
+                path = root / "samples" / raw["report"]
                 self.assertEqual(json.loads(path.read_text())["observed_affinity"], cpus)
+                process = root / "samples" / raw["process_report"]
+                self.assertEqual(digest(process), raw["process_sha256"])
+                observed = json.loads(process.read_text())
+                self.assertEqual(observed['outcome'], 'success')
+                self.assertEqual(observed['binding']['label'], raw['label'])
+                self.assertEqual(observed['binding']['cli_sha256'], digest(cli))
 
 
 if __name__ == "__main__":

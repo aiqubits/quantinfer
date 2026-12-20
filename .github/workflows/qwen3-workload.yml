@@ -9,6 +9,8 @@ on:
       - "benches/workload.py"
       - "benches/qwen3-workload.py"
       - "benches/test_workload.py"
+      - "benches/process_telemetry.py"
+      - "benches/test_process_telemetry.py"
       - "benches/workload_matrix.py"
       - "benches/test_workload_matrix.py"
       - ".github/workflows/qwen3-workload.yml"

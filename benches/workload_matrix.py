@@ -55,6 +55,16 @@ def check_case(directory, entry, case, expected):
         require(digest(report) == raw['sha256'] and digest(stdout) == raw['stdout_sha256'],
                 'raw report or stdout digest differs')
         kind, suffix = raw['label'].split('-')
+        process_name = raw['process_report']
+        require(process_name == raw['label'] + '.process.json', 'unexpected process report path')
+        process_path = report.parent / process_name
+        require(digest(process_path) == raw['process_sha256'], 'process report digest differs')
+        process = read(process_path)
+        require(process['schema_version'] == 1 and process['outcome'] == 'success'
+                and process['returncode'] == 0
+                and process['binding'] == {'label': raw['label'], 'cli_sha256': case['cli_sha256'][kind],
+                                           'artifact_sha256': artifact_hash, 'artifact_digest_scope': scope},
+                'process report outcome or identity differs')
         row = validate_sample(read(report), generated_tokens(stdout.read_text()), expected,
                               case['cli_sha256'][kind], artifact_hash, scope)
         require(row['metrics']['cpu_execution'] == raw['cpu_execution'], 'dispatch provenance differs')
@@ -84,7 +94,9 @@ def check_summary(path, shard, current, reference):
             and report['source_files'] == [*manifest['artifacts'], manifest['weights']]
             and report['source_manifest_sha256'] == digest(manifest_path), 'checkpoint binding differs')
     require(report['driver_sha256'] == digest(ROOT / 'benches/qwen3-workload.py')
-            and report['sampler_sha256'] == digest(ROOT / 'benches/workload.py'), 'measurement source differs')
+            and report['sampler_sha256'] == digest(ROOT / 'benches/workload.py')
+            and report['process_telemetry_sha256'] == digest(ROOT / 'benches/process_telemetry.py'),
+            'measurement source differs')
     host = report['host_before']
     require(host['architecture'] == 'x86_64', 'unsupported host architecture')
     threads = len(host['affinity'])

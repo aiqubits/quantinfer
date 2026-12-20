@@ -50,8 +50,14 @@ def fixture(directory):
                                      'artifact_digest_scope': 'manifest' if config['profile'] == 'package' else 'whole_file',
                                      'cli_sha256': result['cli_sha256'][kind]})
                         path.with_suffix('.log').write_text('generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]\n')
+                        process = path.with_suffix('.process.json')
+                        write(process, {'schema_version': 1, 'outcome': 'success', 'returncode': 0,
+                                        'binding': {'label': name, 'cli_sha256': result['cli_sha256'][kind],
+                                                    'artifact_sha256': 'c' * 64,
+                                                    'artifact_digest_scope': 'manifest' if config['profile'] == 'package' else 'whole_file'}})
                         result['raw'].append({'label': name, 'report': path.name, 'sha256': digest(path),
                                               'stdout_sha256': digest(path.with_suffix('.log')),
+                                              'process_report': process.name, 'process_sha256': digest(process),
                                               'cpu_execution': metrics['cpu_execution']})
         summary = base / 'summary.json'
         write(summary, {'status': 'passed', 'long_context': True, 'partial_labels': ','.join(labels),
@@ -61,6 +67,7 @@ def fixture(directory):
                         'source_manifest_sha256': digest(ROOT / 'model-zoo/manifests/qwen3-0.6b.json'),
                         'driver_sha256': digest(ROOT / 'benches/qwen3-workload.py'),
                         'sampler_sha256': digest(ROOT / 'benches/workload.py'),
+                        'process_telemetry_sha256': digest(ROOT / 'benches/process_telemetry.py'),
                         'host_before': {'architecture': 'x86_64', 'affinity': [0, 2]}, 'artifacts': entries})
         paths[shard] = summary
     for dtype in ('q4_k', 'q5_k', 'q6_k'):
@@ -115,6 +122,43 @@ class MatrixTests(unittest.TestCase):
             aggregate(self.root, CURRENT, REFERENCE)
         write(self.root / 'duplicate/summary.json', json.loads(self.paths['baseline'].read_text()))
         with self.assertRaises(ValueError):
+            aggregate(self.root, CURRENT, REFERENCE)
+
+    def test_process_report_tampering_and_wrong_binding_are_rejected(self):
+        summary = self.paths['containers']
+        original = json.loads(summary.read_text())
+        case = original['artifacts'][0]['cases'][0]
+        raw = case['raw'][0]
+        path = summary.parent / case['case']['name'] / raw['process_report']
+        good = path.read_bytes()
+        changed = json.loads(good)
+        changed['binding']['cli_sha256'] = 'f' * 64
+        write(path, changed)
+        with self.assertRaisesRegex(ValueError, 'process report digest differs'):
+            aggregate(self.root, CURRENT, REFERENCE)
+        raw['process_sha256'] = digest(path)
+        write(summary, original)
+        with self.assertRaisesRegex(ValueError, 'process report outcome or identity differs'):
+            aggregate(self.root, CURRENT, REFERENCE)
+        path.write_bytes(good)
+
+    def test_resource_observations_cannot_exempt_unstable_samples(self):
+        summary = self.paths['baseline']
+        data = json.loads(summary.read_text())
+        case = data['artifacts'][0]['cases'][0]
+        raw = case['raw'][1]
+        path = summary.parent / case['case']['name'] / raw['report']
+        report = json.loads(path.read_text())
+        report['metrics']['prefill_ms'] = 126
+        write(path, report)
+        raw['sha256'] = digest(path)
+        telemetry = path.parent / raw['process_report']
+        observed = json.loads(telemetry.read_text())
+        observed['cgroup_delta'] = {'groups': [{'cpu.stat': {'nr_throttled': 1000}}]}
+        write(telemetry, observed)
+        raw['process_sha256'] = digest(telemetry)
+        write(summary, data)
+        with self.assertRaisesRegex(ValueError, 'raw workload gate failed'):
             aggregate(self.root, CURRENT, REFERENCE)
 
     def test_old_source_changed_thresholds_or_missing_cases_fail(self):

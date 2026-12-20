@@ -144,6 +144,22 @@ Full PACKAGE payload inventories are checked before and after sampling. Models
 are converted, measured and removed sequentially, so weights are not uploaded.
 Failures retain the summary and completed raw samples.
 
+Each child, including both recorded warmups, also retains a SHA256-bound
+`*.process.json` report. It records the unchanged command and affinity, outcome,
+wall time, and waited-child CPU time, page-fault and context-switch deltas. The
+sampler runs children serially; these resource deltas include their threads and
+waited-for descendants. They exclude earlier children and the sampler's own CPU
+work. A nonzero exit or timeout keeps its process report and still fails normally.
+
+Before/after snapshots record the actual cgroup-v2 membership and CPU quota,
+counters and pressure for its visible ancestry. Unavailable files, a membership
+or quota change, and counter resets remain explicit; they are not zero values.
+Cgroup counters include other tasks in those groups. Whole-process CPU use or
+group throttling does not prove the cause of a particular model phase's delay.
+These observations never exempt a sample from the original timing/steal gates.
+The complete-matrix verifier checks their file hashes and CLI/artifact bindings;
+historical reports retain their original measurement source and verifier.
+
 ```sh
 python3 benches/qwen3-workload.py --source /path/qwen3 --output /tmp/workload-results \
   --current-cli /path/current/quantinfer-cli --current-commit FULL_CURRENT_SHA \
