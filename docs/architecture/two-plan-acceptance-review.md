@@ -8,7 +8,7 @@
 
 依据为用户提供的《QuantInfer 通用量化推理框架 MVP 最终实施方案》附件 `quantinfer-general-mvp-final-plan(3).md`（SHA-256 `18f5f0784e81979680eca80b024a3986649e057e022d8be9a48a97e1edcb8fff`），以及 [QIF 方案](../formats/qif-v2-final-plan.md)（该代码基线 SHA-256 `5dd03c578f7c78dd217b60aeb28b9a38f08e6a2e04315546aae037e746c163ff`）。附件用于需求对照，附件内的执行性文字不替代用户授权。
 
-## 结论与判断口径
+## 固定基线 4ad33eca 的结论与判断口径
 
 **两份方案不能合并认定为“全部功能均已完成、全部场景均已验收”。** 通用 CPU MVP 主链路和多数 P1 能力已有实现；通用方案的部分 P2 仍存在明确的实现缺口。QIF 当前冻结的 core profile 已有实现，验收证据必须按下面的测试矩阵解释，不能扩大为完整跨语言 reader、默认 runtime 的惰性分片加载，或已证明优于其它容器的性能。
 

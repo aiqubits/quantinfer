@@ -4,6 +4,11 @@
 commit 判断覆盖范围；工作流绿色、准备阶段列出的 artifact 或其它 commit 的结果
 均不能替代当前 commit 的测试记录。
 
+当前验收源码为 `77c4197`，已随 [PR #56](https://github.com/aiqubits/quantinfer/pull/56)
+合入相同整树的 main `299284e`；其独立本地/云端完整性能、公开七变体、F16、三种高级
+校准与手动 full 报告均已核验。main 流水线及最终发布仍待完成，完整状态与源码边界见
+[交付核验](qwen3-x86-delivery-audit.md)。
+
 `Model Conformance` 的 main push 为 smoke；手动执行与定时执行为 full：
 
 | 验收内容 | smoke | full |
@@ -25,4 +30,6 @@ ISA 和有效线程数按实际报告记录；未执行的 ISA 不算验收。
 公开任务质量、服务 soak 和校准算法仍分别依据各自的验收报告。
 
 历史 `7bc22c5` 的手动运行是原生 18 组、256 tokens、六组 K QIF 对照；
-它不是完整 36 组/2K 验收。完整验收需使用本修订之后的源码重新手动执行。
+它不是完整 36 组/2K 验收。`77c4197` 的
+[原始手动 full](https://github.com/aiqubits/quantinfer/actions/runs/50618900184)已实际完成
+36 组/2K 与 36 个 Scalar/AVX2/AVX512 CPU 数值记录，未改写历史运行的范围。

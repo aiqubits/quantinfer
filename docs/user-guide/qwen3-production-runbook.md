@@ -4,6 +4,13 @@
 
 运行代码应固定为经过 CI 验证的 commit。发布时将本文示例中的提交替换为实际批准的 commit。
 
+下列命令保留 CPU Scalar/Q8_0 的兼容流程。原生 QIF、K-quant、显式 F16 KV、
+多请求和 HTTP 等能力已有实现，其已验收组合、源码及状态分别见
+[验收范围](../architecture/qwen3-acceptance-scope.md)与
+[交付核验](../architecture/qwen3-x86-delivery-audit.md)。本文的支持表只描述本流程。
+当前源码 `77c4197` 的原始必需验收已通过，已合入相同整树的 main `299284e`；
+main 流水线与最终交付仍待完成。`<APPROVED_COMMIT>` 应填写实际批准用于部署的提交。
+
 ## 1. 支持范围
 
 | 项目 | 支持范围 |
@@ -17,7 +24,7 @@
 | tokenizer | tokenizer.json 的 BPE vocab 和 merges |
 | 服务 | CLI 单次生成 |
 
-Qwen3 MoE、sliding-window、custom RoPE scaling 和多请求调度不在当前支持范围内。CPU、WGPU、CUDA 和 macOS Metal 入口分别由对应 feature 提供。
+本流程为单序列 CPU 入口。Qwen3 MoE、sliding-window 和 custom RoPE scaling 保持未支持；已有调度/HTTP 路径使用各自的执行入口与限定验收。
 
 ## 2. 主机准备
 
@@ -45,8 +52,8 @@ if [ -f "$HOME/.cargo/env" ]; then
   . "$HOME/.cargo/env"
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
-rustup toolchain install stable
-rustup component add rustfmt clippy
+rustup toolchain install 1.99.1
+rustup component add --toolchain 1.99.1 rustfmt clippy
 ```
 
 ## 3. 获取并固定代码
@@ -125,21 +132,9 @@ sudo -H -u quantinfer sha256sum config.json tokenizer.json tokenizer_config.json
   | sudo -H -u quantinfer tee input.sha256 >/dev/null
 ```
 
-Qwen3-1.7B、4B、8B 等模型通常使用多个 SafeTensors 分片。转换器支持
-`model.safetensors.index.json`，并按索引从对应分片读取张量。
-
-### Qwen3-4B-Instruct-2507 的适用性
-
-[`Qwen/Qwen3-4B-Instruct-2507`](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507) 的 `config.json` 使用 `Qwen3ForCausalLM`、GQA、偶数 `head_dim`，并关闭 sliding-window 和 custom RoPE scaling，因此模型架构符合 QuantInfer 当前 Dense 校验。
-
-它不适合作为当前 Runbook 的直接示例，原因如下。
-
-- 官方仓库提供 `model.safetensors.index.json` 和多个权重分片。使用索引文件作为
-  `--weights` 参数，必要时通过 `--weights-checksums` 校验全部分片。
-- 4B 模型在 CPU Scalar 下的内存和延迟预算显著高于 0.6B，必须先用目标主机完成 RSS、Prefill 和 Decode 压测。
-- 该模型的官方 chat template 由 `tokenizer_config.json` 提供，包含 Instruct 2507 的 system、tool call 和 assistant prompt 规则。当前 CLI 仅构造单轮 Qwen3-0.6B prompt，`Qwen3ChatTemplate` 未覆盖 4B-Instruct-2507 的完整 system、tool call、assistant prompt 和多轮模板语义。
-
-因此，Runbook 的直接下载和转换示例使用 `Qwen3-0.6B`。4B-Instruct-2507 仍需单独完成官方 chat template 兼容和真实 tokenizer golden 校验。
+转换器支持 `model.safetensors.index.json`，并按索引校验、定位和读取分片。
+这项格式能力有独立软件回归；当前真实 checkpoint 验收仍仅为本节固定的 Qwen3-0.6B。
+其它 checkpoint 的模板、数值、内存和性能需要各自的原始验收，当前不预设其结果。
 
 ## 5. 转换为 Q8_0 GGUF
 
@@ -209,7 +204,7 @@ sudo -H -u quantinfer /opt/quantinfer/current/quantinfer-cli \
 
 ### 7.2 自然语言对话测试
 
-`generate` 当前是非流式 CLI。`apps/quantinfer-cli/src/main.rs` 中的 `generate` 函数会完成模型加载、tokenizer 编码、Prefill 和 Decode，最后一次性打印 token、阶段耗时和 `generated_text`。`--chat` 生成 Qwen3-0.6B 单轮 prompt，不会启用流式输出。stdout 重定向到文件时，终端不会显示结果，`cmp` 在两个文件相同时也不会输出任何文本。该测试验证生成字段存在、`generated_text` 非空白且两次生成 token 一致，不验证回答事实正确性。
+`generate` 当前是非流式 CLI。CLI 的 `generate` 路径会完成模型加载、tokenizer 编码、Prefill 和 Decode，最后一次性打印 token、阶段耗时和 `generated_text`。`--chat` 生成 Qwen3-0.6B 单轮 prompt，不会启用流式输出。stdout 重定向到文件时，终端不会显示结果，`cmp` 在两个文件相同时也不会输出任何文本。该测试验证生成字段存在、`generated_text` 非空白且两次生成 token 一致，不验证回答事实正确性。
 
 使用 `tee` 同时保留日志和终端输出，并让 pipeline 传播 CLI 失败状态。
 
@@ -253,9 +248,9 @@ cmp \
 - 没有 `prompt_tokens=`，表示 tokenizer、Chat Template 或 GGUF tokenizer metadata 在 Prefill 前失败。查看日志中的 `quantinfer:` 错误。
 - 有 `prompt_tokens=` 但没有 `generated_tokens=`，表示模型加载、Prefill 或 Decode 失败。检查 `quantinfer:` 错误和进程退出码。
 - 有 `generated_tokens=` 但 `generated_text=` 为空或只含空白，表示生成结果可能只包含 special token、换行或其它空白字符。先检查 `generated_tokens`，再检查 tokenizer metadata、Chat Template 和 EOS 配置。
-- 进程仍在运行且日志为空，表示当前实现还没有流式输出，仍在执行 Prefill 或 Decode。先将 `--max-new-tokens` 降到 1 或 4，确认路径后再增加长度。
+- 进程仍在运行且日志为空时，先检查原 PID、CPU/内存与退出状态；非流式 CLI 在完成后才输出。验收继续使用原句柄和固定参数。独立 smoke 若需要其它生成长度，应在原任务实际结束后以新日志记录，不覆盖或替代原验收。
 
-真实 tokenizer vectors 和真实 checkpoint logits 应纳入后续版本的回归门禁。
+真实 tokenizer vectors、独立 checkpoint logits 与完整 KV 的实现、执行集合和报告身份见专门的 [conformance 范围](../architecture/qwen3-acceptance-scope.md)；本文字段检查不替代这些结果。
 
 ## 8. 资源基线
 
@@ -276,6 +271,39 @@ sudo -H -u quantinfer /usr/bin/time -v \
 
 `--max-sequence-length` 限制 KV Cache 的最大序列长度。Qwen3-0.6B 的模型配置是 40960，keys 和 values 使用 F32 时理论容量约为 8.75 GiB。目标主机应先使用 4096 或更小值完成内存基线，再按业务上下文需求逐步增加。
 
+### 可选的阶段资源诊断
+
+使用具有 `--trace-phase-resources` 的已批准程序，并为每次诊断选择新的报告路径。
+以下命令单独观测 CPU 阶段资源，继续使用上文模型入口：
+
+```bash
+set -o pipefail
+QWEN_PHASE_REPORT="/var/lib/quantinfer/logs/phase-$(date -u +%Y%m%dT%H%M%SZ).json"
+sudo -H -u quantinfer /opt/quantinfer/current/quantinfer-cli \
+  generate --backend cpu \
+  --input /opt/quantinfer/models/qwen3/current/qwen3-q8_0.gguf \
+  --prompt "health check" --max-new-tokens 16 \
+  --max-sequence-length 4096 --temperature 0 \
+  --profile --profile-report "$QWEN_PHASE_REPORT" --trace-phase-resources
+```
+
+该选项要求 CPU 与 `--profile-report`，默认不启用。报告增加
+`diagnostics.phase_resources`，记录 `model_read`、`model_setup`、`prefill` 和
+`decode_loop` 的进程全部线程 CPU ticks、page faults 与观察窗口；Linux procfs/
+clock 读取失败会明确标为 unavailable。它不是逐 kernel 的 cycles/instructions 或能耗。
+`decode_loop` 包括 token 选择和最后一次 forward，与 `profile_decode_ms` 的计时范围不同。
+
+固定原始性能门禁使用其原命令和样本；这个额外诊断不替代它们。工作流中的显式
+`resource_diagnostics=true` 只运行标注的诊断作业，`acceptance_result=null`，不能据其绿色
+判定完整矩阵通过。命令、原始 CSV 与参考 overlay 身份见 [benchmarks](../../benches/README.md)。
+
 ## 9. 适用边界
 
-当前代码适合 Qwen3-0.6B CPU 单机、离线单序列任务和受控内网试运行。完整 Qwen3 在线生产平台属于第二版 MVP，待第二版 MVP 实现后单独补充对应运行手册。
+本流程覆盖 Qwen3-0.6B CPU 单机、离线单序列试运行。示例中的 4096 是配置值；
+本轮独立序列和完整性能的最长已测输入为 2048 tokens，具体 cache 容量、线程及原始
+样本以报告为准。更长上下文的预算与运行结果需要单独验证。
+
+HTTP、stream、registry 热重载、queue/rate/metrics/health/shutdown 已有实现与限定服务
+报告，见[交付核验](../architecture/qwen3-x86-delivery-audit.md)。当前服务实测为 native
+Q4、并发 4、约 300 秒及 512-token 活跃流重载；不将其扩大为任意 profile、时长或并发的
+生产 SLA。能耗仍标为未测量。
