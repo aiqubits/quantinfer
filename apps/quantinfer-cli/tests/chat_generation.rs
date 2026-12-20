@@ -154,6 +154,93 @@ fn tokens(output: &std::process::Output, key: &str) -> Vec<usize> {
 }
 
 #[test]
+fn phase_resource_trace_is_opt_in_and_preserves_generation_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("model.gguf");
+    fixture(&model, true);
+    let plain = root.path().join("plain.json");
+    let traced = root.path().join("traced.json");
+    let baseline = run(
+        &model,
+        &[
+            "--tokens",
+            "1,2",
+            "--profile-report",
+            plain.to_str().unwrap(),
+        ],
+    );
+    let observed = run(
+        &model,
+        &[
+            "--tokens",
+            "1,2",
+            "--profile-report",
+            traced.to_str().unwrap(),
+            "--trace-phase-resources",
+        ],
+    );
+    assert_eq!(
+        tokens(&baseline, "generated_tokens="),
+        tokens(&observed, "generated_tokens=")
+    );
+    let a: serde_json::Value = serde_json::from_slice(&fs::read(plain).unwrap()).unwrap();
+    let b: serde_json::Value = serde_json::from_slice(&fs::read(&traced).unwrap()).unwrap();
+    assert!(a.get("diagnostics").is_none());
+    for key in [
+        "artifact_sha256",
+        "artifact_digest_scope",
+        "cli_sha256",
+        "cache_state",
+    ] {
+        assert_eq!(a[key], b[key]);
+    }
+    assert_eq!(
+        a["metrics"].as_object().unwrap().keys().collect::<Vec<_>>(),
+        b["metrics"].as_object().unwrap().keys().collect::<Vec<_>>()
+    );
+    assert_eq!(a["metrics"]["cpu_execution"], b["metrics"]["cpu_execution"]);
+    let resource = &b["diagnostics"]["phase_resources"];
+    let phases = resource["phases"].as_array().unwrap();
+    assert_eq!(
+        phases
+            .iter()
+            .map(|p| p["phase"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["model_read", "model_setup", "prefill", "decode_loop"]
+    );
+    if cfg!(target_os = "linux") {
+        assert!(
+            resource["clock_ticks_per_second"]["value"]
+                .as_u64()
+                .unwrap()
+                > 0
+        );
+        for phase in phases {
+            assert_eq!(phase["delta"]["status"], "observed");
+            assert!(phase["delta"]["cpu_seconds"].as_f64().unwrap() >= 0.0);
+        }
+    }
+    let before = fs::read(&traced).unwrap();
+    assert!(!run(
+        &model,
+        &[
+            "--tokens",
+            "1",
+            "--profile-report",
+            traced.to_str().unwrap(),
+            "--trace-phase-resources"
+        ]
+    )
+    .status
+    .success());
+    assert_eq!(fs::read(traced).unwrap(), before);
+    let invalid = run(&model, &["--tokens", "1", "--trace-phase-resources"]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr)
+        .contains("requires --backend cpu and --profile-report"));
+}
+
+#[test]
 fn f16_kv_reports_physical_capacity_and_its_separate_decode_workspace() {
     let root = tempfile::tempdir().unwrap();
     let model = root.path().join("model.gguf");

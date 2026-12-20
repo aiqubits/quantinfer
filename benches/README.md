@@ -180,6 +180,31 @@ Its one-prompt probability comparison is not a task-accuracy/perplexity
 benchmark. No K-format timing, RSS regression or llama.cpp parity gate is
 implied by these quality rows.
 
+## Optional generation phase resource observations
+
+For a separate CPU diagnostic run, add `--trace-phase-resources` together with
+`--profile-report NEW_REPORT.json`. The report adds `diagnostics.phase_resources`
+for `model_read`, `model_setup`, `prefill` and `decode_loop`. Without the flag,
+the observer performs no procfs reads and the diagnostics field is absent.
+Existing workload/paired drivers do not enable this flag or change their gates.
+
+On Linux, the observer uses the process-wide user/system clock ticks and minor/
+major page faults from [proc stat](https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html).
+Worker threads are included; waited-for child process fields are excluded.
+The clock frequency comes from the process's Linux `AT_CLKTCK` auxv entry,
+not a hard-coded tick rate. Missing files/units, changed process identity and
+decreasing counters remain explicitly unavailable; short phases may record zero
+ticks. These are CPU accounting times, not cycles, instructions or frequency.
+
+Observation windows enclose the existing wall timers and include counter-read
+overhead. Model read/setup exclude tokenization and cache initialization between
+phases. `decode_loop` includes token selection and the final forward and is not
+the first-to-last-token interval used by `profile_decode_ms`. Only successful
+generation publishes this profile; the workload's separate process report
+continues to preserve failed/timeout outcomes. Instrumented runs are diagnostic
+data and do not replace original acceptance samples or establish a historical
+failure's cause. Keep the fixed reference and original failure records intact.
+
 ## QIF / SafeTensors / GGUF storage measurements
 
 ```sh

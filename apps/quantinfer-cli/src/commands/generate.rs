@@ -17,6 +17,7 @@ use quantinfer_tokenizer::{
 
 use super::common::{last_logits, parse_options, parse_token_ids};
 use super::package::load_inference_profile;
+use super::phase_resources::PhaseResources;
 use crate::backend::Backend;
 
 pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
@@ -41,6 +42,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--memory-budget-bytes", true),
             ("--profile", false),
             ("--profile-report", true),
+            ("--trace-phase-resources", false),
             ("--inference-profile", true),
             ("--chat", false),
             ("--role", true),
@@ -160,6 +162,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         return Err("profile report already exists".into());
     }
     let profile = options.has("--profile") || profile_report.is_some();
+    if options.has("--trace-phase-resources")
+        && (backend != Backend::Cpu || profile_report.is_none())
+    {
+        return Err("--trace-phase-resources requires --backend cpu and --profile-report".into());
+    }
+    let mut phase_resources = options
+        .has("--trace-phase-resources")
+        .then(PhaseResources::new);
     let inference_profile_name = options.value("--inference-profile");
     if backend != Backend::Cpu
         && (memory_budget_bytes.is_some() || inference_profile_name.is_some())
@@ -168,6 +178,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             "use --backend cpu with --inference-profile or --memory-budget-bytes".to_owned(),
         );
     }
+    let read_span = phase_resources.as_ref().map(PhaseResources::begin);
     let model_read_started = Instant::now();
     let source = ModelSource::open(&path).map_err(|error| error.to_string())?;
     let package = source.package();
@@ -195,6 +206,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     let manifest = package.map(|package| &package.manifest);
     let model_read_elapsed = model_read_started.elapsed();
+    if let (Some(trace), Some(span)) = (&mut phase_resources, read_span) {
+        trace.end("model_read", span);
+    }
     let tokenizer = if prompt_text.is_some() || messages_path.is_some() {
         Some(load_gguf_tokenizer(&reader).map_err(|error| error.to_string())?)
     } else {
@@ -272,6 +286,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     if prompt_tokens.is_empty() {
         return Err("prompt must encode to at least one token".to_owned());
     }
+    let setup_span = phase_resources.as_ref().map(PhaseResources::begin);
     let model_load_started = Instant::now();
     let spec = (memory_budget_bytes.is_some()
         || inference_profile.is_some()
@@ -332,6 +347,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         None
     };
     let model_load_elapsed = model_read_elapsed + model_load_started.elapsed();
+    if let (Some(trace), Some(span)) = (&mut phase_resources, setup_span) {
+        trace.end("model_setup", span);
+    }
     drop(reader);
     let resident_rss_kib_after_load = profile.then(|| process_memory_kib("VmRSS:")).flatten();
     if prompt_tokens
@@ -384,6 +402,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut generated = Vec::with_capacity(max_new_tokens);
     let mut first_token_at = None;
     let mut last_token_at = None;
+    let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
     let prefill_started = Instant::now();
     let mut logits = model
         .prefill_last(
@@ -393,6 +412,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
+    if let (Some(trace), Some(span)) = (&mut phase_resources, prefill_span) {
+        trace.end("prefill", span);
+    }
+    let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
     let decode_started = Instant::now();
     for _ in 0..generation_config.max_new_tokens {
         let next = select_token(&last_logits(&logits)?, &generation_config)
@@ -411,6 +434,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
+    if let (Some(trace), Some(span)) = (&mut phase_resources, decode_span) {
+        trace.end("decode_loop", span);
+    }
     println!("prompt_tokens={prompt_tokens:?}");
     println!("generated_tokens={generated:?}");
     println!("prefill_ms={:.3}", prefill_elapsed.as_secs_f64() * 1000.0);
@@ -497,6 +523,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                     "peak_rss_kib": peak_rss,
                     "resident_rss_kib": process_memory_kib("VmRSS:"),
                 }),
+                phase_resources.map(PhaseResources::report),
             )?;
         }
     }
@@ -522,6 +549,7 @@ fn write_profile_report(
     report: &Path,
     artifact: &Path,
     metrics: serde_json::Value,
+    phase_resources: Option<serde_json::Value>,
 ) -> Result<(), String> {
     let digest_path = if artifact.is_dir() {
         let qif = artifact.join("qif.json");
@@ -538,7 +566,7 @@ fn write_profile_report(
         quantinfer_format::sha256_reader(&mut file).map_err(|e| e.to_string())
     };
     let executable = std::env::current_exe().map_err(|error| error.to_string())?;
-    let data = serde_json::json!({
+    let mut data = serde_json::json!({
         "schema_version": 1,
         "metrics": metrics,
         "artifact_sha256": digest(&digest_path)?,
@@ -546,6 +574,9 @@ fn write_profile_report(
         "cli_sha256": digest(&executable)?,
         "cache_state": "uncontrolled",
     });
+    if let Some(resources) = phase_resources {
+        data["diagnostics"] = serde_json::json!({"phase_resources": resources});
+    }
     let parent = report
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
