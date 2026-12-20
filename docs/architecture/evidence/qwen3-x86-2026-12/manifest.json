@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "in_progress_not_release_acceptance",
+  "status": "scoped_acceptance_verified_main366f_publication_tracked_externally",
   "scope": "Qwen3-0.6B Dense / x86 CPU only",
   "model_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
   "main_at_collection": "bbe509cb7ef248834d4aaa0300ffa45c1499eb5e",
@@ -79,9 +79,7 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Actual main CI seven jobs: current3success4queued, not fully passed",
-    "Final current-main40 delivery verification after actual CI",
-    "Documentation PR48 final archive review, guarded merge and final main/CI/state verification"
+    "Documentation publication and resulting final-main verification are tracked by actual PR48 merge/check records; this source/main-CI snapshot is frozen before publication."
   ],
   "files": [
     {
@@ -10216,13 +10214,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 917861,
-      "sha256": "c7971ca3554fa1ee9376421b775394f9c66b1b35e0a0a437f6024bfec86112e0"
+      "bytes": 1136891,
+      "sha256": "0a377cb3484912dc0f074108d82e9787a3272e0338fada7b42cb76c4e768d51e"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 11560269,
-      "sha256": "35db05f0f1e07c1594b46dea20038fcbf4dc0195940c04b43cf529dc3a81dc00"
+      "bytes": 12272955,
+      "sha256": "d70709429332c50a91fe15323ce8d9ad076aabf3758de77f34ae843aaeaa1c43"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10316,8 +10314,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 73088,
-      "sha256": "8bf3020f219c0fb8e04aa1c8ed434a930a580580f795915f19e126c9f02a9435"
+      "bytes": 77220,
+      "sha256": "9d067035724588600fca56d3255e6a0d956b574a0718151538517799f0eaf296"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14801,8 +14799,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 785495,
-      "sha256": "8fe1b96de69949430ad101767cc2d32d2d583dda189c0a0e087daa6f02bc234f"
+      "bytes": 789303,
+      "sha256": "f2c145c2e7a46a75e1a407bfefe69c3cda967116fb09a171af33a33902f92b5f"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -29944,11 +29942,9 @@
     "obsolete_queue_aggregate_followup": {
       "first_cleanup_requests": 15,
       "original_unexecuted_jobs_terminal_cancelled": 41,
-      "roots_terminal_cancelled": 14,
-      "pending_roots": [
-        50579817648
-      ],
-      "expected_strict_aggregate_rejections": [
+      "roots_terminal_cancelled": 15,
+      "pending_roots": [],
+      "expected_empty_scope_aggregate_rejections": [
         {
           "run": 50579829979,
           "job": 156086197396,
@@ -29958,11 +29954,138 @@
           "run": 50579736451,
           "job": 156088054310,
           "API": 17350624224
+        },
+        {
+          "run": 50579817648,
+          "job": 156087579225,
+          "API": 17352116915
         }
       ],
-      "error": "four complete workload shards are required",
+      "counted_as_passed": false,
       "model_results_created": false,
-      "cancelled_counted_as_passed": false
+      "second_software_batch": {
+        "roots_terminal_cancelled": 5,
+        "completed_success_results_preserved": 27,
+        "unused_jobs_cancelled_without_execution": 8
+      }
+    },
+    "main_delivery_snapshot": {
+      "at_utc": "2026-12-20T06:56:07.523657+00:00",
+      "scope": "x86 CPU; new real checkpoint acceptance ONLY Qwen3-0.6B Dense; existing other-model/backend software regressions retained",
+      "checkpoint_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "main_source": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+      "accepted_model_source": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+      "accepted_PR_checkout": "9f334c3afa1ad35884555e21c1a1ebca1eba5343",
+      "same_tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+      "all11_original_bounded_acceptance_gates_verified": true,
+      "actual_main_CI_run": 50579951974,
+      "all7_actual_main_jobs_terminal_success_and_checkout_verified": true,
+      "requirements": {
+        "total": 40,
+        "in_scope_implemented_and_verified": 38,
+        "outside_new_acceptance_scope": 2,
+        "source_trace_files": 98,
+        "unchanged_protocol_files": 13
+      },
+      "reviews": [
+        {
+          "file": "eba5678-source-merge-readiness-review.json",
+          "sha256": "cb61dc692b1da40aa1d07edac1c5b7ad56dac720f73ca26a0cab7e2c1c9c3fed"
+        },
+        {
+          "file": "main366f-complete-CI-review.json",
+          "sha256": "36272920b5befefc140f0c8b7f9e160961c4d6befef2732d04b6dbf4a98c85b1"
+        },
+        {
+          "file": "main366f-CI-artifact-scope-review.json",
+          "sha256": "ecb400a5f2d4e0acc9c2e2092942b993ee9308a9add6c6511c5dd733bb15c9ff"
+        },
+        {
+          "file": "main366f-two-plan40-delivery-review.json",
+          "sha256": "7abdf53d906cd0cf4ed7bbc90652e3bdaade9ea0d9872c15d75757f0be627ac0"
+        },
+        {
+          "file": "post-stack-b365-complete-cloud-review.json",
+          "sha256": "c5fcec86317b1b1de1a355ed341e0a53447c9fccc2b8a9088ff4de770c142f34"
+        },
+        {
+          "file": "ad6351b-complete-cloud-review.json",
+          "sha256": "78782a1b5ccfb0f6b4e8896c7c4a912f4eb39c536ba01d750dd491546fce477e"
+        }
+      ],
+      "all_failures_preserved": true,
+      "extra_source_equivalent_workflows": [
+        {
+          "run": 50579510116,
+          "complete_scope": [
+            15,
+            19,
+            152
+          ],
+          "passed": false,
+          "failed_cases": 2,
+          "cause": "UNPROVEN"
+        },
+        {
+          "run": 50579647168,
+          "complete_scope": [
+            15,
+            19,
+            152
+          ],
+          "passed": false,
+          "failed_cases": 1,
+          "cause": "UNPROVEN"
+        }
+      ],
+      "HTTP429_before_calibration_not_a_quality_result": true,
+      "cancelled_not_counted_as_passed": true,
+      "implementation_missing_items_in_user_scope": [],
+      "publication": {
+        "PR": 48,
+        "url": "https://github.com/aiqubits/quantinfer/pull/48",
+        "snapshot_frozen_before_documentation_publication": true,
+        "actual_merge_and_resulting_main_CI": "Verify from actual PR/check records; not predeclared by this snapshot",
+        "required_next_actions": [
+          "Review and guard actual final docs head; merge PR48",
+          "Verify actual final main non-doc/protocol/QIF10 invariants, final CI, allPR states andcleancheckout"
+        ]
+      },
+      "universal_model_hardware_security_performance_claim": false
+    },
+    "additional_AD_workflow": {
+      "run": 50579647168,
+      "review": "ad6351b-complete-cloud-review.json",
+      "complete_scope": [
+        15,
+        19,
+        152
+      ],
+      "passed": false,
+      "failed_cases": 1,
+      "failure": "reference Q4_K GGUF Decode/TPS spread1.2582 >1.25",
+      "cause": "UNPROVEN",
+      "all8_jobs_terminal": true,
+      "remote_strict_aggregate_matches_independent_raw_audit": true,
+      "K_numeric_rows": 32,
+      "K_quality_gates_passed": true
     }
-  }
+  },
+  "verified_scope_snapshot": {
+    "review_member": "main366f-final-source-snapshot/delivery-freeze-main366f-review.json",
+    "source_main": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+    "accepted_model_source": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+    "all11_original_bounded_gates_verified": true,
+    "actual_main_CI_all7_success": true,
+    "requirements_in_scope_verified": 38,
+    "requirements_outside_new_acceptance": 2,
+    "implementation_missing_items": []
+  },
+  "publication": {
+    "PR": 48,
+    "url": "https://github.com/aiqubits/quantinfer/pull/48",
+    "snapshot_frozen_before_documentation_publication": true,
+    "actual_merge_and_resulting_main_CI": "Authoritative actual PR/check records; not predeclared by this snapshot"
+  },
+  "pending_scope": "Documentation publication bookkeeping at the source snapshot freeze; follow PR48 for current actual integration/check state."
 }

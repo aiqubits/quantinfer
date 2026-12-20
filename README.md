@@ -20,7 +20,7 @@ are optional. Ascend's concrete F32 CANN binding and its tested boundaries are
 documented in the [backend README](backends/ascend/README.md).
 
 The [Qwen3-0.6B x86 delivery review](docs/architecture/qwen3-x86-delivery-audit.md)
-records tested source revisions, retained failures and the remaining acceptance gates.
+records verified source revisions, bounded acceptance, retained failures and publication checks.
 
 ## Checks
 
