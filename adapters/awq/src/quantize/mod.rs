@@ -64,6 +64,33 @@ impl AwqScalePlan {
     }
 }
 
+/// One scale-grid candidate with its final signed codes and F16 scales.
+/// The evaluator can apply the same compensation to coupled projections
+/// before measuring the complete quantized block.
+#[derive(Debug)]
+pub struct AwqScaleCandidate<'a> {
+    scales: &'a [f32],
+    pub ratio: f64,
+    quantized_weights: Vec<QuantizedData>,
+}
+
+impl<'a> AwqScaleCandidate<'a> {
+    pub fn scales(&self) -> &'a [f32] {
+        self.scales
+    }
+
+    /// Apply the inverse output-channel transform to the preceding linear map.
+    pub fn output_weight(&self, weight: &Tensor) -> Result<Tensor> {
+        transforms::output_weight(weight, self.scales)
+    }
+
+    /// Quantized Q(W*s), in the same order as the search's input weights.
+    /// These are logical quantized tensors, not a container wire encoding.
+    pub fn into_quantized_weights(self) -> Vec<QuantizedData> {
+        self.quantized_weights
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AwqProvider {
     options: AwqOptions,
@@ -114,6 +141,27 @@ impl AwqProvider {
         calibration: &AwqCalibration,
         mut evaluate: impl FnMut(Vec<Tensor>) -> Result<f64>,
     ) -> Result<AwqScalePlan> {
+        self.search_scales_with_quantized_weights(weights, calibration, |candidate| {
+            let scales = candidate.scales();
+            let mut simulated = buffer(weights.len())?;
+            for packed in candidate.into_quantized_weights() {
+                let restored = packing::dequantize(&packed, self.options.bits)?;
+                simulated.push(transforms::undo_input_weight(&restored, scales)?);
+            }
+            evaluate(simulated)
+        })
+    }
+
+    /// Search the same scale grid using actual quantized Q(W*s) candidates.
+    /// The evaluator must account for input scaling or the corresponding
+    /// upstream compensation, including any subsequent upstream quantization.
+    /// Its allocations remain caller-owned, as for `search_scales`.
+    pub fn search_scales_with_quantized_weights(
+        &self,
+        weights: &[&Tensor],
+        calibration: &AwqCalibration,
+        mut evaluate: impl FnMut(AwqScaleCandidate<'_>) -> Result<f64>,
+    ) -> Result<AwqScalePlan> {
         if weights.is_empty() || weights.len() > 8 || calibration.rows() == 0 {
             return Err(invalid(
                 "AWQ requires observed calibration and 1..=8 related projections",
@@ -155,7 +203,7 @@ impl AwqProvider {
             let mut scales = buffer(values.len())?;
             scales.extend(values.drain(..).map(|v| (v / normalization) as f32));
             transforms::validate_scales(&scales, calibration.channels())?;
-            let mut simulated = buffer(weights.len())?;
+            let mut quantized_weights = buffer(weights.len())?;
             for weight in weights {
                 let packed = packing::quantize(
                     weight,
@@ -163,10 +211,13 @@ impl AwqProvider {
                     self.options,
                     self.refine_group_scales,
                 )?;
-                let restored = packing::dequantize(&packed, self.options.bits)?;
-                simulated.push(transforms::undo_input_weight(&restored, &scales)?);
+                quantized_weights.push(packed);
             }
-            let loss = evaluate(simulated)?;
+            let loss = evaluate(AwqScaleCandidate {
+                scales: &scales,
+                ratio,
+                quantized_weights,
+            })?;
             if !loss.is_finite() || loss < 0. {
                 return Err(invalid("AWQ block evaluator returned invalid loss"));
             }

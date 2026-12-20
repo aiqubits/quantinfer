@@ -13,5 +13,7 @@ mod source;
 
 pub use config::AwqConfig;
 pub use decode::dequantize;
-pub use quantize::{AwqCalibration, AwqClippingPlan, AwqOptions, AwqProvider, AwqScalePlan};
+pub use quantize::{
+    AwqCalibration, AwqClippingPlan, AwqOptions, AwqProvider, AwqScaleCandidate, AwqScalePlan,
+};
 pub use source::AwqTensorSource;
