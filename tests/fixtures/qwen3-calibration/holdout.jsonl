@@ -1,0 +1,6 @@
+{"messages":[{"role":"user","content":"Name the planet we live on. Reply with one word."}]}
+{"messages":[{"role":"user","content":"Complete this sentence: A triangle has three"}]}
+{"messages":[{"role":"user","content":"将中文词语“月亮”翻译成英文。只回答一个单词。"}]}
+{"messages":[{"role":"user","content":"为什么夜晚通常比白天凉爽？请简短回答。"}]}
+{"messages":[{"role":"user","content":"Calculate 8 minus 3."}],"enable_thinking":true}
+{"messages":[{"role":"user","content":"Remember this color: blue."},{"role":"assistant","content":"I will remember blue."},{"role":"user","content":"Which color did I ask you to remember?"}]}

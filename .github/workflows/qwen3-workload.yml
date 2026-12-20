@@ -1,0 +1,211 @@
+name: Qwen3 CPU Workload Matrix
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 5 * * 4"
+  pull_request:
+    paths:
+      - "benches/workload.py"
+      - "benches/qwen3-workload.py"
+      - "benches/test_workload.py"
+      - "benches/workload_matrix.py"
+      - "benches/test_workload_matrix.py"
+      - ".github/workflows/qwen3-workload.yml"
+      - "backends/cpu/**"
+      - "backends/cpu-simd/**"
+      - "crates/quantinfer-core/**"
+      - "crates/quantinfer-runtime/**"
+      - "crates/quantinfer-model/**"
+      - "crates/quantinfer-format/**"
+      - "crates/quantinfer-kernel/**"
+      - "crates/quantinfer-quant/**"
+      - "crates/quantinfer/**"
+      - "apps/quantinfer-cli/**"
+      - "tools/quantinfer-convert/**"
+      - "model-zoo/manifests/qwen3-0.6b.json"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
+env:
+  # First shared-head/packed CPU batch; both executables use the same SIMD feature.
+  WORKLOAD_REFERENCE_COMMIT: 3c591e6704056afc9a070ac5d2977138a04b1419
+
+jobs:
+  qwen3-cpu-workloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: baseline
+            labels: f32-single-none,q8_0-single-none,q4_0-single-none
+          - shard: containers
+            labels: q4_0-single-lz4,q4_0-single-zstd,q4_0-package-none,q4_0-package-lz4,q4_0-package-zstd
+          - shard: native-k
+            labels: q4_k-single-none,q5_k-single-none,q6_k-single-none
+          - shard: gguf
+            labels: q4_k-gguf-none,q5_k-gguf-none,q6_k-gguf-none,q4_0-gguf-none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.WORKLOAD_REFERENCE_COMMIT }}
+          path: workload-reference
+          persist-credentials: false
+      - name: Build matching current and pinned reference executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C workload-reference rev-parse HEAD)" = "$WORKLOAD_REFERENCE_COMMIT"
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
+          cargo build --release --locked --manifest-path workload-reference/Cargo.toml \
+            --target-dir "$RUNNER_TEMP/workload-reference-target" -p quantinfer-cli --features cpu-simd
+          python3 -m unittest discover -s benches -p 'test_*.py'
+      - name: Fetch and verify pinned Qwen3-0.6B source
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > qwen3-source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < qwen3-source.sha256
+          sha256sum --check qwen3-source.sha256
+      - name: Gate context, threads, layout, K formats and all QIF publish combinations
+        timeout-minutes: 120
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benches/qwen3-workload.py --source qwen3 --output workload-results \
+            --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
+            --reference-cli "$RUNNER_TEMP/workload-reference-target/release/quantinfer-cli" \
+            --reference-commit "$WORKLOAD_REFERENCE_COMMIT" \
+            --converter target/release/quantinfer-convert --long-context \
+            --only "${{ matrix.labels }}" | tee workload.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-workload-${{ matrix.shard }}
+          path: |
+            workload-results/**/*.json
+            workload-results/**/*.log
+            workload.log
+            qwen3-source.sha256
+
+  # Keep every format's complete numerical matrix within the original 75-minute
+  # step budget; a sequential three-format run can exhaust it during Q6_K.
+  qwen3-k-numerics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        dtype: [q4_k, q5_k, q6_k]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - name: Build current SIMD executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
+      - name: Fetch and verify pinned Qwen3-0.6B source
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > qwen3-source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < qwen3-source.sha256
+          sha256sum --check qwen3-source.sha256
+      - name: Verify K output-row SIMD logits, generated tokens and full KV state
+        timeout-minutes: 75
+        shell: bash
+        env:
+          K_DTYPE: ${{ matrix.dtype }}
+          QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/k-dispatch-prompts.json
+          QUANTINFER_QWEN3_CPU_SAMPLES: '1'
+        run: |
+          set -euo pipefail
+          mkdir k-simd
+          PYTHONPATH=benches python3 - <<'PY'
+          import json, pathlib, runpy
+          fixture = runpy.run_path('benches/qwen3-workload.py', run_name='fixture')
+          manifest = json.loads(pathlib.Path('model-zoo/manifests/qwen3-0.6b.json').read_text())
+          prompts = dict(source_revision=manifest['source_revision'], cases=[
+              dict(name='english', prompt_tokens=fixture['SHORT']),
+              dict(name='long_prefill', prompt_tokens=fixture['LONG_PATTERN'] * 32)])
+          pathlib.Path('k-dispatch-prompts.json').write_text(json.dumps(prompts))
+          PY
+          target/release/quantinfer-convert --config qwen3/config.json \
+            --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
+            --tokenizer-config qwen3/tokenizer_config.json --quantize "$K_DTYPE" \
+            --gguf-layout ggml --tokenizer-pre qwen2 --output-format gguf --output k-model.gguf
+          QUANTINFER_QWEN3_CPU_MODEL="$GITHUB_WORKSPACE/k-model.gguf" \
+            QUANTINFER_QWEN3_CPU_REPORT="$GITHUB_WORKSPACE/k-simd/$K_DTYPE-quality.json" \
+            cargo test --release --locked -p quantinfer --features cpu-simd \
+              --test qwen3_cpu_execution -- --ignored --nocapture | tee "k-simd/$K_DTYPE-quality.log"
+          rm -- k-model.gguf
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-k-numerics-${{ matrix.dtype }}
+          path: |
+            qwen3-source.sha256
+            k-dispatch-prompts.json
+            k-simd/*.json
+            k-simd/*.log
+
+  qwen3-cpu-workload-complete:
+    needs: [qwen3-cpu-workloads, qwen3-k-numerics]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: qwen3-workload-*
+          path: shards
+          merge-multiple: false
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: qwen3-k-numerics-*
+          path: shards
+          merge-multiple: false
+          digest-mismatch: error
+      - name: Require all 15 artifacts, 19 workloads, numerical reports and raw samples
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 benches/workload_matrix.py --directory shards --current-commit "$GITHUB_SHA" \
+            --reference-commit "$WORKLOAD_REFERENCE_COMMIT" --output workload-complete.json
+          test '${{ needs.qwen3-cpu-workloads.result }}' = success
+          test '${{ needs.qwen3-k-numerics.result }}' = success
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-workload-complete
+          path: workload-complete.json

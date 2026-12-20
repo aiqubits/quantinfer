@@ -43,6 +43,16 @@ fn check_artifact(path: &Path, original: &GgufReader, report: &Value, bits: usiz
     assert_eq!(report["normalizations"].as_array().unwrap().len(), 4);
     assert_eq!(report["quality_status"], "passed");
     assert_eq!(report["artifact_parity"], true);
+    assert_eq!(
+        report["producer_executable_sha256"],
+        sha256_hex(&fs::read(env!("CARGO_BIN_EXE_quantinfer-convert")).unwrap())
+    );
+    assert_eq!(report["calibration_backend"]["requested_threads"], 1);
+    assert!(report["calibration_backend"]["q4_output_rows"]["kernel"].is_string());
+    assert_eq!(
+        report["calibration_backend"],
+        report["artifact_verification_backend"]
+    );
     let clipping = report["clipping_searches"].as_array().unwrap();
     assert_eq!(clipping.len(), 10);
     for row in clipping {
@@ -50,6 +60,21 @@ fn check_artifact(path: &Path, original: &GgufReader, report: &Value, bits: usiz
             row["group_loss_after"].as_f64().unwrap() <= row["group_loss_before"].as_f64().unwrap()
         );
         assert_eq!(row["rows"], 8);
+        let baseline = row["projection_loss_before"].as_f64().unwrap();
+        let candidate = row["projection_loss_candidate"].as_f64().unwrap();
+        assert!(baseline.is_finite() && candidate.is_finite());
+        assert_eq!(row["projection_clipping_accepted"], candidate <= baseline);
+        let block_before = row["block_loss_before"].as_f64().unwrap();
+        let block_candidate = row["block_loss_candidate"].as_f64().unwrap();
+        assert!(block_before.is_finite() && block_candidate.is_finite());
+        assert_eq!(
+            row["block_clipping_accepted"],
+            block_candidate <= block_before
+        );
+        assert_eq!(
+            row["clipping_applied"],
+            candidate <= baseline && block_candidate <= block_before
+        );
         assert_ne!(row["role"], "QueryProjection");
         assert_ne!(row["role"], "KeyProjection");
     }
@@ -127,8 +152,32 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
                         let report: Value =
                             serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
                         let scales = report["scale_searches"].as_array().unwrap();
-                        assert_eq!(scales.len(), if kv_heads == 2 { 6 } else { 8 });
+                        assert_eq!(scales.len(), 8);
                         for row in scales {
+                            let companions = row["quantized_companion_roles"].as_array().unwrap();
+                            let expected = if row["roles"][0] == "QueryProjection" {
+                                vec![serde_json::json!("OutputProjection")]
+                            } else if row["roles"][0] == "GateProjection" {
+                                vec![serde_json::json!("DownProjection")]
+                            } else if row["roles"][0] == "DownProjection" {
+                                assert_eq!(row["objective"], "quantized_feed_forward");
+                                vec![
+                                    serde_json::json!("GateProjection"),
+                                    serde_json::json!("UpProjection"),
+                                ]
+                            } else if row["roles"][0] == "OutputProjection" && kv_heads == 2 {
+                                assert_eq!(row["objective"], "quantized_grouped_query_attention");
+                                assert_eq!(row["head_dim"], 8);
+                                assert_eq!(row["query_heads_per_kv_head"], 4);
+                                vec![
+                                    serde_json::json!("QueryProjection"),
+                                    serde_json::json!("KeyProjection"),
+                                    serde_json::json!("ValueProjection"),
+                                ]
+                            } else {
+                                Vec::new()
+                            };
+                            assert_eq!(companions, &expected);
                             let losses = row["candidate_losses"].as_array().unwrap();
                             assert_eq!(losses.len(), 5);
                             let min = losses
@@ -155,17 +204,16 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
 }
 
 #[test]
-fn awq_budget_and_quality_failures_leave_no_output() {
+fn awq_failures_leave_no_model_and_quality_failure_keeps_diagnostics() {
     let root = tempfile::tempdir().unwrap();
     let input = root.path().join("model.gguf");
     let calibration = root.path().join("calibration.jsonl");
     let output = root.path().join("model.qif");
-    let report = root.path().join("report.json");
     let holdout = root.path().join("holdout.jsonl");
     fs::write(&input, fixture::model("llama", false)).unwrap();
     fs::write(&calibration, "\"a b\"\n").unwrap();
     fs::write(&holdout, "\"b b\"\n").unwrap();
-    for (arguments, message) in [
+    for (index, (arguments, message)) in [
         (
             vec!["--maximum-statistics-bytes", "1"],
             "above the statistics budget",
@@ -180,7 +228,11 @@ fn awq_budget_and_quality_failures_leave_no_output() {
             ],
             "quality gate",
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let report = root.path().join(format!("report-{index}.json"));
         let status = command(&input, &calibration, &output)
             .args(arguments)
             .arg("--report")
@@ -194,7 +246,16 @@ fn awq_budget_and_quality_failures_leave_no_output() {
             status.stderr
         );
         assert!(!output.exists());
-        assert!(!report.exists());
+        if message == "quality gate" {
+            let failure: Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+            assert_eq!(failure["quality_status"], "failed");
+            assert_eq!(failure["payload_verified"], false);
+            assert_eq!(failure["artifact_parity"], false);
+            assert_eq!(failure["holdouts"].as_array().unwrap().len(), 1);
+            assert_eq!(failure["quantized_projections"], 14);
+        } else {
+            assert!(!report.exists());
+        }
     }
 }
 
