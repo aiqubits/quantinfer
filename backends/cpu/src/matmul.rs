@@ -670,6 +670,76 @@ impl CpuScalar {
         }
         #[cfg(feature = "simd")]
         let dot = self.config.isa.decoded_k_dot();
+        if rows >= 4 {
+            let left = self.f32_values(lhs, "lhs")?;
+            let elements = rows.checked_mul(outputs).ok_or_else(|| {
+                KernelError::InvalidInput("matmul output size overflows usize".into())
+            })?;
+            let mut result = vec![0.0; elements];
+            let compute = |start_row: usize, result: &mut [f32]| {
+                let group_rows = result.len() / outputs;
+                for row in (0..group_rows).step_by(4) {
+                    let count = (group_rows - row).min(4);
+                    let first = (start_row + row) * inner;
+                    for output in 0..outputs {
+                        let mut sums = [0.0; 4];
+                        for block in 0..row_blocks {
+                            let mut decoded = [0.0; 256];
+                            decode(output * row_blocks + block, &mut decoded);
+                            let offset = first + block * block_size;
+                            if count == 4 {
+                                let a = &left[offset..offset + block_size];
+                                let b = &left[offset + inner..offset + inner + block_size];
+                                let c = &left[offset + 2 * inner..offset + 2 * inner + block_size];
+                                let d = &left[offset + 3 * inner..offset + 3 * inner + block_size];
+                                // Reuse a bounded decoded block across four tokens.
+                                // Independent sums hide add latency without changing
+                                // any output's block or element accumulation order.
+                                for (k, &weight) in decoded.iter().enumerate() {
+                                    sums[0] += a[k] * weight;
+                                    sums[1] += b[k] * weight;
+                                    sums[2] += c[k] * weight;
+                                    sums[3] += d[k] * weight;
+                                }
+                            } else {
+                                for (r, sum) in sums[..count].iter_mut().enumerate() {
+                                    let input =
+                                        &left[offset + r * inner..offset + r * inner + block_size];
+                                    #[cfg(feature = "simd")]
+                                    if let Some(dot) = dot {
+                                        *sum = dot.apply(
+                                            *sum,
+                                            input.try_into().expect("K-quant block"),
+                                            &decoded,
+                                        );
+                                        continue;
+                                    }
+                                    for (&value, &weight) in input.iter().zip(&decoded) {
+                                        *sum += value * weight;
+                                    }
+                                }
+                            }
+                        }
+                        for (r, &sum) in sums[..count].iter().enumerate() {
+                            result[(row + r) * outputs + output] = sum;
+                        }
+                    }
+                }
+            };
+            let threads = self.effective_threads();
+            if threads == 1 || elements.saturating_mul(inner) < 32_768 {
+                compute(0, &mut result);
+            } else {
+                let chunk_rows = rows.div_ceil(4).div_ceil(threads) * 4;
+                self.worker_pool()?.install(|| {
+                    result
+                        .par_chunks_mut(chunk_rows * outputs)
+                        .enumerate()
+                        .for_each(|(group, result)| compute(group * chunk_rows, result))
+                });
+            }
+            return Ok(Tensor::from_f32(vec![rows, outputs], result)?);
+        }
         self.output_rows_with(
             self.f32_values(lhs, "lhs")?,
             rows,
