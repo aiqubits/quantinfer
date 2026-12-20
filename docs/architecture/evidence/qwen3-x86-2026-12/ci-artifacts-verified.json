@@ -1186,5 +1186,14 @@
     "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
     "expires_at": "2027-03-19T23:58:37Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337727887"
+  },
+  {
+    "run": 50556647208,
+    "id": 17338051084,
+    "name": "qwen3-k-numerics-q6_k",
+    "digest": "sha256:8dea1467b38bc2511a73d615206f202c5288f0f5c5bd7ab0d1e37586986d5303",
+    "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+    "expires_at": "2027-03-19T23:58:37Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338051084"
   }
 ]
