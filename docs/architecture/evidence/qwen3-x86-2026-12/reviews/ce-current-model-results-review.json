@@ -19728,5 +19728,49 @@
       }
     },
     "artifact_identity_scope": "Complete logical tensor payload map; remote harness does not record output whole-file SHA."
+  },
+  "main_current_software_progress": {
+    "head": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+    "CI_run": 50579951974,
+    "CI_terminal_success_jobs": 3,
+    "CI_remaining_queued_jobs": [
+      156070662316,
+      156070662388,
+      156070662394,
+      156070662454
+    ],
+    "CI_all7_passed": false,
+    "optional_completed_success": [
+      "Metal",
+      "WGPU-software-Vulkan",
+      "GGUF-interop",
+      "GGML"
+    ],
+    "source_accepted_EBA_report_sources_preserved": true
+  },
+  "additional_post_stack_outcomes": {
+    "performance": {
+      "review": "post-stack-b365-full-performance-failures-review.json",
+      "run": 50579510116,
+      "complete_performance_scope": [
+        15,
+        19,
+        152
+      ],
+      "passed": false,
+      "failed_cases": 2,
+      "cause": "UNPROVEN",
+      "full_workflow_complete": false
+    },
+    "AutoRound_input_fetch": {
+      "review": "post-stack-autoround-429-review.json",
+      "run": 50579647161,
+      "job": 156069722265,
+      "HTTP_status": 429,
+      "calibration_acceptance_executed": false,
+      "model_quality_result": null
+    },
+    "all5_API_digests_and332members_verified": true,
+    "not_relabelled_accepted_EBA_reports": true
   }
 }

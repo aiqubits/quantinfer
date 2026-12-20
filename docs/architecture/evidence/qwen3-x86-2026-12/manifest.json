@@ -79,9 +79,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Source integrated into actualmain366f5c8 with acceptedtreee5e335f; actualmain CI50579951974 and related automaticpush workflows are queued/in_progress and must be reviewed.",
-    "Onlydocs PR48 remains open; source14PRs resolved (12 markedmerged,38/45 integrated via46 and closed without individualmerge).",
-    "Final current-main40item delivery audit, docs48 guardedmerge, actualfinalmain/docsCI and clean checkout remain pending."
+    "Actual main CI seven jobs: snapshot3success4queued, not fully passed",
+    "Final current-main40 delivery verification after actual CI",
+    "Documentation PR48 archive review, guarded merge and final main/CI/state verification"
   ],
   "files": [
     {
@@ -10216,13 +10216,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 793215,
-      "sha256": "3f74aa2013b3d4395b4f7585a95300df6bda16cca94affb584a68e0934d91168"
+      "bytes": 899709,
+      "sha256": "d57ad669878181ac638de4b83839b06923a9f003c1797fc2a6e0298f627fab0f"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 10901566,
-      "sha256": "591f4d12598495433cd81a4d6ea15d67aae3d908c1522375a63bf993a3e621d7"
+      "bytes": 11422675,
+      "sha256": "735ae27b71dd850c61998ef462586328bea4ebfbe90a04fcf51a651e7062130a"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10316,8 +10316,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 68935,
-      "sha256": "a8badaaa3d3af6e362df88941e5d6c733c75d5d9193e7e83dd9337e360277a85"
+      "bytes": 70826,
+      "sha256": "58672ca2e93a9405a7d786b0c05861b192a76a446fb06c4ab281cb8ee11bf16d"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14801,8 +14801,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 782908,
-      "sha256": "15eec3d2e50edca603e79493b37de58bddf3149310aca43a18237c0f63324462"
+      "bytes": 784121,
+      "sha256": "aa0fce35869e55fb5ce973e89ef04749a1ab10eac47660d62e8934604bd083f6"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -29877,6 +29877,50 @@
       }
     },
     "AWQ_remote": "PASSED_actual_currentf0_fixed831_6holdouts196proj56norm59unchanged112scales140clipping2containers2budgets",
-    "AWQ_remote_review": "next-candidate-f0fdc85/AWQ-remote-review.json"
+    "AWQ_remote_review": "next-candidate-f0fdc85/AWQ-remote-review.json",
+    "main_current_software_progress": {
+      "head": "366f5c84e0569dc54a8a3bfa04c54825a34c1817",
+      "CI_run": 50579951974,
+      "CI_terminal_success_jobs": 3,
+      "CI_remaining_queued_jobs": [
+        156070662316,
+        156070662388,
+        156070662394,
+        156070662454
+      ],
+      "CI_all7_passed": false,
+      "optional_completed_success": [
+        "Metal",
+        "WGPU-software-Vulkan",
+        "GGUF-interop",
+        "GGML"
+      ],
+      "source_accepted_EBA_report_sources_preserved": true
+    },
+    "additional_post_stack_outcomes": {
+      "performance": {
+        "review": "post-stack-b365-full-performance-failures-review.json",
+        "run": 50579510116,
+        "complete_performance_scope": [
+          15,
+          19,
+          152
+        ],
+        "passed": false,
+        "failed_cases": 2,
+        "cause": "UNPROVEN",
+        "full_workflow_complete": false
+      },
+      "AutoRound_input_fetch": {
+        "review": "post-stack-autoround-429-review.json",
+        "run": 50579647161,
+        "job": 156069722265,
+        "HTTP_status": 429,
+        "calibration_acceptance_executed": false,
+        "model_quality_result": null
+      },
+      "all5_API_digests_and332members_verified": true,
+      "not_relabelled_accepted_EBA_reports": true
+    }
   }
 }

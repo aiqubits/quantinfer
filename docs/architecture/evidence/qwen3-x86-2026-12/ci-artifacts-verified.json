@@ -1654,5 +1654,50 @@
     "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
     "expires_at": "2027-03-20T03:11:52Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17347091030"
+  },
+  {
+    "run": 50579510116,
+    "id": 17349537210,
+    "name": "qwen3-workload-containers",
+    "digest": "sha256:5a042376779dd71e7fb03379c0b82781d09b322f5ffab97f1648465cd366aa81",
+    "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+    "expires_at": "2027-03-20T04:12:16Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17349537210"
+  },
+  {
+    "run": 50579510116,
+    "id": 17347954471,
+    "name": "qwen3-workload-gguf",
+    "digest": "sha256:abbafeb4c61134c4fd463131893f027939525598c42977809faa60d26ff162a1",
+    "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+    "expires_at": "2027-03-20T04:12:16Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17347954471"
+  },
+  {
+    "run": 50579647161,
+    "id": 17347597049,
+    "name": "qwen3-autoround-acceptance",
+    "digest": "sha256:233ce91b51d4fd5a16bd1bd762e4c02bbf2da62e86edc01ba6bd06f045e1861b",
+    "head": "ad6351b7d52cabccf01cf6bf46b0689d45960399",
+    "expires_at": "2027-03-20T04:13:52Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17347597049"
+  },
+  {
+    "run": 50579510116,
+    "id": 17348386363,
+    "name": "qwen3-workload-baseline",
+    "digest": "sha256:579e66ac250b9f05338c892a3f8d494eb065797d753010a66e4280d81fe346eb",
+    "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+    "expires_at": "2027-03-20T04:12:16Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17348386363"
+  },
+  {
+    "run": 50579510116,
+    "id": 17347504056,
+    "name": "qwen3-workload-native-k",
+    "digest": "sha256:8def66d8e72558559a69dd7424570c2a5cec07f9ebdcd5d9d5f8cdeb74dc962b",
+    "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+    "expires_at": "2027-03-20T04:12:16Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17347504056"
   }
 ]

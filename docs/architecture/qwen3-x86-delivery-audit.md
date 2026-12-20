@@ -17,6 +17,8 @@
 资源与手动 full 均已从原始数据复核。首轮云端参考侧稳定性失败及其它历史失败
 保持原结论，未证实的原因不归因。main 上的 13 份协议及 98 个源码/测试摘要
 与已验收代码逐项相同；新触发的 main CI 仍待结束。
+逐作业检查另发现合入过程重复运行的两个稳定性失败及一次 HTTP 429 输入拉取失败；
+完整 15/19/152 原始矩阵已复算为 17 通过、2 失败，详情见下文，未改记为通过。
 14 个源码 PR 均已处理；#38/#45 为“由 #46 集成”关闭，没有标记为各自单独合入。
 当前只剩文档 PR #48、main CI 与最终交付复核。
 已实现、某个源码阶段通过、最终源码验收通过与已经合入 main 分别记录。
@@ -102,6 +104,9 @@ F32 每 token NLL 的最大独立差异为 0.000102639，低于 0.003。所有�
 - 较早 #44 在 Xeon 6975P-C 的 Decode 比率为 0.792474；与本次 AMD 结果分开，不声称所有配置均加速。helper 计时不转记为整模型性能；能耗未测。
 
 ## AWQ 修复与失败历史
+
+以下各修复阶段按时间顺序保留当时的结果。“尚未完成”“待运行”等文字描述对应
+阶段的状态；当前待办以上文“剩余优先级”为准，不能把后续通过改写进早期报告。
 
 `c6adf786` 的本地完整运行失败（5416.07 秒，exit101），六条 Top-10 为
 8/8/9/10/5/6；数组 sample4（第 5 条）KL=0.0002681228678311022，Top-10=5。
@@ -671,6 +676,58 @@ F32/Q8_0/Q4_0 的同机 Decode 比率分别为 0.690731/0.763576/0.273881，
 及相关自动工作流已触发，当前仍待结果。证据新增 11 个成员后共 2804 个成员、
 180 个唯一 API 身份，此前 2793 个成员原字节全部保留；文档 #48 与最终交付核验未完成。
 
+## main 软件 CI 与队列记录
+
+main `366f5c8` 的 [常规 CI](https://github.com/aiqubits/quantinfer/actions/runs/50579951974)
+当前实际完成 3/7：主 `check`、Ubuntu 24.04 跨语言、ARM SIMD。三项实际 checkout
+均已核对；主检查包括 workspace、Clippy、Python、Candle、WGPU API、校准特性、
+QIF golden、Wasmtime 与格式资源边界。跨语言检查为 192 例。ARM 作业的实际 ISA
+为 Neon，只是保留既有软件回归，不代替 x86 数值验收。
+Ubuntu-latest 跨语言、fuzz、x86 SIMD、GGUF streaming 四项仍在原运行内排队，
+不记为通过。
+
+已结束的 GGUF interoperability、GGML、WGPU、Metal 工作流均为成功，并保留实际范围：
+GGUF 在固定 llama.cpp 与本项目 runtime 间完成五组互操作；GGML 完成 FFI/转换测试
+及 Clippy；WGPU 使用 CPU 的 llvmpipe 软件 Vulkan，1 项 unit 和 2 项 native 测试
+执行成功；Metal 为编译/Clippy/默认测试，物理 adapter 测试实际为 0 通过、1 忽略。
+这些结果不构成新增厂商硬件验收，也不把既有 SmolLM2 回归扩写为第二个新 checkpoint。
+
+另记录一次过期队列清理：仅对已关闭且源码已合入、完整 tree 与验收代码相同、
+全部作业未开始且未分配 runner 的自动工作流发出 15 次取消请求。41 个原作业
+在取消前后均无执行步骤；12 个 workflow 已取消，3 个由 GitHub 新建的
+`if: always()` 汇总作业仍排队。两项候选因状态变化被保留；原始验收、
+当前 main、文档、手动、运行中及部分执行的工作流均不在此次取消范围。
+取消不计为通过，未丢弃任何模型样本；计划、逐次检查、实际请求和审查结果均归档。
+
+本次向既有 bundle 无损追加 366 个成员，当前为 3170 个成员、185 个唯一 API 身份，
+此前 2804 个成员原字节全部保留。main 完整 CI、最终交付复核及文档合入仍待完成。
+
+## 合入过程额外运行的失败
+
+逐作业查询九个实际集成 head 的 296 个检查，在所属 workflow 尚未结束时发现三项
+失败，不能只用 workflow 的终态列表判断是否有失败。两个工作负载分片来自
+[运行 50579510116](https://github.com/aiqubits/quantinfer/actions/runs/50579510116)，
+实际 checkout 为 `49ee42fb910971666f0f99c81657907670b9e1a9`，tree 与已验收
+`eba5678`、main `366f5c8` 完全相同。四个性能分片的全部 15 产物、19 用例、
+152 原始进程已按原门槛复算，17 通过、2 失败；15 份完整产物清单仍与接受产物相同：
+
+- `q4_0-package-none-26-t2`：current 加载 spread=1.3489、Prefill/TTFT spread=1.2876；
+- `q4_0-gguf-none-256-t2`：current Prefill/TTFT spread=1.5510。
+
+加载、Prefill、Decode 的中位比率和内存比率没有触发其它门槛；这不抵消稳定性失败。
+两个主机分别为 AMD EPYC 9V45 与 EPYC 7763，原 affinity 都为 `[0,2]`。
+保留所有样本，未证实原因，不把 steal=0 解释为已排除宿主机调度等影响。
+该次运行的 Q5 数值与严格汇总仍待结束，以上只说明性能四分片的完整范围。
+原独立 EBA 完整云端通过记录保持原 source，与本次失败分别归档。
+
+[运行 50579647161](https://github.com/aiqubits/quantinfer/actions/runs/50579647161)
+的 AutoRound 在抓取输入时四次收到 HTTP 429，以 exit22 结束；浮点 QIF/reference
+准备和校准验收步骤均未执行。实际 checkout 为
+`b04448b2b7f6b1a3f985feac18804ceb3807d64f`，tree 同上。该作业没有模型质量结果，
+不记为 AutoRound 质量通过或质量失败。其 1 项原始成员、四个性能 ZIP 的 331 项
+原始成员及各 API ZIP 摘要均已核验并追加归档；原直接通过的 EBA AutoRound
+报告仍保留自己的源码和运行身份。
+
 ## 其它失败历史
 
 还保留以下历史结果：
@@ -696,6 +753,56 @@ F32/Q8_0/Q4_0 的同机 Decode 比率分别为 0.690731/0.763576/0.273881，
 | P2-3/4 Streaming、调度、取消/超时/配额、HTTP 生命周期 | 保留既有软件契约；本轮新增 native Q4、并发 4、有界时长、断开及活跃重载实测。未将它扩写为任意模型或 continuous-batch 吞吐验收 |
 | P2-5 QIF 与 v2 方案第 10 节 | 冻结 wire core 的 reader、codec、范围、alias、两 profile、跨语言和资源检查继续通过；QIF benchmark 报告实际加载方式及缓存边界，不声称相对其它格式的通用优势 |
 | P2-6/7 Studio、registry/profile/package、LoRA、绑定与可选 target | 保留已有实现和软件回归；原阶段证据见 [历史实施记录](remaining-implementation.md)。不扩大为本轮新增的硬件或其它真实模型验收 |
+
+## 40 项对照明细
+
+附件 30 项与 QIF 第 10 节 10 项逐条对应如下。38 项已有实现及其限定范围的验证，
+另 2 项按用户当前范围排除新增验收；最终交付仍等待上文的 main CI、文档合入及
+合入后检查。逐项源码路径、98 个文件摘要和原始验收引用见归档中的
+`eba5678-two-plan40-source-review.json`，不把文件存在本身当作验证完成。
+
+| 条目 | 当前结论及适用边界 |
+| --- | --- |
+| P0-1 基线 | 固定 Qwen3-0.6B revision、模型/程序/输入及输出身份 |
+| P0-2 模型回归 | 真实模型测试由专门作业显式执行，默认 workspace 不替代模型验收 |
+| P0-3 Tokenizer golden | 官方 token IDs、decode、system/tools/thinking 向量有独立检查 |
+| P0-4 数值门禁 | 独立 F32、量化误差、Top-k、生成 token 与 EOS 均有门禁 |
+| P0-5 Conformance CI | 快速软件、真实模型、完整配对矩阵分开记录实际范围 |
+| P0-6 Semantic IR | GQA、归一化、FFN、位置编码与 tensor role 通过语义描述验证 |
+| P0-7 Descriptor | storage/scheme/block/group/axis/layout/packing 及后端要求先校验 |
+| P0-8 Manifest/Package | variant、checksum、兼容性与加载有实现；原生 QIF PACKAGE 单独验证 |
+| P0-9 Format Adapter | reader、语义转换、layout、QIF/GGUF writer 保持独立边界 |
+| P0-10 Provider 匹配 | 不支持的 dtype/layout/device/operation 与强制 capability 要求被拒绝 |
+| P0-11 Qwen3 Runtime | GQA、Q/K norm、RoPE、完整 KV、2K 与 EOS 已在完整作业验证 |
+| P0-12 量化/GGML Provider | 原生量化与可选固定 GGML FFI 分离，保留专用软件回归 |
+| P0-13 CPU Q4_0 | 量化、packed dispatch、转换及真实工作负载闭环完成 |
+| P0-14 第二个 Dense 模型 | 不新增验收；当前只验收 Qwen3-0.6B，保留既有其它模型回归 |
+| P0-15 Benchmark | load/Prefill/Decode/TTFT/TPS/RSS/KV 与同机配对原始数据已记录；能耗未测 |
+| P1-1 分片 SafeTensors | 分片定位、校验及磁盘暂存转换已实现，固定资源夹具有回归 |
+| P1-2 外部 GGUF | 固定 llama.cpp 与外部/本项目导出产物互操作，非仅内部 round-trip |
+| P1-3 Chat Template | system、多轮、assistant、tools、thinking 均有 API 与官方模板检查 |
+| P1-4 MemoryPlan/KV | 两份同时存活 logits 计入预算；八次堆测量通过，非总 RSS/OOM 保证 |
+| P1-5 Inference Profile | variant、provider/kernel、context、threads、budget 与质量/性能 metadata 有约束 |
+| P1-6 量化与误差 | K 系列、imatrix、mixed 的公开质量及 196 投影逻辑 encoded-byte 预算通过 |
+| P1-7 CPU 性能 | x86 原顺序归约、K Prefill 行复用及 GGUF 分块转置有回归；实际 ISA 逐行记录 |
+| P1-8 回归门禁 | 本地与独立云端均完整 15/19/152 通过；合入过程额外完整性能矩阵为 17 通过、2 稳定性失败，分别保留 |
+| P2-1 厂商硬件 | 不新增验收；保留可选后端软件检查，不据此声称厂商硬件已通过 |
+| P2-2 高级量化 | GPTQ/AWQ/AutoRound 直接模型验收通过；LLM Compressor 保持 adapter，imatrix/mixed 单列 |
+| P2-3 调度 | streaming、batch、取消/超时/配额及 cache 隔离有软件契约与限定服务实测 |
+| P2-4 HTTP | queue/rate/metrics/health/shutdown/registry reload 有实现；实测 native Q4、并发 4 |
+| P2-5 QIF | 冻结 core 的 SINGLE/PACKAGE 与 GGUF/SafeTensors 入口均保留；延期扩展不计缺项 |
+| P2-6 Studio/Adapter | calibration/benchmark job、dataset、registry/profile/package 与 LoRA 有实现及既有回归 |
+| P2-7 可选 target/绑定 | C/Python、WASM/WASI-NN、Candle 保持可选；按既有软件契约检查 |
+| QIF10-1 index open | file-backed open 只读控制区/index；Dense 执行仍会实体化所需权重 |
+| QIF10-2 单 tensor range | 只访问命中 chunk；none 子范围有截断未请求尾部的独立回归 |
+| QIF10-3 mmap view | SINGLE 单个无压缩 chunk 在明确不可变文件契约下借用；压缩路径仍分配 |
+| QIF10-4 codec | stored/raw/window 有资源界限，只解码请求的 tensor/chunk |
+| QIF10-5 容器一致性 | 八编码、codec/layout/alias/shard 及真实 36 组发布矩阵验证逻辑值 |
+| QIF10-6 reshard | 全局坐标重分 shard 不重新量化；writer 根据 codec 和对齐决定物理放置 |
+| QIF10-7 错误输入 | 损坏、截断、重叠、溢出、descriptor/codec/资源负例及有限 fuzz；非完整安全证明 |
+| QIF10-8 独立 readers | Rust/C/Python 固定 core 矩阵、签名策略与负例；每个 CI 作业实际核对 192 例 |
+| QIF10-9 格式 benchmark | 独立进程分列 open/range/verify、字节/hash、RSS/page faults 及加载/缓存边界 |
+| QIF10-10 性能表述 | 没有未经可复现同条件测量支持的通用格式速度优势结论 |
 
 ## 归档与本轮边界
 
