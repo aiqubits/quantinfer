@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "b3427cfca7c02ef5462cde219bc1c77b767534086c0b6372d73c74d3828ca303",
+  "bundle_sha256": "7c8db563f21f14f13b0644ab60916b6348769b633090c045cc41d4fd6bd3cc60",
   "original_api_artifacts": [
     {
       "id": 17335562991,
@@ -375,6 +375,25 @@
       "digest": "sha256:8dea1467b38bc2511a73d615206f202c5288f0f5c5bd7ab0d1e37586986d5303",
       "workflow_run": {
         "id": 50556647208,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17338815027,
+      "name": "qwen3-autoround-acceptance",
+      "size_in_bytes": 134739,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338815027",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338815027/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:23:40Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:23:40Z",
+      "digest": "sha256:aae8f1be8cf1e2dfe608e536f2cac3cfa6bdcca3504bf92df8dfa90e0495c256",
+      "workflow_run": {
+        "id": 50556647241,
         "repository_id": 1422902917,
         "head_repository_id": 1422902917,
         "head_branch": "codex/k-prefill-row-reuse",
@@ -2791,6 +2810,66 @@
     },
     {
       "path": "review-tools/append-k-prefill-Q6-completion.py",
+      "bytes": 4148,
+      "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "original-CI/17338815027-qwen3-autoround-acceptance/autoround-acceptance.log",
+      "bytes": 1741,
+      "sha256": "b3372487c3e837f103d8c8568b639afcacfee637d9f3390ad5fb96526cd9a6fd",
+      "original_api_artifact_id": 17338815027
+    },
+    {
+      "path": "original-CI/17338815027-qwen3-autoround-acceptance/calibrated/autoround-quality.json",
+      "bytes": 395237,
+      "sha256": "fc7a4b97163e11682c6fdbc3da3844bcc96b4039e98f732f50e09e409e1cd4ff",
+      "original_api_artifact_id": 17338815027
+    },
+    {
+      "path": "original-CI/17338815027-qwen3-autoround-acceptance/calibrated/autoround-whole-model-acceptance.json",
+      "bytes": 472819,
+      "sha256": "3f84d9d11f36609a4ee573aa2276ae098f1e740b5de8987250c9b5b76351cfdc",
+      "original_api_artifact_id": 17338815027
+    },
+    {
+      "path": "original-CI/17338815027-qwen3-autoround-acceptance/calibrated/autoround-workflow.log",
+      "bytes": 591,
+      "sha256": "88cdf3473a8257e5801c0f3af45b82c76199a852b07cc47241673a373c666dcd",
+      "original_api_artifact_id": 17338815027
+    },
+    {
+      "path": "original-CI/17338815027-qwen3-autoround-acceptance/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744",
+      "original_api_artifact_id": 17338815027
+    },
+    {
+      "path": "original-CI/17338815027-qwen3-autoround-acceptance/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17338815027
+    },
+    {
+      "path": "next-candidate-f0fdc85/autoround-review.json",
+      "bytes": 2055,
+      "sha256": "ce660f0dc5f8c573eb3d0d5bccbda9d7bfe283f465c163efbeabbd22b1132572",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/audit-k-prefill-autoround.py",
+      "bytes": 5518,
+      "sha256": "af207f56b464591356093a3ca7ae35db2bb6f78a0fc2f9544a4c2fb0874e033c",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-f0fdc85/software-both-CI-review.json",
+      "bytes": 3024,
+      "sha256": "4ae132dfa0e0d48d42069e05474b90054bfc96fe577e9fdd6c2c7d9982166dde",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/append-k-prefill-autoround-and-software-CI.py",
       "bytes": 4148,
       "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
       "original_api_artifact_id": null

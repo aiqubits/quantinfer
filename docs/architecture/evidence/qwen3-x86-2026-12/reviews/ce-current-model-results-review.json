@@ -664,7 +664,7 @@
       ],
       "limitation": "Independent localkernelmeasurements. Real Qwen3CPU/wholemodelnumerics/performancepending; originalceCI failure retained."
     },
-    "scope": "Actualcurrentall3Knumerics32rowszeroerrors/resources/containers/softwarepushpasses;fullperformance/AWQ/othercurrentmodelgatespending.",
+    "scope": "Currentf0softwareboth7/all3Knumerics32zeroerrors/containers/resources/AutoRoundpassed;fullperformanceandremainingmodelgatespending.",
     "resources": {
       "source_head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
       "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
@@ -790,6 +790,179 @@
       ],
       "quality_gates_passed": true,
       "scope": "OnlylistedactualKnumerics;differentjobs/hosts mayexposedifferentISAs. No fullperformance/quality acceptance claim."
+    },
+    "autoround": {
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "run": 50556647241,
+      "job": 155997459844,
+      "algorithm": "autoround",
+      "passed": true,
+      "source_tensors": 311,
+      "projection_payloads_verified": 196,
+      "unchanged_nonprojection_payloads": 115,
+      "layer_role_coverage": "28x7exact",
+      "calibration_rows": 319,
+      "iterations": 32,
+      "optimizer_threads": 4,
+      "all196_improved_outputs_and_nonincreasing_MSE": true,
+      "top10": [
+        8,
+        8,
+        8,
+        9,
+        9,
+        8
+      ],
+      "KL": [
+        0.1395677678073071,
+        1.8223894991180987e-05,
+        0.0019776124780205365,
+        0.05209624192418705,
+        0.00018671747424595366,
+        0.04787026884457434
+      ],
+      "single_package_snapshots": 2,
+      "budget_rejections": 2,
+      "backend": {
+        "architecture": "x86_64",
+        "os": "linux",
+        "cpu_model": "AMD EPYC 7763 64-Core Processor",
+        "requested_isa": "Avx2",
+        "effective_isa": "Avx2",
+        "requested_threads": 1,
+        "effective_threads": 1,
+        "float_native": {
+          "isa": "Avx2",
+          "kernel": "f32_scaled_add"
+        },
+        "q4_output_rows": {
+          "isa": "Avx2",
+          "kernel": "q4_0_output_dot"
+        },
+        "q8_output_rows": {
+          "isa": "Avx2",
+          "kernel": "q8_0_output_dot"
+        }
+      },
+      "all196_payloads_equal_prior_d899": true,
+      "producer_executable_sha256": "c6275941ecf2e101ea31b59b91f8c07ed7439046076401818a37d0ff734347d4",
+      "whole_model_report_sha256": "3f84d9d11f36609a4ee573aa2276ae098f1e740b5de8987250c9b5b76351cfdc",
+      "artifact_id": 17338815027,
+      "API_ZIP_sha256": "aae8f1be8cf1e2dfe608e536f2cac3cfa6bdcca3504bf92df8dfa90e0495c256",
+      "quality_serialization_note": "Standalone and outer quality reports checked structurally; F64 roundtrips compared1e-14relative/1e-18absolute only; allqualitythresholds strictunchanged.",
+      "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
+      "AWQ_status": "separate stillrunning; no AWQpass fromARpass"
+    },
+    "software_both7": {
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "PR_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "both7_passed": true,
+      "runs": [
+        {
+          "run": 50556613066,
+          "event": "push",
+          "jobs": [
+            {
+              "id": 155997352411,
+              "name": "qif-cross-language (ubuntu-latest)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997352603,
+              "name": "check",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997352621,
+              "name": "cpu-simd (ubuntu-latest)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997352635,
+              "name": "gguf-streaming",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997352643,
+              "name": "qif-cross-language (ubuntu-24.04)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997352656,
+              "name": "cpu-simd (ubuntu-24.04-arm)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997352716,
+              "name": "qif-fuzz",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        },
+        {
+          "run": 50556647209,
+          "event": "pull_request",
+          "jobs": [
+            {
+              "id": 155997459701,
+              "name": "qif-fuzz",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997459861,
+              "name": "check",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997459879,
+              "name": "gguf-streaming",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997459896,
+              "name": "cpu-simd (ubuntu-24.04-arm)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997459939,
+              "name": "qif-cross-language (ubuntu-24.04)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997459952,
+              "name": "qif-cross-language (ubuntu-latest)",
+              "status": "completed",
+              "conclusion": "success"
+            },
+            {
+              "id": 155997459965,
+              "name": "cpu-simd (ubuntu-latest)",
+              "status": "completed",
+              "conclusion": "success"
+            }
+          ]
+        }
+      ],
+      "PR_named_test_lines": [
+        "2026-12-20T00:02:03.2284290Z test tests::k_output_rows_kernel_probe ... ignored, manual release-mode K output-row measurement",
+        "2026-12-20T00:02:03.2933687Z test tests::k_prefill_reuses_decoding_without_changing_order_or_worker_tails ... ok"
+      ],
+      "scope": "Actual software CI only; separate from full performance and model quality acceptance."
     }
   }
 }

@@ -1195,5 +1195,14 @@
     "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
     "expires_at": "2027-03-19T23:58:37Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338051084"
+  },
+  {
+    "run": 50556647241,
+    "id": 17338815027,
+    "name": "qwen3-autoround-acceptance",
+    "digest": "sha256:aae8f1be8cf1e2dfe608e536f2cac3cfa6bdcca3504bf92df8dfa90e0495c256",
+    "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+    "expires_at": "2027-03-19T23:58:37Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338815027"
   }
 ]
