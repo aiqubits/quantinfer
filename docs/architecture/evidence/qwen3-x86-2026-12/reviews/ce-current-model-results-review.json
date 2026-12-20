@@ -19750,9 +19750,12 @@
   },
   "additional_post_stack_outcomes": {
     "performance": {
-      "review": "post-stack-b365-full-performance-failures-review.json",
+      "review": "post-stack-b365-complete-cloud-review.json",
       "run": 50579510116,
-      "complete_performance_scope": [
+      "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+      "actual_checkout": "49ee42fb910971666f0f99c81657907670b9e1a9",
+      "all8_jobs_terminal": true,
+      "complete_scope": [
         15,
         19,
         152
@@ -19760,7 +19763,15 @@
       "passed": false,
       "failed_cases": 2,
       "cause": "UNPROVEN",
-      "full_workflow_complete": false
+      "full_workflow_complete": true,
+      "original_strict_aggregation_matches_remote": true,
+      "K_numerics": {
+        "formats": 3,
+        "rows": 36,
+        "quality_gates_passed": true,
+        "logits_fullKV_error_vs_same_artifact_Scalar": 0,
+        "not_F32_quantization_error": true
+      }
     },
     "AutoRound_input_fetch": {
       "review": "post-stack-autoround-429-review.json",
@@ -19770,7 +19781,38 @@
       "calibration_acceptance_executed": false,
       "model_quality_result": null
     },
-    "all5_API_digests_and332members_verified": true,
-    "not_relabelled_accepted_EBA_reports": true
+    "original_accepted_EBA_source_reports_preserved": true
+  },
+  "obsolete_software_queue_followup": {
+    "review": "superseded-completed-software-unused-queue-audit.json",
+    "roots_terminal_cancelled": 5,
+    "completed_success_results_and_steps_preserved": 27,
+    "unused_jobs_cancelled_without_execution": 8,
+    "model_samples_discarded": 0,
+    "cancelled_counted_as_passed": false,
+    "current_main_docs_model_manual_running_jobs_preserved": true
+  },
+  "obsolete_queue_aggregate_followup": {
+    "first_cleanup_requests": 15,
+    "original_unexecuted_jobs_terminal_cancelled": 41,
+    "roots_terminal_cancelled": 14,
+    "pending_roots": [
+      50579817648
+    ],
+    "expected_strict_aggregate_rejections": [
+      {
+        "run": 50579829979,
+        "job": 156086197396,
+        "API": 17350672052
+      },
+      {
+        "run": 50579736451,
+        "job": 156088054310,
+        "API": 17350624224
+      }
+    ],
+    "error": "four complete workload shards are required",
+    "model_results_created": false,
+    "cancelled_counted_as_passed": false
   }
 }

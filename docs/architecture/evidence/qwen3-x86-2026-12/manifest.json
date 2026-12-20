@@ -79,9 +79,9 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Actual main CI seven jobs: snapshot3success4queued, not fully passed",
+    "Actual main CI seven jobs: current3success4queued, not fully passed",
     "Final current-main40 delivery verification after actual CI",
-    "Documentation PR48 archive review, guarded merge and final main/CI/state verification"
+    "Documentation PR48 final archive review, guarded merge and final main/CI/state verification"
   ],
   "files": [
     {
@@ -10216,13 +10216,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 899709,
-      "sha256": "d57ad669878181ac638de4b83839b06923a9f003c1797fc2a6e0298f627fab0f"
+      "bytes": 917861,
+      "sha256": "c7971ca3554fa1ee9376421b775394f9c66b1b35e0a0a437f6024bfec86112e0"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 11422675,
-      "sha256": "735ae27b71dd850c61998ef462586328bea4ebfbe90a04fcf51a651e7062130a"
+      "bytes": 11560269,
+      "sha256": "35db05f0f1e07c1594b46dea20038fcbf4dc0195940c04b43cf529dc3a81dc00"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10316,8 +10316,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 70826,
-      "sha256": "58672ca2e93a9405a7d786b0c05861b192a76a446fb06c4ab281cb8ee11bf16d"
+      "bytes": 73088,
+      "sha256": "8bf3020f219c0fb8e04aa1c8ed434a930a580580f795915f19e126c9f02a9435"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14801,8 +14801,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 784121,
-      "sha256": "aa0fce35869e55fb5ce973e89ef04749a1ab10eac47660d62e8934604bd083f6"
+      "bytes": 785495,
+      "sha256": "8fe1b96de69949430ad101767cc2d32d2d583dda189c0a0e087daa6f02bc234f"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -29899,9 +29899,12 @@
     },
     "additional_post_stack_outcomes": {
       "performance": {
-        "review": "post-stack-b365-full-performance-failures-review.json",
+        "review": "post-stack-b365-complete-cloud-review.json",
         "run": 50579510116,
-        "complete_performance_scope": [
+        "head": "b365c284f9f8ed36189cc084258f31b85addfe24",
+        "actual_checkout": "49ee42fb910971666f0f99c81657907670b9e1a9",
+        "all8_jobs_terminal": true,
+        "complete_scope": [
           15,
           19,
           152
@@ -29909,7 +29912,15 @@
         "passed": false,
         "failed_cases": 2,
         "cause": "UNPROVEN",
-        "full_workflow_complete": false
+        "full_workflow_complete": true,
+        "original_strict_aggregation_matches_remote": true,
+        "K_numerics": {
+          "formats": 3,
+          "rows": 36,
+          "quality_gates_passed": true,
+          "logits_fullKV_error_vs_same_artifact_Scalar": 0,
+          "not_F32_quantization_error": true
+        }
       },
       "AutoRound_input_fetch": {
         "review": "post-stack-autoround-429-review.json",
@@ -29919,8 +29930,39 @@
         "calibration_acceptance_executed": false,
         "model_quality_result": null
       },
-      "all5_API_digests_and332members_verified": true,
-      "not_relabelled_accepted_EBA_reports": true
+      "original_accepted_EBA_source_reports_preserved": true
+    },
+    "obsolete_software_queue_followup": {
+      "review": "superseded-completed-software-unused-queue-audit.json",
+      "roots_terminal_cancelled": 5,
+      "completed_success_results_and_steps_preserved": 27,
+      "unused_jobs_cancelled_without_execution": 8,
+      "model_samples_discarded": 0,
+      "cancelled_counted_as_passed": false,
+      "current_main_docs_model_manual_running_jobs_preserved": true
+    },
+    "obsolete_queue_aggregate_followup": {
+      "first_cleanup_requests": 15,
+      "original_unexecuted_jobs_terminal_cancelled": 41,
+      "roots_terminal_cancelled": 14,
+      "pending_roots": [
+        50579817648
+      ],
+      "expected_strict_aggregate_rejections": [
+        {
+          "run": 50579829979,
+          "job": 156086197396,
+          "API": 17350672052
+        },
+        {
+          "run": 50579736451,
+          "job": 156088054310,
+          "API": 17350624224
+        }
+      ],
+      "error": "four complete workload shards are required",
+      "model_results_created": false,
+      "cancelled_counted_as_passed": false
     }
   }
 }
