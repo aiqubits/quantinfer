@@ -79,10 +79,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Current f0 remote AWQ50556647241 remains running; ce AWQ bothlocal andcloud actually passed; original ce and f0 performance failures remain failed.",
-    "New source55 eba5678/e5e335f actual checkout9f334c3; independent synthetic copy speedup and local software accepted, real model gates pending.",
-    "Complete current55 original local15/19/152 and cloud quality/full/resources/software; do not change thresholds/inputs/counts or infer original failure cause from separate diagnosis.",
-    "Guarded merge chain55->54->53->52->51->50->49->47->46->main then48 only once latestsource acceptance truly complete; refresh all15heads/reviews/main/rules and actualtrees."
+    "Prior f0 allcloud software/quality/workload/full/resources completed and rawaudited; original two full local15/19/152 each18pass1loadstabilityfail retained, cause unproven.",
+    "Current55 eba5678/9f334c3/e5e335f actual AWQ artifact CPU8 parity passed0errors and four independent load diagnoses completed; complete current source local15/19/152 and cloud gates remain pending.",
+    "Do not change original thresholds/inputs/warmups/sample counts or infer original failure cause from separate diagnosis; no other local models/builds during complete workload.",
+    "Guarded55->54->53->52->51->50->49->47->46->main then48 only once latestsource acceptance truly complete; refresh all15heads/reviews/main/rules/actualtrees."
   ],
   "files": [
     {
@@ -10217,13 +10217,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 418976,
-      "sha256": "d682353d33c8204d24df3794b5ae51b8a9e3fc558b70ee245377f6db726016c1"
+      "bytes": 426550,
+      "sha256": "3705826fc78beba28b95ff4ed061588632f4889e1b6fbd0b8709526cba328b60"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 6481062,
-      "sha256": "5c28ecfb4f290ab0863a69d22e71f4c2dafe4dbc08dc6ad05bfdbcfbbea6871a"
+      "bytes": 6779759,
+      "sha256": "fcbf2d72a4ad5ccc20af0df48b7aec3a07ec367621c2265aa72c5f874c03249f"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10317,8 +10317,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 56463,
-      "sha256": "e05596373edb1d5646952e08ba492e1b3902a3fc72869aac46072e99edaec748"
+      "bytes": 56838,
+      "sha256": "b76e49169f7e379b981217f585f2d043d3c5552ccecff50fe69d523d0c494370"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14802,8 +14802,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 180176,
-      "sha256": "331e564e50a308d1d9bc8d0db69a3da1aff4ef0ba6662cbca39054909b42f411"
+      "bytes": 186586,
+      "sha256": "d18f300e1b15296e4ec7cca036d84f3a98ab4982f1aef72114deda1387b05089"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15423,7 +15423,91 @@
         "memory": 50568880321,
         "service": 50568880366,
         "manual_Qwen_only_full": 50568960506
-      }
-    }
+      },
+      "local_AWQ_CPU_parity": {
+        "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+        "passed_actual_AWQ_functional_parity": true,
+        "actual_AWQ_artifact_sha256": "21a8a6a1e86882f936277f569338982bd5c0f444472a0dd03967a414a583db11",
+        "AWQ_artifact_producer_source": "ce1632b8ecf2943b1a2e380851202d890025e354",
+        "rows": 8,
+        "maximum_logit_error": 0.0,
+        "maximum_KV_error": 0.0,
+        "all_four_current_load_processes": [
+          {
+            "repetition": 0,
+            "identify_source": 0.003132,
+            "read_and_parse_source": 563.573001,
+            "spec": 0.09654599999999999,
+            "estimate_weights": 0.001216,
+            "materialize_weights": 1151.706122
+          },
+          {
+            "repetition": 1,
+            "identify_source": 0.002819,
+            "read_and_parse_source": 408.540395,
+            "spec": 0.080918,
+            "estimate_weights": 0.000896,
+            "materialize_weights": 840.238648
+          },
+          {
+            "repetition": 2,
+            "identify_source": 0.002845,
+            "read_and_parse_source": 405.710971,
+            "spec": 0.084339,
+            "estimate_weights": 0.001112,
+            "materialize_weights": 832.995566
+          },
+          {
+            "repetition": 3,
+            "identify_source": 0.002751,
+            "read_and_parse_source": 383.223922,
+            "spec": 0.07453000000000001,
+            "estimate_weights": 0.0008150000000000001,
+            "materialize_weights": 828.631583
+          }
+        ],
+        "all_four_prior_f0_load_processes": [
+          {
+            "repetition": 0,
+            "identify_source": 0.003005,
+            "read_and_parse_source": 660.373836,
+            "spec": 0.09695,
+            "estimate_weights": 0.0011560000000000001,
+            "materialize_weights": 1176.0919880000001
+          },
+          {
+            "repetition": 1,
+            "identify_source": 0.002411,
+            "read_and_parse_source": 471.606601,
+            "spec": 0.088383,
+            "estimate_weights": 0.001052,
+            "materialize_weights": 1025.230123
+          },
+          {
+            "repetition": 2,
+            "identify_source": 0.0023989999999999997,
+            "read_and_parse_source": 429.450616,
+            "spec": 0.084703,
+            "estimate_weights": 0.001266,
+            "materialize_weights": 1030.2700579999998
+          },
+          {
+            "repetition": 3,
+            "identify_source": 0.00307,
+            "read_and_parse_source": 418.061537,
+            "spec": 0.081371,
+            "estimate_weights": 0.000897,
+            "materialize_weights": 995.39295
+          }
+        ],
+        "materialization_ratio_of_four_process_medians": 0.8140277629097422,
+        "scope": "Functional parity versus same-artifact Scalar, not quantization error versus F32. Four separate diagnoses retain all processes; neither replace full19/152 samples nor establish cause of original f0 failures.",
+        "complete_current_local_workload_status": "NOT_STARTED_at_this_review"
+      },
+      "current_local_workload": "PRECHECKS_COMPLETED; original15/19/152ready, full outcome pending"
+    },
+    "AWQ_remote": "PASSED_actual_currentf0_fixed831_6holdouts196proj56norm59unchanged112scales140clipping2containers2budgets",
+    "AWQ_remote_review": "next-candidate-f0fdc85/AWQ-remote-review.json"
   }
 }

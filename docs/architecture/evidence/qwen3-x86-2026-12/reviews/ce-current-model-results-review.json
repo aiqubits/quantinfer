@@ -5045,7 +5045,173 @@
         "memory": 50568880321,
         "service": 50568880366,
         "manual_Qwen_only_full": 50568960506
-      }
+      },
+      "local_AWQ_CPU_parity": {
+        "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+        "tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+        "passed_actual_AWQ_functional_parity": true,
+        "actual_AWQ_artifact_sha256": "21a8a6a1e86882f936277f569338982bd5c0f444472a0dd03967a414a583db11",
+        "AWQ_artifact_producer_source": "ce1632b8ecf2943b1a2e380851202d890025e354",
+        "rows": 8,
+        "maximum_logit_error": 0.0,
+        "maximum_KV_error": 0.0,
+        "all_four_current_load_processes": [
+          {
+            "repetition": 0,
+            "identify_source": 0.003132,
+            "read_and_parse_source": 563.573001,
+            "spec": 0.09654599999999999,
+            "estimate_weights": 0.001216,
+            "materialize_weights": 1151.706122
+          },
+          {
+            "repetition": 1,
+            "identify_source": 0.002819,
+            "read_and_parse_source": 408.540395,
+            "spec": 0.080918,
+            "estimate_weights": 0.000896,
+            "materialize_weights": 840.238648
+          },
+          {
+            "repetition": 2,
+            "identify_source": 0.002845,
+            "read_and_parse_source": 405.710971,
+            "spec": 0.084339,
+            "estimate_weights": 0.001112,
+            "materialize_weights": 832.995566
+          },
+          {
+            "repetition": 3,
+            "identify_source": 0.002751,
+            "read_and_parse_source": 383.223922,
+            "spec": 0.07453000000000001,
+            "estimate_weights": 0.0008150000000000001,
+            "materialize_weights": 828.631583
+          }
+        ],
+        "all_four_prior_f0_load_processes": [
+          {
+            "repetition": 0,
+            "identify_source": 0.003005,
+            "read_and_parse_source": 660.373836,
+            "spec": 0.09695,
+            "estimate_weights": 0.0011560000000000001,
+            "materialize_weights": 1176.0919880000001
+          },
+          {
+            "repetition": 1,
+            "identify_source": 0.002411,
+            "read_and_parse_source": 471.606601,
+            "spec": 0.088383,
+            "estimate_weights": 0.001052,
+            "materialize_weights": 1025.230123
+          },
+          {
+            "repetition": 2,
+            "identify_source": 0.0023989999999999997,
+            "read_and_parse_source": 429.450616,
+            "spec": 0.084703,
+            "estimate_weights": 0.001266,
+            "materialize_weights": 1030.2700579999998
+          },
+          {
+            "repetition": 3,
+            "identify_source": 0.00307,
+            "read_and_parse_source": 418.061537,
+            "spec": 0.081371,
+            "estimate_weights": 0.000897,
+            "materialize_weights": 995.39295
+          }
+        ],
+        "materialization_ratio_of_four_process_medians": 0.8140277629097422,
+        "scope": "Functional parity versus same-artifact Scalar, not quantization error versus F32. Four separate diagnoses retain all processes; neither replace full19/152 samples nor establish cause of original f0 failures.",
+        "complete_current_local_workload_status": "NOT_STARTED_at_this_review"
+      },
+      "current_local_workload": "PRECHECKS_COMPLETED; original15/19/152ready, full outcome pending"
+    },
+    "AWQ_remote": {
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "run": 50556647241,
+      "job": 155997460093,
+      "passed": true,
+      "source_tensors": 311,
+      "projection_payloads_verified": 196,
+      "normalization_payloads_verified": 56,
+      "untouched_payloads_verified": 59,
+      "GQA_scale_records": 112,
+      "clipping_records": 140,
+      "original_inputs_parameters_verified": true,
+      "source_file_identity": {
+        "remote": "33ec8fa23aece93bcc3e0c2152b22e9548f1a20f34d1762b8f2adadf0ae3edc5",
+        "local": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+        "whole_file_equal": false,
+        "logical_source_tensor_hashes_verified": 311
+      },
+      "top10": [
+        7,
+        7,
+        8,
+        10,
+        6,
+        6
+      ],
+      "KL": [
+        0.026455304495052567,
+        7.2412468129651265e-06,
+        0.0017985657833404494,
+        0.06957874882545408,
+        0.00011149381317836023,
+        0.22631868983289452
+      ],
+      "single_package_snapshots": 2,
+      "budget_rejections": 2,
+      "backend": {
+        "architecture": "x86_64",
+        "os": "linux",
+        "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+        "requested_isa": "Avx512",
+        "effective_isa": "Avx512",
+        "requested_threads": 1,
+        "effective_threads": 1,
+        "float_native": {
+          "isa": "Avx512",
+          "kernel": "f32_scaled_add"
+        },
+        "q4_output_rows": {
+          "isa": "Avx512",
+          "kernel": "q4_0_output_dot"
+        },
+        "q8_output_rows": {
+          "isa": "Avx512",
+          "kernel": "q8_0_output_dot"
+        }
+      },
+      "producer_executable_sha256": "a6e2bd7a752984c16075c72b387ae293134bb6f223615a496aad217ec636bd5c",
+      "quality_report_sha256": "bfc555c5fb045d0de39f77f545d7c67afe7c8f1926e0c53bedd733cc04a7a9a8",
+      "whole_model_report_sha256": "4bb9b1a4cec36b23808d748c9e5e82f6282884674627dd99029cb92c8ac8acbb",
+      "payloads_equal_accepted_local_ce": 311,
+      "API_artifact": {
+        "id": 17342292929,
+        "name": "qwen3-awq-acceptance",
+        "size_in_bytes": 265860,
+        "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17342292929",
+        "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17342292929/zip",
+        "expired": false,
+        "created_at": "2026-12-20T02:13:39Z",
+        "expires_at": "2027-03-19T23:58:37Z",
+        "updated_at": "2026-12-20T02:13:39Z",
+        "digest": "sha256:dfbe87b7aafa15a1df91aa5775bd1c3cb464b3572b45bd2543d8ae84e16bfcf3",
+        "workflow_run": {
+          "id": 50556647241,
+          "repository_id": 1422902917,
+          "head_repository_id": 1422902917,
+          "head_branch": "codex/k-prefill-row-reuse",
+          "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+        }
+      },
+      "artifact_identity_scope": "Complete logical tensor payload map; remote harness does not record output whole-file SHA."
     }
   },
   "AWQ_local": {
