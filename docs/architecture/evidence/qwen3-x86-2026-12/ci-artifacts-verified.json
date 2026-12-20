@@ -1339,5 +1339,14 @@
     "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
     "expires_at": "2027-03-19T23:58:37Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337267576"
+  },
+  {
+    "run": 50550653583,
+    "id": 17341003065,
+    "name": "qwen3-awq-acceptance",
+    "digest": "sha256:f84c61abac91f0bdd93f39513901eac69362583b32815821c8178d3d63e0e855",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17341003065"
   }
 ]

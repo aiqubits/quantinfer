@@ -26,8 +26,8 @@
     "software_local": "48passed_6ignored_3namedGQAactualtests_Clippy_fmt_Torch_YAML_pass",
     "software_remote": "push_and_PR_all7each_passed_actual3namedGQAnonignored_tests_verified",
     "AWQ_local": "PASSED_terminal0_actual311_196_56_59_112scales140clipping_6holdouts2containers2budgets",
-    "AWQ_remote": "stillrunning50550653583",
-    "quality_status": "LOCAL_AWQ_ACCEPTED_remote_and_final_runtime_acceptance_pending",
+    "AWQ_remote": "PASSED_terminal_success_fixed831_6holdouts196proj56norm59unchanged112scales140clipping2containers2budgets",
+    "quality_status": "ce_GPTQ_AWQ_AutoRound_passed_local_and_cloud; ce_performance_failures_preserved; currentf0_pending",
     "default_programs_byte_equal_to_prior_D899_3aa_b4": true,
     "actual_default_program_equivalence": "reviews/d899-failure-full-and-gqa-stage-review.json",
     "new_runtime_public_KV_resource_workload_runs": {
@@ -59,7 +59,15 @@
     "latest_source_review": 6427115309,
     "public_quality": "passed_actualcurrent7variants_1024WikiNLL_32PIQA_bothscorings_311inventories_mixed196selectionandbudget_rawaudited",
     "GPTQ": "passed_actualce311source196projections115unchanged319rows6holdouts2containers2budgets",
-    "AWQ_local_QIF_sha256": "21a8a6a1e86882f936277f569338982bd5c0f444472a0dd03967a414a583db11"
+    "AWQ_local_QIF_sha256": "21a8a6a1e86882f936277f569338982bd5c0f444472a0dd03967a414a583db11",
+    "AWQ_remote_top10": [
+      7,
+      7,
+      8,
+      10,
+      6,
+      6
+    ]
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -10209,13 +10217,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 311538,
-      "sha256": "d20887be6b7cb7f20e0d13d09f63bc81ee8295f6af140ffae613d642964eb88a"
+      "bytes": 316446,
+      "sha256": "7c2342b968eb4d0fa93d5c137631b882c09143090d2fe3b5ca001fe0b70c8103"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 4401363,
-      "sha256": "5366d3052d7036af359f0c1d0b9069f248a87c1948fe2ff09bfe22c783c6e486"
+      "bytes": 4688394,
+      "sha256": "d750a817a9d588bc30cee84cc91f1bdecb8dcddcb457d70267452960aecaf4c9"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10309,8 +10317,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 55709,
-      "sha256": "0f2a0aceec698555745178cf4c23fc6ed6863cfaf4ef44a947f5d2be6ae7efb4"
+      "bytes": 56084,
+      "sha256": "48990abb2927de4678968c2b00c61a12c0500f31f414f5691d73ddb0f1fc5619"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14794,8 +14802,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 113770,
-      "sha256": "164e08209c54e9fd25ea6c65cafdbd416ba6a7365b1bc654c4c646e10b84c980"
+      "bytes": 116795,
+      "sha256": "ee3ab13bcdf010f3c4a1c263fc279781303ae7e07bf0056c947d9960f67dcb97"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",

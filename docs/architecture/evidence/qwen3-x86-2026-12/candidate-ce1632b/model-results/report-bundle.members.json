@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "5366d3052d7036af359f0c1d0b9069f248a87c1948fe2ff09bfe22c783c6e486",
+  "bundle_sha256": "d750a817a9d588bc30cee84cc91f1bdecb8dcddcb457d70267452960aecaf4c9",
   "original_api_artifacts": [
     {
       "id": 17335562991,
@@ -683,6 +683,25 @@
         "head_repository_id": 1422902917,
         "head_branch": "codex/k-prefill-row-reuse",
         "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17341003065,
+      "name": "qwen3-awq-acceptance",
+      "size_in_bytes": 265889,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17341003065",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17341003065/zip",
+      "expired": false,
+      "created_at": "2026-12-20T01:39:19Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-20T01:39:19Z",
+      "digest": "sha256:f84c61abac91f0bdd93f39513901eac69362583b32815821c8178d3d63e0e855",
+      "workflow_run": {
+        "id": 50550653583,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
       }
     }
   ],
@@ -7139,6 +7158,108 @@
     },
     {
       "path": "review-tools/append-k-prefill-complete-public7.py",
+      "bytes": 4148,
+      "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/awq-acceptance.log",
+      "bytes": 1730,
+      "sha256": "67ff0a0db3f62529813ded07d9679b10c16e86b49c6ffeb7f653b05793bc82d8",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/awq-block-reference.json",
+      "bytes": 281,
+      "sha256": "5c496c29074c3b2a6bd2ffd28617d97d5891fb7cce99211ad9ac6a1da1c4c69e",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/awq-down-scale-reference.json",
+      "bytes": 307,
+      "sha256": "b991653a3e0dd786fc0bc77dcab03fc8d4afaf2eb0480f9a56d4244170786615",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/awq-gqa-output-reference.json",
+      "bytes": 298,
+      "sha256": "bf5155101a795cb5830089db51de8551e8ce1c74e788ccda41631bf68df0af7f",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/awq-refined-reference.json",
+      "bytes": 32434,
+      "sha256": "7150d014c086de2e2b736be5dfa885db66bfc9a9a27f0bc230d076ff65ca2bc5",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/awq-scale-reference.json",
+      "bytes": 231,
+      "sha256": "19990246538e1bf9801280ce1fb6f73fb10914ada5028c650856d29767125e10",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/calibrated/awq-quality.json",
+      "bytes": 654294,
+      "sha256": "895f7df047de16c32c9277505d6e683aab64176139049f4fc7df45e9b1d00fce",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/calibrated/awq-whole-model-acceptance.json",
+      "bytes": 747797,
+      "sha256": "2a37f68cdd34ccc77a60e0ebb633831e0572c09b9e83ba6e2123165e1169cf33",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/calibrated/awq-workflow.log",
+      "bytes": 495,
+      "sha256": "a55c18f6dabdd845b9e005b7e769738ecbb43068d122bcd939dedf7fd98618a4",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "original-CI/17341003065-qwen3-awq-acceptance/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17341003065
+    },
+    {
+      "path": "current-ce-remote-AWQ/independent-review.json",
+      "bytes": 2798,
+      "sha256": "0067b8e1506734c5eae1e2f34b4404de0e3f433d1722c268a0fa5f7c1ef3d3cf",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/audit-gqa-AWQ-remote.py",
+      "bytes": 8344,
+      "sha256": "26a35f4aae288021f332833779db9eb68378f33a6b9eb0a60554dcdbb0f3d76c",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "current-ce-remote-AWQ/terminal-jobs.json",
+      "bytes": 6764,
+      "sha256": "b244c4ae3a7480cb46f2c3d26665c8ec46dacc3224aca0002b3f1b32457447c6",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "current-ce-remote-AWQ/audit-config.json",
+      "bytes": 1288,
+      "sha256": "662523bac6a2ee71d77533c7ea745d721ca06d258d899f15e1d7a63f055f1431",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "current-ce-remote-AWQ/source-provenance.json",
+      "bytes": 444,
+      "sha256": "58cb1da288c821df990aa1099450817ff9dfdf3f425db27b1910f116da3f46a6",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/append-ce-remote-AWQ-completion.py",
       "bytes": 4148,
       "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
       "original_api_artifact_id": null
