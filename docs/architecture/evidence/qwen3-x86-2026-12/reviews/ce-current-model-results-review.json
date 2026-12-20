@@ -19922,5 +19922,15 @@
     "remote_strict_aggregate_matches_independent_raw_audit": true,
     "K_numeric_rows": 32,
     "K_quality_gates_passed": true
+  },
+  "stability_scalar_followup": {
+    "head": "77c41977a93166bf25a9b945ee56808ed47421a1",
+    "actual_main": "299284ee763e3c7a71aaa09fe2787a7d7be939a6",
+    "all_scoped_runtime_requirements_verified": true,
+    "requirement_review_member": "stability-followup/candidate77/two-plan40-current-main-runtime-verified-review.json",
+    "actual_main_review_member": "stability-followup/candidate77/main-push/main-in-scope-terminal-review.json",
+    "historical_failures_kept_failed": true,
+    "publication_PR": 57,
+    "publication_status": "Frozenbeforeownfinalcommit;actualPR57finalhead/merge/checks authoritative"
   }
 }

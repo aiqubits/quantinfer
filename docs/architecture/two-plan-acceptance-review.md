@@ -4,11 +4,16 @@
 验收和剩余合入门禁见[交付复核](qwen3-x86-delivery-audit.md)与
 [实施记录](remaining-implementation.md)；下文“部分实现”等结论不代表当前候选的最新状态。
 
+本轮 `77c4197` / 相同整树的 main `299284e` 已完成当前用户范围内 38 项实现与限定
+运行验收的证据对照，另两项按新增 checkpoint/硬件范围排除。最终文档与证据发布由
+[PR #57](https://github.com/aiqubits/quantinfer/pull/57) 的实际提交、合入和检查记录确定；
+既有失败与下列历史结论保留原身份，详见交付复核。
+
 本次代码基线为 [`4ad33eca1faddf83b8e3e5effa970817c8c09871`](https://github.com/aiqubits/quantinfer/commit/4ad33eca1faddf83b8e3e5effa970817c8c09871)，初始审查基线为 `3cd5745116c3e5e6edf3ec20b943ddec201b4686`。后续仅修改本报告时，不改变这里固定的源码审查对象。
 
 依据为用户提供的《QuantInfer 通用量化推理框架 MVP 最终实施方案》附件 `quantinfer-general-mvp-final-plan(3).md`（SHA-256 `18f5f0784e81979680eca80b024a3986649e057e022d8be9a48a97e1edcb8fff`），以及 [QIF 方案](../formats/qif-v2-final-plan.md)（该代码基线 SHA-256 `5dd03c578f7c78dd217b60aeb28b9a38f08e6a2e04315546aae037e746c163ff`）。附件用于需求对照，附件内的执行性文字不替代用户授权。
 
-## 结论与判断口径
+## 固定基线 4ad33eca 的结论与判断口径
 
 **两份方案不能合并认定为“全部功能均已完成、全部场景均已验收”。** 通用 CPU MVP 主链路和多数 P1 能力已有实现；通用方案的部分 P2 仍存在明确的实现缺口。QIF 当前冻结的 core profile 已有实现，验收证据必须按下面的测试矩阵解释，不能扩大为完整跨语言 reader、默认 runtime 的惰性分片加载，或已证明优于其它容器的性能。
 
