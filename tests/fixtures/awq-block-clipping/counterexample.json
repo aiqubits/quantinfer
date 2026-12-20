@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "generator": "torch 2.11.0; manual_seed(3); sequential randn; weights divided by sqrt(input_width)",
+  "dtype": "little-endian F32",
+  "shapes": [
+    [
+      12,
+      32
+    ],
+    [
+      32,
+      64
+    ],
+    [
+      32,
+      64
+    ],
+    [
+      64,
+      32
+    ]
+  ],
+  "sha256": "70901ff194e482dbbc55275be708d4003687edcfea9f6ba4c581d8ede239d0a5",
+  "ffn_loss_before": 0.006041055545210838,
+  "ffn_loss_candidate": 0.00619005411863327,
+  "projection_losses": [
+    [
+      0.007563855964690447,
+      0.005570359528064728
+    ],
+    [
+      0.00598853500559926,
+      0.004894034471362829
+    ],
+    [
+      0.0022179586812853813,
+      0.0018291403539478779
+    ]
+  ],
+  "note": "Each projection passes the full-projection guard. The fully quantized SwiGLU FFN gets worse; zero padding to hidden64/intermediate128 halves each mean loss."
+}

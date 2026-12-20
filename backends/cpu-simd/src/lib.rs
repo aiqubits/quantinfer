@@ -110,6 +110,7 @@ impl DecodedKDot {
 /// SIMD dot products for the block layouts used by GGML output-row weights.
 /// The constructor performs runtime ISA detection; callers can keep the
 /// scalar kernel as the fallback when an ISA is unavailable.
+/// The x86 paths share a fixed 32-product pairwise tree, independent of width.
 #[derive(Debug, Clone, Copy)]
 pub struct QuantizedDot {
     q8: Q8DotFn,
@@ -306,33 +307,41 @@ mod x86 {
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn q8_avx2(input: &[f32; 32], scale: f32, values: &[i8; 32]) -> f32 {
-        let mut sum = _mm256_setzero_ps();
-        for index in (0..32).step_by(8) {
-            // SAFETY: each slice has 32 elements and index advances by eight.
-            let lhs = unsafe { _mm256_loadu_ps(input.as_ptr().add(index)) };
-            let codes = unsafe { _mm_loadl_epi64(values.as_ptr().add(index).cast()) };
-            let codes = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(codes));
-            sum = _mm256_add_ps(sum, _mm256_mul_ps(lhs, codes));
+        let mut sums = [_mm256_setzero_ps(); 2];
+        for start in [0, 16] {
+            for (lane, sum) in sums.iter_mut().enumerate() {
+                let index = start + lane * 8;
+                // SAFETY: each slice has 32 elements and index advances by eight.
+                let lhs = unsafe { _mm256_loadu_ps(input.as_ptr().add(index)) };
+                let codes = unsafe { _mm_loadl_epi64(values.as_ptr().add(index).cast()) };
+                let codes = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(codes));
+                *sum = _mm256_add_ps(*sum, _mm256_mul_ps(lhs, codes));
+            }
         }
         // SAFETY: this function is compiled with AVX2 and receives a valid
         // accumulator produced by the AVX2 loop above.
-        unsafe { horizontal_sum_avx2(sum) * scale }
+        unsafe { horizontal_sum_avx2(_mm256_add_ps(sums[0], sums[1])) * scale }
     }
 
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn q4_avx2(input: &[f32; 32], scale: f32, values: &[u8; 32]) -> f32 {
-        let mut sum = _mm256_setzero_ps();
+        let mut sums = [_mm256_setzero_ps(); 2];
         let offset = _mm256_set1_ps(8.0);
-        for index in (0..32).step_by(8) {
-            // SAFETY: each slice has 32 elements and index advances by eight.
-            let lhs = unsafe { _mm256_loadu_ps(input.as_ptr().add(index)) };
-            let codes = unsafe { _mm_loadl_epi64(values.as_ptr().add(index).cast()) };
-            let codes = _mm256_sub_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(codes)), offset);
-            sum = _mm256_add_ps(sum, _mm256_mul_ps(lhs, codes));
+        // Preserve the same 16-lane tree as AVX512: pair positions i/i+16
+        // before reducing lanes. Four sequential 8-lane updates differ.
+        for start in [0, 16] {
+            for (lane, sum) in sums.iter_mut().enumerate() {
+                let index = start + lane * 8;
+                // SAFETY: each slice has 32 elements and index advances by eight.
+                let lhs = unsafe { _mm256_loadu_ps(input.as_ptr().add(index)) };
+                let codes = unsafe { _mm_loadl_epi64(values.as_ptr().add(index).cast()) };
+                let codes = _mm256_sub_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(codes)), offset);
+                *sum = _mm256_add_ps(*sum, _mm256_mul_ps(lhs, codes));
+            }
         }
         // SAFETY: this function is compiled with AVX2 and receives a valid
         // accumulator produced by the AVX2 loop above.
-        unsafe { horizontal_sum_avx2(sum) * scale }
+        unsafe { horizontal_sum_avx2(_mm256_add_ps(sums[0], sums[1])) * scale }
     }
 
     #[inline]
@@ -346,6 +355,18 @@ mod x86 {
             let sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
             let sum = _mm_add_ss(sum, _mm_shuffle_ps(sum, sum, 1));
             _mm_cvtss_f32(sum)
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    unsafe fn horizontal_sum_avx512(value: __m512) -> f32 {
+        // SAFETY: AVX512F is enabled; casts/extraction touch registers only.
+        // Spell out the tree rather than using an unordered reduction intrinsic.
+        unsafe {
+            let low = _mm512_castps512_ps256(value);
+            let high = _mm256_castpd_ps(_mm512_extractf64x4_pd::<1>(_mm512_castps_pd(value)));
+            horizontal_sum_avx2(_mm256_add_ps(low, high))
         }
     }
 
@@ -393,7 +414,8 @@ mod x86 {
             let codes = _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(codes));
             sum = _mm512_add_ps(sum, _mm512_mul_ps(lhs, codes));
         }
-        _mm512_reduce_add_ps(sum) * scale
+        // SAFETY: this function has the same checked AVX512F feature.
+        unsafe { horizontal_sum_avx512(sum) * scale }
     }
 
     #[target_feature(enable = "avx512f")]
@@ -407,7 +429,8 @@ mod x86 {
             let codes = _mm512_sub_ps(_mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(codes)), offset);
             sum = _mm512_add_ps(sum, _mm512_mul_ps(lhs, codes));
         }
-        _mm512_reduce_add_ps(sum) * scale
+        // SAFETY: this function has the same checked AVX512F feature.
+        unsafe { horizontal_sum_avx512(sum) * scale }
     }
 }
 
@@ -563,6 +586,34 @@ mod tests {
                 (kernel.q4(&input, -0.23, &q4) - expected_q4).abs() < 1e-4,
                 "{isa:?}"
             );
+        }
+    }
+
+    #[test]
+    fn x86_quantized_dot_preserves_small_terms_with_one_fixed_tree() {
+        let mut input = [0_f32; 32];
+        input[0] = 1.;
+        input[8] = 2_f32.powi(-25);
+        input[16] = -1.;
+        input[24] = 2_f32.powi(-25);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = QuantizedDot::for_isa(isa) else {
+                continue;
+            };
+            for scale in [1_f32, -0.125, 0.0009765625] {
+                let expected = (2_f32.powi(-24) * scale).to_bits();
+                assert_eq!(
+                    kernel.q4(&input, scale, &[9; 32]).to_bits(),
+                    expected,
+                    "{isa:?}"
+                );
+                assert_eq!(
+                    kernel.q8(&input, scale, &[1; 32]).to_bits(),
+                    expected,
+                    "{isa:?}"
+                );
+            }
+            println!("verified fixed Q4/Q8 reduction tree on {isa:?}");
         }
     }
 

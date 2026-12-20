@@ -87,6 +87,27 @@ class MatrixTests(unittest.TestCase):
         self.assertTrue(result['passed'])
         self.assertEqual((result['artifacts'], result['workloads']), (15, 19))
 
+    def test_separate_numerical_artifacts_still_require_each_format_once(self):
+        distributed = []
+        for dtype in ('q4_k', 'q5_k', 'q6_k'):
+            source = self.root / 'native-k/k-simd' / f'{dtype}-quality.json'
+            target = self.root / f'qwen3-k-numerics-{dtype}/k-simd' / source.name
+            target.parent.mkdir(parents=True)
+            source.rename(target)
+            distributed.append(target)
+        result = aggregate(self.root, CURRENT, REFERENCE)
+        self.assertTrue(result['passed'])
+        self.assertEqual((result['artifacts'], result['workloads']), (15, 19))
+        duplicate = self.root / 'duplicate/k-simd/q4_k-quality.json'
+        duplicate.parent.mkdir(parents=True)
+        duplicate.write_bytes(distributed[0].read_bytes())
+        with self.assertRaisesRegex(ValueError, 'missing/duplicate K numerical report'):
+            aggregate(self.root, CURRENT, REFERENCE)
+        duplicate.unlink()
+        distributed[-1].unlink()
+        with self.assertRaisesRegex(ValueError, 'missing/duplicate K numerical report'):
+            aggregate(self.root, CURRENT, REFERENCE)
+
     def test_missing_or_duplicate_shard_fails(self):
         summary = self.paths['gguf']
         summary.unlink()

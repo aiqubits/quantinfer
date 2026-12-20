@@ -50,6 +50,32 @@ impl AwqCalibration {
         self.rows = total;
         Ok(())
     }
+
+    /// Tie channels belonging to query heads that share one KV head. Each
+    /// dimension is averaged across its repeated heads, preserving token-row
+    /// counts and giving every repeated channel exactly the same scale grid.
+    pub fn share_repeated_head_channels(
+        &mut self,
+        head_dim: usize,
+        query_heads_per_kv_head: usize,
+    ) -> Result<()> {
+        let stride = head_dim
+            .checked_mul(query_heads_per_kv_head)
+            .filter(|&n| n > 0 && self.channels().is_multiple_of(n))
+            .ok_or_else(|| invalid("AWQ repeated-head statistics have invalid dimensions"))?;
+        for group in self.sums.chunks_exact_mut(stride) {
+            for dimension in 0..head_dim {
+                let average = (0..query_heads_per_kv_head)
+                    .map(|head| group[head * head_dim + dimension])
+                    .sum::<f64>()
+                    / query_heads_per_kv_head as f64;
+                for head in 0..query_heads_per_kv_head {
+                    group[head * head_dim + dimension] = average;
+                }
+            }
+        }
+        Ok(())
+    }
     pub(super) fn mean_absolute(&self) -> Result<Vec<f64>> {
         if self.rows == 0 || self.sums.iter().all(|x| *x == 0.) {
             return Err(invalid("AWQ needs nonzero observed activation statistics"));

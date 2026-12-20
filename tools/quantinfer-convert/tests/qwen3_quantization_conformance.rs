@@ -199,6 +199,39 @@ fn whole_model(algorithm: &str) {
     if algorithm == "awq" {
         assert_eq!(quality["grid_points"], 40);
         assert_eq!(quality["refine_group_scales"], true);
+        assert_eq!(quality["scale_searches"].as_array().unwrap().len(), 28 * 4);
+        for row in quality["scale_searches"].as_array().unwrap() {
+            let expected = match row["roles"][0].as_str().unwrap() {
+                "QueryProjection" => json!(["OutputProjection"]),
+                "GateProjection" => json!(["DownProjection"]),
+                "DownProjection" => json!(["GateProjection", "UpProjection"]),
+                "OutputProjection" => {
+                    json!(["QueryProjection", "KeyProjection", "ValueProjection"])
+                }
+                _ => json!([]),
+            };
+            assert_eq!(row["quantized_companion_roles"], expected);
+            if row["roles"][0] == "DownProjection" {
+                assert_eq!(row["objective"], "quantized_feed_forward");
+            }
+            if row["roles"][0] == "OutputProjection" {
+                assert_eq!(row["objective"], "quantized_grouped_query_attention");
+                assert_eq!(row["head_dim"], 128);
+                assert_eq!(row["query_heads_per_kv_head"], 2);
+            }
+        }
+        let clipping = quality["clipping_searches"].as_array().unwrap();
+        assert_eq!(clipping.len(), 28 * 5);
+        for row in clipping {
+            let before = row["block_loss_before"].as_f64().unwrap();
+            let candidate = row["block_loss_candidate"].as_f64().unwrap();
+            assert!(before.is_finite() && candidate.is_finite());
+            assert_eq!(row["block_clipping_accepted"], candidate <= before);
+            assert_eq!(
+                row["clipping_applied"],
+                row["projection_clipping_accepted"] == true && candidate <= before
+            );
+        }
     }
     assert_eq!(quality["eos_token_id"], 151645);
     assert_eq!(

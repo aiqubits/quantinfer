@@ -63,7 +63,18 @@ fn check_artifact(path: &Path, original: &GgufReader, report: &Value, bits: usiz
         let baseline = row["projection_loss_before"].as_f64().unwrap();
         let candidate = row["projection_loss_candidate"].as_f64().unwrap();
         assert!(baseline.is_finite() && candidate.is_finite());
-        assert_eq!(row["clipping_applied"], candidate <= baseline);
+        assert_eq!(row["projection_clipping_accepted"], candidate <= baseline);
+        let block_before = row["block_loss_before"].as_f64().unwrap();
+        let block_candidate = row["block_loss_candidate"].as_f64().unwrap();
+        assert!(block_before.is_finite() && block_candidate.is_finite());
+        assert_eq!(
+            row["block_clipping_accepted"],
+            block_candidate <= block_before
+        );
+        assert_eq!(
+            row["clipping_applied"],
+            candidate <= baseline && block_candidate <= block_before
+        );
         assert_ne!(row["role"], "QueryProjection");
         assert_ne!(row["role"], "KeyProjection");
     }
@@ -141,8 +152,32 @@ fn awq_exports_real_layer_scales_and_clipping_in_both_layouts() {
                         let report: Value =
                             serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
                         let scales = report["scale_searches"].as_array().unwrap();
-                        assert_eq!(scales.len(), if kv_heads == 2 { 6 } else { 8 });
+                        assert_eq!(scales.len(), 8);
                         for row in scales {
+                            let companions = row["quantized_companion_roles"].as_array().unwrap();
+                            let expected = if row["roles"][0] == "QueryProjection" {
+                                vec![serde_json::json!("OutputProjection")]
+                            } else if row["roles"][0] == "GateProjection" {
+                                vec![serde_json::json!("DownProjection")]
+                            } else if row["roles"][0] == "DownProjection" {
+                                assert_eq!(row["objective"], "quantized_feed_forward");
+                                vec![
+                                    serde_json::json!("GateProjection"),
+                                    serde_json::json!("UpProjection"),
+                                ]
+                            } else if row["roles"][0] == "OutputProjection" && kv_heads == 2 {
+                                assert_eq!(row["objective"], "quantized_grouped_query_attention");
+                                assert_eq!(row["head_dim"], 8);
+                                assert_eq!(row["query_heads_per_kv_head"], 4);
+                                vec![
+                                    serde_json::json!("QueryProjection"),
+                                    serde_json::json!("KeyProjection"),
+                                    serde_json::json!("ValueProjection"),
+                                ]
+                            } else {
+                                Vec::new()
+                            };
+                            assert_eq!(companions, &expected);
                             let losses = row["candidate_losses"].as_array().unwrap();
                             assert_eq!(losses.len(), 5);
                             let min = losses
