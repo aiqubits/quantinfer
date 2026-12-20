@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "914df874bb2520960554582fdb7f540b322a6c5f367d0045f572b830d143ef48",
+  "bundle_sha256": "5366d3052d7036af359f0c1d0b9069f248a87c1948fe2ff09bfe22c783c6e486",
   "original_api_artifacts": [
     {
       "id": 17335562991,
@@ -508,6 +508,177 @@
       "digest": "sha256:d6533afe36917f5e72b2353ec6a7ab311f7bfb3bed7034c00beae379b3122b87",
       "workflow_run": {
         "id": 50556647241,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17339938468,
+      "name": "qwen3-public-quality-mixed",
+      "size_in_bytes": 85647,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17339938468",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17339938468/zip",
+      "expired": false,
+      "created_at": "2026-12-20T01:12:36Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T01:12:36Z",
+      "digest": "sha256:751b8abf789f95a61062dda3ce026a4d28eea18c9d46db76f31b46e1af0122ef",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17338883858,
+      "name": "qwen3-public-quality-q6_k",
+      "size_in_bytes": 42097,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338883858",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338883858/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:53:58Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:53:58Z",
+      "digest": "sha256:593a0e199b767e4b979316e225e4508e8390988c2da206301cd308607c6f31c7",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17338182001,
+      "name": "qwen3-public-quality-q4_k",
+      "size_in_bytes": 42087,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338182001",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338182001/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:20:54Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:20:54Z",
+      "digest": "sha256:4e954bb207a40235ebbf03ddf5a3ca755071bcf9696190735ff6a1bd856d6a17",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17338006183,
+      "name": "qwen3-public-quality-f32",
+      "size_in_bytes": 41956,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338006183",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17338006183/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:15:36Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:15:36Z",
+      "digest": "sha256:99f1da3aa9eb6330c5ec44ac93003e484f6b978714612fefa945b66bafa3b54d",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17337960833,
+      "name": "qwen3-public-quality-q8_0",
+      "size_in_bytes": 42120,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337960833",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337960833/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:06:02Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:06:02Z",
+      "digest": "sha256:1a0e9d99f5429093a3af57541abe6a547b0f33a1cbcc7dcd3b64270e1eba48b6",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17337900168,
+      "name": "qwen3-public-reference-logs",
+      "size_in_bytes": 619,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337900168",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337900168/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:00:45Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:00:45Z",
+      "digest": "sha256:692e1a8a39cba6a6bdf89f24beac61ff03cc629cce12aaba01a051a21d077311",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17337418970,
+      "name": "qwen3-public-quality-q4_0",
+      "size_in_bytes": 42123,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337418970",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337418970/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:08:09Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:08:09Z",
+      "digest": "sha256:b14d9429394129250e54ad3624639f519b3684f2df5ac15f4c6af9bc3fa6dc25",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17337289786,
+      "name": "qwen3-public-quality-q5_k",
+      "size_in_bytes": 42098,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337289786",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337289786/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:22:34Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:22:34Z",
+      "digest": "sha256:71f0c3de2d75500a25a938f9b1e0b841a2c293a4314b6f21922fd753932d3f60",
+      "workflow_run": {
+        "id": 50556647204,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/k-prefill-row-reuse",
+        "head_sha": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d"
+      }
+    },
+    {
+      "id": 17337267576,
+      "name": "qwen3-public-reference",
+      "size_in_bytes": 36879,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337267576",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337267576/zip",
+      "expired": false,
+      "created_at": "2026-12-20T00:00:44Z",
+      "expires_at": "2027-03-19T23:58:37Z",
+      "updated_at": "2026-12-20T00:00:44Z",
+      "digest": "sha256:8d883fff93b3e7ed3b3405fe2f1d0cb4053051a923e9c42fbe339dd005de4156",
+      "workflow_run": {
+        "id": 50556647204,
         "repository_id": 1422902917,
         "head_repository_id": 1422902917,
         "head_branch": "codex/k-prefill-row-reuse",
@@ -6764,6 +6935,210 @@
     },
     {
       "path": "review-tools/append-k-prefill-GPTQ-completion.py",
+      "bytes": 4148,
+      "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/imatrix.sha256",
+      "bytes": 79,
+      "sha256": "74caafca7eec739cb229e4e1f917c29e3132183a4beb415406abbf252d44a65d",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/mixed-policy.json",
+      "bytes": 130,
+      "sha256": "54ac2cc6686d54a05fcfda6cc82a9d7f14c02e586ff68e621005bf45422276e8",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/mixed-selection.json",
+      "bytes": 178087,
+      "sha256": "e592476e7215f36a75d77b552fc228d8709d2ab1113a5b242134166ec2fb4592",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/mixed-selection.log",
+      "bytes": 35,
+      "sha256": "cb39b63800220312ef868c5dd4ffe120836bc08e768d96cdd2db50b694e523ce",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/public-quality.log",
+      "bytes": 2457,
+      "sha256": "d2bd1d26a3eb9438f27849a12aaa3ec19268e5cfd1c51ec580f2eb068ce7c18d",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/rejected-exhausted.log",
+      "bytes": 100,
+      "sha256": "8c5a45de01a040802fec9853a474c2b0e8b3a8ebb800133142819063e059e171",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/rejected-impossible.log",
+      "bytes": 70,
+      "sha256": "f37d79fd2911f3224f47bd205c1a820baa2067b82913e3773784eb28adae3d19",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17339938468-qwen3-public-quality-mixed/task-quality.json",
+      "bytes": 363518,
+      "sha256": "cffd41b1e58c1b08c083933e378f4cbef35aacd710a0b7e4438e44777ec45cd7",
+      "original_api_artifact_id": 17339938468
+    },
+    {
+      "path": "original-CI/17338883858-qwen3-public-quality-q6_k/public-quality.log",
+      "bytes": 1370,
+      "sha256": "448787a4997fbd56e30507592bb499d4fadc05a1da6ddebfbf66fd9c4f8b34e8",
+      "original_api_artifact_id": 17338883858
+    },
+    {
+      "path": "original-CI/17338883858-qwen3-public-quality-q6_k/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17338883858
+    },
+    {
+      "path": "original-CI/17338883858-qwen3-public-quality-q6_k/task-quality.json",
+      "bytes": 171264,
+      "sha256": "f82a503b7f3b2bfb521e613ca554a1f7695611783777b69c206838a10731ee4a",
+      "original_api_artifact_id": 17338883858
+    },
+    {
+      "path": "original-CI/17338182001-qwen3-public-quality-q4_k/public-quality.log",
+      "bytes": 1369,
+      "sha256": "f187db4c441ed43ae54a89b1cae594b629f4b1b45a1c2419e383e26433a9d9cd",
+      "original_api_artifact_id": 17338182001
+    },
+    {
+      "path": "original-CI/17338182001-qwen3-public-quality-q4_k/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17338182001
+    },
+    {
+      "path": "original-CI/17338182001-qwen3-public-quality-q4_k/task-quality.json",
+      "bytes": 171204,
+      "sha256": "1d5293f220e63d4df32d12a32a7fc17fb3bdf3dbd1d05413cf8806db77f128f8",
+      "original_api_artifact_id": 17338182001
+    },
+    {
+      "path": "original-CI/17338006183-qwen3-public-quality-f32/public-quality.log",
+      "bytes": 1369,
+      "sha256": "1126748b11daa9121a15270283da5fc40d441a8af0c98be9b6c6354d764a8761",
+      "original_api_artifact_id": 17338006183
+    },
+    {
+      "path": "original-CI/17338006183-qwen3-public-quality-f32/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17338006183
+    },
+    {
+      "path": "original-CI/17338006183-qwen3-public-quality-f32/task-quality.json",
+      "bytes": 171243,
+      "sha256": "84afa2fceb6875608828e1f5810ea2ebb451539879d28827f2f2df98a551b82c",
+      "original_api_artifact_id": 17338006183
+    },
+    {
+      "path": "original-CI/17337960833-qwen3-public-quality-q8_0/public-quality.log",
+      "bytes": 1369,
+      "sha256": "cd58384df9785fc60ec3c1f79eb9c9f3d82db6d4368e1b4ad1552673a5428ceb",
+      "original_api_artifact_id": 17337960833
+    },
+    {
+      "path": "original-CI/17337960833-qwen3-public-quality-q8_0/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17337960833
+    },
+    {
+      "path": "original-CI/17337960833-qwen3-public-quality-q8_0/task-quality.json",
+      "bytes": 171391,
+      "sha256": "9285685d16ff6b8f8bd97934fec2019db58dea24e2dac565f40448852b5d981e",
+      "original_api_artifact_id": 17337960833
+    },
+    {
+      "path": "original-CI/17337900168-qwen3-public-reference-logs/reference.log",
+      "bytes": 727,
+      "sha256": "2cadf900e971835007a37185b994351a84f6cb0d78e3d1a302ed0f4fb74c73fb",
+      "original_api_artifact_id": 17337900168
+    },
+    {
+      "path": "original-CI/17337900168-qwen3-public-reference-logs/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17337900168
+    },
+    {
+      "path": "original-CI/17337418970-qwen3-public-quality-q4_0/public-quality.log",
+      "bytes": 1369,
+      "sha256": "64a7646b5ae1c94c4fba82f38fa9668a1ec3367834206576870df201aaaacc23",
+      "original_api_artifact_id": 17337418970
+    },
+    {
+      "path": "original-CI/17337418970-qwen3-public-quality-q4_0/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17337418970
+    },
+    {
+      "path": "original-CI/17337418970-qwen3-public-quality-q4_0/task-quality.json",
+      "bytes": 171184,
+      "sha256": "33d4c2f8427b8e48a19bbb4eb34211eb13632b69a00cdb3aa9585207ac663ede",
+      "original_api_artifact_id": 17337418970
+    },
+    {
+      "path": "original-CI/17337289786-qwen3-public-quality-q5_k/public-quality.log",
+      "bytes": 1369,
+      "sha256": "7bda88526b89ae4fe390d7a72d03114caacb6e6767d39ccfb03cfc345a3ed3a9",
+      "original_api_artifact_id": 17337289786
+    },
+    {
+      "path": "original-CI/17337289786-qwen3-public-quality-q5_k/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17337289786
+    },
+    {
+      "path": "original-CI/17337289786-qwen3-public-quality-q5_k/task-quality.json",
+      "bytes": 171255,
+      "sha256": "1dcef5cb24a922592fade5f39767537878d3f65ef8ef8f92fe918189f2281f94",
+      "original_api_artifact_id": 17337289786
+    },
+    {
+      "path": "original-CI/17337267576-qwen3-public-reference/calibration-tokens.jsonl",
+      "bytes": 2995,
+      "sha256": "7318f017a1eba3c38ac2f975067fe7fabdeeb27331d04f2d73735714425ea8c7",
+      "original_api_artifact_id": 17337267576
+    },
+    {
+      "path": "original-CI/17337267576-qwen3-public-reference/reference.json",
+      "bytes": 130859,
+      "sha256": "898c8c8b5d221f2baea4be31f4416e75be89a56642c3bf04eeffbb9537a65e41",
+      "original_api_artifact_id": 17337267576
+    },
+    {
+      "path": "next-candidate-f0fdc85/public-seven-review.json",
+      "bytes": 3911,
+      "sha256": "0937877f7cc37b62179f4bf71e90275c35893a6a220f7b65d449b1211fd5fc1e",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/audit-k-prefill-public.py",
+      "bytes": 8217,
+      "sha256": "80fc90854c0c1db2a3122caaeb45b844d9296a80cf30d296110cf71491e868a3",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/append-k-prefill-complete-public7.py",
       "bytes": 4148,
       "sha256": "7654177efe020a4c54add9739776914fc94f4f3e6dc84af58ed8c7cde539b776",
       "original_api_artifact_id": null

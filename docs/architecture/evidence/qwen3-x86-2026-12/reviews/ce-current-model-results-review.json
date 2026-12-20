@@ -664,7 +664,7 @@
       ],
       "limitation": "Independent localkernelmeasurements. Real Qwen3CPU/wholemodelnumerics/performancepending; originalceCI failure retained."
     },
-    "scope": "Currentfullcloud/K32/F16/GPTQ/AR/resources/software/actualAWQCPUparitypassed;firstlocalfailurepreserved;isolatedfull/AWQremote/publicmixed/manualfullpending.",
+    "scope": "Actualcurrentfullcloud15/19/152/K32/public7/GPTQ/AR/F16/resources/softwareandactualAAQIFCPUparitypassed;firstlocalfailurepreserved;isolatedwhole/remoteAWQ/manualfullpending.",
     "resources": {
       "source_head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
       "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
@@ -3156,6 +3156,133 @@
       "quality_serialization_note": "Standalone and outer quality reports checked structurally; F64 roundtrips compared1e-14relative/1e-18absolute only; allqualitythresholds strictunchanged.",
       "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
       "AWQ_status": "separate stillrunning; no AWQpass fromGPTQpass"
+    },
+    "public_quality": {
+      "complete": true,
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "git_tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "run": 50556647204,
+      "all311_inventory_comparisons": [
+        {
+          "variant": "f32",
+          "all311_inventory_entries_equal_prior_d899": true
+        },
+        {
+          "variant": "mixed",
+          "all311_inventory_entries_equal_prior_d899": true
+        },
+        {
+          "variant": "q4_0",
+          "all311_inventory_entries_equal_prior_d899": true
+        },
+        {
+          "variant": "q4_k",
+          "all311_inventory_entries_equal_prior_d899": true
+        },
+        {
+          "variant": "q5_k",
+          "all311_inventory_entries_equal_prior_d899": true
+        },
+        {
+          "variant": "q6_k",
+          "all311_inventory_entries_equal_prior_d899": true
+        },
+        {
+          "variant": "q8_0",
+          "all311_inventory_entries_equal_prior_d899": true
+        }
+      ],
+      "variants_verified": 7,
+      "rows": [
+        {
+          "variant": "f32",
+          "perplexity_ratio": 0.9999999717032773,
+          "correct": 22,
+          "normalized_correct": 23,
+          "maximum_token_nll_error": 9.25421863193776e-05,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "84afa2fceb6875608828e1f5810ea2ebb451539879d28827f2f2df98a551b82c"
+        },
+        {
+          "variant": "mixed",
+          "perplexity_ratio": 0.9982283346758233,
+          "correct": 23,
+          "normalized_correct": 23,
+          "maximum_token_nll_error": 3.0250838219043263,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "cffd41b1e58c1b08c083933e378f4cbef35aacd710a0b7e4438e44777ec45cd7"
+        },
+        {
+          "variant": "q4_0",
+          "perplexity_ratio": 1.174255893362646,
+          "correct": 23,
+          "normalized_correct": 23,
+          "maximum_token_nll_error": 11.94570535449251,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "33d4c2f8427b8e48a19bbb4eb34211eb13632b69a00cdb3aa9585207ac663ede"
+        },
+        {
+          "variant": "q4_k",
+          "perplexity_ratio": 1.1395011526411964,
+          "correct": 24,
+          "normalized_correct": 22,
+          "maximum_token_nll_error": 5.014281495792424,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "1d5293f220e63d4df32d12a32a7fc17fb3bdf3dbd1d05413cf8806db77f128f8"
+        },
+        {
+          "variant": "q5_k",
+          "perplexity_ratio": 1.078440536812766,
+          "correct": 23,
+          "normalized_correct": 23,
+          "maximum_token_nll_error": 4.937157738501433,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "1dcef5cb24a922592fade5f39767537878d3f65ef8ef8f92fe918189f2281f94"
+        },
+        {
+          "variant": "q6_k",
+          "perplexity_ratio": 1.011701039363935,
+          "correct": 22,
+          "normalized_correct": 23,
+          "maximum_token_nll_error": 2.5954417059735846,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "f82a503b7f3b2bfb521e613ca554a1f7695611783777b69c206838a10731ee4a"
+        },
+        {
+          "variant": "q8_0",
+          "perplexity_ratio": 0.9983137057035023,
+          "correct": 22,
+          "normalized_correct": 23,
+          "maximum_token_nll_error": 0.6400981871890927,
+          "tokens_verified": 2433,
+          "nonprojection_hashes_verified": 115,
+          "report_sha256": "9285685d16ff6b8f8bd97934fec2019db58dea24e2dac565f40448852b5d981e"
+        }
+      ],
+      "mixed_budget_audit_pending": false,
+      "mixed_budget_audit": {
+        "projection_counts": {
+          "q4_k": 46,
+          "q5_k": 41,
+          "q6_k": 66,
+          "q8_0": 43
+        },
+        "fixed_bytes": 1244921856,
+        "selected_bytes": 1584914432,
+        "budget_bytes": 1584921856,
+        "weighted_sse": 305.0239371891031,
+        "package_parity": true,
+        "raw_imatrix_hash_verified": true,
+        "source_hashes_verified": 196,
+        "negative_budget_and_frontier_logs_verified": true
+      }
     }
   },
   "AWQ_local": {
