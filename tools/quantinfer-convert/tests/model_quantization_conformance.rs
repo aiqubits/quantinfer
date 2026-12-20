@@ -210,7 +210,7 @@ fn whole_model(algorithm: &str) {
     }
     if algorithm == "awq" {
         assert_eq!(quality["normalizations"].as_array().unwrap().len(), 60);
-        assert_eq!(quality["scale_searches"].as_array().unwrap().len(), 90);
+        assert_eq!(quality["scale_searches"].as_array().unwrap().len(), 120);
         let clipping = quality["clipping_searches"].as_array().unwrap();
         assert_eq!(clipping.len(), 150);
         for record in clipping {

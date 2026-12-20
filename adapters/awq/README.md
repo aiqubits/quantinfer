@@ -13,6 +13,21 @@ Output or Down projection at that search stage. Leaving that projection in
 floating point can select a worse candidate for quantized execution. The
 floating block remains the reconstruction reference; reports identify the
 quantized companion roles and temporary weights are restored on errors.
+For grouped-query attention, V/O scaling shares one channel scale among every
+query head using the same KV head. Calibration statistics are averaged across
+those repeated channels. Each of the unchanged grid candidates quantizes Q, K,
+the compensated V and the scaled O, and scores the complete attention block.
+Reports record the head mapping and objective. The independent
+[GQA fixture](../../tests/fixtures/awq-gqa-output-scales/README.md) checks all
+forty losses and floating equivalence on synthetic inputs; real-model quality
+gates remain separate.
+Down scale search evaluates the complete quantized SwiGLU block. Folding a
+Down input scale changes the Up projection before its final quantization;
+the search therefore quantizes Gate and each compensated Up candidate alongside
+the scaled Down candidate. The floating FFN remains the reference. The provider's
+`search_scales_with_quantized_weights` callback exposes those stored-grid
+candidates and their channel scales; the existing effective-matrix callback
+continues to support linear or externally supplied objectives.
 The converter folds the winning scales into adjacent projections and
 normalizations, with compensation that preserves the mathematical function
 before quantization. The clipping search evaluates ten shrink factors
@@ -52,3 +67,10 @@ computes the token outputs for each candidate. Tests check ratio, channel
 scales, clipping bounds, losses and encoded codes/scales. The whole-model
 acceptance case uses SmolLM2 and compares the published SINGLE and PACKAGE
 weights and outputs.
+
+The [Down compensation fixture](../../tests/fixtures/awq-down-scale-context/README.md)
+and [Torch check](../../tests/conformance/awq_down_scale_reference.py) cover all
+forty candidate losses on independent synthetic inputs. The actual CPU FFN
+regressions check the linear proxy's worse selection, the complete-block
+selection and restoration after evaluation/budget errors. Real checkpoint
+holdouts remain a separate acceptance gate.

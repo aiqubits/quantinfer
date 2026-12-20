@@ -84,13 +84,16 @@ Clipping is enabled by default. Use `--no-clipping` to measure scaling alone.
 
 Calibration propagates the actual packed layer outputs in sequence. It
 searches Q/K/V scales using the complete attention output and gate/up
-scales using the complete SwiGLU output. The down projection uses a linear
-objective and folds compensation into the up projection. V/O compensation
+scales using the complete SwiGLU output. Down scaling also uses the complete
+quantized SwiGLU output, including quantized Gate and Up after each candidate's
+compensation. Its report names the Gate/Up companions and the
+`quantized_feed_forward` objective. V/O compensation
 uses a one-to-one scale mapping and is skipped when grouped-query attention
 repeats value heads. Clipping uses every supplied token row, selects bounds
 against within-group reconstruction loss, and leaves Q/K out of the search.
-All these steps use floating candidates. Final packing writes the chosen
-signed grids directly to Q4_0 or Q8_0.
+Scale transforms are folded into the floating model after temporary quantized
+evaluation weights are restored. Final packing writes the chosen signed grids
+directly to Q4_0 or Q8_0.
 
 AWQ publishes the two folded norms per layer as F32, including when their
 source storage is F16 or BF16. The report includes source and transformed
