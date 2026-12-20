@@ -664,6 +664,77 @@
       ],
       "limitation": "Independent localkernelmeasurements. Real Qwen3CPU/wholemodelnumerics/performancepending; originalceCI failure retained."
     },
-    "scope": "Synthetickernelpassesonly;realmodelCIpending,noacceptanceclaim"
+    "scope": "ActualcurrentKQ4/Q5numerics/resources/containersplussoftwarepushpassesonly;KQ6/fullperformance/AWQandothercurrentmodelgatesstillpending.",
+    "resources": {
+      "source_head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "memory": {
+        "run": 50556647281,
+        "records": 8,
+        "all_peak_below_unpadded_plan": true,
+        "retained_payload_exact": true
+      },
+      "service": {
+        "run": 50556647254,
+        "seconds": 300.028067576,
+        "rounds": 26,
+        "requests": 104,
+        "disconnects": 26,
+        "warm_rss_kib": 1019748,
+        "final_rss_kib": 1019936,
+        "stream_reload_order_verified": true
+      },
+      "passed": true
+    },
+    "first2_numerics": {
+      "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+      "actual_checkout": "2022c9f26858e75b676f2be564b20fcd063081ea",
+      "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+      "run": 50556647208,
+      "numerical_formats_audited": [
+        "q4_k",
+        "q5_k"
+      ],
+      "all3formats_complete": false,
+      "rows": 20,
+      "records": [
+        {
+          "scheme": "q4_k",
+          "rows": 8,
+          "ISAs": [
+            "Avx2",
+            "Scalar"
+          ],
+          "max_logit_error": 0.0,
+          "max_KV_error": 0.0,
+          "artifact_sha256": "43d07cb1b38e034e0ceb9f886b53411e0e45cdc7aa521433491315830aa78e6b",
+          "report_sha256": "7ad37ef304c2c48deedd635334d24e352d7c50cca825d5e9439b99a69d419432"
+        },
+        {
+          "scheme": "q5_k",
+          "rows": 12,
+          "ISAs": [
+            "Avx2",
+            "Avx512",
+            "Scalar"
+          ],
+          "max_logit_error": 0.0,
+          "max_KV_error": 0.0,
+          "artifact_sha256": "f7f95c6b9e6b5c44e383fc8bdf5db5a18f8f204cd24a0b42997e7313beb1cdb9",
+          "report_sha256": "00bf18ec8b99e01badcf933ea95972b25b999777732c5315e8995ff3b876d048"
+        }
+      ],
+      "quality_gates_passed": true,
+      "scope": "OnlylistedactualKnumerics;differentjobs/hosts mayexposedifferentISAs. No fullperformance/quality acceptance claim."
+    },
+    "containers": {
+      "cases": 5,
+      "raw_processes": 40,
+      "passed": true,
+      "run": 50556647208,
+      "artifact": 17337727887
+    },
+    "software_push_all7_passed": true
   }
 }

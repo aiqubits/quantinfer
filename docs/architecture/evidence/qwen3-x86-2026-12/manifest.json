@@ -10206,13 +10206,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 87524,
-      "sha256": "3d39f5362083786ca8d0c461fedb38ee2d26c684e6bc07eb693af3bd26f1675d"
+      "bytes": 124579,
+      "sha256": "3311e50990b023d8594b89189ba741e87ebbe68a57460c84fecdfb9492e18510"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 915634,
-      "sha256": "68be0580070505d1362dbadfe42d6cf7c5c2ad4d3e6b63b5765a0fddcd15ea90"
+      "bytes": 1023447,
+      "sha256": "4c42b1a6899725873ba3f295670976f2c3a5db89882d948e8d18a470a9a9aa11"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10306,8 +10306,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 47382,
-      "sha256": "f1150e662a968403f329e0d86140244dbb70a46a3dd69564bfc0215128fdb379"
+      "bytes": 49271,
+      "sha256": "c5646964b3449ceb9a01813591fdba7552cc81318adaf03c229a7160eaee1b62"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14791,8 +14791,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 19925,
-      "sha256": "3e37198ead288d400898de426ae3b31c48f972b1153e7cc393d091b7aac21ebb"
+      "bytes": 22258,
+      "sha256": "63a3bcc2da5788be6824783684811c31160815a505170100327a1bf9b3b40836"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15370,6 +15370,12 @@
     "source_review": 6427140918,
     "scope": "Synthetickernelpassesonly;realmodelCIpending,noacceptanceclaim",
     "PR_CI": 50556647209,
-    "workload_run": 50556647208
+    "workload_run": 50556647208,
+    "first2_numerical_rows": 20,
+    "first2_numerics_errors_zero": true,
+    "memory": "passed_current2022_8peaks_below_unpaddedplan",
+    "service": "passed_current2022_300s104requests26disconnects_active512reload",
+    "containers": "passed_current2022_5cases40raw",
+    "software_push": "all7passed_actualnewunitexecutednonignored"
   }
 }
