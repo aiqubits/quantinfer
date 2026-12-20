@@ -55,8 +55,9 @@
     "autoround_all196payloads_equal_d899": true,
     "model_results_review": "reviews/ce-current-model-results-review.json",
     "F16_KV": "passed_currentcheckout4numeric_9originalprocesses_rawaudited",
-    "workload": "FAILED_currentGGUF_Q4K1.49358_Q5K1.41874_Prefill_TTFT_ratios_over1.35; baseline_still_running",
-    "latest_source_review": 6427115309
+    "workload": "TERMINAL_FAILED_GGUF2ratio_cases_and_baseline1reference_stability_case;aggregatefailed",
+    "latest_source_review": 6427115309,
+    "public_quality": "passed_actualcurrent7variants_1024WikiNLL_32PIQA_bothscorings_311inventories_mixed196selectionandbudget_rawaudited"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -66,10 +67,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Currentce AWQ/GPTQ and final2 public variants remain running; AR/F16/memory/service actualcurrent passes archived.",
-    "CurrentGGUF Q4K/Q5K stable Prefill/TTFT ratio gate failures retained. Investigate in separate worktree; never relax1.35 or erase samples. Old52pass and identical programs do not override this failure.",
-    "After real AWQ quality/containers/budgets pass, verify196projections56norm59unchanged and runactualartifactCPUparity.",
-    "All acceptance gates and anyfix must truly pass before guarded source merges, mainCI and finaldocs/40requirementreview."
+    "Currentce AWQ/GPTQ stillrunning; AR/F16/public7/memory/serviceactualcurrentpassesrawaudited.",
+    "Runtimefix54sourcef0fdc85 requires actualcurrentsoftwareandmodelgates; newworkload50556647208pending. OriginalceGGUFtwofailures+baselineF32reference-stabilityfailurepreserved.",
+    "AfterrealAWQquality/containers/budgetspass,verify196projections56norm59unchangedandactualartifactCPUparityonnewruntime.",
+    "Onlyalltrue->guard54->53->52->51->50->49->47->46/main,mainCIandfinaldocs/requirementsaudit."
   ],
   "files": [
     {
@@ -10204,13 +10205,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 32121,
-      "sha256": "9a6bb59d7ac72e496b7fe577177f12bac1c72448e7d971e99ca977ef1f011f3a"
+      "bytes": 83874,
+      "sha256": "1297b927c74afc9ee315c92a7001a8b1ace7e3c1aa1dcc908c11b4b2ff92cc12"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 258539,
-      "sha256": "bf95bb8900ca983dfc62aa0c7037dadcbc1fc1ca6fb96e1b11315f5c32c03184"
+      "bytes": 774532,
+      "sha256": "fc4109a339963096fe27133814317a2d6976b3b8d2727e7e1a33cf4388b82a66"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10304,8 +10305,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 43209,
-      "sha256": "f5f27948974aa6418592a83701c7dfe02729e35bdcdeca227caa87989f4c1b58"
+      "bytes": 47006,
+      "sha256": "10f149a204ef025bfe9fcada42c34a801bed6a4587d304ffcfc9efe5debbdc91"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14789,8 +14790,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 4509,
-      "sha256": "c3e9eb2139053b03fbe10e81b440d487a9053f0277ac10347ebd643048fda63b"
+      "bytes": 17748,
+      "sha256": "34feb61f4004dd162f712bb86f1bdacf5ee92ddf8aefd9a24d159ac3b5235a06"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15360,5 +15361,14 @@
     "native_K_original_run": "Q4K12_andQ5K12_passed_zero_errors_Q6K9_logged_zero_errors_no_final_report;3native_performance_cases_not_executed",
     "remote_awq": "FAILED_all196projections_56norms_6metrics_same_local",
     "AWQ_payload_parity_and_budget_gates_reached": false
+  },
+  "runtime_candidate": {
+    "PR": 54,
+    "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+    "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+    "source_review": 6427140918,
+    "scope": "Synthetickernelpassesonly;realmodelCIpending,noacceptanceclaim",
+    "PR_CI": 50556647209,
+    "workload_run": 50556647208
   }
 }

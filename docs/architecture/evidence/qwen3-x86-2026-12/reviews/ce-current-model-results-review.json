@@ -69,7 +69,133 @@
   },
   "GPTQ": "running",
   "AWQ": "running_no_accepted_artifact_yet",
-  "public_quality": "5variants_passed_2running_no_whole7pass_yet",
+  "public_quality": {
+    "complete": true,
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "git_tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "run": 50550653546,
+    "all311_inventory_comparisons": [
+      {
+        "variant": "f32",
+        "all311_inventory_entries_equal_prior_d899": true
+      },
+      {
+        "variant": "mixed",
+        "all311_inventory_entries_equal_prior_d899": true
+      },
+      {
+        "variant": "q4_0",
+        "all311_inventory_entries_equal_prior_d899": true
+      },
+      {
+        "variant": "q4_k",
+        "all311_inventory_entries_equal_prior_d899": true
+      },
+      {
+        "variant": "q5_k",
+        "all311_inventory_entries_equal_prior_d899": true
+      },
+      {
+        "variant": "q6_k",
+        "all311_inventory_entries_equal_prior_d899": true
+      },
+      {
+        "variant": "q8_0",
+        "all311_inventory_entries_equal_prior_d899": true
+      }
+    ],
+    "variants_verified": 7,
+    "rows": [
+      {
+        "variant": "f32",
+        "perplexity_ratio": 1.0000001975533288,
+        "correct": 22,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 0.00010263888003336774,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "794b87f066ebdba9c3ca5055a6066d87a7ed0f34907032fefb4e447c1cad0291"
+      },
+      {
+        "variant": "mixed",
+        "perplexity_ratio": 0.9982285601257506,
+        "correct": 23,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 3.025096622845588,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "cea272e303d7eb732ad842f6af8730203fd07fe6861eebd5fb6c8275ff75c503"
+      },
+      {
+        "variant": "q4_0",
+        "perplexity_ratio": 1.1742561585684075,
+        "correct": 23,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 11.945705348405907,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "b99519945775ac66a5542761d9a47f420eabe60276a4ed5ec2d1e52fc24edee5"
+      },
+      {
+        "variant": "q4_k",
+        "perplexity_ratio": 1.1395014099975977,
+        "correct": 24,
+        "normalized_correct": 22,
+        "maximum_token_nll_error": 5.0142659675516335,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "64e8823864a6f38dbde047d2c2e7e51eabfe20ce9006d60275330b8d4b1699ff"
+      },
+      {
+        "variant": "q5_k",
+        "perplexity_ratio": 1.0784407803786238,
+        "correct": 23,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 4.937194232870626,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "8a0910e0effcdd4173a6712341ea410fe0797100474aa398b18295616c60149d"
+      },
+      {
+        "variant": "q6_k",
+        "perplexity_ratio": 1.0117012678566735,
+        "correct": 22,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 2.595432919226873,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "ecf01f1620484b5a6b48cef8d407d2a962b8f686f9cebe99a7ccd55011e70425"
+      },
+      {
+        "variant": "q8_0",
+        "perplexity_ratio": 0.9983139311727106,
+        "correct": 22,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 0.6400826589483017,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "bc416d23b9469627c37296db24522098eae29f584c62c2d8d3446dff98b3b5c9"
+      }
+    ],
+    "mixed_budget_audit_pending": false,
+    "mixed_budget_audit": {
+      "projection_counts": {
+        "q4_k": 46,
+        "q5_k": 41,
+        "q6_k": 66,
+        "q8_0": 43
+      },
+      "fixed_bytes": 1244921856,
+      "selected_bytes": 1584914432,
+      "budget_bytes": 1584921856,
+      "weighted_sse": 305.0239371891031,
+      "package_parity": true,
+      "raw_imatrix_hash_verified": true,
+      "source_hashes_verified": 196,
+      "negative_budget_and_frontier_logs_verified": true
+    }
+  },
   "F16_KV": {
     "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
     "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
@@ -98,7 +224,7 @@
     "source_artifact_sha256": "d04640e2087664e846e58d515f3833501162f55e39ade4d4d2dc2f50b0dac276",
     "scope": "F32 weights, native SINGLE-none, one physical core,2K paired storage. Explicit F16 KV only; no Q4+F16 orHTTP F16 claim."
   },
-  "current53_workload": "failed_GGUF_2of4_ratio_cases_baseline_still_running_no_full_pass",
+  "current53_workload": "terminal_failure_GGUF2ratio_cases_and_baseline1reference_stability_case_aggregate_failed",
   "limits": "AutoRound pass is actual current ce/a229 evidence. Old failed AWQ/stability/timeout reports remainfailed. No AWQ quality/containers/budget/parity pass fromthis ARpass. Softwarecontract index is actual CI lines,notunique/globalcompletionpercentage.",
   "GGUF_performance": {
     "run": 50550653766,
@@ -113,5 +239,368 @@
     "failure": "Stable Prefill/TTFT ratio regression; cause not yet established. No outlier removed.",
     "host": "Intel Xeon 6973P-C",
     "prior52_binary_and_inventory_equality": "Verified, but does not supersede this failure."
+  },
+  "baseline_performance": {
+    "run": 50550653766,
+    "job": 155978809464,
+    "artifact_id": 17337735223,
+    "passed": false,
+    "cases": 7,
+    "original_raw_processes": 56,
+    "failure": "reference F32/26-token/two-worker Decode spread1.3235>1.25; allsamplesretained; causeunproven"
+  },
+  "next_runtime_candidate": {
+    "PR": 54,
+    "head": "f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d",
+    "tree": "3fc8971ccb3261b662aa78656b57d7942b40da5e",
+    "source_review": 6427140918,
+    "kernel_review": {
+      "scope": "Synthetic actualKoutputrowkernels,notrealmodelreleaseacceptance",
+      "test_only_commit": "319452d",
+      "base_head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+      "cpu_affinity": [
+        4,
+        6
+      ],
+      "isa": "Avx2",
+      "shape": [
+        1024,
+        1024
+      ],
+      "measured_processes": 2,
+      "samples_per_case": 3,
+      "warmups_per_case": 1,
+      "exact_output_bytes_compared": 6955008,
+      "output_SHA256": "ca339abf08ab7a088042877b1c8409d2cbe0bd80c3d1181acd7a59e8dca0ffab",
+      "all_output_bits_equal": true,
+      "cases": [
+        {
+          "kind": "q4_k",
+          "rows": 1,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              0.623788,
+              0.591861,
+              0.5983470000000001
+            ],
+            "candidate": [
+              0.634819,
+              0.5800169999999999,
+              0.589116
+            ]
+          },
+          "candidate_over_baseline": 0.9845724972298682
+        },
+        {
+          "kind": "q5_k",
+          "rows": 1,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              0.749588,
+              0.76364,
+              0.755583
+            ],
+            "candidate": [
+              0.7324919999999999,
+              0.737822,
+              0.720602
+            ]
+          },
+          "candidate_over_baseline": 0.9694394924184371
+        },
+        {
+          "kind": "q6_k",
+          "rows": 1,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              2.200126,
+              2.236266,
+              2.186431
+            ],
+            "candidate": [
+              2.137324,
+              2.144862,
+              2.1363100000000004
+            ]
+          },
+          "candidate_over_baseline": 0.9714552711981042
+        },
+        {
+          "kind": "q4_k",
+          "rows": 1,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              0.373953,
+              0.363589,
+              0.360045
+            ],
+            "candidate": [
+              0.38253000000000004,
+              0.345919,
+              0.344627
+            ]
+          },
+          "candidate_over_baseline": 0.9514011700023928
+        },
+        {
+          "kind": "q5_k",
+          "rows": 1,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              0.449191,
+              0.425184,
+              0.468503
+            ],
+            "candidate": [
+              0.49931200000000003,
+              0.440642,
+              0.42882800000000004
+            ]
+          },
+          "candidate_over_baseline": 0.9809680069280106
+        },
+        {
+          "kind": "q6_k",
+          "rows": 1,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              1.2320460000000002,
+              1.1565880000000002,
+              1.1535659999999999
+            ],
+            "candidate": [
+              1.116849,
+              1.111914,
+              1.129744
+            ]
+          },
+          "candidate_over_baseline": 0.9656411790542525
+        },
+        {
+          "kind": "q4_k",
+          "rows": 26,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              15.260151,
+              14.988579,
+              15.064167
+            ],
+            "candidate": [
+              6.242398,
+              6.384948,
+              6.2113380000000005
+            ]
+          },
+          "candidate_over_baseline": 0.41438720109781046
+        },
+        {
+          "kind": "q5_k",
+          "rows": 26,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              18.985788,
+              18.840844999999998,
+              18.740211
+            ],
+            "candidate": [
+              7.256457,
+              7.3410400000000005,
+              7.212018
+            ]
+          },
+          "candidate_over_baseline": 0.3851449868623196
+        },
+        {
+          "kind": "q6_k",
+          "rows": 26,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              55.008444,
+              54.681391000000005,
+              55.264506999999995
+            ],
+            "candidate": [
+              17.485695999999997,
+              17.38054,
+              17.426957
+            ]
+          },
+          "candidate_over_baseline": 0.31680512540947353
+        },
+        {
+          "kind": "q4_k",
+          "rows": 26,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              8.465152999999999,
+              7.983168000000001,
+              7.885506
+            ],
+            "candidate": [
+              3.5824540000000002,
+              3.503506,
+              3.483982
+            ]
+          },
+          "candidate_over_baseline": 0.43886161483761826
+        },
+        {
+          "kind": "q5_k",
+          "rows": 26,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              9.861045,
+              9.670463,
+              9.616766
+            ],
+            "candidate": [
+              4.177453,
+              4.148381,
+              4.264203999999999
+            ]
+          },
+          "candidate_over_baseline": 0.43198066111208944
+        },
+        {
+          "kind": "q6_k",
+          "rows": 26,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              28.099140000000002,
+              28.343978,
+              28.246859
+            ],
+            "candidate": [
+              9.646912,
+              9.714338,
+              9.755075
+            ]
+          },
+          "candidate_over_baseline": 0.34390860944928425
+        },
+        {
+          "kind": "q4_k",
+          "rows": 256,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              147.444303,
+              148.21332800000002,
+              150.81023
+            ],
+            "candidate": [
+              56.385058,
+              55.897873000000004,
+              56.140422
+            ]
+          },
+          "candidate_over_baseline": 0.37878119840882324
+        },
+        {
+          "kind": "q5_k",
+          "rows": 256,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              182.155832,
+              183.873286,
+              184.523718
+            ],
+            "candidate": [
+              61.338325999999995,
+              61.028383999999996,
+              60.597356
+            ]
+          },
+          "candidate_over_baseline": 0.331904570411604
+        },
+        {
+          "kind": "q6_k",
+          "rows": 256,
+          "threads": 1,
+          "samples_ms": {
+            "baseline": [
+              542.910428,
+              543.126443,
+              548.655578
+            ],
+            "candidate": [
+              151.34152600000002,
+              145.513929,
+              146.257106
+            ]
+          },
+          "candidate_over_baseline": 0.2692873968576043
+        },
+        {
+          "kind": "q4_k",
+          "rows": 256,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              77.814132,
+              78.121126,
+              77.71844899999999
+            ],
+            "candidate": [
+              26.334499,
+              26.789122,
+              26.574695
+            ]
+          },
+          "candidate_over_baseline": 0.3415150219756997
+        },
+        {
+          "kind": "q5_k",
+          "rows": 256,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              96.282068,
+              94.58586700000001,
+              94.36779
+            ],
+            "candidate": [
+              31.134197,
+              30.646507,
+              30.519793
+            ]
+          },
+          "candidate_over_baseline": 0.3240072536418152
+        },
+        {
+          "kind": "q6_k",
+          "rows": 256,
+          "threads": 2,
+          "samples_ms": {
+            "baseline": [
+              294.103281,
+              276.429321,
+              291.39230100000003
+            ],
+            "candidate": [
+              70.844383,
+              71.15149,
+              71.042436
+            ]
+          },
+          "candidate_over_baseline": 0.2438034078326592
+        }
+      ],
+      "limitation": "Independent localkernelmeasurements. Real Qwen3CPU/wholemodelnumerics/performancepending; originalceCI failure retained."
+    },
+    "scope": "Synthetickernelpassesonly;realmodelCIpending,noacceptanceclaim"
   }
 }

@@ -1042,5 +1042,95 @@
     "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
     "expires_at": "2027-03-19T22:56:14Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17336781907"
+  },
+  {
+    "run": 50550653546,
+    "id": 17337435962,
+    "name": "qwen3-public-quality-mixed",
+    "digest": "sha256:986cacd5894be13061c940050e7cb127c43a1796431bacf64e42d9de53ad026f",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337435962"
+  },
+  {
+    "run": 50550653546,
+    "id": 17337365993,
+    "name": "qwen3-public-quality-q6_k",
+    "digest": "sha256:76ae39cb7ccfe9989e886c3def6b6ec91bb0274eb71028c206f254f69c93687f",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337365993"
+  },
+  {
+    "run": 50550653546,
+    "id": 17336107450,
+    "name": "qwen3-public-quality-q5_k",
+    "digest": "sha256:08e80b91cf84a89dc54fd39489aea3d01b33139f43cfe78a7807b1d54c5a07fb",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17336107450"
+  },
+  {
+    "run": 50550653546,
+    "id": 17335906701,
+    "name": "qwen3-public-quality-q4_0",
+    "digest": "sha256:e19e9de1d35165f77946c8afa226ee5e156677089533eaa124d6cedbf7f32c23",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335906701"
+  },
+  {
+    "run": 50550653546,
+    "id": 17335781095,
+    "name": "qwen3-public-quality-f32",
+    "digest": "sha256:15cb264867c5d3f4c5dc791ed5ee99330ef30e46dedb0734cd03744c4db78f36",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335781095"
+  },
+  {
+    "run": 50550653546,
+    "id": 17335445373,
+    "name": "qwen3-public-reference-logs",
+    "digest": "sha256:394a806a69cb80c647bb4ad365fc4f35a9832ffe13f39f5741d34840d55f83f7",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335445373"
+  },
+  {
+    "run": 50550653546,
+    "id": 17334944311,
+    "name": "qwen3-public-quality-q4_k",
+    "digest": "sha256:09c9b41f18f5395856c5a869c313f548157fff0026fa4b8d74e16d3c02d18c59",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334944311"
+  },
+  {
+    "run": 50550653546,
+    "id": 17334788447,
+    "name": "qwen3-public-reference",
+    "digest": "sha256:c8517a83aecfe85c50c61f43e9757da7f40bc0d9062bdc67c392ddd20c9a1ff7",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334788447"
+  },
+  {
+    "run": 50550653546,
+    "id": 17334609746,
+    "name": "qwen3-public-quality-q8_0",
+    "digest": "sha256:44054e70cfb2fb076b0abee17e6dfad742162c710daf1abd0661524fad9f4379",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334609746"
+  },
+  {
+    "run": 50550653766,
+    "id": 17337735223,
+    "name": "qwen3-workload-baseline",
+    "digest": "sha256:df289c0e02f9fde1fa36ded3a12962eb92d33e313a7032729e9382e3df4a22fd",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337735223"
   }
 ]
