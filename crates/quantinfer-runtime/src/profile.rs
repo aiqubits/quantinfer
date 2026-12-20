@@ -51,7 +51,14 @@ impl MemoryPlan {
     ) -> Result<Self> {
         let mut plan =
             Self::for_dense_prefill(model, weight_bytes, maximum_context_length, prefill_tokens)?;
-        plan.output_logits_bytes /= prefill_tokens;
+        // Generation retains the previous last-position logits while the next
+        // forward allocates its result. Token selection can also copy the last
+        // row, so a one-row plan underestimates small-chunk generation.
+        plan.output_logits_bytes = (plan.output_logits_bytes / prefill_tokens)
+            .checked_mul(2)
+            .ok_or_else(|| {
+                RuntimeError::InvalidInput("generation logits size overflows usize".into())
+            })?;
         Ok(plan)
     }
 
@@ -363,14 +370,19 @@ mod tests {
         assert_eq!(plan.temporary_workspace_bytes, 5 * 32 * 4 * 4 + 16 * 4);
         assert!(MemoryPlan::for_dense_prefill(&model, 4096, 16, 17).is_err());
         let generation = MemoryPlan::for_dense_generation(&model, 4096, 16, 5).unwrap();
-        assert_eq!(generation.output_logits_bytes, 64 * 4);
+        assert_eq!(generation.output_logits_bytes, 2 * 64 * 4);
         assert_eq!(generation.activation_bytes, plan.activation_bytes);
         assert_eq!(generation.kv_cache_bytes, plan.kv_cache_bytes);
         assert_eq!(
-            generation.total_bytes().unwrap() + 4 * 64 * 4,
+            generation.total_bytes().unwrap() + 3 * 64 * 4,
             plan.total_bytes().unwrap()
         );
         assert!(MemoryPlan::for_dense_generation(&model, 4096, 16, 0).is_err());
+        let old_single_row_budget = generation.total_bytes().unwrap() - 64 * 4;
+        assert!(generation.ensure_budget(old_single_row_budget).is_err());
+        let mut oversized = model.clone();
+        oversized.vocabulary.size = usize::MAX / 4;
+        assert!(MemoryPlan::for_dense_generation(&oversized, 0, 16, 1).is_err());
         let half = MemoryPlan::for_dense_generation_with_kv_storage(
             &model,
             4096,

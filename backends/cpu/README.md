@@ -10,7 +10,7 @@ ISAs use the scalar implementation. `CpuIsa::effective()` and
 | --- | --- | --- |
 | F32 | Scalar or SIMD scaled updates | Shared tied head uses scalar dot products; other heads load row-major |
 | Q8_0 / Q4_0 | AVX2/AVX-512 code conversion and scaled updates, scalar tails | SIMD block dot products or scalar |
-| Q4_K / Q5_K / Q6_K | Bounded 256-element decoding, scalar or SIMD scaled updates | Bounded decoding and scalar dot products |
+| Q4_K / Q5_K / Q6_K | Bounded 256-element decoding, scalar or SIMD scaled updates | Bounded decoding and AVX2/AVX-512 block dot products, scalar fallback |
 
 The native Q8_0/Q4_0 update kernels preserve the scalar multiply/add order;
 they do not introduce FMA or activation quantization. Existing SIMD output-row
@@ -21,6 +21,16 @@ and one F32 scale per block (20 bytes, previously 36 bytes). The 18-byte wire
 encoding is unchanged. Kernels unpack at most one block into temporary codes;
 quantizer APIs and backends that do not request packed weights retain the
 existing logical-code representation.
+
+K output-row dots use one 256-element decoded stack block, checked AVX2 or
+AVX-512 dispatch, and ordinary multiply/add instructions. Vector products feed
+the original scalar accumulation order, including the prior block accumulator.
+An initial lane-reduction implementation exceeded the fixed 0.001 KV tolerance
+on the 256-token Qwen3 case; the ordered accumulation preserves exact parity.
+Real-model logits, every retained K/V value and greedy tokens are checked.
+Native row-major reductions remain unchanged. Unsupported ISAs, including the current
+NEON K output-row path, use scalar fallback. Kernel availability alone does not
+establish a performance improvement; the workload matrix measures both layouts.
 
 CPU loaders share a tied F32 embedding with its LM head when the head is absent
 or its explicit floating values match the embedding transpose bit for bit.

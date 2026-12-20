@@ -7,6 +7,7 @@ pub(super) fn quantize(
     weight: &Tensor,
     scales: Option<&[f32]>,
     options: AwqOptions,
+    refine_group_scales: bool,
 ) -> Result<QuantizedData> {
     let (k, n) = matrix_shape(weight.shape())?;
     let values = weight.as_f32()?;
@@ -34,7 +35,13 @@ pub(super) fn quantize(
                 }
                 maximum = maximum.max(x.abs());
             }
-            let scale = group_scale(maximum, options.bits)?;
+            let scale = selected_scale(
+                maximum,
+                options.bits,
+                start..end,
+                value,
+                refine_group_scales,
+            )?;
             for base in (start..end).step_by(32) {
                 let codes: [i16; 32] =
                     std::array::from_fn(|i| code(value(base + i), scale, options.bits));
@@ -63,6 +70,54 @@ pub(super) fn quantize(
             q8,
         )?))
     }
+}
+
+pub(super) fn selected_scale(
+    maximum: f32,
+    bits: usize,
+    inputs: std::ops::Range<usize>,
+    value: impl Fn(usize) -> f32,
+    refine: bool,
+) -> Result<f32> {
+    let baseline = group_scale(maximum, bits)?;
+    if !refine || maximum == 0.0 {
+        return Ok(baseline);
+    }
+    let statistics = |scale: f32| {
+        let (mut loss, mut numerator, mut denominator) = (0.0, 0.0, 0.0);
+        for i in inputs.clone() {
+            let x = f64::from(value(i));
+            let q = f64::from(code(value(i), scale, bits));
+            loss += (f64::from(scale) * q - x).powi(2);
+            numerator += x * q;
+            denominator += q * q;
+        }
+        (loss, numerator, denominator)
+    };
+    let edge = f16::from_f64(f64::from(maximum) / f64::from(1_i32 << (bits - 1))).to_f32();
+    let (mut best, mut best_error) = (baseline, statistics(baseline).0);
+    for seed in [baseline, -baseline, edge, -edge] {
+        let mut step = seed;
+        if step == 0.0 || !step.is_finite() {
+            continue;
+        }
+        for _ in 0..4 {
+            let (loss, numerator, denominator) = statistics(step);
+            if loss < best_error {
+                best = step;
+                best_error = loss;
+            }
+            if denominator == 0.0 {
+                break;
+            }
+            let next = f16::from_f64(numerator / denominator).to_f32();
+            if next == 0.0 || !next.is_finite() || next == step {
+                break;
+            }
+            step = next;
+        }
+    }
+    Ok(best)
 }
 
 pub(super) fn group_scale(maximum: f32, bits: usize) -> Result<f32> {

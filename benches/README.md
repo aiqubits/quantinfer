@@ -78,6 +78,85 @@ python3 benches/paired-model.py --current-cli /path/current/quantinfer-cli \
 The SmolLM2 quantized CLI tests also verify termination by setting the EOS ID
 to the first expected token for the fixed prompt.
 
+## Qwen3 CPU workload matrix
+
+The base1110b22 profile completed16 cases with one reference PACKAGE-zstd
+spread failure1.7774. Its0648201 partition retained12/16 coverage; the current
+combined extension below is the complete15/19 superset. Earlier failures stay
+recorded and do not count as acceptance of this source.
+
+CI partitions the full matrix into baseline, container, native K and GGUF
+jobs, retaining all 15 artifacts/19 workload definitions. Each case still
+compares both executables on the same host with the original warmup, three
+alternating pairs and fixed gates. Hosts and available ISAs can differ between
+shards; the combined report records each host instead of implying one machine.
+The numerical K matrix runs in the native-K job. Explicit step timeouts leave
+time to upload partial reports; an unfinished `running` report cannot pass.
+
+`workload_matrix.py` requires every shard exactly once and re-reads all eight
+process reports/logs per case, including warmups. It verifies digests, source
+and checkpoint bindings, workload/dispatch identities, exact coverage, K
+numerical records and recomputed timing/RSS gates. Missing, noisy or changed
+samples fail even if a cached summary says passed. Python and Python-O negative
+tests cover incomplete shards, old sources, altered gates and raw noise.
+Partitioning addresses the old 180-minute timeout; it does not waive timing
+instability. The old d1b0249 run retained17/19 completed cases, with three fixed
+spread-gate failures, and remains failed/incomplete evidence.
+
+`qwen3-workload.py` adds a Linux x86_64 acceptance matrix for the pinned
+Qwen3-0.6B checkpoint. Both executables must be built in release mode with
+`cpu-simd`, from the declared full commit SHAs, using separate target directories.
+The reference is `3c591e6704056afc9a070ac5d2977138a04b1419`. The driver verifies
+every source file against the model manifest and records converter, executable,
+driver, artifact and raw-report SHA-256 digests.
+
+The representative matrix covers F32, Q8_0, Q4_0 and Q4_K/Q5_K/Q6_K; native
+row-major and GGML output-row storage; all six QIF profile/codec combinations;
+26/256-token prompts and optional 2048-token chunked prefill. Native Q4_0 uses
+both one thread and up to four physical cores at 26/256 tokens. Other cases use
+the selected core count. This is a declared matrix, not all combinations of
+every dimension. Synthetic long prompts repeat the same eight-token sentence
+as the independent sequence reference. Eight greedy output tokens and explicit
+EOS override 151935 keep the amount of work fixed; quality and actual EOS
+semantics remain separate model-conformance gates.
+
+K variants now run in both native QIF and GGML GGUF output-row storage, for a
+total of 15 artifacts and 19 workloads with `--long-context`. Before performance
+sampling, CI compares all K variants' available x86 kernels against scalar on
+26/256-token prefill and cached decode, including every retained K/V value.
+GGML K export uses the existing block encodings and standard file types 14/16/18.
+
+All children share a fixed affinity mask containing one hardware thread per
+physical core in one package/NUMA node. One fresh-process warmup per executable
+precedes three recorded alternating pairs. This warms the OS file cache; it does
+not control the CPU data cache or claim exclusive use of the machine. Reports
+retain actual ISA/kernel dispatch, requested/effective threads, CPU governor and
+frequency bounds, cgroup CPU quota, load and steal counters. A sample spread
+above 1.25 (maximum/minimum for any timing metric), or CPU steal above 1%, fails
+the group. No samples are discarded or automatically retried.
+
+Three-sample medians allow latency at most 1.35 times the reference, throughput
+at least 0.70 times, and peak/load-resident RSS and retained KV/workspace storage
+at most 1.10 times. Logical KV size/capacity and generated tokens must agree.
+Missing, non-finite or inconsistent measurements fail. These fixed limits
+extend the existing regression policy, rather than promise an absolute speed.
+Full PACKAGE payload inventories are checked before and after sampling. Models
+are converted, measured and removed sequentially, so weights are not uploaded.
+Failures retain the summary and completed raw samples.
+
+```sh
+python3 benches/qwen3-workload.py --source /path/qwen3 --output /tmp/workload-results \
+  --current-cli /path/current/quantinfer-cli --current-commit FULL_CURRENT_SHA \
+  --reference-cli /path/reference/quantinfer-cli \
+  --reference-commit 3c591e6704056afc9a070ac5d2977138a04b1419 \
+  --converter /path/current/quantinfer-convert --long-context
+```
+
+`--only q4_0-single-none` records an explicitly partial run. The dedicated
+`Qwen3 CPU Workload Matrix` workflow executes the entire matrix including 2K
+prefill, retains all raw JSON/stdout and gates the final result. Adding the
+workflow does not itself count as a completed real-model acceptance run.
+
 The native K matrix retains the original model-specific gates and adds the
 budgets and artifact publication checks documented in
 [quantization](../docs/quantization/README.md#native-k-quant-storage-and-quality-checks).

@@ -23,30 +23,50 @@ def fixture():
     return weights, inputs
 
 
-def grid(weights, bits):
+def grid(weights, bits, refined=False):
     peak = weights.abs().amax(dim=0)
     largest = 2 ** (bits - 1) - 1
     scale = (peak.double() / largest).half().float().clamp_min(2 ** -24)
     scale = torch.where(peak == 0, torch.ones_like(scale), scale)
     code = (weights.double() / scale.double()).round().clamp(-largest - 1, largest)
+    if refined:
+        values = weights.double()
+        best, best_loss = scale.clone(), ((code * scale.double() - values) ** 2).sum(dim=0)
+        edge = (peak.double() / (largest + 1)).half().float()
+        for seed in (scale, -scale, edge, -edge):
+            step = seed.clone()
+            for _ in range(4):
+                valid = step.isfinite() & (step != 0)
+                safe = torch.where(valid, step, torch.ones_like(step))
+                codes = (values / safe.double()).round().clamp(-largest - 1, largest)
+                loss = ((codes * safe.double() - values) ** 2).sum(dim=0)
+                improve = valid & (loss < best_loss)
+                best = torch.where(improve, step, best)
+                best_loss = torch.where(improve, loss, best_loss)
+                denominator = codes.square().sum(dim=0)
+                candidate = ((values * codes).sum(dim=0) / denominator.clamp_min(1)).half().float()
+                active = valid & (denominator != 0) & candidate.isfinite() & (candidate != 0) & (candidate != step)
+                step = torch.where(active, candidate, torch.zeros_like(candidate))
+        scale = best
+        code = (values / scale.double()).round().clamp(-largest - 1, largest)
     return code.int(), scale
 
 
-def quantize(weights, bits, group_size):
-    parts = [grid(group, bits) for group in weights.split(group_size)]
+def quantize(weights, bits, group_size, refined=False):
+    parts = [grid(group, bits, refined) for group in weights.split(group_size)]
     codes = torch.cat([c for c, _ in parts])
     scales = torch.stack([s for _, s in parts]).repeat_interleave(group_size, dim=0)[:len(weights)]
     return codes, scales
 
 
-def case(weights, x, bits, group_size):
+def case(weights, x, bits, group_size, refined=False, grid_points=20):
     target = x.double() @ weights.double()
     averages = x.double().abs().mean(dim=0)
     losses, candidates = [], []
-    for index in range(20):
-        scale = averages.pow(index / 20).clamp_min(1e-4)
+    for index in range(grid_points):
+        scale = averages.pow(index / grid_points).clamp_min(1e-4)
         scale = (scale / (scale.min() * scale.max()).sqrt()).float()
-        codes, steps = quantize(weights * scale[:, None], bits, group_size)
+        codes, steps = quantize(weights * scale[:, None], bits, group_size, refined)
         effective = (codes.float() * steps) / scale[:, None]
         losses.append(float(((x.double() @ effective.double() - target) ** 2).mean()))
         candidates.append(scale)
@@ -63,7 +83,7 @@ def case(weights, x, bits, group_size):
         for step in range(10):
             bound = peak * float(torch.tensor(1.) - torch.tensor(step, dtype=torch.float32) / 20)
             candidate = group.clamp(-bound, bound)
-            code, grid_scale = grid(candidate, bits)
+            code, grid_scale = grid(candidate, bits, refined)
             decoded = code.float() * grid_scale
             error = ((observations.double() @ decoded.double() - reference) ** 2).mean(dim=0)
             bounds.append(bound)
@@ -75,9 +95,9 @@ def case(weights, x, bits, group_size):
         errors_after += float(errors[selected, torch.arange(group.shape[1])].sum())
         chosen.append(bound)
         clipped.append(group.clamp(-bound, bound))
-    codes, scales = quantize(torch.cat(clipped), bits, group_size)
+    codes, scales = quantize(torch.cat(clipped), bits, group_size, refined)
     return {
-        "bits": bits, "group_size": group_size, "best_ratio": best / 20,
+        "bits": bits, "group_size": group_size, "best_ratio": best / grid_points,
         "candidate_losses": losses, "channel_scales": scale.tolist(),
         "clipping_bounds": torch.stack(chosen).T.flatten().tolist(),
         "group_loss_before": errors_before, "group_loss_after": errors_after,
@@ -90,13 +110,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--check", type=Path)
+    parser.add_argument("--refined", action="store_true")
+    parser.add_argument("--grid-points", type=int)
     args = parser.parse_args()
     torch.set_num_threads(1)
     weights, x = fixture()
-    actual = {"cases": [case(weights, x, bits, group) for bits in (4, 8) for group in (32, 64)]}
+    grid_points = args.grid_points or (40 if args.refined else 20)
+    if not 2 <= grid_points <= 100:
+        parser.error("grid-points must be 2..100")
+    actual = {"cases": [case(weights, x, bits, group, args.refined, grid_points) for bits in (4, 8) for group in (32, 64)]}
+    if args.refined:
+        actual.update(profile="awq-signed-f16-group-ls-v1", grid_points=grid_points)
     args.output.write_text(json.dumps(actual, indent=2) + "\n")
     if args.check:
         expected = json.loads(args.check.read_text())
+        assert actual.get("profile") == expected.get("profile")
         for a, b in zip(actual["cases"], expected["cases"], strict=True):
             for key, value in a.items():
                 if key == "candidate_losses":
