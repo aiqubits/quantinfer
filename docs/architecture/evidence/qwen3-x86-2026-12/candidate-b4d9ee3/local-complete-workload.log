@@ -1,0 +1,53 @@
+prepare=f32-single-none
+sample=f32-single-none-26-t4
+result=passed failures=[]
+prepare=q8_0-single-none
+sample=q8_0-single-none-256-t4
+result=passed failures=[]
+prepare=q4_0-single-none
+sample=q4_0-single-none-26-t1
+result=passed failures=[]
+sample=q4_0-single-none-26-t4
+result=passed failures=[]
+sample=q4_0-single-none-256-t1
+result=passed failures=[]
+sample=q4_0-single-none-256-t4
+result=passed failures=[]
+sample=q4_0-single-none-2048-t4
+result=passed failures=[]
+prepare=q4_0-single-lz4
+sample=q4_0-single-lz4-26-t4
+result=passed failures=[]
+prepare=q4_0-single-zstd
+sample=q4_0-single-zstd-26-t4
+result=passed failures=[]
+prepare=q4_0-package-none
+sample=q4_0-package-none-26-t4
+result=passed failures=[]
+prepare=q4_0-package-lz4
+sample=q4_0-package-lz4-26-t4
+result=passed failures=[]
+prepare=q4_0-package-zstd
+sample=q4_0-package-zstd-26-t4
+result=passed failures=[]
+prepare=q4_k-single-none
+sample=q4_k-single-none-256-t4
+result=passed failures=[]
+prepare=q4_k-gguf-none
+sample=q4_k-gguf-none-256-t4
+result=passed failures=[]
+prepare=q5_k-single-none
+sample=q5_k-single-none-256-t4
+result=passed failures=[]
+prepare=q5_k-gguf-none
+sample=q5_k-gguf-none-256-t4
+result=passed failures=[]
+prepare=q6_k-single-none
+sample=q6_k-single-none-256-t4
+result=passed failures=[]
+prepare=q6_k-gguf-none
+sample=q6_k-gguf-none-256-t4
+result=passed failures=[]
+prepare=q4_0-gguf-none
+sample=q4_0-gguf-none-256-t4
+result=passed failures=[]

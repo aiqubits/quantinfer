@@ -1,0 +1,56 @@
+{
+  "bundle_sha256": "ff565bfe51ac91f31551c459ad17d9466de57a1ef933d68b545d3781f31ec5e9",
+  "files": [
+    {
+      "path": "awq-quality.json",
+      "bytes": 604985,
+      "sha256": "52aa2b5a3dcda1b60fbfc0df29a2a9c582ab6c77b9150a59c6674f1a6efc733f",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "awq-workflow.log",
+      "bytes": 541,
+      "sha256": "8a5397e1238b0f04d4ac94154daafeacc8dbf1376a7f1c58ae8ac833ede14282",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "awq_calibration-tokens.jsonl",
+      "bytes": 4338,
+      "sha256": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "calibration-tokens.jsonl",
+      "bytes": 1855,
+      "sha256": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "holdout-tokens.jsonl",
+      "bytes": 882,
+      "sha256": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "preparation.json",
+      "bytes": 1684,
+      "sha256": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "acceptance.log",
+      "bytes": 1015,
+      "sha256": "b566d1e036aa8073528c4ec93e8eaa48dda176d6465abc13417e5c65486b21f8",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "producer-at-launch.json",
+      "bytes": 1356,
+      "sha256": "d7481dd219248aa7e9c3c54a56ef6a35e5da59bd14052704b13ded222345f5cc",
+      "original_api_artifact_id": null
+    }
+  ],
+  "terminal_exit_code": 101,
+  "source_head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "scope": "Failed quality before output acceptance; original logs, inputs and private report hashes preserved. No model or executable bytes."
+}

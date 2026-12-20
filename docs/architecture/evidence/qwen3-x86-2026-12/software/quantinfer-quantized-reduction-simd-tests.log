@@ -1,0 +1,22 @@
+   Compiling quantinfer-backend-cpu-simd v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu-simd)
+    Finished `release` profile [optimized] target(s) in 0.26s
+     Running unittests src/lib.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/quantinfer_backend_cpu_simd-1a5ce38c13ba319c)
+
+running 5 tests
+verified Avx2
+test tests::available_kernels_match_the_scalar_reference ... ok
+verified native quantized updates Avx2
+test tests::decoded_k_dot_matches_independent_f64_with_unaligned_inputs ... ok
+verified fixed Q4/Q8 reduction tree on Avx2
+test tests::native_quantized_updates_preserve_scalar_rounding_and_memory_bounds ... ok
+test tests::quantized_dot_matches_scalar_reference ... ok
+test tests::x86_quantized_dot_preserves_small_terms_with_one_fixed_tree ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests quantinfer_backend_cpu_simd
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,13 @@
+{
+  "run": 50502607541,
+  "head": "a58475af03318f6b79773ae1c75259145bdd4bda",
+  "actual_checkout": "b10a6b533ef51f80aba2c1152c015968aeeebad7",
+  "git_tree": "f474d602b62fde7911b739de70724e7d89aa735a",
+  "api_zip_digests_verified": 5,
+  "aggregate_independently_recomputed": true,
+  "artifact_count": 15,
+  "workloads": 19,
+  "raw_processes_verified": 152,
+  "k_quality_formats_verified": 3,
+  "scope": "Component stage only; final integration uses later F16, public quality and heap changes."
+}

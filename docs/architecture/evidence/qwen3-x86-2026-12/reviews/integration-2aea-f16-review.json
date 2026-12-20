@@ -1,0 +1,79 @@
+{
+  "passed": true,
+  "run": 50506545318,
+  "source_head": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "actual_checkout": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+  "git_tree": "837f9fac9f82f7efb6489d677bde4a356eef9f0e",
+  "api_zip_sha256": "8af29372254144f35e38a69ef7993949a4993dcb381c386033e2a89133053c95",
+  "raw_samples_verified": 9,
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "cpu_affinity": [
+    0
+  ],
+  "quality": [
+    {
+      "case": "english",
+      "prompt_tokens": 26,
+      "independent_f32_error": 9.250640869140625e-05,
+      "f16_vs_f32_error": 0.0147857666015625,
+      "probability_kl": 2.2448510422103507e-07,
+      "minimum_top10_overlap": 10,
+      "kv_and_workspace_fraction": 0.5357223820734153
+    },
+    {
+      "case": "chinese_history",
+      "prompt_tokens": 46,
+      "independent_f32_error": 7.2479248046875e-05,
+      "f16_vs_f32_error": 0.0146636962890625,
+      "probability_kl": 3.634565780436259e-08,
+      "minimum_top10_overlap": 10,
+      "kv_and_workspace_fraction": 0.5357223820734153
+    },
+    {
+      "case": "thinking",
+      "prompt_tokens": 15,
+      "independent_f32_error": 0.00012683868408203125,
+      "f16_vs_f32_error": 0.021639347076416016,
+      "probability_kl": 4.825245222076624e-08,
+      "minimum_top10_overlap": 10,
+      "kv_and_workspace_fraction": 0.5357223820734153
+    },
+    {
+      "case": "long_prefill",
+      "prompt_tokens": 2048,
+      "independent_f32_error": 6.389617919921875e-05,
+      "f16_vs_f32_error": 0.010928153991699219,
+      "probability_kl": 1.1632823413336912e-10,
+      "minimum_top10_overlap": 10,
+      "kv_and_workspace_fraction": 0.5357223820734153
+    }
+  ],
+  "medians": {
+    "f32": {
+      "resident_rss_kib": 2979428,
+      "peak_rss_kib": 2979428,
+      "prefill_ms": 268518.90972899995,
+      "profile_decode_ms": 1197.1465269999999
+    },
+    "f16": {
+      "resident_rss_kib": 2745884,
+      "peak_rss_kib": 2745884,
+      "prefill_ms": 256764.84024899997,
+      "profile_decode_ms": 1246.1537039999998
+    }
+  },
+  "comparison": {
+    "passed": true,
+    "ratios": {
+      "model_load_ms": 1.0046741594872288,
+      "prefill_ms": 0.9562262877803926,
+      "ttft_ms": 0.9562263487882826,
+      "profile_decode_ms": 1.0409366572050374,
+      "profile_decode_tokens_per_sec": 0.9606732485385285,
+      "peak_rss_kib": 0.9216144843909636,
+      "resident_rss_kib": 0.9216144843909636
+    },
+    "failures": []
+  },
+  "limits": "Only the fixed F32/native/SINGLE-none weight and F16 KV profile on this runner; no claim about arbitrary checkpoints, weights, codecs, hardware or HTTP F16 selection."
+}

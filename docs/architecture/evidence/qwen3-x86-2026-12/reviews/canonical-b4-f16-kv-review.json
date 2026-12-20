@@ -1,0 +1,30 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "actual_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "run": 50528103211,
+  "passed": true,
+  "numeric_records_verified": 4,
+  "raw_processes_verified": 9,
+  "comparison": {
+    "passed": true,
+    "ratios": {
+      "model_load_ms": 1.0074480055273567,
+      "prefill_ms": 0.9838977159992542,
+      "ttft_ms": 0.9838976537834397,
+      "profile_decode_ms": 0.9980612662845738,
+      "profile_decode_tokens_per_sec": 1.0019424997050965,
+      "peak_rss_kib": 0.9215808156207375,
+      "resident_rss_kib": 0.9215808156207375
+    },
+    "failures": []
+  },
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "affinity": [
+    0
+  ],
+  "source_artifact_sha256": "d04640e2087664e846e58d515f3833501162f55e39ade4d4d2dc2f50b0dac276",
+  "scope": "F32 weights, native SINGLE-none, one physical core,2K paired storage. Explicit F16 KV only; no Q4+F16 orHTTP F16 claim.",
+  "all4_pinned_source_files_bound_to_manifest": true,
+  "independent_reference_revision_verified": "c1899de289a04d12100db370d81485cdf75e47ca"
+}

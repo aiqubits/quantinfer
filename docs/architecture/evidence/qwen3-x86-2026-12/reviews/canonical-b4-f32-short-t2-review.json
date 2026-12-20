@@ -1,0 +1,35 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "reference": "3c591e6704056afc9a070ac5d2977138a04b1419",
+  "passed": true,
+  "scope": "One independent fixed-core measurement of the identical case; original CI instability failure retained, cause unproven. Does not relabel the failed CI matrix or its samples.",
+  "workloads": 1,
+  "raw_processes_verified": 8,
+  "affinity": [
+    4,
+    6
+  ],
+  "case": {
+    "name": "f32-single-none-26-t2",
+    "ratios": {
+      "model_load_ms": 1.0177148445833226,
+      "prefill_ms": 0.8287997199362368,
+      "ttft_ms": 0.8287965680704563,
+      "profile_decode_ms": 0.9431141050766476,
+      "profile_decode_tokens_per_sec": 1.0603170863601166,
+      "peak_rss_kib": 0.9999635867379734,
+      "resident_rss_kib_after_load": 0.9999649093145034,
+      "kv_cache_allocated_bytes": 1.0,
+      "workspace_allocated_bytes": 1.0
+    }
+  },
+  "artifact_inventory_equal_986_local": true,
+  "limits": {
+    "latency_ratio": 1.35,
+    "minimum_throughput_ratio": 0.7,
+    "memory_ratio": 1.1,
+    "sample_max_min": 1.25,
+    "steal_fraction": 0.01
+  },
+  "summary_sha256": "0f24d45dde5549e60c1c39cf0109ace95c0812178a34f3a38ab4f3a2eca0dfa6"
+}

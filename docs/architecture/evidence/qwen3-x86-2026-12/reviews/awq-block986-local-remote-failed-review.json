@@ -1,0 +1,99 @@
+{
+  "records": [
+    {
+      "scope": "local",
+      "passed": false,
+      "source_head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+      "seconds": 5563.66,
+      "top10": [
+        6,
+        9,
+        9,
+        9,
+        5,
+        6
+      ],
+      "kl": [
+        0.026245871049582595,
+        1.027051069657222e-05,
+        0.02789781307862076,
+        0.07128105128137947,
+        0.0003114478805955138,
+        0.0621001168383841
+      ],
+      "producer": {
+        "architecture": "x86_64",
+        "os": "linux",
+        "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+        "requested_isa": "Avx2",
+        "effective_isa": "Avx2",
+        "requested_threads": 1,
+        "effective_threads": 1,
+        "float_native": {
+          "isa": "Avx2",
+          "kernel": "f32_scaled_add"
+        },
+        "q4_output_rows": {
+          "isa": "Avx2",
+          "kernel": "q4_0_output_dot"
+        },
+        "q8_output_rows": {
+          "isa": "Avx2",
+          "kernel": "q8_0_output_dot"
+        }
+      },
+      "report_sha256": "14cd799c7789e248b59c8e9de7d129da8291565bfe43c53bcc217c143ab87916",
+      "source_tensors_verified": 311,
+      "projection_inventory": 196,
+      "no_output_accepted_or_published": true
+    },
+    {
+      "scope": "remote",
+      "passed": false,
+      "source_head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+      "seconds": 6683.8,
+      "top10": [
+        7,
+        9,
+        8,
+        9,
+        5,
+        7
+      ],
+      "kl": [
+        0.014803849696160573,
+        1.2739389531929197e-05,
+        0.011032471022588903,
+        0.043826542950114365,
+        0.00026048034814000397,
+        0.07799196145299461
+      ],
+      "producer": {
+        "architecture": "x86_64",
+        "os": "linux",
+        "cpu_model": "Intel(R) Xeon(R) 6975P-C",
+        "requested_isa": "Avx512",
+        "effective_isa": "Avx512",
+        "requested_threads": 1,
+        "effective_threads": 1,
+        "float_native": {
+          "isa": "Avx512",
+          "kernel": "f32_scaled_add"
+        },
+        "q4_output_rows": {
+          "isa": "Avx512",
+          "kernel": "q4_0_output_dot"
+        },
+        "q8_output_rows": {
+          "isa": "Avx512",
+          "kernel": "q8_0_output_dot"
+        }
+      },
+      "report_sha256": "49068882f95fdf644ac2269547e79ad9e7e061e1b353a6e5f8b5c55ade777a93",
+      "source_tensors_verified": 311,
+      "projection_inventory": 196,
+      "no_output_accepted_or_published": true
+    }
+  ],
+  "all_passed": false
+}

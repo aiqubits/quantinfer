@@ -1,0 +1,173 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.229
+   Compiling find-msvc-tools v0.1.18
+   Compiling cfg-if v1.0.5
+   Compiling typenum v1.20.1
+   Compiling syn v3.0.10
+   Compiling syn v2.0.119
+   Compiling jobserver v0.1.35
+   Compiling shlex v2.0.1
+   Compiling cc v1.14.0
+   Compiling hybrid-array v0.4.15
+   Compiling pkg-config v0.3.34
+   Compiling serde_derive v1.0.229
+   Compiling hashbrown v0.17.2
+   Compiling equivalent v1.0.3
+   Compiling zstd-sys v2.2.0+zstd.1.6.0
+   Compiling zmij v1.0.23
+   Compiling semver v1.0.28
+   Compiling indexmap v2.14.2
+   Compiling rustc_version v0.4.1
+   Compiling crypto-common v0.2.2
+   Compiling block-buffer v0.12.1
+   Compiling serde_json v1.0.157
+   Compiling const-oid v0.10.3
+   Compiling zerocopy v0.8.66
+   Compiling digest v0.11.3
+   Compiling zerocopy-derive v0.8.66
+   Compiling serde v1.0.229
+   Compiling quantinfer-core v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-core)
+   Compiling curve25519-dalek v5.1.0
+   Compiling foldhash v0.2.0
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.3
+   Compiling cpufeatures v0.3.1
+   Compiling zstd-safe v8.4.0
+   Compiling curve25519-dalek-derive v0.1.1
+   Compiling signature v3.0.0
+   Compiling zeroize v1.9.2
+   Compiling subtle v2.6.1
+   Compiling ed25519 v3.0.0
+   Compiling sha2 v0.11.3
+   Compiling half v2.7.1
+   Compiling twox-hash v2.1.5
+   Compiling lz4_flex v0.14.2
+   Compiling ed25519-dalek v3.0.0
+   Compiling memmap2 v0.9.12
+   Compiling quantinfer-quant v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-quant)
+   Compiling minijinja v3.1.0
+   Compiling quantinfer-kernel v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-kernel)
+   Compiling rustix v1.1.6
+   Compiling getrandom v0.4.3
+   Compiling quantinfer-model v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-model)
+   Compiling bitflags v2.13.2
+   Compiling linux-raw-sys v0.12.1
+   Compiling quantinfer-backend-cpu v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu)
+   Compiling minijinja-contrib v3.1.0
+   Compiling quantinfer-tokenizer v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-tokenizer)
+   Compiling fastrand v2.5.0
+   Compiling once_cell v1.21.4
+   Compiling tempfile v3.27.0
+   Compiling zstd v0.14.5
+   Compiling quantinfer-format v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-format)
+   Compiling quantinfer-adapter-gptq v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/gptq)
+   Compiling quantinfer-runtime v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-runtime)
+   Compiling quantinfer-adapter-awq v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/awq)
+   Compiling quantinfer v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer)
+   Compiling quantinfer-adapter-autoround v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/autoround)
+   Compiling quantinfer-convert v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/tools/quantinfer-convert)
+    Finished `release` profile [optimized] target(s) in 38.46s
+     Running unittests src/main.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/quantinfer_convert-9e6c560609061c10)
+
+running 12 tests
+test calibrated::awq::layer::tests::group_local_improvement_can_worsen_complete_projection_and_is_rejected ... ok
+test calibrated::dataset::tests::accepts_text_and_prerendered_token_entries ... ok
+test calibrated::awq::layer::tests::quantized_block_evaluation_restores_weights_after_failure ... ok
+test calibrated::dataset::tests::rejects_malformed_token_entries ... ok
+test calibrated::validation::tests::explicit_overlap_threshold_is_not_lowered_for_a_small_vocabulary ... ok
+test tests::detects_llama_config_and_validates_canonical_tensor_set ... ok
+test tests::reads_dense_llama_imatrix_and_normalizes_observations ... ok
+test tests::reads_huggingface_tokenizer_vocab_and_merges ... ok
+test tests::rejects_config_without_an_explicit_supported_architecture ... ok
+test calibrated::awq::layer::tests::projection_clipping_can_worsen_fully_quantized_swiglu ... ok
+test calibrated::awq::layer::tests::scale_search_uses_packed_down_projection_and_restores_weights ... ok
+test calibrated::gptq::tests::layerwise_observations_match_full_model_replay ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/autoround_workflow.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/autoround_workflow-314859cbdd809d55)
+
+running 2 tests
+test autoround_rejects_invalid_budget_without_publishing ... ok
+test autoround_publishes_optimized_codes_and_preserves_floating_tensors ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+     Running tests/awq_workflow.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/awq_workflow-35e1881c52c19a14)
+
+running 3 tests
+test awq_folds_half_precision_norms_and_keeps_other_native_payloads ... ok
+test awq_failures_leave_no_model_and_quality_failure_keeps_diagnostics ... ok
+test awq_exports_real_layer_scales_and_clipping_in_both_layouts ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.20s
+
+     Running tests/calibrated_workflow.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/calibrated_workflow-399983aa69fdc3b5)
+
+running 6 tests
+test floating_half_sources_keep_nonprojection_payloads_in_their_original_precision ... ok
+test quality_and_configuration_failures_publish_no_artifact ... ok
+test validation_stops_at_artifact_eos_when_architecture_spec_has_no_id ... ok
+test verified_model_package_retains_provenance_and_rejects_a_changed_source ... ok
+test native_sources_keep_typed_hints_and_source_revisions ... ok
+test quantizes_both_architectures_and_dimension_profiles_through_all_publication_options ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.80s
+
+     Running tests/k_ggml_export.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/k_ggml_export-6fc0c28d1e1c32ea)
+
+running 1 test
+test k_exports_describe_and_preserve_ggml_output_rows ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/model_quantization_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/model_quantization_conformance-80ea0a49f9657027)
+
+running 3 tests
+test whole_model_autoround_meets_quality_and_lossless_publication_gates ... ignored, requires the pinned SmolLM2 F32 GGUF and all 210 AutoRound projections
+test whole_model_awq_meets_quality_and_lossless_publication_gates ... ignored, requires the pinned SmolLM2 F32 GGUF and all 210 AWQ projections
+test whole_model_gptq_meets_quality_and_lossless_publication_gates ... ignored, requires the pinned SmolLM2 F32 GGUF and all 210 GPTQ projections
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/optimized_precision.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/optimized_precision-910d49dcbfc1db6b)
+
+running 2 tests
+test rejects_infeasible_or_conflicting_policies_without_publishing_outputs ... ok
+test global_precision_budget_matches_actual_gguf_and_both_qif_profiles ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/qif_publication.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/qif_publication-15ae16b106c517d8)
+
+running 2 tests
+converted 11 tensors to /tmp/.tmpyJpSWU/legacy.GGUF
+converted 11 tensors to /tmp/.tmpyJpSWU/legacy.bin
+converted 11 tensors to /tmp/.tmpyJpSWU/default.qif
+converted 11 tensors to /tmp/.tmpyJpSWU/explicit-qif.gguf
+converted 11 tensors to /tmp/.tmpyJpSWU/select-qif.gguf
+test publishes_both_qif_profiles_all_codecs_without_requantization_or_overwrite ... ok
+test safetensors_preserves_tensor_values_and_legacy_gguf_output ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/qwen3_quantization_conformance.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/qwen3_quantization_conformance-519a87f1b24cf1e5)
+
+running 3 tests
+test qwen3_autoround_whole_model ... ignored, requires prepared pinned Qwen3-0.6B inputs
+test qwen3_awq_whole_model ... ignored, requires prepared pinned Qwen3-0.6B inputs
+test qwen3_gptq_whole_model ... ignored, requires prepared pinned Qwen3-0.6B inputs
+
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/storage_error_report.rs (/tmp/quantinfer-quantized-reduction-diag-target/release/deps/storage_error_report-ec9e98901e355dc2)
+
+running 3 tests
+test rejects_unrepresentable_storage_without_restricting_core_scales ... ok
+test reports_f16_underflow_instead_of_reusing_the_in_memory_zero_error ... ok
+test storage_reports_match_all_fixed_encodings_re_read_from_the_format ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

@@ -1,0 +1,640 @@
+{
+  "source_commit": "b1c7bac23ed06bf9205f28421eaca20b9abe0230",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "artifact_sha256": "ea9678e95b7ff4bf2b43699dcfe001918e22a796bdc5c71ab599ed360ee7073c",
+  "server_sha256": "c116581ef6a3242f0e8d130e5a6eb88618857d78b0a953444dca53153d395ada",
+  "cli_sha256": "186de92a6fbb762d1661cb20988fcb2e2763f54ff60c1e7961275f208ba858ae",
+  "driver_sha256": "80cf6ecc8f1afe81c2182f9857e8f4ef04266cd1cf97a9c42c31a6af8fbd0155",
+  "reference_sha256": "c64640a782d2550ae8f8a1f9608b3e3af599f22ee60edb379091342a3b05fc58",
+  "http_helper_sha256": "5d5baa514f14fd14af611c433c2ed808e12f9a0aba299add74bb328f04ed4948",
+  "duration_target_seconds": 300,
+  "minimum_rounds": 10,
+  "reload_tokens": 512,
+  "eos_override": 151935,
+  "platform": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "passed": true,
+  "soak": {
+    "seconds": 307.981398563,
+    "rounds": 38,
+    "requests": 152,
+    "disconnects": 38,
+    "concurrency": 4,
+    "samples": [
+      {
+        "round": 1,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1011700,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 4,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 4,
+          "quantinfer_generated_tokens_total": 26,
+          "quantinfer_batched_forward_steps_total": 8
+        }
+      },
+      {
+        "round": 2,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1011728,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 8,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 8,
+          "quantinfer_generated_tokens_total": 52,
+          "quantinfer_batched_forward_steps_total": 16
+        }
+      },
+      {
+        "round": 3,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1011736,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 12,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 12,
+          "quantinfer_generated_tokens_total": 78,
+          "quantinfer_batched_forward_steps_total": 24
+        }
+      },
+      {
+        "round": 4,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1011756,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 16,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 16,
+          "quantinfer_generated_tokens_total": 104,
+          "quantinfer_batched_forward_steps_total": 32
+        }
+      },
+      {
+        "round": 5,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1011788,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 20,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 20,
+          "quantinfer_generated_tokens_total": 130,
+          "quantinfer_batched_forward_steps_total": 40
+        }
+      },
+      {
+        "round": 6,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013660,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 24,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 24,
+          "quantinfer_generated_tokens_total": 156,
+          "quantinfer_batched_forward_steps_total": 48
+        }
+      },
+      {
+        "round": 7,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013676,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 28,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 28,
+          "quantinfer_generated_tokens_total": 182,
+          "quantinfer_batched_forward_steps_total": 56
+        }
+      },
+      {
+        "round": 8,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013700,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 32,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 32,
+          "quantinfer_generated_tokens_total": 208,
+          "quantinfer_batched_forward_steps_total": 64
+        }
+      },
+      {
+        "round": 9,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013728,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 36,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 36,
+          "quantinfer_generated_tokens_total": 234,
+          "quantinfer_batched_forward_steps_total": 72
+        }
+      },
+      {
+        "round": 10,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013748,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 40,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 40,
+          "quantinfer_generated_tokens_total": 260,
+          "quantinfer_batched_forward_steps_total": 80
+        }
+      },
+      {
+        "round": 11,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1023576,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 44,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 44,
+          "quantinfer_generated_tokens_total": 286,
+          "quantinfer_batched_forward_steps_total": 88
+        }
+      },
+      {
+        "round": 12,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013752,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 48,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 48,
+          "quantinfer_generated_tokens_total": 312,
+          "quantinfer_batched_forward_steps_total": 96
+        }
+      },
+      {
+        "round": 13,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013772,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 52,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 52,
+          "quantinfer_generated_tokens_total": 338,
+          "quantinfer_batched_forward_steps_total": 104
+        }
+      },
+      {
+        "round": 14,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013776,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 56,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 56,
+          "quantinfer_generated_tokens_total": 364,
+          "quantinfer_batched_forward_steps_total": 112
+        }
+      },
+      {
+        "round": 15,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013796,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 60,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 60,
+          "quantinfer_generated_tokens_total": 390,
+          "quantinfer_batched_forward_steps_total": 120
+        }
+      },
+      {
+        "round": 16,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013796,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 64,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 64,
+          "quantinfer_generated_tokens_total": 416,
+          "quantinfer_batched_forward_steps_total": 129
+        }
+      },
+      {
+        "round": 17,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013796,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 68,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 68,
+          "quantinfer_generated_tokens_total": 442,
+          "quantinfer_batched_forward_steps_total": 137
+        }
+      },
+      {
+        "round": 18,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1024292,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 72,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 72,
+          "quantinfer_generated_tokens_total": 468,
+          "quantinfer_batched_forward_steps_total": 145
+        }
+      },
+      {
+        "round": 19,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013824,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 76,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 76,
+          "quantinfer_generated_tokens_total": 494,
+          "quantinfer_batched_forward_steps_total": 153
+        }
+      },
+      {
+        "round": 20,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013844,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 80,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 80,
+          "quantinfer_generated_tokens_total": 520,
+          "quantinfer_batched_forward_steps_total": 161
+        }
+      },
+      {
+        "round": 21,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013848,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 84,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 84,
+          "quantinfer_generated_tokens_total": 546,
+          "quantinfer_batched_forward_steps_total": 169
+        }
+      },
+      {
+        "round": 22,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013848,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 88,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 88,
+          "quantinfer_generated_tokens_total": 572,
+          "quantinfer_batched_forward_steps_total": 177
+        }
+      },
+      {
+        "round": 23,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013848,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 92,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 92,
+          "quantinfer_generated_tokens_total": 598,
+          "quantinfer_batched_forward_steps_total": 185
+        }
+      },
+      {
+        "round": 24,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013848,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 96,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 96,
+          "quantinfer_generated_tokens_total": 624,
+          "quantinfer_batched_forward_steps_total": 193
+        }
+      },
+      {
+        "round": 25,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013872,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 100,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 100,
+          "quantinfer_generated_tokens_total": 650,
+          "quantinfer_batched_forward_steps_total": 201
+        }
+      },
+      {
+        "round": 26,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013872,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 104,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 104,
+          "quantinfer_generated_tokens_total": 676,
+          "quantinfer_batched_forward_steps_total": 209
+        }
+      },
+      {
+        "round": 27,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013876,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 108,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 108,
+          "quantinfer_generated_tokens_total": 702,
+          "quantinfer_batched_forward_steps_total": 217
+        }
+      },
+      {
+        "round": 28,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013876,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 112,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 112,
+          "quantinfer_generated_tokens_total": 728,
+          "quantinfer_batched_forward_steps_total": 225
+        }
+      },
+      {
+        "round": 29,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013880,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 116,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 116,
+          "quantinfer_generated_tokens_total": 754,
+          "quantinfer_batched_forward_steps_total": 233
+        }
+      },
+      {
+        "round": 30,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013880,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 120,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 120,
+          "quantinfer_generated_tokens_total": 780,
+          "quantinfer_batched_forward_steps_total": 241
+        }
+      },
+      {
+        "round": 31,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013880,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 124,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 124,
+          "quantinfer_generated_tokens_total": 806,
+          "quantinfer_batched_forward_steps_total": 249
+        }
+      },
+      {
+        "round": 32,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1021812,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 128,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 128,
+          "quantinfer_generated_tokens_total": 832,
+          "quantinfer_batched_forward_steps_total": 257
+        }
+      },
+      {
+        "round": 33,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013884,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 132,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 132,
+          "quantinfer_generated_tokens_total": 858,
+          "quantinfer_batched_forward_steps_total": 265
+        }
+      },
+      {
+        "round": 34,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013884,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 136,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 136,
+          "quantinfer_generated_tokens_total": 884,
+          "quantinfer_batched_forward_steps_total": 273
+        }
+      },
+      {
+        "round": 35,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013884,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 140,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 140,
+          "quantinfer_generated_tokens_total": 910,
+          "quantinfer_batched_forward_steps_total": 281
+        }
+      },
+      {
+        "round": 36,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013892,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 144,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 144,
+          "quantinfer_generated_tokens_total": 936,
+          "quantinfer_batched_forward_steps_total": 289
+        }
+      },
+      {
+        "round": 37,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013892,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 148,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 148,
+          "quantinfer_generated_tokens_total": 962,
+          "quantinfer_batched_forward_steps_total": 297
+        }
+      },
+      {
+        "round": 38,
+        "memory": {
+          "VmHWM": 1334624,
+          "VmRSS": 1013896,
+          "Threads": 6
+        },
+        "metrics": {
+          "quantinfer_requests_total": 152,
+          "quantinfer_requests_rejected_total": 0,
+          "quantinfer_requests_finished_total": 152,
+          "quantinfer_generated_tokens_total": 988,
+          "quantinfer_batched_forward_steps_total": 306
+        }
+      }
+    ],
+    "warm_rss_kib": 1011736,
+    "final_rss_kib": 1013892,
+    "maximum_final_rss_kib": 1145677.6,
+    "all_reservations_drained": true,
+    "rss_gate_passed": true
+  },
+  "reload": {
+    "tokens": 512,
+    "first_at": 566.76177695,
+    "failed_reload_at": 566.812393802,
+    "successful_reload_at": 569.224134682,
+    "stream_finished_at": 658.593088984,
+    "old_stream_bit_exact": true,
+    "new_alias_works": true,
+    "removed_alias_rejected": true,
+    "failed_reload_preserved_registry": true,
+    "metrics_during_reload": {
+      "quantinfer_requests_total": 1,
+      "quantinfer_requests_rejected_total": 0,
+      "quantinfer_requests_finished_total": 0,
+      "quantinfer_generated_tokens_total": 15,
+      "quantinfer_batched_forward_steps_total": 0
+    },
+    "metrics": {
+      "quantinfer_requests_total": 3,
+      "quantinfer_requests_rejected_total": 1,
+      "quantinfer_requests_finished_total": 2,
+      "quantinfer_generated_tokens_total": 520,
+      "quantinfer_batched_forward_steps_total": 0
+    },
+    "memory_before": {
+      "VmHWM": 1334328,
+      "VmRSS": 1002140,
+      "Threads": 6
+    },
+    "memory_during": {
+      "VmHWM": 2338492,
+      "VmRSS": 2001644,
+      "Threads": 7
+    },
+    "memory_after": {
+      "VmHWM": 2338492,
+      "VmRSS": 1101652,
+      "Threads": 6
+    }
+  }
+}

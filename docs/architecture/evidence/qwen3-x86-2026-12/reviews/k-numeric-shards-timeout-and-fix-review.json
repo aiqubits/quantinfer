@@ -1,0 +1,115 @@
+{
+  "status": "timeout_preserved_fix_pending_remote_CI",
+  "original_model_code_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "CI_orchestration_head": "3aa05543b219c060c161f19ef6d30217d9809b77",
+  "pr": 52,
+  "actual_PR_checkout": "861b27deb0e9de0593ce26198d6b30cb08367ac5",
+  "tree": "b21cccf236b423ec79e69b7e61ab65facc3d86a3",
+  "timeout": {
+    "source_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "run": 50538804088,
+    "job": 155941688298,
+    "passed": false,
+    "cause_observed": "GitHub action Verify K output-row SIMD logits, generated tokens and full KV state timed out after75 minutes; original action terminated its process",
+    "complete_format_reports": [
+      {
+        "dtype": "q4_k",
+        "rows": 12,
+        "max_logit_error": 0,
+        "max_kv_error": 0,
+        "report_sha256": "b1ee27da747dae85d14487899f07396f8221acb9bfd0d9f0b130fd410788d7ad",
+        "artifact_sha256": "43d07cb1b38e034e0ceb9f886b53411e0e45cdc7aa521433491315830aa78e6b"
+      },
+      {
+        "dtype": "q5_k",
+        "rows": 12,
+        "max_logit_error": 0,
+        "max_kv_error": 0,
+        "report_sha256": "449c098e47855434747524197ffdef806e9aec5125b5b5f8836c1e6e79dfaf90",
+        "artifact_sha256": "f7f95c6b9e6b5c44e383fc8bdf5db5a18f8f204cd24a0b42997e7313beb1cdb9"
+      }
+    ],
+    "q6_k_completed_log_rows": 9,
+    "q6_k_log_sha256": "83ff4f1c11be17b3009226dc02e33c55d49c5b292f4bf3857ed8a5cd5aa2c77b",
+    "q6_k_final_quality_report_missing": true,
+    "native_K_performance_shard_not_executed": true,
+    "aggregate": {
+      "passed": false,
+      "error": "four complete workload shards are required"
+    },
+    "scope": "Incomplete numeric/performance acceptance, not numerical success. All33 completed log records have zero logit/KV error, but remainingQ6 configurations and3 native-K performance cases were not executed. No full19-case acceptance claimed.",
+    "followup_PR": 52,
+    "followup_change": "three independent format jobs, unchanged75min per-step limit,numeric inputs/thresholds,measurement driver andstrict15/19/152 aggregate"
+  },
+  "binary_equivalence": {
+    "old_model_code_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "new_orchestration_head": "3aa05543b219c060c161f19ef6d30217d9809b77",
+    "new_tree": "b21cccf236b423ec79e69b7e61ab65facc3d86a3",
+    "pr": 52,
+    "actual_pr_checkout": "861b27deb0e9de0593ce26198d6b30cb08367ac5",
+    "actual_pr_tree_equal": true,
+    "production_Rust_Cargo_toolchain_model_fixtures_and_numeric_harness_files_unchanged": true,
+    "changed_paths": [
+      ".github/workflows/qwen3-workload.yml",
+      "benches/test_workload_matrix.py"
+    ],
+    "fresh_actual_compilation_exit_code": 0,
+    "all_three_executables_byte_equal": true,
+    "binaries": [
+      {
+        "kind": "default_cli",
+        "old_path": "/tmp/quantinfer-down-context-default-target/release/quantinfer-cli",
+        "new_path": "/tmp/quantinfer-k-numerics-default-target/release/quantinfer-cli",
+        "old_sha256": "60c9da550e9921e0f1a628a7282b9ca7a67c8efc190fc99cbd0a02d79981e757",
+        "new_sha256": "60c9da550e9921e0f1a628a7282b9ca7a67c8efc190fc99cbd0a02d79981e757",
+        "byte_equal": true,
+        "bytes": 9417672
+      },
+      {
+        "kind": "default_converter",
+        "old_path": "/tmp/quantinfer-down-context-default-target/release/quantinfer-convert",
+        "new_path": "/tmp/quantinfer-k-numerics-default-target/release/quantinfer-convert",
+        "old_sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019",
+        "new_sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019",
+        "byte_equal": true,
+        "bytes": 5636672
+      },
+      {
+        "kind": "calibrated_converter",
+        "old_path": "/tmp/quantinfer-awq-down-context-target/release/quantinfer-convert",
+        "new_path": "/tmp/quantinfer-k-numerics-calibrated-target/release/quantinfer-convert",
+        "old_sha256": "df0e92b328ba6fb92af0843609e544dd19fcc7a212770eb509237904d01ad2b3",
+        "new_sha256": "df0e92b328ba6fb92af0843609e544dd19fcc7a212770eb509237904d01ad2b3",
+        "byte_equal": true,
+        "bytes": 8540440
+      }
+    ],
+    "logs": {
+      "/tmp/quantinfer-k-numerics-default-build.log": {
+        "sha256": "034ed35b989323bc08a476543c5c851e9e24d28a6f796c5ac10be316cde9741c",
+        "bytes": 3760
+      },
+      "/tmp/quantinfer-k-numerics-calibrated-build.log": {
+        "sha256": "5bf7083aef9891a27cfa73fbc07beb1ef736abb72f2091831ec41e058173bc8c",
+        "bytes": 3761
+      }
+    },
+    "as_of_utc": "2026-12-19T22:27:54.674741+00:00",
+    "limits": "Exact executable/source equivalence only. Original d899 model reports keep their originalsource; pendingAWQ is not declaredpassed. The new parallelCI orchestration and aggregate must pass their own current-head checks."
+  },
+  "local_checks": {
+    "benchmark_tool_tests": 27,
+    "optimized_matrix_tests": 7,
+    "bash_blocks": 7,
+    "YAML_valid": true,
+    "original_measurement_verifier_and_gates_unchanged": true
+  },
+  "new_runs": {
+    "push_CI": 50547343525,
+    "PR_CI": 50547418144,
+    "complete_workload": 50547418815
+  },
+  "limits": "Source-only CI layout change does not turn pendingAWQ or incomplete original75min run into a pass. New orchestration must pass all current numeric and performance groups."
+}

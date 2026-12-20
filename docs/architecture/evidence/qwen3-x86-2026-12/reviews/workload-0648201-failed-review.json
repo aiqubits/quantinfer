@@ -1,0 +1,90 @@
+{
+  "run": 50503773663,
+  "head_commit": "064820153b9489012fa3a891610b54e10cf4b0e2",
+  "actual_checkout": "f58658779785f84806f62c0a10b9ea6b3f7373ea",
+  "passed": false,
+  "cases": 16,
+  "raw_processes_verified": 128,
+  "results": [
+    {
+      "name": "q4_k-single-none-256-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q5_k-single-none-256-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q6_k-single-none-256-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-lz4-26-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-zstd-26-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-package-none-26-t2",
+      "status": "failed",
+      "error": "raw workload gate failed: ['current: unstable prefill_ms spread=1.4948', 'current: unstable ttft_ms spread=1.4947']"
+    },
+    {
+      "name": "q4_0-package-lz4-26-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-package-zstd-26-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "f32-single-none-26-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q8_0-single-none-256-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-none-26-t1",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-none-26-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-none-256-t1",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-none-256-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-single-none-2048-t2",
+      "status": "passed",
+      "error": null
+    },
+    {
+      "name": "q4_0-gguf-none-256-t2",
+      "status": "passed",
+      "error": null
+    }
+  ]
+}

@@ -19,6 +19,9 @@ or GGUF. WGPU, CUDA, Metal, Ascend, Candle interoperability and WASI-NN deployme
 are optional. Ascend's concrete F32 CANN binding and its tested boundaries are
 documented in the [backend README](backends/ascend/README.md).
 
+The [Qwen3-0.6B x86 delivery review](docs/architecture/qwen3-x86-delivery-audit.md)
+records verified source revisions, bounded acceptance, retained failures and publication checks.
+
 ## Checks
 
 ```bash
@@ -37,6 +40,7 @@ cargo run --locked -p quantinfer-convert -- \
   --weights model.safetensors \
   --output model.qif \
   --tokenizer tokenizer.json \
+  --tokenizer-config tokenizer_config.json \
   --quantize q8_0
 ```
 
@@ -49,20 +53,22 @@ cargo run --locked -p quantinfer-convert -- \
   --output-format gguf \
   --output model.gguf \
   --manifest manifest.json \
+  --tokenizer tokenizer.json \
+  --tokenizer-config tokenizer_config.json \
   --quantize q4_0
 ```
 
 Inspect the resulting metadata and tensor inventory.
 
 ```bash
-cargo run --locked -p quantinfer-cli -- inspect-gguf --input model.gguf
+cargo run --locked -p quantinfer-cli -- inspect --input model.qif --json
 ```
 
-Run CPU Prefill and Decode from a natural-language prompt. The converter embeds the Qwen3 BPE vocabulary and merges into GGUF.
+Run CPU Prefill and Decode from a natural-language prompt. The converter embeds the Qwen3 BPE vocabulary, merges and supplied chat-template configuration into QIF or GGUF.
 
 ```bash
 cargo run --locked -p quantinfer-cli -- generate \
-  --input model.gguf \
+  --input model.qif \
   --prompt "Hello, QuantInfer" \
   --chat \
   --max-new-tokens 16 \
@@ -74,7 +80,7 @@ The token-id form remains available for runtime smoke tests.
 
 ```bash
 cargo run --locked -p quantinfer-cli -- generate \
-  --input model.gguf \
+  --input model.qif \
   --tokens 1,2,3 \
   --max-new-tokens 16 \
   --eos-token-id 2

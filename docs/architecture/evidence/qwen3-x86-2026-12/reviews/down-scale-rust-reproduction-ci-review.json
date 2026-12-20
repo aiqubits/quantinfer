@@ -1,0 +1,22 @@
+{
+  "head": "a459b9e5a66e687004d658ed98549cea97faca8e",
+  "run": 50535442696,
+  "job": 155931171276,
+  "all7_jobs_passed": true,
+  "named_rust_reproduction_passed": true,
+  "fixture_sha256": "d9e6f93f53d108664b2beaaffca432769225e4aa15cc6094d4f1e1b7f646f126",
+  "scope": "Original selected lines from the completed CI check job; all-calibrated feature invocation ran the nonignored actual Rust quantized FFN regression. This is synthetic runtime evidence, not real-model quality.",
+  "excerpt": [
+    "2026-12-19T20:23:32.9122049Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +a459b9e5a66e687004d658ed98549cea97faca8e:refs/remotes/origin/codex/awq-down-scale-context",
+    "2026-12-19T20:23:33.9276017Z  * [new ref]         a459b9e5a66e687004d658ed98549cea97faca8e -> origin/codex/awq-down-scale-context",
+    "2026-12-19T20:23:33.9339478Z a459b9e5a66e687004d658ed98549cea97faca8e",
+    "2026-12-19T20:23:33.9927362Z a459b9e5a66e687004d658ed98549cea97faca8e",
+    "2026-12-19T20:26:26.4082306Z test calibrated::awq::layer::tests::down_scale_linear_proxy_can_worsen_quantized_ffn ... ok",
+    "2026-12-19T20:26:30.0922799Z test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.33s"
+  ],
+  "source_blobs_sha256": {
+    "tools/quantinfer-convert/src/calibrated/awq/layer.rs": "393b2fc1279f83be7f0ff0610261d9a20e4a4f4c2b51ac350cbb1ddb5e4b1fac",
+    "tests/fixtures/awq-down-scale-context/counterexample.f32": "d9e6f93f53d108664b2beaaffca432769225e4aa15cc6094d4f1e1b7f646f126",
+    "tests/fixtures/awq-down-scale-context/counterexample.json": "de96181ec452de923fde953b352b0c1d5e90a30d65965a4612153608af68a5ad"
+  }
+}

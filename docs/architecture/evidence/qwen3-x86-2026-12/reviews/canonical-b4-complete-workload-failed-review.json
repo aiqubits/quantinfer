@@ -1,0 +1,154 @@
+{
+  "run": 50528103176,
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "actual_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "passed": false,
+  "artifacts": 15,
+  "cases": 19,
+  "passing_cases": 18,
+  "raw_processes_verified": 152,
+  "failures": [
+    {
+      "case": "f32-single-none-26-t2",
+      "status": "failed",
+      "failures": [
+        "reference: unstable profile_decode_ms spread=1.2878",
+        "reference: unstable profile_decode_tokens_per_sec spread=1.2878"
+      ],
+      "medians": {
+        "reference": {
+          "model_load_ms": 3534.023834,
+          "prefill_ms": 594.270266,
+          "ttft_ms": 594.42538,
+          "profile_decode_ms": 713.162103,
+          "profile_decode_tokens_per_sec": 9.81544023519152,
+          "peak_rss_kib": 2526672,
+          "resident_rss_kib_after_load": 2507832,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 3579.162367,
+          "prefill_ms": 580.896022,
+          "ttft_ms": 581.0538200000001,
+          "profile_decode_ms": 708.7792029999999,
+          "profile_decode_tokens_per_sec": 9.876136278225422,
+          "peak_rss_kib": 2526988,
+          "resident_rss_kib_after_load": 2508128,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.0127725604354256,
+        "prefill_ms": 0.9774946774806331,
+        "ttft_ms": 0.9775050654802123,
+        "profile_decode_ms": 0.9938542724275969,
+        "profile_decode_tokens_per_sec": 1.0061837310991195,
+        "peak_rss_kib": 1.0001250656990697,
+        "resident_rss_kib_after_load": 1.0001180302348802,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            3586.181384,
+            3534.023834,
+            3520.9716869999997
+          ],
+          "prefill_ms": [
+            591.7512660000001,
+            595.408189,
+            594.270266
+          ],
+          "ttft_ms": [
+            591.91266,
+            595.567769,
+            594.42538
+          ],
+          "profile_decode_ms": [
+            694.280436,
+            894.067411,
+            713.162103
+          ],
+          "profile_decode_tokens_per_sec": [
+            10.08238117774069,
+            7.829387263059519,
+            9.81544023519152
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            3579.162367,
+            3557.046374,
+            3581.1352100000004
+          ],
+          "prefill_ms": [
+            580.896022,
+            611.553487,
+            560.454597
+          ],
+          "ttft_ms": [
+            581.0538200000001,
+            611.715782,
+            560.618474
+          ],
+          "profile_decode_ms": [
+            708.2839560000001,
+            756.96219,
+            708.7792029999999
+          ],
+          "profile_decode_tokens_per_sec": [
+            9.88304187988694,
+            9.247489626925752,
+            9.876136278225422
+          ]
+        }
+      }
+    }
+  ],
+  "k_numerical_reports": [
+    {
+      "file": "q5_k-quality.json",
+      "rows": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "all_logit_full_kv_errors": 0
+    },
+    {
+      "file": "q6_k-quality.json",
+      "rows": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "all_logit_full_kv_errors": 0
+    },
+    {
+      "file": "q4_k-quality.json",
+      "rows": 12,
+      "isas": [
+        "Avx2",
+        "Avx512",
+        "Scalar"
+      ],
+      "all_logit_full_kv_errors": 0
+    }
+  ],
+  "scope": "Complete original four-shard raw review; original reference F32 stability failure remains failed, cause unproven. Separate complete local b4 acceptance is still running.",
+  "all15_expected_artifact_configurations_checked": true,
+  "all15_payload_inventories_equal_completed986_local": true,
+  "all19_expected_cases_tokens_actual_threads_checked": true,
+  "all152_raw_labels_unique_and_complete": true,
+  "all_four_shards_source_inputs_driver_and_fixed_limits_verified": true
+}

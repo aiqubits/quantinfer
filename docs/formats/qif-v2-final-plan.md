@@ -701,8 +701,13 @@ GGUF 继续使用 owned reader；`manifest.json` 模型包保留其先验证完�
    `--qif-codec none|zstd|lz4`，PACKAGE 还接受 `--max-shard-bytes N`。内部仍复用
    已验证的 GGUF 语义映射。SafeTensors 转换按 tensor 在磁盘暂存，通过 SINGLE payload
    暂存流或 PACKAGE 分片流直接发布 QIF；内存开销与当前 tensor、编码块和索引大小
-   有关。`from-gguf` 兼容入口仍整体读取传入的 GGUF。固定 SmolLM2 两分片测试用
-   384 MiB 进程地址空间运行两种容器与三种 codec，并核对所有产物字节与 GGUF 转换一致。
+   有关。`from-gguf` 现通过 `GgufTranscoder` 从可 seek 输入按 tensor 转码：
+   header 前缀从 64 KiB 增长至既有 64 MiB 上限，解析后释放，可能提前读到部分 payload；
+   alias 检查最多同时保留两个 tensor，另有 codec/control workspace，SINGLE payload
+   暂存于磁盘。兼容 GGUF runtime loader 的整体加载策略不受此变化影响。
+   固定 SmolLM2 两分片测试用 384 MiB 进程地址空间运行两种容器与三种 codec，
+   并核对所有产物字节与 GGUF 转换一致；GGUF 转码的资源和真实 Qwen3 验收边界见
+   [交付复核](../architecture/qwen3-x86-delivery-audit.md)。
 8. 更新 `docs/architecture/design-decisions.md`、`docs/architecture/mvp-qwen3.md`、`docs/rfcs/README.md`，明确 v1 已废弃、v2 是唯一新格式（已完成）。
 
 ## 12. 设计结论

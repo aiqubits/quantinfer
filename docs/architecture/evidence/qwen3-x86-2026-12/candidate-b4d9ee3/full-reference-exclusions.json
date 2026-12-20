@@ -1,0 +1,14 @@
+[
+  {
+    "path_in_verified_zip": "qwen3-reference.json",
+    "bytes": 3080071,
+    "sha256": "ec1fc97f235a59ba087622ba6c9819d24322b0b8a6a25d31346ceb40a961aabf",
+    "artifact": 17330215252
+  },
+  {
+    "path_in_verified_zip": "qwen3-sequence-reference.json",
+    "bytes": 42836880,
+    "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+    "artifact": 17330215252
+  }
+]

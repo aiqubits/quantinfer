@@ -1,0 +1,71 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "passed": true,
+  "scope": "one affected workload, not a full matrix",
+  "artifacts": 1,
+  "workloads": 1,
+  "raw_processes_verified": 8,
+  "ratios": {
+    "model_load_ms": 0.9134636803122643,
+    "prefill_ms": 0.833823670429174,
+    "ttft_ms": 0.8338274960878895,
+    "profile_decode_ms": 0.9438220913048753,
+    "profile_decode_tokens_per_sec": 1.0595217141161175,
+    "peak_rss_kib": 0.9999867293844003,
+    "resident_rss_kib_after_load": 0.9998933711510317,
+    "kv_cache_allocated_bytes": 1.0,
+    "workspace_allocated_bytes": 1.0
+  },
+  "host": {
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "architecture": "x86_64",
+    "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+    "affinity": [
+      4,
+      6,
+      8,
+      10
+    ],
+    "loadavg": [
+      5.5537109375,
+      4.85986328125,
+      3.49169921875
+    ],
+    "cgroup_cpu_max": "max 100000",
+    "cpus": [
+      {
+        "cpu": 4,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 6,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 8,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 10,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      }
+    ]
+  },
+  "limits": {
+    "latency_ratio": 1.35,
+    "minimum_throughput_ratio": 0.7,
+    "memory_ratio": 1.1,
+    "sample_max_min": 1.25,
+    "steal_fraction": 0.01
+  },
+  "artifact_inventory_identical_to_measured986": true,
+  "original_reference_commit": "3c591e6704056afc9a070ac5d2977138a04b1419"
+}

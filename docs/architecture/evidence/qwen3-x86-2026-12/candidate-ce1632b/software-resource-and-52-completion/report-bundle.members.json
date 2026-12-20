@@ -1,0 +1,700 @@
+{
+  "bundle_sha256": "baa185725a6683423f9af1b0462b6ff0debd1b22b31bff8d92215eb7f1bab649",
+  "original_api_artifacts": [
+    {
+      "id": 17335207854,
+      "name": "qwen3-k-numerics-q6_k",
+      "size_in_bytes": 2587,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335207854",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335207854/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:04:12Z",
+      "expires_at": "2027-03-19T22:23:08Z",
+      "updated_at": "2026-12-19T23:04:12Z",
+      "digest": "sha256:56c62cd18fb0f8f92777a7273bbf9d2f2c14001e7363178cbb2f77ed0017af42",
+      "workflow_run": {
+        "id": 50547418815,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/qwen3-k-numeric-ci-shards",
+        "head_sha": "3aa05543b219c060c161f19ef6d30217d9809b77"
+      }
+    },
+    {
+      "id": 17335073899,
+      "name": "qwen3-workload-complete",
+      "size_in_bytes": 2833,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335073899",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335073899/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:10:06Z",
+      "expires_at": "2027-03-19T22:23:08Z",
+      "updated_at": "2026-12-19T23:10:06Z",
+      "digest": "sha256:4ea00aabce3a354a12907f2630adfe99686e2d82feae2c8535aefca1b0d0ae7c",
+      "workflow_run": {
+        "id": 50547418815,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/qwen3-k-numeric-ci-shards",
+        "head_sha": "3aa05543b219c060c161f19ef6d30217d9809b77"
+      }
+    },
+    {
+      "id": 17334469580,
+      "name": "qwen3-workload-gguf",
+      "size_in_bytes": 55819,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334469580",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17334469580/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:05:42Z",
+      "expires_at": "2027-03-19T22:23:08Z",
+      "updated_at": "2026-12-19T23:05:42Z",
+      "digest": "sha256:a827c5cea8833b8c61694203c1443eea9801638a473e37011c7a97865f6a01c2",
+      "workflow_run": {
+        "id": 50547418815,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/qwen3-k-numeric-ci-shards",
+        "head_sha": "3aa05543b219c060c161f19ef6d30217d9809b77"
+      }
+    },
+    {
+      "id": 17335485954,
+      "name": "qwen3-memory-plan-audit",
+      "size_in_bytes": 18097620,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335485954",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335485954/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:07:17Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-19T23:07:17Z",
+      "digest": "sha256:e4eb19714baa7c25518593dcd1f70d60bf851d4ab0d7ec9dc97a090dd76a62a8",
+      "workflow_run": {
+        "id": 50550653678,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
+      }
+    },
+    {
+      "id": 17335905362,
+      "name": "qwen3-service-acceptance",
+      "size_in_bytes": 18400584,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335905362",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17335905362/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:09:15Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-19T23:09:15Z",
+      "digest": "sha256:8113492b3ef8d48e035f4f436319970929ee310d4c71ef282f9c93bf751381d1",
+      "workflow_run": {
+        "id": 50550653743,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
+      }
+    }
+  ],
+  "omitted_large_reference_arrays": [
+    {
+      "path": "original-CI/17335485954-qwen3-memory-plan-audit/sequence-reference.json",
+      "bytes": 42836880,
+      "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+      "original_api_artifact_id": 17335485954,
+      "reason": "Large independent reference array; exact original identity retained; frozen source/environment reproduces it."
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/sequence-reference.json",
+      "bytes": 42743803,
+      "sha256": "e9bf4a2a9f923a2c3b4df44af36f0d7d8766d4b7e95ae580c27381276e6e009d",
+      "original_api_artifact_id": 17335905362,
+      "reason": "Large independent reference array; exact original identity retained; frozen source/environment reproduces it."
+    }
+  ],
+  "files": [
+    {
+      "path": "original-CI/17335207854-qwen3-k-numerics-q6_k/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17335207854
+    },
+    {
+      "path": "original-CI/17335207854-qwen3-k-numerics-q6_k/k-dispatch-prompts.json",
+      "bytes": 1875,
+      "sha256": "71bcefbecf1c8e407ec39306ced2c91c2a91d665ed3de6f43ea90b3ed00ab168",
+      "original_api_artifact_id": 17335207854
+    },
+    {
+      "path": "original-CI/17335207854-qwen3-k-numerics-q6_k/k-simd/q6_k-quality.json",
+      "bytes": 6382,
+      "sha256": "e0bd41128cd7288d3bb61074e26a3a350692738f1610a22ae974d34345a5dd96",
+      "original_api_artifact_id": 17335207854
+    },
+    {
+      "path": "original-CI/17335207854-qwen3-k-numerics-q6_k/k-simd/q6_k-quality.log",
+      "bytes": 2909,
+      "sha256": "297866921bde3fa9806f7ad75ec0695996686bc88b50d0a752d5f80040499995",
+      "original_api_artifact_id": 17335207854
+    },
+    {
+      "path": "original-CI/17335073899-qwen3-workload-complete/workload-complete.json",
+      "bytes": 14480,
+      "sha256": "2f7560cfbe558683795cef9057897343430102ca039a2b89f58651dc647872c7",
+      "original_api_artifact_id": 17335073899
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-1.json",
+      "bytes": 1090,
+      "sha256": "6f98293352758e76c5384821afd91b67a42c09f6170525dd6f99109ce89fec99",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-1.log",
+      "bytes": 2417,
+      "sha256": "ef1af507eb43e08948b5a67a884336bf43ae821a3baaa0af372fcb19b6a8fa2a",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-2.json",
+      "bytes": 1090,
+      "sha256": "af6b6f38cc0e82d2bd5d8d3af578818d3595ec0beb81f1f7c196ed53b9f0be57",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-2.log",
+      "bytes": 2417,
+      "sha256": "f0e88d9897952ca6e060debae792415606ecdc26ad726ebbe93d810729b78439",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-3.json",
+      "bytes": 1095,
+      "sha256": "6b741b1558a57b7dab5b59da051472426e153974318d861750df1a8edd81f77d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-3.log",
+      "bytes": 2417,
+      "sha256": "a6e9bcd28cdad95609f2d59f4f7a935df9808b7981349754d8127d5b6be1fa98",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-warmup.json",
+      "bytes": 1096,
+      "sha256": "6d77496a68bd751eb8c65a28c209899d652853ffe76062dfeb2a3d5f1c0cbd4b",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/current-warmup.log",
+      "bytes": 2417,
+      "sha256": "76d386129aa994e090ea3583d693f55c0dbf4574efa06fd65b06dface438bef9",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-1.json",
+      "bytes": 1049,
+      "sha256": "8ef97d470b3b2415324aa568cab7708126d88c37609931c2dc20ea6cb4593e4e",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-1.log",
+      "bytes": 2418,
+      "sha256": "1c5ba20979f7d1926acb2fea1c31a232bc3da7558b329391bfd38093f41699b3",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-2.json",
+      "bytes": 1042,
+      "sha256": "feb1132f61887a445c2b339516feaed0e18280c480c03ae89f911c24961815a4",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-2.log",
+      "bytes": 2419,
+      "sha256": "2f99545e9da698bc26f6311d4a2bf05c235c2ed37fa41f992b5c6e0c0fec904c",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-3.json",
+      "bytes": 1043,
+      "sha256": "9faec9448e369a9d93f13bed5729a935092a5c9839b1093ee49f2df61b368e6c",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-3.log",
+      "bytes": 2419,
+      "sha256": "fc4cf0ebfa14311019c5c6f96725d2a392e55218926628d73941750d1515e836",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-warmup.json",
+      "bytes": 1043,
+      "sha256": "9a74840af9027aaadf22b75d31506085b428ecead8ade3154d6e6bb104cae478",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-256-t2/reference-warmup.log",
+      "bytes": 2419,
+      "sha256": "cd54616c45bfbdd619142acba674d1082f43dc784d137274a81245fb56c0181e",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_0-gguf-none-conversion.log",
+      "bytes": 98,
+      "sha256": "1d576d51688b1bdce3d973129005d0d0d9507630ca0f477f7864a347745a0054",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-1.json",
+      "bytes": 1105,
+      "sha256": "53df0f13ae4f8b62a3a210ac3760468fa35891fce073c0f2dd8669e065fd2475",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-1.log",
+      "bytes": 2424,
+      "sha256": "6065ceec5b15100bb0f8f96ccd6517efc0ca817557c8feb766a8bf301b57e3b9",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-2.json",
+      "bytes": 1105,
+      "sha256": "e420d3f908732afd83df970c7dcac6c8a797fc0a8f7ee5b94eb3769e172274fb",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-2.log",
+      "bytes": 2424,
+      "sha256": "c516806ecf2440c0d5a09eef1a6a1cf5351440f2ca2d374c8526af6185f1b5cc",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-3.log",
+      "bytes": 2424,
+      "sha256": "56b592f141336686543843e949f59138079bfa7b560504da390e0f53886e3910",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-warmup.json",
+      "bytes": 1111,
+      "sha256": "fd7dfbc466efc11becec341cdb427fcfcc42ff3b69b53dbb9e6a4e3d196bb258",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-3.json",
+      "bytes": 1105,
+      "sha256": "49d9fc2335fb5698028dae00b1cd48e8a94ee116266d7c056683f1a539dd9025",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/current-warmup.log",
+      "bytes": 2424,
+      "sha256": "7c2523aa88c856d1d9b2e47605ad2b8c4b97d9f38c2df15a2fada9cb0bd763a7",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-1.json",
+      "bytes": 1058,
+      "sha256": "ddb82ca20a595850f03c1a223f5e0fc0c02ca3f36e974878629c108fe089b8b4",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-1.log",
+      "bytes": 2421,
+      "sha256": "67eddf521a1da59506701a854878cf7f2e981e663151f2081b823ea406d26972",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-2.log",
+      "bytes": 2421,
+      "sha256": "1e336b563a4070387767f88975a2656afe6a69f3d7f2b88c5efc9141004a2b9d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-2.json",
+      "bytes": 1051,
+      "sha256": "ab90adb581145326df932901f8d9672a91ca7e9617cb344ca598e9f8d737ec4a",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-3.json",
+      "bytes": 1043,
+      "sha256": "735b3849ac5a4ab26a68d1fe06c3bf33dabcabfa6a9bb8792d351d5663ca54f0",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-3.log",
+      "bytes": 2421,
+      "sha256": "6f84a17d83448d5c8e92cd8053f0a9cd41fc2d34b14056938d1d2c6c72f48483",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-warmup.json",
+      "bytes": 1058,
+      "sha256": "b1c77d08b947bddf4279a1bf4bb86ec64823d6436db40c0b7fc5bfb7c053589e",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-256-t2/reference-warmup.log",
+      "bytes": 2421,
+      "sha256": "ab1538ac8d3fcbcdfbe402155cae34b13e71795040d830b0278766986ceacd21",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q4_k-gguf-none-conversion.log",
+      "bytes": 98,
+      "sha256": "1d576d51688b1bdce3d973129005d0d0d9507630ca0f477f7864a347745a0054",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-1.json",
+      "bytes": 1103,
+      "sha256": "5bb3cda123ada10020ff7705494669d5b65d9fa1ed235e8ded223f8679669ed2",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-1.log",
+      "bytes": 2424,
+      "sha256": "506a26da8a5abda6c1e29f63e37b9c8658219d25e91a33edab52dd9d35153f81",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-2.json",
+      "bytes": 1096,
+      "sha256": "112034b414582d1261571dfae6f3ec5fc9beb07ec70ca044d194c0b1caf15279",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-2.log",
+      "bytes": 2424,
+      "sha256": "b0a2770baf28010c99fc9af6af21b4707d94494f1929187c92d8a9825efb1efa",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-3.json",
+      "bytes": 1098,
+      "sha256": "c473406b5c8991d64d359840ab1770c94106a2b8787136f861cef6e358a787b5",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-warmup.json",
+      "bytes": 1104,
+      "sha256": "be9d858c02d52acd18796f21c08d7dd105f4b48c7b43dc003469161784edf1ef",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-warmup.log",
+      "bytes": 2424,
+      "sha256": "f4eefd7a2405a76e6dcf85cc929ca64bb80367ee0c92805aeb480042e4bf792c",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/current-3.log",
+      "bytes": 2424,
+      "sha256": "1532a2ee8aaa8bfc954b7b8dc79f2e998eeda1d526c03c988f04d35d7417f805",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-1.json",
+      "bytes": 1057,
+      "sha256": "bb2c133a0c8a492e5f48bdefef8a84663af55b3b51a6b776df05a6d8a4937219",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-1.log",
+      "bytes": 2421,
+      "sha256": "f2e6210729d4fc60dd33949200313b5c84fa69a9a27c010be5eac896d67f7035",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-2.log",
+      "bytes": 2421,
+      "sha256": "decd55c57e2750512a38dbb89b41e0655cbd346a786ad84cc6117deea12b2a6b",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-2.json",
+      "bytes": 1046,
+      "sha256": "55a08a736b2304374ba17ea3c8f8b535476638f47e35e0f8c4f74083377cafc7",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-3.json",
+      "bytes": 1045,
+      "sha256": "55253f880e795613b62267faa3c2d75ee0f63d2fc5ec3b5eae450da03bd9bee5",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-3.log",
+      "bytes": 2421,
+      "sha256": "96451dcd328c8a7765c0107444c48744770806d63bc1889d80f152fbd5f99c93",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-warmup.json",
+      "bytes": 1044,
+      "sha256": "4a0195316f56b1e2ed433640e4707b0f519e8789c363aae494251cf396da1ca0",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-256-t2/reference-warmup.log",
+      "bytes": 2421,
+      "sha256": "d553e506e8f90516756710d0d09c6cdc091bdfbe3306293c64d9b973cf8a90fa",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q5_k-gguf-none-conversion.log",
+      "bytes": 98,
+      "sha256": "1d576d51688b1bdce3d973129005d0d0d9507630ca0f477f7864a347745a0054",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-1.json",
+      "bytes": 1100,
+      "sha256": "9037db8d114c4d779951b0a48b9012c82a8d24f82b2de6ced89d5d784a338d12",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-1.log",
+      "bytes": 2426,
+      "sha256": "49a5faf31f7e8ce63ac231eb055724f7a366b9efdda5e36174735268c92bb5f1",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-2.json",
+      "bytes": 1099,
+      "sha256": "e096caa542924a35abe2f8d76af5dedb880de5590ada850473723aaf8cc32a76",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-2.log",
+      "bytes": 2426,
+      "sha256": "18fe4130d839c6506add47963f3376fa4071f7e5ca938201017b269d6314c5f1",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-3.json",
+      "bytes": 1106,
+      "sha256": "8c74ac16d57809d0bef6237f3920d647564682cf8107d7d32c0de14fda7989c4",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-3.log",
+      "bytes": 2426,
+      "sha256": "9e92fd6549cdd1ecac03893a270bbb889515343a89ffc6a3522b3beec14b124d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-warmup.json",
+      "bytes": 1119,
+      "sha256": "9e77765428d701f4f4a4b991449b61a22d763a6c69d1591ba7842ba24aff0b6c",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/current-warmup.log",
+      "bytes": 2426,
+      "sha256": "18ef69a89183814a1e355f4c0e8173bbf719b00c901e2e4c38b2a58ff583ea5a",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-1.json",
+      "bytes": 1053,
+      "sha256": "6750ebeac68695520fb026782e74e2f7aaa1de4c7294771d4c6373a62ae2a529",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-1.log",
+      "bytes": 2423,
+      "sha256": "039748421c1a865db7e015ae45889db735693dcc5fdf7dc9eb8ac3dd7dd8c81d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-2.json",
+      "bytes": 1055,
+      "sha256": "2a4ecf8e313d74915c09a424cd99abaab184ce1ccf3c56f8b3b6526fbafa7b80",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-2.log",
+      "bytes": 2423,
+      "sha256": "44534187028bdb49a47718d917f56a6c5206ae43f6219b3d703927b4925dda5d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-3.json",
+      "bytes": 1048,
+      "sha256": "aba0e7d02ed9884877494d9fbfe4b13247e7c7a4d3d6b677d9122fd6a7b97a3b",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-3.log",
+      "bytes": 2423,
+      "sha256": "0f57a5e3d2678c2cb4a5d4a9b5b5eb1654bd4228dc8cb7df15df674976349c2d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-warmup.json",
+      "bytes": 1058,
+      "sha256": "5842410b45e20803dd05d8de4202f7305164d6d4c21f74050496cc725789c123",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-256-t2/reference-warmup.log",
+      "bytes": 2423,
+      "sha256": "f26ed6f4e7b94537f09077dc60a82e631b99593afa7410100c1292d11dd0f69f",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/q6_k-gguf-none-conversion.log",
+      "bytes": 98,
+      "sha256": "1d576d51688b1bdce3d973129005d0d0d9507630ca0f477f7864a347745a0054",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload-results/summary.json",
+      "bytes": 68434,
+      "sha256": "e15942eae26e3230e1494a69d140cd9fbf472908a0c1d068adb4c29d8f77fb58",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/workload.log",
+      "bytes": 312,
+      "sha256": "9abc949c8988e603d149dcae1f7276fbbd837fd2beac7cffd44046dd3cbf268d",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17334469580-qwen3-workload-gguf/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17334469580
+    },
+    {
+      "path": "original-CI/17335485954-qwen3-memory-plan-audit/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17335485954
+    },
+    {
+      "path": "original-CI/17335485954-qwen3-memory-plan-audit/artifact.sha256",
+      "bytes": 89,
+      "sha256": "39a698ef72799546b39d49f85938476c189a7e0c113c48272cc7a77cbfb1dcbd",
+      "original_api_artifact_id": 17335485954
+    },
+    {
+      "path": "original-CI/17335485954-qwen3-memory-plan-audit/memory-quality.json",
+      "bytes": 8174,
+      "sha256": "0330cac4d8652e22ebe55a2be8193c34b26089fab2f66c1af638ef1a1c13ebfa",
+      "original_api_artifact_id": 17335485954
+    },
+    {
+      "path": "original-CI/17335485954-qwen3-memory-plan-audit/memory-quality.log",
+      "bytes": 978,
+      "sha256": "99137cea09b31d364034630d648e86e0dac0ffd78f308a99606d99c2ceff6575",
+      "original_api_artifact_id": 17335485954
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.json",
+      "bytes": 13996,
+      "sha256": "4ee0f029907b1140c0bcb769116044ee8cd63417ded2de5b08d572444b3103e5",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.log",
+      "bytes": 1148,
+      "sha256": "f4f7b0864959dbadfe065ea22c785e1273f566092507baccc301c80fd91618f7",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.samples/chinese_history-cli.log",
+      "bytes": 476,
+      "sha256": "0b18b059c42494d4acb23c1c493042778383a076f5ab10696740db93598d5616",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.samples/english-cli.log",
+      "bytes": 308,
+      "sha256": "6112da0289929028dc7d6414f0db176af68865e5a8e745c0c51594fb40544e64",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.samples/reload-cli.log",
+      "bytes": 2820,
+      "sha256": "74f28f4921110f3a92e4ae365292e9da0da4a147fbeea0623ea66cfb734fcfcb",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.samples/reload-server.log",
+      "bytes": 251,
+      "sha256": "ef5c5e955bb2febc32081542643fbe31a82eb0011879e87372738d4c0391ae90",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.samples/soak-server.log",
+      "bytes": 47,
+      "sha256": "71e3d3be2260707fb39e0c53275ab8f4bc78619fe5ce3846111c9d08242a794d",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "original-CI/17335905362-qwen3-service-acceptance/service-quality.samples/thinking-cli.log",
+      "bytes": 247,
+      "sha256": "444e46d4084011a3c07cc5e9db5c8608943626ed29214b3ec427d52c67baadc5",
+      "original_api_artifact_id": 17335905362
+    },
+    {
+      "path": "reviews/k-split-complete-workload-review.json",
+      "bytes": 33245,
+      "sha256": "0c571def978bf795c345df57dbf84816fba63fd5e8dbd3971bce26874b72a7b9",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/k-split-3aa0554-full-independent-aggregate.json",
+      "bytes": 14480,
+      "sha256": "f3046696746682eb2ada595292a0635654527cf4f0a144b90835bbc89a40fc16",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/gqa-ce1632b-actual-CI-named-tests-excerpt.json",
+      "bytes": 13526,
+      "sha256": "582a8651809d940a0aef51c6cc11930216714fddb9131d74be4f1b5bbf9b2769",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/gqa-ce1632b-memory-service-review.json",
+      "bytes": 580,
+      "sha256": "89aa361758ed573d900e75c335ee4166adc61133ccef5d5b5eb98678b0017f96",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/gqa-ce1632b-cpu-execution-ready.json",
+      "bytes": 819,
+      "sha256": "294b5399a68e830958f43a10e691849f4270eb315d15d38670e95ee9ff494e76",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/quantinfer-audit-k-split-complete.py",
+      "bytes": 4673,
+      "sha256": "45c262389bc1d7cffb546028fa24acbee3a28ad877718a44cfbc0e4f0aecd276",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/quantinfer-audit-gqa-memory-service.py",
+      "bytes": 4219,
+      "sha256": "50abbe10ec97e34e8fabcb9832c35eada88d8e76e81b6c5f8f9b8245c1605cf5",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/quantinfer-gqa-cpu-execution-build.log",
+      "bytes": 298,
+      "sha256": "0060635a5c2658f245d9952f221d5ac49ca65872edd4b130e4e7dbf138d553c4",
+      "original_api_artifact_id": null
+    }
+  ]
+}

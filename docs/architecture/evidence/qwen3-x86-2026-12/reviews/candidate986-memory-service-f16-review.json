@@ -1,0 +1,44 @@
+{
+  "source_head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+  "actual_checkout": "7e79ea1fe74d73ecdc45ffe807e519dfa6b0abe1",
+  "tree": "4f05606e26129836b89a3a31708bf234f3d40e7f",
+  "memory": {
+    "run": 50511815073,
+    "records": 8,
+    "all_peak_below_unpadded_plan": true,
+    "retained_payload_exact": true
+  },
+  "service": {
+    "run": 50511815334,
+    "seconds": 307.10460163899995,
+    "rounds": 27,
+    "requests": 108,
+    "disconnects": 27,
+    "warm_rss_kib": 1033452,
+    "final_rss_kib": 1033668,
+    "stream_reload_order_verified": true
+  },
+  "f16_kv": {
+    "run": 50511815354,
+    "numeric_records_verified": 4,
+    "raw_processes_verified": 9,
+    "comparison": {
+      "passed": true,
+      "ratios": {
+        "model_load_ms": 1.004496423277355,
+        "prefill_ms": 0.9973560578311401,
+        "ttft_ms": 0.9973556764899474,
+        "profile_decode_ms": 1.017789946976073,
+        "profile_decode_tokens_per_sec": 0.9825210034458206,
+        "peak_rss_kib": 0.9216579963081054,
+        "resident_rss_kib": 0.9216579963081054
+      },
+      "failures": []
+    },
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "affinity": [
+      0
+    ]
+  },
+  "passed": true
+}

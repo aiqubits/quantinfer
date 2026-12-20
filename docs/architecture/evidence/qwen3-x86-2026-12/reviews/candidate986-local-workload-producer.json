@@ -1,0 +1,28 @@
+{
+  "source": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+  "reference": "3c591e6704056afc9a070ac5d2977138a04b1419",
+  "binaries": {
+    "quantinfer-cli": {
+      "path": "/tmp/quantinfer-qwen3-final-workload-target/release/quantinfer-cli",
+      "sha256": "7eba91c690a9d7db8ee54b75c3e716ffa6d40400e2d52686e856f39d0656ef36"
+    },
+    "quantinfer-convert": {
+      "path": "/tmp/quantinfer-qwen3-final-workload-target/release/quantinfer-convert",
+      "sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019"
+    }
+  },
+  "awq_tasks_on_separate_cpu0": [
+    {
+      "task": "1765077",
+      "allowed": "Cpus_allowed_list:\t0"
+    }
+  ],
+  "workload_affinity": [
+    2,
+    4,
+    6,
+    8
+  ],
+  "exclusive_host_claim": false,
+  "timestamp": "2026-12-19T17:46:24.657725+00:00"
+}

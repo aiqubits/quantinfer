@@ -1,0 +1,11 @@
+
+running 1 test
+qwen3_f16_kv_ok case="english" error=0.0147857666015625 kl=0.00000022448510422103507 memory_fraction=0.5357223820734153
+qwen3_f16_kv_ok case="chinese_history" error=0.0146636962890625 kl=0.00000003634565780436259 memory_fraction=0.5357223820734153
+qwen3_f16_kv_ok case="thinking" error=0.021639347076416016 kl=0.00000004825245222076624 memory_fraction=0.5357223820734153
+test qwen3_f16_kv_storage_quality_chunking_and_allocation has been running for over 60 seconds
+qwen3_f16_kv_ok case="long_prefill" error=0.010928153991699219 kl=0.00000000011632823413336912 memory_fraction=0.5357223820734153
+test qwen3_f16_kv_storage_quality_chunking_and_allocation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 648.88s
+

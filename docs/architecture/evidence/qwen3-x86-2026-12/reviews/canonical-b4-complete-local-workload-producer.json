@@ -1,0 +1,44 @@
+{
+  "source": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "binaries": {
+    "quantinfer-cli": {
+      "path": "/tmp/quantinfer-canonical-runtime-target/release/quantinfer-cli",
+      "sha256": "60c9da550e9921e0f1a628a7282b9ca7a67c8efc190fc99cbd0a02d79981e757"
+    },
+    "quantinfer-convert": {
+      "path": "/tmp/quantinfer-canonical-runtime-target/release/quantinfer-convert",
+      "sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019"
+    }
+  },
+  "features": "default + cpu-simd",
+  "timestamp": "2026-12-19T19:21:26.971572+00:00",
+  "planned_affinity": [
+    4,
+    6,
+    8,
+    10
+  ],
+  "other_calibration_affinities": {
+    "old8e_awq": [
+      0
+    ],
+    "canonical_awq": [
+      2
+    ]
+  },
+  "exclusive_host_claim": false,
+  "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "reference": "3c591e6704056afc9a070ac5d2977138a04b1419",
+  "reference_cli": "/tmp/quantinfer-qwen3-workload-reference-target/release/quantinfer-cli",
+  "reference_cli_sha256": "866e3063582effca82d920c8cc5d0fdabc4a6c5c30e267e0e7db4d7dbd3ce542",
+  "started_at_utc": "2026-12-19T20:03:42.289036+00:00",
+  "driver_sha256": "163ed8032ec8a2340e65c5b21f2691c96bdf56348a08b8d719b12d7ec47a3a1a",
+  "sampler_sha256": "7456ea1f16306751480c7bd3155b6dc32798cd7b212677b5fa9562d3c4173c68",
+  "purpose": "Complete current-source15-artifact/19-case acceptance, all152 original process samples retained and fixed gates unchanged. Original cloud reference-stability failure remains separate.",
+  "state": "complete",
+  "output_directory": "/tmp/quantinfer-qwen3-acceptance/canonical-b4-complete-local-workload",
+  "frozen_runtime_target": "/tmp/quantinfer-canonical-runtime-target",
+  "freeze_rule": "Do not rebuild runtime CLI/converter or move this checkout while full measurement runs. Calibration release target is separately frozen.",
+  "exit_code": 0,
+  "completed_at_utc": "2026-12-19T21:12:31.778576+00:00"
+}

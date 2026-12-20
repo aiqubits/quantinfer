@@ -1,5 +1,10 @@
 # QuantInfer MVP baseline and current status
 
+The current Qwen3-0.6B / x86 delivery review, including source-bound results,
+retained failures and remaining acceptance gates, is tracked in
+[the delivery audit](qwen3-x86-delivery-audit.md). Historical stages below retain
+their original scope and do not imply acceptance of the final candidate.
+
 ## Runtime boundary
 
 The MVP uses QuantInfer-owned tensor and kernel contracts. The reference path

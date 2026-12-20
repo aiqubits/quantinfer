@@ -1,0 +1,21 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "feature_set": "gptq,awq,autoround,quantinfer/cpu-simd",
+  "timestamp_utc": "2026-12-19T19:12:01.205409+00:00",
+  "affinity": [
+    2
+  ],
+  "binaries": {
+    "quantinfer-convert": {
+      "path": "/tmp/quantinfer-quantized-reduction-diag-target/release/quantinfer-convert",
+      "sha256": "39e1a18a1d17bd37d2d0c2d809ed69a69f4fe24d2fa710544a6a3e4e43129cab"
+    },
+    "qwen3-acceptance-test": {
+      "path": "/tmp/quantinfer-quantized-reduction-diag-target/release/deps/qwen3_quantization_conformance-519a87f1b24cf1e5",
+      "sha256": "2716dab440105e3a94742caf5d74859b155211ed31a84d7d6c7584af03757747"
+    }
+  },
+  "source_archive_sha256": "4ecffc26521e19e6026978cda67dcfd1cac35c8515ad27266cb44de54e668f7c",
+  "note": "Frozen canonical reduction source. Default/SIMD workspaces use debug profile only; do not overwrite release converter while acceptance runs."
+}

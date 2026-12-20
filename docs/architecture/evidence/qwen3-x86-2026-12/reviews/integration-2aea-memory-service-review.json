@@ -1,0 +1,22 @@
+{
+  "source_head": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+  "actual_checkout": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+  "git_tree": "837f9fac9f82f7efb6489d677bde4a356eef9f0e",
+  "memory": {
+    "run": 50506545291,
+    "api_zip_sha256": "a9f03a554588831abc3e0a2757daaa25d08e597653aa22b9c8c8ac227bf2de4c",
+    "records_verified": 8,
+    "all_peak_below_unpadded_plan": true,
+    "retained_matches_payload_exactly": true,
+    "driver_hashes_verified": true
+  },
+  "service": {
+    "run": 50506545239,
+    "api_zip_sha256": "97ab2ec36b8303265dc16ad6ff2618636c60f62909e054d094432b1d59a41b05",
+    "driver_hashes_verified": true,
+    "active_stream_crosses_both_reloads": true,
+    "seconds": 301.63342367099995,
+    "requests": 128,
+    "disconnects": 32
+  }
+}

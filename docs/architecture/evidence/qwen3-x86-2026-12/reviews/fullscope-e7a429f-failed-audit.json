@@ -1,0 +1,18 @@
+{
+  "source_commit": "e7a429f70037d7d02b9b3de1fed53b5667a1dcf8",
+  "run": 50499428585,
+  "job": 155821770876,
+  "api_zip_sha256": "06b68c61a2f3b93cecbc9dc8d0368d8b0cdfdc7fda77f256708c47ef08368633",
+  "numerical_scope_passed": true,
+  "performance_passed": false,
+  "failed_metric": "profile_decode_ms",
+  "latency_ratio": 1.3995456326689348,
+  "limit": 1.35,
+  "reference_commit": "3cd5745116c3e5e6edf3ec20b943ddec201b4686",
+  "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+  "raw_samples_retained": true,
+  "cache_state": "uncontrolled",
+  "cause": "not established; do not infer shared-runner noise without raw diagnosis",
+  "reference_decode_spread": 1.0045738754380547,
+  "current_decode_spread": 1.0708912938753936
+}

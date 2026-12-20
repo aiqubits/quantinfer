@@ -1,0 +1,473 @@
+{
+  "source_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "actual_pr_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+  "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+  "f16_kv": {
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "run": 50538804092,
+    "passed": true,
+    "numeric_records_verified": 4,
+    "raw_processes_verified": 9,
+    "comparison": {
+      "passed": true,
+      "ratios": {
+        "model_load_ms": 1.0074436925520553,
+        "prefill_ms": 1.0156823289544428,
+        "ttft_ms": 1.0156822353873256,
+        "profile_decode_ms": 0.9833256798419052,
+        "profile_decode_tokens_per_sec": 1.0169570677344413,
+        "peak_rss_kib": 0.9216175903960605,
+        "resident_rss_kib": 0.9216175903960605
+      },
+      "failures": []
+    },
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "affinity": [
+      0
+    ],
+    "source_artifact_sha256": "d04640e2087664e846e58d515f3833501162f55e39ade4d4d2dc2f50b0dac276",
+    "scope": "F32 weights, native SINGLE-none, one physical core,2K paired storage. Explicit F16 KV only; no Q4+F16 orHTTP F16 claim."
+  },
+  "public_quality": {
+    "complete": false,
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+    "git_tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "variants_verified": 6,
+    "rows": [
+      {
+        "variant": "f32",
+        "perplexity_ratio": 0.9999999717032773,
+        "correct": 22,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 9.25421863193776e-05,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "9b2d1ce846b44be11cf5a1cd697258e0683e3da7438b6fe7fa9ab50941d83b45"
+      },
+      {
+        "variant": "mixed",
+        "perplexity_ratio": 0.9982283346758233,
+        "correct": 23,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 3.0250838219043263,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "403f07ecca14fd1a06575a026304715ba3262004a701e505556013f326f5076d"
+      },
+      {
+        "variant": "q4_0",
+        "perplexity_ratio": 1.174255893362646,
+        "correct": 23,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 11.94570535449251,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "e5d15fc2218563f4ff70331ec24c0559e69bfb27908830dad3bc2ef5b0f81f4d"
+      },
+      {
+        "variant": "q4_k",
+        "perplexity_ratio": 1.1395011526411964,
+        "correct": 24,
+        "normalized_correct": 22,
+        "maximum_token_nll_error": 5.014281495792424,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "8550934056904a58826ee705eff5235fa5572f72b81eb7f5b5574ac4dc2d28f1"
+      },
+      {
+        "variant": "q5_k",
+        "perplexity_ratio": 1.078440536812766,
+        "correct": 23,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 4.937157738501433,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "146c930183311dd03123295cc70e541494bb2d6d3b8c93bb5300973ba7462aea"
+      },
+      {
+        "variant": "q8_0",
+        "perplexity_ratio": 0.9983137057035023,
+        "correct": 22,
+        "normalized_correct": 23,
+        "maximum_token_nll_error": 0.6400981871890927,
+        "tokens_verified": 2433,
+        "nonprojection_hashes_verified": 115,
+        "report_sha256": "4413235e1c4cee33690408781afc2476bc7ef6bdbfc452e4e8caae8fb217a124"
+      }
+    ],
+    "mixed_budget_audit_pending": false,
+    "mixed_budget_audit": {
+      "projection_counts": {
+        "q4_k": 46,
+        "q5_k": 41,
+        "q6_k": 66,
+        "q8_0": 43
+      },
+      "fixed_bytes": 1244921856,
+      "selected_bytes": 1584914432,
+      "budget_bytes": 1584921856,
+      "weighted_sse": 305.0239371891031,
+      "package_parity": true,
+      "raw_imatrix_hash_verified": true,
+      "source_hashes_verified": 196,
+      "negative_budget_and_frontier_logs_verified": true
+    },
+    "all311_inventory_comparisons": [
+      {
+        "variant": "f32",
+        "all311_inventory_entries_identical_prior_b4": true
+      },
+      {
+        "variant": "mixed",
+        "all311_inventory_entries_identical_prior_b4": true
+      },
+      {
+        "variant": "q4_0",
+        "all311_inventory_entries_identical_prior_b4": true
+      },
+      {
+        "variant": "q4_k",
+        "all311_inventory_entries_identical_prior_b4": true
+      },
+      {
+        "variant": "q5_k",
+        "all311_inventory_entries_identical_prior_b4": true
+      },
+      {
+        "variant": "q8_0",
+        "all311_inventory_entries_identical_prior_b4": true
+      }
+    ],
+    "run": 50538804079,
+    "still_pending": [
+      "q6_k"
+    ],
+    "original_api_artifacts_verified": [
+      {
+        "id": 17331135988,
+        "name": "qwen3-public-quality-q5_k",
+        "digest": "sha256:3ccfca7ca324cd0b058b076863bdf7b6319bc475c9ae47f56edff7d24c489357",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17330835789,
+        "name": "qwen3-public-quality-f32",
+        "digest": "sha256:fb30a26b39ace36d4c46882bf8fb07bc6dcaf30f06781a029d7aaa0b679a751c",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17330780795,
+        "name": "qwen3-public-quality-q4_k",
+        "digest": "sha256:13e4dde436cf6138def65f62591d4c7b4743bb719e281f36fc65dd72c3331975",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17330396365,
+        "name": "qwen3-public-reference-logs",
+        "digest": "sha256:b74faada087ffeb7ec43bb63accc582dc868dbd4872c36d3dd78005acbca2d27",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17330327806,
+        "name": "qwen3-public-quality-q8_0",
+        "digest": "sha256:60ace87d06c6d60920c595b8f73c106f70e2f22cd089b89f9fce9e71ab4a8b7e",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17330272361,
+        "name": "qwen3-public-reference",
+        "digest": "sha256:b01019481286772accba9ac0678f876c2eae3557b36e9e6a5046af554d29d3a8",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17329384737,
+        "name": "qwen3-public-quality-q4_0",
+        "digest": "sha256:2fd25b7e11274d6b4ae75366f2fb4994f04ff5107b2abd11d2009719df574153",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      },
+      {
+        "id": 17332616330,
+        "name": "qwen3-public-quality-mixed",
+        "digest": "sha256:7a03fa9bba6d810710ccaa169efa16368f431a8db457fc4ae71c116292b6e810",
+        "expires_at": "2027-03-19T20:57:19Z",
+        "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+        "run": 50538804079
+      }
+    ]
+  },
+  "exact_failed_CI_container_local_measurement": {
+    "run": 50538804088,
+    "artifact_id": null,
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "passed": true,
+    "scope": "q4_0-single-lz4,q4_0-single-zstd",
+    "raw_processes_verified": 16,
+    "host": {
+      "kernel": "6.18.58.1-microsoft-standard-WSL2",
+      "architecture": "x86_64",
+      "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+      "affinity": [
+        4,
+        6
+      ],
+      "loadavg": [
+        1.126953125,
+        1.044921875,
+        1.353515625
+      ],
+      "cgroup_cpu_max": "max 100000",
+      "cpus": [
+        {
+          "cpu": 4,
+          "scaling_governor": null,
+          "scaling_min_freq": null,
+          "scaling_max_freq": null
+        },
+        {
+          "cpu": 6,
+          "scaling_governor": null,
+          "scaling_min_freq": null,
+          "scaling_max_freq": null
+        }
+      ]
+    },
+    "limits": {
+      "latency_ratio": 1.35,
+      "minimum_throughput_ratio": 0.7,
+      "memory_ratio": 1.1,
+      "sample_max_min": 1.25,
+      "steal_fraction": 0.01
+    },
+    "results": [
+      {
+        "case": "q4_0-single-lz4-26-t2",
+        "status": "passed",
+        "failures": [],
+        "medians": {
+          "reference": {
+            "model_load_ms": 2509.773252,
+            "prefill_ms": 705.022866,
+            "ttft_ms": 705.208045,
+            "profile_decode_ms": 479.21342300000003,
+            "profile_decode_tokens_per_sec": 14.607270297601826,
+            "peak_rss_kib": 1285344,
+            "resident_rss_kib_after_load": 951940,
+            "kv_cache_allocated_bytes": 9633792,
+            "workspace_allocated_bytes": 168,
+            "kv_cache_bytes": 7798784,
+            "kv_cache_capacity_bytes": 9633792
+          },
+          "current": {
+            "model_load_ms": 2328.138914,
+            "prefill_ms": 696.60063,
+            "ttft_ms": 696.774943,
+            "profile_decode_ms": 474.035058,
+            "profile_decode_tokens_per_sec": 14.766840304035066,
+            "peak_rss_kib": 1285448,
+            "resident_rss_kib_after_load": 952056,
+            "kv_cache_allocated_bytes": 9633792,
+            "workspace_allocated_bytes": 168,
+            "kv_cache_bytes": 7798784,
+            "kv_cache_capacity_bytes": 9633792
+          }
+        },
+        "current_over_reference": {
+          "model_load_ms": 0.9276291840885393,
+          "prefill_ms": 0.9880539534160301,
+          "ttft_ms": 0.9880416820826258,
+          "profile_decode_ms": 0.9891940318207655,
+          "profile_decode_tokens_per_sec": 1.0109240127130008,
+          "peak_rss_kib": 1.0000809121916001,
+          "resident_rss_kib_after_load": 1.0001218564195222,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        },
+        "timing_samples": {
+          "reference": {
+            "model_load_ms": [
+              2509.773252,
+              2561.1322689999997,
+              2273.387307
+            ],
+            "prefill_ms": [
+              763.427137,
+              705.022866,
+              702.5321700000001
+            ],
+            "ttft_ms": [
+              763.603519,
+              705.208045,
+              702.7119590000001
+            ],
+            "profile_decode_ms": [
+              518.150732,
+              479.21342300000003,
+              477.27723199999997
+            ],
+            "profile_decode_tokens_per_sec": [
+              13.509582381522142,
+              14.607270297601826,
+              14.666528236989105
+            ]
+          },
+          "current": {
+            "model_load_ms": [
+              2520.418174,
+              2293.875635,
+              2328.138914
+            ],
+            "prefill_ms": [
+              719.1301289999999,
+              696.60063,
+              691.900425
+            ],
+            "ttft_ms": [
+              719.332419,
+              696.774943,
+              692.074871
+            ],
+            "profile_decode_ms": [
+              498.59563499999996,
+              474.035058,
+              467.25057599999997
+            ],
+            "profile_decode_tokens_per_sec": [
+              14.039432976584322,
+              14.766840304035066,
+              14.981254940175827
+            ]
+          }
+        }
+      },
+      {
+        "case": "q4_0-single-zstd-26-t2",
+        "status": "passed",
+        "failures": [],
+        "medians": {
+          "reference": {
+            "model_load_ms": 3775.0323369999996,
+            "prefill_ms": 710.844208,
+            "ttft_ms": 711.0265449999999,
+            "profile_decode_ms": 492.231109,
+            "profile_decode_tokens_per_sec": 14.220962210659465,
+            "peak_rss_kib": 1287788,
+            "resident_rss_kib_after_load": 954380,
+            "kv_cache_allocated_bytes": 9633792,
+            "workspace_allocated_bytes": 168,
+            "kv_cache_bytes": 7798784,
+            "kv_cache_capacity_bytes": 9633792
+          },
+          "current": {
+            "model_load_ms": 3945.8839719999996,
+            "prefill_ms": 692.572933,
+            "ttft_ms": 692.756298,
+            "profile_decode_ms": 469.58117799999997,
+            "profile_decode_tokens_per_sec": 14.906900719091428,
+            "peak_rss_kib": 1287680,
+            "resident_rss_kib_after_load": 954396,
+            "kv_cache_allocated_bytes": 9633792,
+            "workspace_allocated_bytes": 168,
+            "kv_cache_bytes": 7798784,
+            "kv_cache_capacity_bytes": 9633792
+          }
+        },
+        "current_over_reference": {
+          "model_load_ms": 1.0452583235712822,
+          "prefill_ms": 0.9742963721243404,
+          "ttft_ms": 0.9743044094085124,
+          "profile_decode_ms": 0.9539851695964222,
+          "profile_decode_tokens_per_sec": 1.0482343246730388,
+          "peak_rss_kib": 0.9999161352645001,
+          "resident_rss_kib_after_load": 1.0000167648106624,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        },
+        "timing_samples": {
+          "reference": {
+            "model_load_ms": [
+              3736.267725,
+              3811.173428,
+              3775.0323369999996
+            ],
+            "prefill_ms": [
+              738.4087350000001,
+              702.8222880000001,
+              710.844208
+            ],
+            "ttft_ms": [
+              738.594967,
+              703.0010599999999,
+              711.0265449999999
+            ],
+            "profile_decode_ms": [
+              492.231109,
+              495.35853299999997,
+              471.91654900000003
+            ],
+            "profile_decode_tokens_per_sec": [
+              14.220962210659465,
+              14.131178800143935,
+              14.833131016136498
+            ]
+          },
+          "current": {
+            "model_load_ms": [
+              3765.33206,
+              4030.0858399999997,
+              3945.8839719999996
+            ],
+            "prefill_ms": [
+              691.749415,
+              703.76282,
+              692.572933
+            ],
+            "ttft_ms": [
+              691.918744,
+              703.942008,
+              692.756298
+            ],
+            "profile_decode_ms": [
+              478.600521,
+              468.819411,
+              469.58117799999997
+            ],
+            "profile_decode_tokens_per_sec": [
+              14.62597655634395,
+              14.931122380510818,
+              14.906900719091428
+            ]
+          }
+        }
+      }
+    ],
+    "measured_source_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "source_and_binaries_unchanged": true,
+    "actual_same_CI_inputs_and_effective_two_workers": true,
+    "both_artifact_inventories_identical_original_failed_CI": true,
+    "affinity": [
+      4,
+      6
+    ],
+    "comparison_scope": "Additional complete8-sample measurement of each exact failed CI case with original limits; does not replace full15/19 evidence, erase original CI failures, establish failure cause or claim universal performance."
+  },
+  "scope": "Partial current-source supplement: Q6_K public variant, AWQ/GPTQ and full36/2K still pending. Original CI failures remain unchanged; local exact-case evidence supplements the complete workload evidence."
+}

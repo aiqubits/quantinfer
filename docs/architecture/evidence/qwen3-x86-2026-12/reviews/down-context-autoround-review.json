@@ -1,0 +1,69 @@
+{
+  "records": [
+    {
+      "algorithm": "autoround",
+      "source_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+      "run": 50538804185,
+      "passed": true,
+      "independent_f32_error": 7.301568984985352e-05,
+      "calibration_rows": 319,
+      "source_tensors_verified": 311,
+      "quantized_projections_verified": 196,
+      "unchanged_nonprojection_payloads": 115,
+      "single_package_snapshots_verified": 2,
+      "budget_rejections": 2,
+      "top10": [
+        8,
+        8,
+        8,
+        9,
+        9,
+        8
+      ],
+      "kl": [
+        0.1395677678073071,
+        1.8223894991180987e-05,
+        0.0019776124780205365,
+        0.05209624192418705,
+        0.00018671747424595366,
+        0.04787026884457434
+      ],
+      "producer_executable_sha256": "d48ee36d30e699e24db5cd576e95abe80eaf34ace122236fb65ef488305a9697",
+      "report_sha256": "44e5d7f409da59b577ec078cc7f1be2a1c9145f34601e733bedb49dd78a00ace",
+      "artifact_identity_scope": "complete logical tensor payload SHA-256 map; whole-file output digest not recorded by this acceptance harness",
+      "serialization_note": "Outer report rereads and serializes the standalone report; exact structure, strings, integer gates and payload hashes checked; F64 formatting roundtrips compared at1e-14 relative/1e-18 absolute without changing quality limits."
+    }
+  ],
+  "final_candidate_awq_pending": true,
+  "actual_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+  "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+  "iterations_verified": 32,
+  "prior_b4_payload_comparison": {
+    "same": 196,
+    "total": 196
+  },
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "requested_isa": "Avx512",
+    "effective_isa": "Avx512",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx512",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "artifact_id": 17331057492,
+  "zip_sha256": "1121a8971af9667bfd60e9df9e83e757cd2399f9c7909138932b8cddf4557fdb",
+  "gptq_current_source_pending": true
+}

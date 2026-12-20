@@ -1,0 +1,43 @@
+
+running 1 test
+test default_qwen3_qif_publication_preserves_all_weights_prompt_logits_generation_and_kv has been running for over 60 seconds
+qwen3_native_qif_ok variant=f32 profile=single codec=none
+qwen3_native_qif_ok variant=f32 profile=single codec=zstd
+qwen3_native_qif_ok variant=f32 profile=single codec=lz4
+qwen3_native_qif_ok variant=f32 profile=package codec=none
+qwen3_native_qif_ok variant=f32 profile=package codec=zstd
+qwen3_native_qif_ok variant=f32 profile=package codec=lz4
+qwen3_native_qif_ok variant=q8_0 profile=single codec=none
+qwen3_native_qif_ok variant=q8_0 profile=single codec=zstd
+qwen3_native_qif_ok variant=q8_0 profile=single codec=lz4
+qwen3_native_qif_ok variant=q8_0 profile=package codec=none
+qwen3_native_qif_ok variant=q8_0 profile=package codec=zstd
+qwen3_native_qif_ok variant=q8_0 profile=package codec=lz4
+qwen3_native_qif_ok variant=q4_0 profile=single codec=none
+qwen3_native_qif_ok variant=q4_0 profile=single codec=zstd
+qwen3_native_qif_ok variant=q4_0 profile=single codec=lz4
+qwen3_native_qif_ok variant=q4_0 profile=package codec=none
+qwen3_native_qif_ok variant=q4_0 profile=package codec=zstd
+qwen3_native_qif_ok variant=q4_0 profile=package codec=lz4
+qwen3_native_qif_ok variant=q4_k profile=single codec=none
+qwen3_native_qif_ok variant=q4_k profile=single codec=zstd
+qwen3_native_qif_ok variant=q4_k profile=single codec=lz4
+qwen3_native_qif_ok variant=q4_k profile=package codec=none
+qwen3_native_qif_ok variant=q4_k profile=package codec=zstd
+qwen3_native_qif_ok variant=q4_k profile=package codec=lz4
+qwen3_native_qif_ok variant=q5_k profile=single codec=none
+qwen3_native_qif_ok variant=q5_k profile=single codec=zstd
+qwen3_native_qif_ok variant=q5_k profile=single codec=lz4
+qwen3_native_qif_ok variant=q5_k profile=package codec=none
+qwen3_native_qif_ok variant=q5_k profile=package codec=zstd
+qwen3_native_qif_ok variant=q5_k profile=package codec=lz4
+qwen3_native_qif_ok variant=q6_k profile=single codec=none
+qwen3_native_qif_ok variant=q6_k profile=single codec=zstd
+qwen3_native_qif_ok variant=q6_k profile=single codec=lz4
+qwen3_native_qif_ok variant=q6_k profile=package codec=none
+qwen3_native_qif_ok variant=q6_k profile=package codec=zstd
+qwen3_native_qif_ok variant=q6_k profile=package codec=lz4
+test default_qwen3_qif_publication_preserves_all_weights_prompt_logits_generation_and_kv ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1645.38s
+

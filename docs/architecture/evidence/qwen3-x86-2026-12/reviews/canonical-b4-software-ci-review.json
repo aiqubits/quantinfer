@@ -1,0 +1,21 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "pr_run": 50528103166,
+  "push_run": 50528005217,
+  "all7_passed_both": true,
+  "actual_isa_tested": [
+    "Scalar",
+    "Avx2",
+    "Avx512"
+  ],
+  "scope": "Original selected lines from completed PR CPU-simd job155908211616; not full log",
+  "excerpt": [
+    "2026-12-19T19:13:18.7483680Z test tests::x86_output_row_quantized_blocks_are_bit_exact_across_storage_and_isa ... ok",
+    "2026-12-19T19:13:18.7661837Z test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s",
+    "2026-12-19T19:13:18.7684096Z verified fixed Q4/Q8 reduction tree on Avx2",
+    "2026-12-19T19:13:18.7684395Z verified fixed Q4/Q8 reduction tree on Avx512",
+    "2026-12-19T19:13:18.7686550Z test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s"
+  ]
+}

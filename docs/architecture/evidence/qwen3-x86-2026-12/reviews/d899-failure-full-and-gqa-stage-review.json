@@ -1,0 +1,404 @@
+{
+  "status": "new_GQA_candidate_pending_real_model_acceptance",
+  "pr": 53,
+  "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+  "actual_PR_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+  "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+  "source_review": 6426898839,
+  "test_only_independent_reproduction_commit": "06651bd15527181e0678771adb6c7d561f373628",
+  "prior_d899_AWQ_local": {
+    "source_head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "session": 94940,
+    "exit_code": 101,
+    "passed": false,
+    "private_candidate_only": true,
+    "source_tensors_verified": 311,
+    "private_projection_records": 196,
+    "private_normalization_records": 56,
+    "payload_verification_reached": false,
+    "container_parity_reached": false,
+    "budget_acceptance_reached": false,
+    "published_model_exists": false,
+    "calibration_rows": 831,
+    "grid": 40,
+    "top10": [
+      7,
+      8,
+      8,
+      9,
+      5,
+      5
+    ],
+    "KL": [
+      0.021689080089275576,
+      5.900215033050655e-05,
+      0.01909280617518691,
+      0.06118968436582395,
+      0.0004954721010149819,
+      0.1302957504586873
+    ],
+    "backend": {
+      "architecture": "x86_64",
+      "os": "linux",
+      "cpu_model": "12th Gen Intel(R) Core(TM) i7-12700",
+      "requested_isa": "Avx2",
+      "effective_isa": "Avx2",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "float_native": {
+        "isa": "Avx2",
+        "kernel": "f32_scaled_add"
+      },
+      "q4_output_rows": {
+        "isa": "Avx2",
+        "kernel": "q4_0_output_dot"
+      },
+      "q8_output_rows": {
+        "isa": "Avx2",
+        "kernel": "q8_0_output_dot"
+      }
+    },
+    "producer": {
+      "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+      "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+      "feature_set": "gptq,awq,autoround,quantinfer/cpu-simd",
+      "affinity": [
+        12
+      ],
+      "binaries": {
+        "quantinfer-convert": {
+          "path": "/tmp/quantinfer-awq-down-context-target/release/quantinfer-convert",
+          "sha256": "df0e92b328ba6fb92af0843609e544dd19fcc7a212770eb509237904d01ad2b3",
+          "archived_sha256": "df0e92b328ba6fb92af0843609e544dd19fcc7a212770eb509237904d01ad2b3"
+        },
+        "qwen3-acceptance-test": {
+          "path": "/tmp/quantinfer-awq-down-context-target/release/deps/qwen3_quantization_conformance-519a87f1b24cf1e5",
+          "sha256": "4708e0d8279019b3c66d092501e8eac02c26d1bbbaf5c226ac0759ae0d65946b",
+          "archived_sha256": "4708e0d8279019b3c66d092501e8eac02c26d1bbbaf5c226ac0759ae0d65946b"
+        }
+      },
+      "source_archive_sha256": "1f8958bbf9d462b3bef3e4e0df350053a1c573a8d1d3a8c9fc7482a86010d181",
+      "model_source_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+      "reference_sha256": "f3d7d06fbc57f8f99157505b3275db8c15fee5c233e6e58b13faecd3941ca5c6",
+      "dataset_files": {
+        "preparation.json": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a",
+        "calibration-tokens.jsonl": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191",
+        "holdout-tokens.jsonl": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc",
+        "awq_calibration-tokens.jsonl": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce"
+      },
+      "algorithm": "awq",
+      "run_directory": "/tmp/quantinfer-qwen3-acceptance/calibrated-down-context-d899f01-awq",
+      "source_checkpoint": "Qwen/Qwen3-0.6B",
+      "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "parameters": "original4bit/group32/maxcontext96/831rows/grid40/refinedSignedF16/KL0.5/Top10>=6; six original holdouts unchanged",
+      "started_at_utc": "2026-12-19T21:19:13.223432+00:00",
+      "launch_state": "complete",
+      "freeze_rule": "Do not rebuild down-context release converter/test or move its source checkout while this acceptance runs. Old b4 release target and checkout remain independently frozen until70912 ends.",
+      "build_logs": [
+        "/tmp/quantinfer-down-context-release-build.log",
+        "/tmp/quantinfer-down-context-release-test-build.log"
+      ],
+      "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1\n",
+      "exit_code": 101,
+      "completed_at_utc": "2026-12-19T22:42:34.209053+00:00"
+    },
+    "b4_projection_payloads_equal": 19,
+    "quality_report_sha256": "0f3be3b43b4b6a88934a825093f07fa6dc4fd16ce7958e44ac4fc1273b8a2588",
+    "scope": "Failed exact frozen original real-model gates; no release acceptance, no actual accepted artifact parity or budgets. Fixed Down synthetic regression is separate from whole-model quality."
+  },
+  "prior_d899_AWQ_remote": {
+    "passed": false,
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "run": 50538804185,
+    "job": 155941688632,
+    "artifact_id": 17334283386,
+    "ZIP_sha256": "59a5047bf73540a3292ed4e66078ea050f6bc0b51c85b4f53d1c91e3669770b7",
+    "source_tensors_verified": 311,
+    "private_projections": 196,
+    "private_normalizations": 56,
+    "all196_local_AVX2_and_remote_AVX512_payloads_equal": true,
+    "all56_normalizations_equal": true,
+    "all6_original_holdout_metrics_equal": true,
+    "top10": [
+      7,
+      8,
+      8,
+      9,
+      5,
+      5
+    ],
+    "KL": [
+      0.021689080089275576,
+      5.900215033050655e-05,
+      0.01909280617518691,
+      0.06118968436582395,
+      0.0004954721010149819,
+      0.1302957504586873
+    ],
+    "backend": {
+      "architecture": "x86_64",
+      "os": "linux",
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "requested_isa": "Avx512",
+      "effective_isa": "Avx512",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "float_native": {
+        "isa": "Avx512",
+        "kernel": "f32_scaled_add"
+      },
+      "q4_output_rows": {
+        "isa": "Avx512",
+        "kernel": "q4_0_output_dot"
+      },
+      "q8_output_rows": {
+        "isa": "Avx512",
+        "kernel": "q8_0_output_dot"
+      }
+    },
+    "payload_verification_reached": false,
+    "artifact_parity_reached": false,
+    "budget_acceptance_reached": false,
+    "scope": "Original quality failure preserved; no accepted/published model. Synthetic GQA feature on later source is separate; no claim that this failure proves its root cause."
+  },
+  "prior_d899_full": {
+    "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "actual_checkout": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+    "tree": "91ef6d5191036aead8b5d46dfc6fd71f092771d4",
+    "run": 50539305672,
+    "passed": true,
+    "scope": {
+      "schema_version": 1,
+      "passed": true,
+      "scope": "full",
+      "source_commit": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+      "model_id": "Qwen/Qwen3-0.6B",
+      "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "native_qif_combinations": 36,
+      "native_qif_variants": [
+        "f32",
+        "q8_0",
+        "q4_0",
+        "q4_k",
+        "q5_k",
+        "q6_k"
+      ],
+      "k_qif_comparisons": 6,
+      "sequence_prompt_tokens": {
+        "english": 26,
+        "chinese_history": 46,
+        "thinking": 15,
+        "long_prefill": 2048
+      },
+      "cpu_execution": {
+        "f32": {
+          "records": 12,
+          "isas": [
+            "Avx2",
+            "Avx512",
+            "Scalar"
+          ],
+          "long_prompt_tokens": 256,
+          "requested_threads": [
+            1,
+            4
+          ]
+        },
+        "q8_0": {
+          "records": 12,
+          "isas": [
+            "Avx2",
+            "Avx512",
+            "Scalar"
+          ],
+          "long_prompt_tokens": 256,
+          "requested_threads": [
+            1,
+            4
+          ]
+        },
+        "q4_0": {
+          "records": 12,
+          "isas": [
+            "Avx2",
+            "Avx512",
+            "Scalar"
+          ],
+          "long_prompt_tokens": 256,
+          "requested_threads": [
+            1,
+            4
+          ]
+        }
+      },
+      "report_sha256": {
+        "qwen3-native-qif-quality.json": "0864371daea20cba0d88373dfb16cf2b239eb09f559080fa8c84bd748759f83b",
+        "qwen3-k-quant-quality.json": "eb1d681b26ace7ab3d9cbdb563d3d8379d738260bacac265b2b2af10d7d56117",
+        "qwen3-sequence-quality.json": "8b1c502843172775e684b2039007511522f43500267b60d2c7c4a28795c4c60e",
+        "qwen3-f32-cpu-execution.json": "dfabbcd520a96a907fc2c49436d84cc2a83308c216e938067e585a8df41d63ee",
+        "qwen3-q8_0-cpu-execution.json": "2090d84584b63ce911cc02940a5987294f2cb46beffb0b1ee67b8e37f9179117",
+        "qwen3-q4_0-cpu-execution.json": "edcb747d7cba9d53a764bb01d53b702f8d0ef186799306e5ff1643f53c80c653"
+      }
+    },
+    "cpu_numerical": [
+      {
+        "variant": "f32",
+        "rows": 12,
+        "max_logit_error": 0.0,
+        "max_kv_error": 0.0
+      },
+      {
+        "variant": "q8_0",
+        "rows": 12,
+        "max_logit_error": 0.0,
+        "max_kv_error": 0.0
+      },
+      {
+        "variant": "q4_0",
+        "rows": 12,
+        "max_logit_error": 0.0,
+        "max_kv_error": 0.0
+      }
+    ],
+    "old_paired_processes_verified": 18,
+    "old_paired": [
+      {
+        "variant": "f32",
+        "cpu": "Intel(R) Xeon(R) 6973P-C",
+        "ratios": {
+          "prefill_ms": 0.4935884860767845,
+          "ttft_ms": 0.4936248713104841,
+          "profile_decode_ms": 0.6932911021291219,
+          "profile_decode_tokens_per_sec": 1.4431192660550458,
+          "peak_rss_kib": 0.8974341775410924
+        }
+      },
+      {
+        "variant": "q8_0",
+        "cpu": "Intel(R) Xeon(R) 6973P-C",
+        "ratios": {
+          "prefill_ms": 0.684589638458714,
+          "ttft_ms": 0.6846003212712597,
+          "profile_decode_ms": 0.7633368871280248,
+          "profile_decode_tokens_per_sec": 1.3102815177478582,
+          "peak_rss_kib": 0.8221178422729394
+        }
+      },
+      {
+        "variant": "q4_0",
+        "cpu": "Intel(R) Xeon(R) 6973P-C",
+        "ratios": {
+          "prefill_ms": 0.1758485190436468,
+          "ttft_ms": 0.1759137049819773,
+          "profile_decode_ms": 0.2726891545341698,
+          "profile_decode_tokens_per_sec": 3.66821499668215,
+          "peak_rss_kib": 0.7426139855754155
+        }
+      }
+    ],
+    "memory_records_verified": 8,
+    "service_seconds": 308.26786873400033,
+    "service_requests": 132,
+    "service_disconnects": 33,
+    "active512_reload_verified": true,
+    "api_artifact": {
+      "id": 17334576494,
+      "sha256": "c4101e75dabf7ed1381b1e3d360e90c575de98249090ed289b1fc0de193963a5"
+    },
+    "cpu_matrix_output_rows": false,
+    "note": "Direct d899 runtime/full conformance; separate from failed d899 local AWQ quality. Actual CPU dispatch long inputs are256; independent sequence long input is2048."
+  },
+  "GQA_fixture_sha256": "74c306654062af0cb1ccefb01a451caf4e8793cc3631197ca21d2d3b18400a52",
+  "GQA_synthetic_actual_Rust_all40_losses_checked": true,
+  "software_tests_passed": 48,
+  "external_model_tests_ignored_in_software_run": 6,
+  "named_GQA_tests_actually_executed": 3,
+  "release_Clippy_fmt_Torch_YAML30bashblocks": "passed",
+  "actual_default_programs": {
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "PR": 53,
+    "actual_PR_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "actual_PR_tree_equal": true,
+    "build_command": "CARGO_TARGET_DIR=/tmp/quantinfer-gqa-default-target cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd",
+    "fresh_actual_build_exit_code": 0,
+    "binaries": [
+      {
+        "name": "quantinfer-cli",
+        "old_path": "/tmp/quantinfer-k-numerics-default-target/release/quantinfer-cli",
+        "new_path": "/tmp/quantinfer-gqa-default-target/release/quantinfer-cli",
+        "sha256": "60c9da550e9921e0f1a628a7282b9ca7a67c8efc190fc99cbd0a02d79981e757",
+        "bytes": 9417672,
+        "byte_equal": true
+      },
+      {
+        "name": "quantinfer-convert",
+        "old_path": "/tmp/quantinfer-k-numerics-default-target/release/quantinfer-convert",
+        "new_path": "/tmp/quantinfer-gqa-default-target/release/quantinfer-convert",
+        "sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019",
+        "bytes": 5636672,
+        "byte_equal": true
+      }
+    ],
+    "passed": true,
+    "limits": "Only SIMD CLI+default converter. New AWQ producer differs and must pass its own real-model quality/container/budget gates. Raw runtime/model reports retain actual original source; no relabel.",
+    "as_of_utc": "2026-12-19T22:58:37.091108+00:00"
+  },
+  "new_local_AWQ_session": 28961,
+  "new_local_AWQ_launch_provenance": {
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "feature_set": "gptq,awq,autoround,quantinfer/cpu-simd",
+    "affinity": [
+      12
+    ],
+    "binaries": {
+      "quantinfer-convert": {
+        "path": "/tmp/quantinfer-awq-gqa-target/release/quantinfer-convert",
+        "sha256": "4972a82b2a5df793dfd014842081b3f045bcc1339e502e1c30c90319782fa752",
+        "archived_sha256": "4972a82b2a5df793dfd014842081b3f045bcc1339e502e1c30c90319782fa752"
+      },
+      "qwen3-acceptance-test": {
+        "path": "/tmp/quantinfer-awq-gqa-target/release/deps/qwen3_quantization_conformance-519a87f1b24cf1e5",
+        "sha256": "429dd56c619a9566182d099729da500ca36b24006fbccb64f45588c349a2a716",
+        "archived_sha256": "429dd56c619a9566182d099729da500ca36b24006fbccb64f45588c349a2a716"
+      }
+    },
+    "source_archive_sha256": "7d2589bf7b2f1e1339870d17d3839d278d1b46065c76cb019449c386e9cd14a8",
+    "model_source_sha256": "c3184a0286289ae3b1e5107d3562615faf15035f1670a83613c0d23abac76c44",
+    "reference_sha256": "f3d7d06fbc57f8f99157505b3275db8c15fee5c233e6e58b13faecd3941ca5c6",
+    "dataset_files": {
+      "preparation.json": "5f70433b52b605014c6768e47b04c237f7bc7b3b6dcde9b121447121d4bcd69a",
+      "calibration-tokens.jsonl": "427094d5a7e1c9104019b43d750493f29d8188fb25c7f5981135c528d768f191",
+      "holdout-tokens.jsonl": "faf575c90cc674035e0e333c9c2d345684ed283ce92db41ac290a54b62a780cc",
+      "awq_calibration-tokens.jsonl": "c21cb8064d18f400b29073a0ff4aa89f5ae73e86cc51125a9df702256c8a09ce"
+    },
+    "algorithm": "awq",
+    "run_directory": "/tmp/quantinfer-qwen3-acceptance/calibrated-gqa-ce1632b-awq",
+    "source_checkpoint": "Qwen/Qwen3-0.6B",
+    "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "parameters": "original4bit/group32/maxcontext96/831rows/grid40/refinedSignedF16/KL0.5/Top10>=6; six original holdouts unchanged; shared GQA V/O scale stage added for head_dim128/repeats2",
+    "started_at_utc": "2026-12-19T22:55:53.897111+00:00",
+    "launch_state": "running",
+    "freeze_rule": "Do not rebuild GQA release converter/test or move its clean ce1632b source checkout until this acceptance terminates. Original failure programs/reports remain preserved.",
+    "build_logs": [
+      "/tmp/quantinfer-down-context-release-build.log",
+      "/tmp/quantinfer-down-context-release-test-build.log"
+    ],
+    "toolchain": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1\n"
+  },
+  "runs": {
+    "push_CI": 50550588173,
+    "PR_CI": 50550653643,
+    "calibration": 50550653583,
+    "workload": 50550653766,
+    "public": 50550653546,
+    "F16_KV": 50550653688,
+    "service": 50550653743,
+    "memory": 50550653678
+  },
+  "limits": "GQA synthetic improvement is not proof of prior model-failure root cause or current model acceptance. Source reports retain original SHAs; only actual default CLI+converter are byte-equal. Old cloud stability failures/timeouts and all model failures remain failed."
+}

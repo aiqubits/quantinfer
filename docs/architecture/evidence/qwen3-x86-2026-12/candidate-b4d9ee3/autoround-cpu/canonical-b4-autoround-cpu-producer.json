@@ -1,0 +1,17 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "exe": "/tmp/quantinfer-canonical-runtime-target/release/deps/qwen3_cpu_execution-5a7d3559b05f7869",
+  "exe_sha256": "cb3fbd45004dba26fa2d86a5e5dba82b91395aa6d1dcaec22f992bbd600e880b",
+  "model": "/tmp/quantinfer-qwen3-acceptance/calibrated-canonical-b4d9ee3/autoround-model.qif",
+  "model_sha256": "8df7b5e9a9a1aacac2d2a37a5a4aa7ac7e357113168a2ee2f2ed5e2e7e16655d",
+  "affinity": [
+    4,
+    6,
+    8,
+    10
+  ],
+  "samples_per_case": 1,
+  "started_at_utc": "2026-12-19T19:40:30.719409+00:00",
+  "exit_code": 0,
+  "completed_at_utc": "2026-12-19T19:42:28.954948+00:00"
+}

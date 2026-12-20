@@ -1,0 +1,547 @@
+{
+  "run": 50528103176,
+  "artifact_id": null,
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "passed": true,
+  "scope": "q4_0-single-lz4,q4_0-single-zstd,q4_0-package-none,q4_0-package-lz4,q4_0-package-zstd",
+  "raw_processes_verified": 40,
+  "host": {
+    "kernel": "7.0.0-1024-azure",
+    "architecture": "x86_64",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "affinity": [
+      0,
+      2
+    ],
+    "loadavg": [
+      4.02880859375,
+      2.00048828125,
+      0.77978515625
+    ],
+    "cgroup_cpu_max": null,
+    "cpus": [
+      {
+        "cpu": 0,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      },
+      {
+        "cpu": 2,
+        "scaling_governor": null,
+        "scaling_min_freq": null,
+        "scaling_max_freq": null
+      }
+    ]
+  },
+  "limits": {
+    "latency_ratio": 1.35,
+    "minimum_throughput_ratio": 0.7,
+    "memory_ratio": 1.1,
+    "sample_max_min": 1.25,
+    "steal_fraction": 0.01
+  },
+  "results": [
+    {
+      "case": "q4_0-single-lz4-26-t2",
+      "status": "passed",
+      "failures": [],
+      "medians": {
+        "reference": {
+          "model_load_ms": 3873.357407,
+          "prefill_ms": 1490.084793,
+          "ttft_ms": 1490.337243,
+          "profile_decode_ms": 1043.013998,
+          "profile_decode_tokens_per_sec": 6.711319324019274,
+          "peak_rss_kib": 1285868,
+          "resident_rss_kib_after_load": 952324,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 3922.768792,
+          "prefill_ms": 1495.0562670000002,
+          "ttft_ms": 1495.3245960000002,
+          "profile_decode_ms": 1040.789,
+          "profile_decode_tokens_per_sec": 6.725666777800304,
+          "peak_rss_kib": 1285840,
+          "resident_rss_kib_after_load": 952408,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.0127567326760765,
+        "prefill_ms": 1.0033363698652282,
+        "ttft_ms": 1.003346459349,
+        "profile_decode_ms": 0.9978667611323851,
+        "profile_decode_tokens_per_sec": 1.0021377993041818,
+        "peak_rss_kib": 0.9999782248255653,
+        "resident_rss_kib_after_load": 1.0000882052746753,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            3866.490099,
+            3878.8313209999997,
+            3873.357407
+          ],
+          "prefill_ms": [
+            1490.084793,
+            1472.191415,
+            1525.2825169999999
+          ],
+          "ttft_ms": [
+            1490.337243,
+            1472.4434529999999,
+            1525.533835
+          ],
+          "profile_decode_ms": [
+            1043.013998,
+            1038.338146,
+            1058.456632
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.711319324019274,
+            6.741541786715788,
+            6.613402749221
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            3971.983385,
+            3872.814848,
+            3922.768792
+          ],
+          "prefill_ms": [
+            1437.008203,
+            1495.0562670000002,
+            1501.7518380000001
+          ],
+          "ttft_ms": [
+            1437.255684,
+            1495.3245960000002,
+            1501.999589
+          ],
+          "profile_decode_ms": [
+            1023.4666990000001,
+            1040.789,
+            1048.739262
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.8394995233743305,
+            6.725666777800304,
+            6.674680975184088
+          ]
+        }
+      }
+    },
+    {
+      "case": "q4_0-single-zstd-26-t2",
+      "status": "passed",
+      "failures": [],
+      "medians": {
+        "reference": {
+          "model_load_ms": 6284.874734,
+          "prefill_ms": 1417.085259,
+          "ttft_ms": 1417.336076,
+          "profile_decode_ms": 1018.7419600000001,
+          "profile_decode_tokens_per_sec": 6.871219872007628,
+          "peak_rss_kib": 1288324,
+          "resident_rss_kib_after_load": 954772,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 6337.481437,
+          "prefill_ms": 1400.4649689999999,
+          "ttft_ms": 1400.7151250000002,
+          "profile_decode_ms": 1011.004327,
+          "profile_decode_tokens_per_sec": 6.923808151020901,
+          "peak_rss_kib": 1288160,
+          "resident_rss_kib_after_load": 954644,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.0083703661928864,
+        "prefill_ms": 0.988271496090695,
+        "ttft_ms": 0.988273105241978,
+        "profile_decode_ms": 0.9924047174811568,
+        "profile_decode_tokens_per_sec": 1.0076534123478584,
+        "peak_rss_kib": 0.9998727028294124,
+        "resident_rss_kib_after_load": 0.9998659365796232,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            6265.501288,
+            6306.200194,
+            6284.874734
+          ],
+          "prefill_ms": [
+            1413.744878,
+            1417.096974,
+            1417.085259
+          ],
+          "ttft_ms": [
+            1414.0140489999999,
+            1417.3557759999999,
+            1417.336076
+          ],
+          "profile_decode_ms": [
+            1018.7419600000001,
+            1016.0595589999999,
+            1038.870879
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.871219872007628,
+            6.889359917925836,
+            6.7380847240015855
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            6284.369656,
+            6424.556095,
+            6337.481437
+          ],
+          "prefill_ms": [
+            1437.682127,
+            1400.4649689999999,
+            1390.884649
+          ],
+          "ttft_ms": [
+            1437.939636,
+            1400.7151250000002,
+            1391.136928
+          ],
+          "profile_decode_ms": [
+            1011.004327,
+            1011.2076020000001,
+            1007.6137540000001
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.923808151020901,
+            6.92241631308464,
+            6.947106440549837
+          ]
+        }
+      }
+    },
+    {
+      "case": "q4_0-package-none-26-t2",
+      "status": "passed",
+      "failures": [],
+      "medians": {
+        "reference": {
+          "model_load_ms": 3522.1219029999997,
+          "prefill_ms": 1449.3290279999999,
+          "ttft_ms": 1449.5788329999998,
+          "profile_decode_ms": 1018.505183,
+          "profile_decode_tokens_per_sec": 6.872817258898524,
+          "peak_rss_kib": 1279016,
+          "resident_rss_kib_after_load": 950752,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 3588.349227,
+          "prefill_ms": 1422.47416,
+          "ttft_ms": 1422.72118,
+          "profile_decode_ms": 1015.638383,
+          "profile_decode_tokens_per_sec": 6.89221687282372,
+          "peak_rss_kib": 1279208,
+          "resident_rss_kib_after_load": 950944,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.0188032458341634,
+        "prefill_ms": 0.9814708272026689,
+        "ttft_ms": 0.9814720990755528,
+        "profile_decode_ms": 0.99718528678317,
+        "profile_decode_tokens_per_sec": 1.0028226581901445,
+        "peak_rss_kib": 1.0001501154012147,
+        "resident_rss_kib_after_load": 1.000201945407425,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            3528.691457,
+            3522.1219029999997,
+            3470.587732
+          ],
+          "prefill_ms": [
+            1591.736056,
+            1414.5780969999998,
+            1449.3290279999999
+          ],
+          "ttft_ms": [
+            1591.983807,
+            1414.8333420000001,
+            1449.5788329999998
+          ],
+          "profile_decode_ms": [
+            1018.505183,
+            1041.61284,
+            1011.6741840000001
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.872817258898524,
+            6.720347264536409,
+            6.919223709280694
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            3576.316833,
+            3588.349227,
+            3605.821301
+          ],
+          "prefill_ms": [
+            1637.097652,
+            1386.808525,
+            1422.47416
+          ],
+          "ttft_ms": [
+            1637.3486179999998,
+            1387.070974,
+            1422.72118
+          ],
+          "profile_decode_ms": [
+            1015.638383,
+            1019.0242830000001,
+            1014.6039259999999
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.89221687282372,
+            6.869316184882318,
+            6.89924395187093
+          ]
+        }
+      }
+    },
+    {
+      "case": "q4_0-package-lz4-26-t2",
+      "status": "passed",
+      "failures": [],
+      "medians": {
+        "reference": {
+          "model_load_ms": 3880.335968,
+          "prefill_ms": 1404.6435609999999,
+          "ttft_ms": 1404.889469,
+          "profile_decode_ms": 1011.605224,
+          "profile_decode_tokens_per_sec": 6.919695385044789,
+          "peak_rss_kib": 1285836,
+          "resident_rss_kib_after_load": 952276,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 3924.861276,
+          "prefill_ms": 1375.545244,
+          "ttft_ms": 1375.7910319999999,
+          "profile_decode_ms": 1005.830971,
+          "profile_decode_tokens_per_sec": 6.959419824824622,
+          "peak_rss_kib": 1285980,
+          "resident_rss_kib_after_load": 952524,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.0114746012631863,
+        "prefill_ms": 0.9792841986337913,
+        "ttft_ms": 0.9792877392548808,
+        "profile_decode_ms": 0.9942919897376884,
+        "profile_decode_tokens_per_sec": 1.0057407786859647,
+        "peak_rss_kib": 1.000111989398337,
+        "resident_rss_kib_after_load": 1.0002604286992427,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            3880.335968,
+            3895.499632,
+            3842.3768680000003
+          ],
+          "prefill_ms": [
+            1405.126217,
+            1397.003184,
+            1404.6435609999999
+          ],
+          "ttft_ms": [
+            1405.376566,
+            1397.253226,
+            1404.889469
+          ],
+          "profile_decode_ms": [
+            1011.605224,
+            1015.785106,
+            1010.5103330000001
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.919695385044789,
+            6.891221340668092,
+            6.927192895908764
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            3966.464932,
+            3922.833712,
+            3924.861276
+          ],
+          "prefill_ms": [
+            1374.21654,
+            1380.9396709999999,
+            1375.545244
+          ],
+          "ttft_ms": [
+            1374.470202,
+            1381.185559,
+            1375.7910319999999
+          ],
+          "profile_decode_ms": [
+            1060.176538,
+            1005.830971,
+            991.0386930000001
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.602673940705525,
+            6.959419824824622,
+            7.063296367178269
+          ]
+        }
+      }
+    },
+    {
+      "case": "q4_0-package-zstd-26-t2",
+      "status": "passed",
+      "failures": [],
+      "medians": {
+        "reference": {
+          "model_load_ms": 6273.0663030000005,
+          "prefill_ms": 1403.524017,
+          "ttft_ms": 1403.7722,
+          "profile_decode_ms": 1019.0606149999999,
+          "profile_decode_tokens_per_sec": 6.869071276981891,
+          "peak_rss_kib": 1288156,
+          "resident_rss_kib_after_load": 954636,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 6281.169508999999,
+          "prefill_ms": 1382.630206,
+          "ttft_ms": 1382.881444,
+          "profile_decode_ms": 1000.889951,
+          "profile_decode_tokens_per_sec": 6.993775882159896,
+          "peak_rss_kib": 1288320,
+          "resident_rss_kib_after_load": 954824,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.001291745632614,
+        "prefill_ms": 0.9851133213632781,
+        "ttft_ms": 0.9851181295654665,
+        "profile_decode_ms": 0.9821692019762731,
+        "profile_decode_tokens_per_sec": 1.0181545073780043,
+        "peak_rss_kib": 1.0001273137725555,
+        "resident_rss_kib_after_load": 1.0001969337003842,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            6300.036921,
+            6239.159806,
+            6273.0663030000005
+          ],
+          "prefill_ms": [
+            1403.524017,
+            1396.703735,
+            1405.808401
+          ],
+          "ttft_ms": [
+            1403.7722,
+            1396.949262,
+            1406.0527160000001
+          ],
+          "profile_decode_ms": [
+            1021.28895,
+            1001.958246,
+            1019.0606149999999
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.854083753672259,
+            6.9863190686291325,
+            6.869071276981891
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            6298.443261,
+            6281.169508999999,
+            6279.263221
+          ],
+          "prefill_ms": [
+            1414.783353,
+            1380.822862,
+            1382.630206
+          ],
+          "ttft_ms": [
+            1415.048958,
+            1381.072858,
+            1382.881444
+          ],
+          "profile_decode_ms": [
+            1027.6137190000002,
+            992.0711180000001,
+            1000.889951
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.811898158397396,
+            7.055945761340065,
+            6.993775882159896
+          ]
+        }
+      }
+    }
+  ]
+}

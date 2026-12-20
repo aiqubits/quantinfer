@@ -1,0 +1,24 @@
+   Compiling serde_core v1.0.229
+   Compiling syn v3.0.10
+   Compiling serde_json v1.0.157
+    Checking memchr v2.8.3
+    Checking once_cell v1.21.4
+    Checking tempfile v3.27.0
+   Compiling serde_derive v1.0.229
+    Checking serde v1.0.229
+    Checking quantinfer-core v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-core)
+    Checking minijinja v3.1.0
+    Checking quantinfer-quant v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-quant)
+    Checking quantinfer-format v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-format)
+    Checking quantinfer-kernel v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-kernel)
+    Checking quantinfer-model v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-model)
+    Checking quantinfer-backend-cpu v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/backends/cpu)
+    Checking quantinfer-adapter-gptq v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/gptq)
+    Checking quantinfer-adapter-awq v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/awq)
+    Checking minijinja-contrib v3.1.0
+    Checking quantinfer-adapter-autoround v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/adapters/autoround)
+    Checking quantinfer-tokenizer v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-tokenizer)
+    Checking quantinfer-runtime v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer-runtime)
+    Checking quantinfer v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/crates/quantinfer)
+    Checking quantinfer-convert v0.1.0 (/root/.codex/worktrees/x86-quantized-reduction-order/quantinfer/tools/quantinfer-convert)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.55s

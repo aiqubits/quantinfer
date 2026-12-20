@@ -1,0 +1,72 @@
+{
+  "records": [
+    {
+      "algorithm": "autoround",
+      "source_head": "9861a2066b87c56a17f9d04a64fb6bf75529253c",
+      "run": 50511815115,
+      "passed": true,
+      "independent_f32_error": 7.301568984985352e-05,
+      "calibration_rows": 319,
+      "source_tensors_verified": 311,
+      "quantized_projections_verified": 196,
+      "unchanged_nonprojection_payloads": 115,
+      "single_package_snapshots_verified": 2,
+      "budget_rejections": 2,
+      "top10": [
+        8,
+        8,
+        8,
+        9,
+        9,
+        8
+      ],
+      "kl": [
+        0.1395677678073071,
+        1.8223894991180987e-05,
+        0.0019776124780205365,
+        0.05209624192418705,
+        0.00018671747424595366,
+        0.04787026884457434
+      ],
+      "producer_executable_sha256": "81f38223e0c9fe4631af24eae974abef8bc09fa43f2f562e190e8b0c8a230e8e",
+      "report_sha256": "c173ae7a4791f2fed79193aaf19928e7ad30181ec1ac2b1e0d1f1a7ee4b6c3d3",
+      "artifact_identity_scope": "complete logical tensor payload SHA-256 map; whole-file output digest not recorded by this acceptance harness",
+      "serialization_note": "Outer report rereads and serializes the standalone report; exact structure, strings, integer gates and payload hashes checked; F64 formatting roundtrips compared at1e-14 relative/1e-18 absolute without changing quality limits."
+    },
+    {
+      "algorithm": "gptq",
+      "source_head": "2aea010e7beff1aa8cc45e3d8b380b928a4a0929",
+      "run": 50506545238,
+      "passed": true,
+      "independent_f32_error": 7.662177085876465e-05,
+      "calibration_rows": 319,
+      "source_tensors_verified": 311,
+      "quantized_projections_verified": 196,
+      "unchanged_nonprojection_payloads": 115,
+      "single_package_snapshots_verified": 2,
+      "budget_rejections": 2,
+      "top10": [
+        7,
+        6,
+        9,
+        10,
+        9,
+        8
+      ],
+      "kl": [
+        0.018528918761861427,
+        0.0006825117708337113,
+        0.009306946118681927,
+        0.006664988223242084,
+        2.4540354109403657e-05,
+        0.10230793107409297
+      ],
+      "producer_executable_sha256": "67ee13a9c45df6a6ec7e974114f3ac73bec5a372673ad87739cdabcde7fd390c",
+      "report_sha256": "fdcdbce32f90717e5a69739c75ce672e5d152a225178197d07624d1f0b1dd6dd",
+      "artifact_identity_scope": "complete logical tensor payload SHA-256 map; whole-file output digest not recorded by this acceptance harness",
+      "serialization_note": "Outer report rereads and serializes the standalone report; exact structure, strings, integer gates and payload hashes checked; F64 formatting roundtrips compared at1e-14 relative/1e-18 absolute without changing quality limits."
+    }
+  ],
+  "final_candidate_gptq_pending": true,
+  "final_candidate_awq_pending": true
+}

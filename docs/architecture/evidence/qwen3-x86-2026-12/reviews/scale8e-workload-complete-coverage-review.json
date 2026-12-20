@@ -1,0 +1,122 @@
+{
+  "run": 50523215630,
+  "head": "8e7396eb4458f5a23d9c4b47c7b177e516d9b8a4",
+  "checkout": "b1c7bac23ed06bf9205f28421eaca20b9abe0230",
+  "passed": false,
+  "artifacts": 15,
+  "workloads": 19,
+  "raw_processes_verified": 152,
+  "passing_cases": 18,
+  "failures": [
+    {
+      "case": "q4_0-package-none-26-t2",
+      "status": "failed",
+      "failures": [
+        "reference: unstable profile_decode_ms spread=1.3154",
+        "reference: unstable profile_decode_tokens_per_sec spread=1.3154"
+      ],
+      "medians": {
+        "reference": {
+          "model_load_ms": 2769.2482449999998,
+          "prefill_ms": 1144.834054,
+          "ttft_ms": 1145.075346,
+          "profile_decode_ms": 999.944049,
+          "profile_decode_tokens_per_sec": 7.000391678914827,
+          "peak_rss_kib": 1279184,
+          "resident_rss_kib_after_load": 950860,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        },
+        "current": {
+          "model_load_ms": 2906.504984,
+          "prefill_ms": 1140.102122,
+          "ttft_ms": 1140.362893,
+          "profile_decode_ms": 1047.715598,
+          "profile_decode_tokens_per_sec": 6.681202430661914,
+          "peak_rss_kib": 1279144,
+          "resident_rss_kib_after_load": 950904,
+          "kv_cache_allocated_bytes": 9633792,
+          "workspace_allocated_bytes": 168,
+          "kv_cache_bytes": 7798784,
+          "kv_cache_capacity_bytes": 9633792
+        }
+      },
+      "current_over_reference": {
+        "model_load_ms": 1.049564620740601,
+        "prefill_ms": 0.9958667092549642,
+        "ttft_ms": 0.9958845913358787,
+        "profile_decode_ms": 1.047774222015496,
+        "profile_decode_tokens_per_sec": 0.9544040872435309,
+        "peak_rss_kib": 0.9999687300654168,
+        "resident_rss_kib_after_load": 1.0000462738994174,
+        "kv_cache_allocated_bytes": 1.0,
+        "workspace_allocated_bytes": 1.0
+      },
+      "timing_samples": {
+        "reference": {
+          "model_load_ms": [
+            2742.009152,
+            2769.2482449999998,
+            2995.712689
+          ],
+          "prefill_ms": [
+            1091.2244289999999,
+            1144.834054,
+            1280.125118
+          ],
+          "ttft_ms": [
+            1091.474124,
+            1145.075346,
+            1280.383646
+          ],
+          "profile_decode_ms": [
+            996.5435620000001,
+            999.944049,
+            1310.8694970000001
+          ],
+          "profile_decode_tokens_per_sec": [
+            7.024278984805683,
+            7.000391678914827,
+            5.339967110394971
+          ]
+        },
+        "current": {
+          "model_load_ms": [
+            2906.504984,
+            2867.382571,
+            3001.4636530000002
+          ],
+          "prefill_ms": [
+            1140.102122,
+            1114.100771,
+            1180.1895390000002
+          ],
+          "ttft_ms": [
+            1140.362893,
+            1114.3503050000002,
+            1180.465733
+          ],
+          "profile_decode_ms": [
+            1047.715598,
+            1040.259829,
+            1195.5311820000002
+          ],
+          "profile_decode_tokens_per_sec": [
+            6.681202430661914,
+            6.729088065170303,
+            5.855137954904467
+          ]
+        }
+      }
+    }
+  ],
+  "k_numeric_gate_passed": true,
+  "reason_caution": "Actual original gate failures retained. Their cause has not been established; no samples dropped.",
+  "all15_expected_artifact_configurations_checked": true,
+  "all15_payload_inventories_equal_completed986_local": true,
+  "all19_expected_cases_tokens_actual_threads_checked": true,
+  "all152_raw_labels_unique_and_complete": true,
+  "all_four_shards_source_inputs_driver_and_fixed_limits_verified": true
+}

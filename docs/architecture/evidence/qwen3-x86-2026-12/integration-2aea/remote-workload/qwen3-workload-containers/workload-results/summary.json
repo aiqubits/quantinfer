@@ -1,0 +1,2063 @@
+{
+  "schema_version": 1,
+  "status": "passed",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "source_files": [
+    {
+      "path": "config.json",
+      "sha256": "660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd",
+      "required_for": [
+        "semantic_ir",
+        "configuration"
+      ]
+    },
+    {
+      "path": "tokenizer.json",
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "required_for": [
+        "tokenizer_golden",
+        "chat_template"
+      ]
+    },
+    {
+      "path": "tokenizer_config.json",
+      "sha256": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
+      "required_for": [
+        "chat_template"
+      ]
+    },
+    {
+      "external_artifact_required": true,
+      "path": "model.safetensors",
+      "size_bytes": 1503300328,
+      "sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+      "url": "https://huggingface.co/Qwen/Qwen3-0.6B/resolve/c1899de289a04d12100db370d81485cdf75e47ca/model.safetensors"
+    }
+  ],
+  "source_manifest_sha256": "53bf2056bbf37ea9f069b82f7b44782cbfb6d717fb5d72d69d7a59fdfab1e916",
+  "code_commits": {
+    "current": "e45eddd1c91d48fd24cdd892e56246b83ac0ac32",
+    "reference": "3c591e6704056afc9a070ac5d2977138a04b1419"
+  },
+  "driver_sha256": "163ed8032ec8a2340e65c5b21f2691c96bdf56348a08b8d719b12d7ec47a3a1a",
+  "sampler_sha256": "7456ea1f16306751480c7bd3155b6dc32798cd7b212677b5fa9562d3c4173c68",
+  "converter_sha256": "40ee6794d262e59c788ebb110c71896022d8638367f891dc0a1f5e88082784f9",
+  "host_before": {
+    "kernel": "7.0.0-1024-azure",
+    "architecture": "x86_64",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "affinity": [
+      0,
+      2
+    ],
+    "loadavg": [
+      3.8232421875,
+      1.6845703125,
+      0.6533203125
+    ],
+    "cgroup_cpu_max": null,
+    "cpus": [
+      {
+        "cpu": 0,
+        "scaling_governor": "schedutil",
+        "scaling_min_freq": "800000",
+        "scaling_max_freq": "2300000"
+      },
+      {
+        "cpu": 2,
+        "scaling_governor": "schedutil",
+        "scaling_min_freq": "800000",
+        "scaling_max_freq": "2300000"
+      }
+    ]
+  },
+  "cache_policy": "warm OS file cache after one recorded process warmup per executable/case",
+  "isolation": "fixed physical-core affinity; no exclusive-host claim; spread and steal gates apply",
+  "workload": "eight greedy tokens; EOS override 151935; synthetic throughput, not task accuracy",
+  "limits": {
+    "latency_ratio": 1.35,
+    "minimum_throughput_ratio": 0.7,
+    "memory_ratio": 1.1,
+    "sample_max_min": 1.25,
+    "steal_fraction": 0.01
+  },
+  "partial_labels": "q4_0-single-lz4,q4_0-single-zstd,q4_0-package-none,q4_0-package-lz4,q4_0-package-zstd",
+  "long_context": true,
+  "artifacts": [
+    {
+      "label": "q4_0-single-lz4",
+      "configuration": {
+        "dtype": "q4_0",
+        "profile": "single",
+        "codec": "lz4",
+        "workloads": [
+          [
+            26,
+            2
+          ]
+        ]
+      },
+      "cases": [
+        {
+          "case": {
+            "name": "q4_0-single-lz4-26-t2",
+            "tokens": [
+              151644,
+              872,
+              198,
+              3838,
+              374,
+              220,
+              17,
+              488,
+              220,
+              17,
+              30,
+              17841,
+              448,
+              1172,
+              279,
+              1372,
+              13,
+              151645,
+              198,
+              151644,
+              77091,
+              198,
+              151667,
+              271,
+              151668,
+              271
+            ],
+            "threads": 2
+          },
+          "status": "passed",
+          "failures": [],
+          "medians": {
+            "reference": {
+              "model_load_ms": 3537.451027,
+              "prefill_ms": 806.971955,
+              "ttft_ms": 807.2257269999999,
+              "profile_decode_ms": 670.499317,
+              "profile_decode_tokens_per_sec": 10.439980806125117,
+              "peak_rss_kib": 1285700,
+              "resident_rss_kib_after_load": 952140,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            },
+            "current": {
+              "model_load_ms": 3599.677709,
+              "prefill_ms": 815.846619,
+              "ttft_ms": 816.103162,
+              "profile_decode_ms": 670.4650389999999,
+              "profile_decode_tokens_per_sec": 10.440514557538323,
+              "peak_rss_kib": 1285840,
+              "resident_rss_kib_after_load": 952376,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            }
+          },
+          "current_over_reference": {
+            "model_load_ms": 1.0175908250107344,
+            "prefill_ms": 1.0109974875149161,
+            "ttft_ms": 1.010997462919068,
+            "profile_decode_ms": 0.9999488769054181,
+            "profile_decode_tokens_per_sec": 1.000051125708286,
+            "peak_rss_kib": 1.000108890098779,
+            "resident_rss_kib_after_load": 1.0002478627092655,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw": [
+            {
+              "label": "reference-warmup",
+              "wall_seconds": 5.9777159920000145,
+              "report": "reference-warmup.json",
+              "sha256": "839e29ad9daeb397804b933fc6c936f6321815ff61fe8a2a50ef82f45dc4c649",
+              "stdout_sha256": "d5d6f6ff09e9483c4c09ea781a2ebe2eb036e958b4e94010b8bfc39612fe3c01",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-warmup",
+              "wall_seconds": 5.97539139700001,
+              "report": "current-warmup.json",
+              "sha256": "f052a464d7ad63debf27196608d0e0c135d0eefe6519e962cae61d69c0bff4e3",
+              "stdout_sha256": "7b81c427b0365886bfef9a7c64698ce2455e798a122c904104241a105b297920",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-1",
+              "wall_seconds": 5.975195342999996,
+              "report": "current-1.json",
+              "sha256": "5f7f4273803e402fdc9260eebda161f10be916768745234e76fe5eef73aef513",
+              "stdout_sha256": "9bf66747edf9110646c5a24c83abc5f9944ec682dd9f7e836434a3e7da5e0212",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-1",
+              "wall_seconds": 5.975738310999986,
+              "report": "reference-1.json",
+              "sha256": "663b9bcd4e049cd6466ae90756e3019bba56999abfbc37ab01564638fd133710",
+              "stdout_sha256": "958aa210db1410d1c8f547f3e3ebbe9a257a38d08e69e8ec2548e561169fd750",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-2",
+              "wall_seconds": 5.875016714999958,
+              "report": "reference-2.json",
+              "sha256": "08ac4fae22859c6cef0ead1f43b4ef6d429168377f9cd218053cc37bed407e3f",
+              "stdout_sha256": "3e62076e1c1d67c549383bb3635928d2a1c80863e297a78cefc6e63254f503e1",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-2",
+              "wall_seconds": 6.025814476999983,
+              "report": "current-2.json",
+              "sha256": "6f4c27ecf9d1a723cb21658cae138dcb1683abf6ccf969a31134dcd3319dd7df",
+              "stdout_sha256": "e08455878f3ef01983540a66999cb85c320dd27ed763f76c20cd3f085872dd9b",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-3",
+              "wall_seconds": 5.975346446000003,
+              "report": "current-3.json",
+              "sha256": "28f72ed6fcec51464462a2e3648db7a2506460da6ba30292f6c354403229cc9a",
+              "stdout_sha256": "e1c87e4424e4c8253b5915b04e558855053d9171b755dec269f2c2e8c90244da",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-3",
+              "wall_seconds": 5.875480776000018,
+              "report": "reference-3.json",
+              "sha256": "ec8af4d790350370894d3635494a2bb914af8d6a6f795073c739ed7106108370",
+              "stdout_sha256": "a29b60bf3aa0a3766d8b18cc35b57c7e43ab4a2239424e516c8a512f87e3bd94",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            }
+          ],
+          "steal_fraction": 0.0,
+          "cli_sha256": {
+            "current": "3a6b0fea06240cb2d6098b07ab0cf2b02953dc969cabb2d9d373186b585d6008",
+            "reference": "a69f40513ab8847eb64b65f1416104755a18195099ab3172800c71ebeec63189"
+          },
+          "tokens": [
+            785,
+            4226,
+            374,
+            1447,
+            334,
+            17,
+            334,
+            151645
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "temporary-model",
+          "bytes": 1053634560,
+          "sha256": "c91074ee9c04f825f6758ac5c6fe75547d8254e1fd44768b0e8ffa9ac0cdb4cb"
+        }
+      ]
+    },
+    {
+      "label": "q4_0-single-zstd",
+      "configuration": {
+        "dtype": "q4_0",
+        "profile": "single",
+        "codec": "zstd",
+        "workloads": [
+          [
+            26,
+            2
+          ]
+        ]
+      },
+      "cases": [
+        {
+          "case": {
+            "name": "q4_0-single-zstd-26-t2",
+            "tokens": [
+              151644,
+              872,
+              198,
+              3838,
+              374,
+              220,
+              17,
+              488,
+              220,
+              17,
+              30,
+              17841,
+              448,
+              1172,
+              279,
+              1372,
+              13,
+              151645,
+              198,
+              151644,
+              77091,
+              198,
+              151667,
+              271,
+              151668,
+              271
+            ],
+            "threads": 2
+          },
+          "status": "passed",
+          "failures": [],
+          "medians": {
+            "reference": {
+              "model_load_ms": 5498.975338,
+              "prefill_ms": 811.8292190000001,
+              "ttft_ms": 812.0859019999999,
+              "profile_decode_ms": 686.2374540000001,
+              "profile_decode_tokens_per_sec": 10.200550784859958,
+              "peak_rss_kib": 1288144,
+              "resident_rss_kib_after_load": 954576,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            },
+            "current": {
+              "model_load_ms": 5439.272064,
+              "prefill_ms": 802.074588,
+              "ttft_ms": 802.32971,
+              "profile_decode_ms": 675.5708940000001,
+              "profile_decode_tokens_per_sec": 10.361606845661411,
+              "peak_rss_kib": 1288224,
+              "resident_rss_kib_after_load": 954720,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            }
+          },
+          "current_over_reference": {
+            "model_load_ms": 0.9891428365594899,
+            "prefill_ms": 0.987984380493208,
+            "ttft_ms": 0.9879862561633289,
+            "profile_decode_ms": 0.984456459002892,
+            "profile_decode_tokens_per_sec": 1.015788957302237,
+            "peak_rss_kib": 1.000062104857842,
+            "resident_rss_kib_after_load": 1.000150852315583,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw": [
+            {
+              "label": "reference-warmup",
+              "wall_seconds": 7.677933246999999,
+              "report": "reference-warmup.json",
+              "sha256": "07cee0ecbf55830428de57c9d7cb2c559b6f0e7f9b6b41f1ca6c6ce5204c2f54",
+              "stdout_sha256": "fc0fea11f067b36a7d5de11a35bc1ff46309d6fe34c89c9c877de1e275416b89",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-warmup",
+              "wall_seconds": 7.727855605999991,
+              "report": "current-warmup.json",
+              "sha256": "80adf4d73b3dbe43f4d65771c38714ca20bc8f68fecff8f442eb2a7840258129",
+              "stdout_sha256": "15302eea45777ea8f3e1cddc7e0809759eeead86e4e564a0b1e2e2f1fb0bfe66",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-1",
+              "wall_seconds": 7.82842275400003,
+              "report": "current-1.json",
+              "sha256": "9819d4c13c08197f6eb7711ea3cb0a4868ec2beb1f7461945d17386a4c1a1e79",
+              "stdout_sha256": "6c1ee44250ec0e6926ebe2cc4a235d9f567cc8b27e665dad2c59711bd93e5f88",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-1",
+              "wall_seconds": 7.62835542900001,
+              "report": "reference-1.json",
+              "sha256": "145814a19cbe878d85b3f6d9123b066b836b4dbba5ae0da46be5b09bc4724b7d",
+              "stdout_sha256": "1d1ae4e7564f67e2643833096b9ec34581dab855a137adac5076d3beaddbb86d",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-2",
+              "wall_seconds": 7.778599041999996,
+              "report": "reference-2.json",
+              "sha256": "0cbcf8f713e60bfe8fe0b2db4fe6c71ba0108bb965d123ea80a118c40e5a605d",
+              "stdout_sha256": "342d7641682fd895df775d3b04b7e41b96d67f7c967d328d621de6fe1d477428",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-2",
+              "wall_seconds": 7.628128752000009,
+              "report": "current-2.json",
+              "sha256": "8ce72376b2d25bfdb3a7ca5f2afc3b3842a127a17588411f3b709058780640d0",
+              "stdout_sha256": "59ead99a415e9629a258770d4e782b943f5f312b4101c2acef490582cf080e73",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-3",
+              "wall_seconds": 7.627944694000007,
+              "report": "current-3.json",
+              "sha256": "8413799f4fb148c95ff01980deddef2279d215bd8c24ec91720e8d8f036e24e9",
+              "stdout_sha256": "df3ea30e740fc285a791056c9ba345d719123f32233a48f20b9d00b54f4d160d",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-3",
+              "wall_seconds": 7.727901760000009,
+              "report": "reference-3.json",
+              "sha256": "54f28d76f990e7729721853e7c77e0e52ef4b936f3441f6f8270af5b238fe4b0",
+              "stdout_sha256": "fc143ddc17ade205cc908d4a2bfa1ecb3bb15e8a02b44b7e0f4a25407459826b",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            }
+          ],
+          "steal_fraction": 0.0,
+          "cli_sha256": {
+            "current": "3a6b0fea06240cb2d6098b07ab0cf2b02953dc969cabb2d9d373186b585d6008",
+            "reference": "a69f40513ab8847eb64b65f1416104755a18195099ab3172800c71ebeec63189"
+          },
+          "tokens": [
+            785,
+            4226,
+            374,
+            1447,
+            334,
+            17,
+            334,
+            151645
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "temporary-model",
+          "bytes": 798777344,
+          "sha256": "8c2a19f4b679fe7aef86605aefd363aba885cc7c9916a3c91579d69a08bc3b67"
+        }
+      ]
+    },
+    {
+      "label": "q4_0-package-none",
+      "configuration": {
+        "dtype": "q4_0",
+        "profile": "package",
+        "codec": "none",
+        "workloads": [
+          [
+            26,
+            2
+          ]
+        ]
+      },
+      "cases": [
+        {
+          "case": {
+            "name": "q4_0-package-none-26-t2",
+            "tokens": [
+              151644,
+              872,
+              198,
+              3838,
+              374,
+              220,
+              17,
+              488,
+              220,
+              17,
+              30,
+              17841,
+              448,
+              1172,
+              279,
+              1372,
+              13,
+              151645,
+              198,
+              151644,
+              77091,
+              198,
+              151667,
+              271,
+              151668,
+              271
+            ],
+            "threads": 2
+          },
+          "status": "passed",
+          "failures": [],
+          "medians": {
+            "reference": {
+              "model_load_ms": 3001.7386140000003,
+              "prefill_ms": 800.306579,
+              "ttft_ms": 800.558263,
+              "profile_decode_ms": 657.5234909999999,
+              "profile_decode_tokens_per_sec": 10.646007474735226,
+              "peak_rss_kib": 1279092,
+              "resident_rss_kib_after_load": 950748,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            },
+            "current": {
+              "model_load_ms": 3035.847561,
+              "prefill_ms": 811.624998,
+              "ttft_ms": 811.878587,
+              "profile_decode_ms": 667.534129,
+              "profile_decode_tokens_per_sec": 10.486355222745473,
+              "peak_rss_kib": 1279124,
+              "resident_rss_kib_after_load": 950856,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            }
+          },
+          "current_over_reference": {
+            "model_load_ms": 1.011363063672805,
+            "prefill_ms": 1.0141426039682724,
+            "ttft_ms": 1.014140537326513,
+            "profile_decode_ms": 1.01522476099641,
+            "profile_decode_tokens_per_sec": 0.985003556275098,
+            "peak_rss_kib": 1.0000250177469643,
+            "resident_rss_kib_after_load": 1.000113594769592,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw": [
+            {
+              "label": "reference-warmup",
+              "wall_seconds": 4.673220216999994,
+              "report": "reference-warmup.json",
+              "sha256": "240c81b2dd1d58aa4f4853d8cb2463c7bfdecc31a4e5f0200a824afa4da1f23d",
+              "stdout_sha256": "f889458ad4b6370a4a7a691706a268801c6af6afd1d642858966e989def96c46",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-warmup",
+              "wall_seconds": 4.723117055999978,
+              "report": "current-warmup.json",
+              "sha256": "908e4ccda4ed4daf857de745aff39c9d9c80b70114dd47c5b5c7924d412a8ff6",
+              "stdout_sha256": "10cacf3a12abb269d783179aa1c440c9de3f63a2bd78c9d5c4cdd2e938068756",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-1",
+              "wall_seconds": 4.673146861000021,
+              "report": "current-1.json",
+              "sha256": "c14c73be42f2170334178f2d1c9184eb12a58b775ceefb6f792aaaeb72354229",
+              "stdout_sha256": "844fddd0810512b584892becf020abc663f893dc14cdc823209ab6e122e3f05c",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-1",
+              "wall_seconds": 4.6731555359999675,
+              "report": "reference-1.json",
+              "sha256": "8779329ea08a4a1115e29a19d0e2c817460bf7f8fe6815645871265040d52868",
+              "stdout_sha256": "f0bc1a86075304cfbd52b2fcb56aefaf5a28c472e122d6d56049f08bf7e0ff57",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-2",
+              "wall_seconds": 4.572891609999999,
+              "report": "reference-2.json",
+              "sha256": "5616b39b46dcdfb2e03885a7bd2226be4dee764afdd27f276339cab52fa104a4",
+              "stdout_sha256": "9c1a213b4499059df109485559e51ec1b4d59de98e5e94ec5b5353c9e26125ff",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-2",
+              "wall_seconds": 4.623301810999976,
+              "report": "current-2.json",
+              "sha256": "5447ec90e51fdec59df3c24272ec8a09e2254c15eed83e902f16cad083de3334",
+              "stdout_sha256": "dce80101142af9372443c2acb741427a1f5ff88102985b583507ec56c9739fe8",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-3",
+              "wall_seconds": 4.673574445999975,
+              "report": "current-3.json",
+              "sha256": "cd20177af0a574238e585cfb4afb8c26039440d8feef8c8b061eb9d65105c972",
+              "stdout_sha256": "fc114b6067c5978a4990630807c50b6d5314e3a2f04beefd23f9836d3ad5eb67",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-3",
+              "wall_seconds": 4.673674489999996,
+              "report": "reference-3.json",
+              "sha256": "470a1a216707355656c27f603873a8911f96125eec0a17f090ec469aded2a72c",
+              "stdout_sha256": "7363ac448894289396d9aecf60fe8303578f8fa84a44c70ecc0e3449cbc7e5df",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            }
+          ],
+          "steal_fraction": 0.0,
+          "cli_sha256": {
+            "current": "3a6b0fea06240cb2d6098b07ab0cf2b02953dc969cabb2d9d373186b585d6008",
+            "reference": "a69f40513ab8847eb64b65f1416104755a18195099ab3172800c71ebeec63189"
+          },
+          "tokens": [
+            785,
+            4226,
+            374,
+            1447,
+            334,
+            17,
+            334,
+            151645
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "index.qifi",
+          "bytes": 74386,
+          "sha256": "7792354e282e7f7731b5bc8d089e334d8ef0720448afb76dfa52263014b600c8"
+        },
+        {
+          "path": "metadata.qmb",
+          "bytes": 6546030,
+          "sha256": "ca752ad5dc357586a475ddeb1be360db592cfc3dc6c913e1b97f8d6124b6b25e"
+        },
+        {
+          "path": "qif.json",
+          "bytes": 140161,
+          "sha256": "f59a2c309e4936c94bf008356f9da8392a6ff0e3d905ae8fb928ea58f841a680"
+        },
+        {
+          "path": "shard-00000.qifd",
+          "bytes": 67108864,
+          "sha256": "2498f50c26a1628c5ed2ec93c63a45a3b2a0b953361ee7f054b2d8766b9d42e8"
+        },
+        {
+          "path": "shard-00001.qifd",
+          "bytes": 67108864,
+          "sha256": "6aeb40041559abbcdea7dbe886239f403f3328aa505dac6d3f16e04c2ec2c313"
+        },
+        {
+          "path": "shard-00002.qifd",
+          "bytes": 67108864,
+          "sha256": "4858e7ace8ffd722da6ef682026dd405e5780b9a0815e8c8d0f7339dca530848"
+        },
+        {
+          "path": "shard-00003.qifd",
+          "bytes": 67108864,
+          "sha256": "f18a47542ce381c239889334cd57317f8d289c4c2b6d78abb61184f359852118"
+        },
+        {
+          "path": "shard-00004.qifd",
+          "bytes": 67108864,
+          "sha256": "186f8707a24c1d0378ff2a9d50afb202f4ff9943ba92af9fe637d3c0523e4279"
+        },
+        {
+          "path": "shard-00005.qifd",
+          "bytes": 67108864,
+          "sha256": "4ce0e3b8b9136c717d3593ae75aed6356a8ba905df18b479871c0aa912ef752c"
+        },
+        {
+          "path": "shard-00006.qifd",
+          "bytes": 67108864,
+          "sha256": "2ea428d82803f06fe630a6653f6ff6dd1d7f14e48d6f42fc7003f1d96001ed20"
+        },
+        {
+          "path": "shard-00007.qifd",
+          "bytes": 67108864,
+          "sha256": "20fb5db91cd16ad927b618f724e4675a73cbd772211fa976fbc0c7d24b1a2783"
+        },
+        {
+          "path": "shard-00008.qifd",
+          "bytes": 67108864,
+          "sha256": "826b6bb6173e00cd546e9a7af4eca9556932880e4ce8032853b163437f7a3668"
+        },
+        {
+          "path": "shard-00009.qifd",
+          "bytes": 18350080,
+          "sha256": "6a4348ed9cfa0b8ec4c05b74b2415ce8a4f8c72f780c6d29b220205367cb50b8"
+        },
+        {
+          "path": "shard-00010.qifd",
+          "bytes": 67108864,
+          "sha256": "f63047f3ed7b9f3dd2bb73e1953901fe59542f222add30ae24946a0003f3adc9"
+        },
+        {
+          "path": "shard-00011.qifd",
+          "bytes": 67108864,
+          "sha256": "5b996fc0d652abc7929cefd2d6b8af4a960a356f60366008d51f13cb8b7dca0a"
+        },
+        {
+          "path": "shard-00012.qifd",
+          "bytes": 67108864,
+          "sha256": "3482caef895c15208e0fc2e80e96dc8d858bb5292a6e622cd41878aa80138121"
+        },
+        {
+          "path": "shard-00013.qifd",
+          "bytes": 67108864,
+          "sha256": "f210d43101c4a38bf3aa553cf6bf7f7fd7ad396d506636a5369116ae5ae6ae44"
+        },
+        {
+          "path": "shard-00014.qifd",
+          "bytes": 67108864,
+          "sha256": "62b7c67f893500ee09701364db81ab0d7210d2c93d9e70945f07015381b44e9b"
+        },
+        {
+          "path": "shard-00015.qifd",
+          "bytes": 67108864,
+          "sha256": "204aeb4036d5fd2c9d809de60c8ed938e2591872a1e590f79f2b5531f5909984"
+        },
+        {
+          "path": "shard-00016.qifd",
+          "bytes": 67108864,
+          "sha256": "3130b19a54be0b3df7738b466cb0a991fdfce017a46d0f8a8217b8fe26059a93"
+        },
+        {
+          "path": "shard-00017.qifd",
+          "bytes": 67108864,
+          "sha256": "5b536f13dd0c0cdbc16ebaa03e271dbc7799a462768c56531d124d1db7dd20b2"
+        },
+        {
+          "path": "shard-00018.qifd",
+          "bytes": 67108864,
+          "sha256": "62d678fb67507a6853a25a6d47e44c35a421215459d0029b69aeecd39880fadb"
+        },
+        {
+          "path": "shard-00019.qifd",
+          "bytes": 66211840,
+          "sha256": "d39de714bfb849d7adc7ecdd9ee78136c135bddbf4fe68e46c05a9a8521f06b1"
+        },
+        {
+          "path": "shard-00020.qifd",
+          "bytes": 66777088,
+          "sha256": "aa8e123ede5bd38dad106b3bcffee9e2dd0b183e9c42ac255c725c1876f94833"
+        },
+        {
+          "path": "shard-00021.qifd",
+          "bytes": 66179072,
+          "sha256": "fdc6cbd8a1ef8a444365e61c51fd032f57064f245341fb11e483ecf8e77df9cc"
+        },
+        {
+          "path": "shard-00022.qifd",
+          "bytes": 66777088,
+          "sha256": "144ca9869a79575fd817eee3e3090c758bbdd39b87ff8b268ae67b5a8817ddd2"
+        },
+        {
+          "path": "shard-00023.qifd",
+          "bytes": 593920,
+          "sha256": "3a0410564bc784b80fc0b255dc609b916216e0513feba9e979953bb9e03cf006"
+        }
+      ]
+    },
+    {
+      "label": "q4_0-package-lz4",
+      "configuration": {
+        "dtype": "q4_0",
+        "profile": "package",
+        "codec": "lz4",
+        "workloads": [
+          [
+            26,
+            2
+          ]
+        ]
+      },
+      "cases": [
+        {
+          "case": {
+            "name": "q4_0-package-lz4-26-t2",
+            "tokens": [
+              151644,
+              872,
+              198,
+              3838,
+              374,
+              220,
+              17,
+              488,
+              220,
+              17,
+              30,
+              17841,
+              448,
+              1172,
+              279,
+              1372,
+              13,
+              151645,
+              198,
+              151644,
+              77091,
+              198,
+              151667,
+              271,
+              151668,
+              271
+            ],
+            "threads": 2
+          },
+          "status": "passed",
+          "failures": [],
+          "medians": {
+            "reference": {
+              "model_load_ms": 3575.775258,
+              "prefill_ms": 808.289567,
+              "ttft_ms": 808.5391539999999,
+              "profile_decode_ms": 677.635041,
+              "profile_decode_tokens_per_sec": 10.330044310680798,
+              "peak_rss_kib": 1285764,
+              "resident_rss_kib_after_load": 952168,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            },
+            "current": {
+              "model_load_ms": 3642.0363890000003,
+              "prefill_ms": 807.31889,
+              "ttft_ms": 807.56929,
+              "profile_decode_ms": 674.941475,
+              "profile_decode_tokens_per_sec": 10.371269597856614,
+              "peak_rss_kib": 1285848,
+              "resident_rss_kib_after_load": 952332,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            }
+          },
+          "current_over_reference": {
+            "model_load_ms": 1.0185305636453956,
+            "prefill_ms": 0.9987990974526583,
+            "ttft_ms": 0.9988004736750202,
+            "profile_decode_ms": 0.9960250491237509,
+            "profile_decode_tokens_per_sec": 1.0039908141665173,
+            "peak_rss_kib": 1.0000653308072087,
+            "resident_rss_kib_after_load": 1.0001722385125313,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw": [
+            {
+              "label": "reference-warmup",
+              "wall_seconds": 5.275303947999987,
+              "report": "reference-warmup.json",
+              "sha256": "fcd49f69513a32c98c266dbda0b2281a09d979337ebae84bf9a419be0aae2627",
+              "stdout_sha256": "f6588e43d95aae0f467ab33b1efb97360512ed443af57bd5973ab6f352458435",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-warmup",
+              "wall_seconds": 5.224327682999956,
+              "report": "current-warmup.json",
+              "sha256": "d6842654ba375c8ee153133fc46a5b245e92e9db49dbfd3db612804d1654cec6",
+              "stdout_sha256": "6bc3e09abac565d33e20b182ec5a153bb4b38fd512191106095feb6ab4ed1e21",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-1",
+              "wall_seconds": 5.325200476999953,
+              "report": "current-1.json",
+              "sha256": "3f2c6dc02daedda026d961523959b4acc26779c2b78f9737e5936da51dd02ad0",
+              "stdout_sha256": "5856e254b588ac93a177666a8dc8a90b35cde765b2f1ea9eea60d47a9a8a137e",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-1",
+              "wall_seconds": 5.27443590300004,
+              "report": "reference-1.json",
+              "sha256": "4a11dfa61442ab12b71911a5b3e735c2375a17546cf2032da04d11630986816b",
+              "stdout_sha256": "58f27a4cccdb7ebdf7f195037bfaa39baa384d38e9789ffac4b7b823fe0d03d2",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-2",
+              "wall_seconds": 5.225206060999994,
+              "report": "reference-2.json",
+              "sha256": "fd52bc2479915bfe91a7554406d79a4e683849a9a044d8d0174b4ebe44843eff",
+              "stdout_sha256": "e05fe92bdd897dc541bc5e72a43e3072b4f155d1b0f6efa8115ae17114769017",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-2",
+              "wall_seconds": 5.27423644199996,
+              "report": "current-2.json",
+              "sha256": "3876b4a2a031bf4b3249314984a9fc9a61ef870ed46fb584b2c358ff1704570c",
+              "stdout_sha256": "fd1839f4a8ec7d7d5b49610125ea1a26917ffd0bfb5840d5ecd56ccb26598966",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-3",
+              "wall_seconds": 5.224625911999965,
+              "report": "current-3.json",
+              "sha256": "d72f52e5c50b6f18af3bbb8a2209a579ed85d8f73f2afd08bdfc6ab3b8e67ddd",
+              "stdout_sha256": "b47a5aada34b56514d4b98bebc13768dbf88314ac96974741b62c81fd36fbaf2",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-3",
+              "wall_seconds": 5.225226121999981,
+              "report": "reference-3.json",
+              "sha256": "d2b873806c211c810bdd1c8b0d09c004df3088d4a2c931650306db59a55b3b5c",
+              "stdout_sha256": "29b729ab76c26f5935cf7d2da57647608bb393dbe00706070094aa335f6a40f5",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            }
+          ],
+          "steal_fraction": 0.0,
+          "cli_sha256": {
+            "current": "3a6b0fea06240cb2d6098b07ab0cf2b02953dc969cabb2d9d373186b585d6008",
+            "reference": "a69f40513ab8847eb64b65f1416104755a18195099ab3172800c71ebeec63189"
+          },
+          "tokens": [
+            785,
+            4226,
+            374,
+            1447,
+            334,
+            17,
+            334,
+            151645
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "index.qifi",
+          "bytes": 94402,
+          "sha256": "5d229d856cea662e53a20520432572a9dfec2f6877caeae4a3a3f71c34a702d1"
+        },
+        {
+          "path": "metadata.qmb",
+          "bytes": 6546030,
+          "sha256": "ca752ad5dc357586a475ddeb1be360db592cfc3dc6c913e1b97f8d6124b6b25e"
+        },
+        {
+          "path": "qif.json",
+          "bytes": 138655,
+          "sha256": "2cd98c0a35ea3743e3af5c7f6fda24ce887f4c0e905427c409bd481d95da7614"
+        },
+        {
+          "path": "shard-00000.qifd",
+          "bytes": 65963082,
+          "sha256": "f17844397ef7e21470b6a8bc230866a9287874cc2c78b11d9113eaff1285f312"
+        },
+        {
+          "path": "shard-00001.qifd",
+          "bytes": 66823910,
+          "sha256": "3a4decae1562a453c8e065d6dd18ba6f3833a79a1584110370e9e65778a9bc72"
+        },
+        {
+          "path": "shard-00002.qifd",
+          "bytes": 66902530,
+          "sha256": "6dc3f7ac6ad2d93ae1a02b5314de62210cd91940d34d2d7ad136b3a6adff4a43"
+        },
+        {
+          "path": "shard-00003.qifd",
+          "bytes": 66954058,
+          "sha256": "791f84621952c62264ee4a8bf08a0f2c84ad248471d03de4e1ed5f29c382f5df"
+        },
+        {
+          "path": "shard-00004.qifd",
+          "bytes": 64433691,
+          "sha256": "d42eac6863465a7a187f9821acc2de93dfaee149243888586d221fede1627ad3"
+        },
+        {
+          "path": "shard-00005.qifd",
+          "bytes": 65287746,
+          "sha256": "e8b36b16d4b15274b3bbed5ff18ae46bcedc94d87ac66a4873117b6f42aad246"
+        },
+        {
+          "path": "shard-00006.qifd",
+          "bytes": 64952499,
+          "sha256": "f01283ac4943e0852589fb8ab8b489494e67904b37fe4e6029afdd802f731bde"
+        },
+        {
+          "path": "shard-00007.qifd",
+          "bytes": 64993633,
+          "sha256": "974122efa4ee5e7290ef375e27e2cb84c8cb0eda12b7e54a4a6d8110688d6481"
+        },
+        {
+          "path": "shard-00008.qifd",
+          "bytes": 65003052,
+          "sha256": "95ad28dedd6b8aaaa1e13dc40365fedcb39a75700c033a276def8a9d57873b92"
+        },
+        {
+          "path": "shard-00009.qifd",
+          "bytes": 65002776,
+          "sha256": "3e47177bc5fe056f9c96ff03fca59884702fa12d53a746fc190670fc34c7f565"
+        },
+        {
+          "path": "shard-00010.qifd",
+          "bytes": 65016170,
+          "sha256": "4ae16713559c06fd39a6b54e8b0240ad5d75ccfca9c2903766e274e94ad97017"
+        },
+        {
+          "path": "shard-00011.qifd",
+          "bytes": 64789342,
+          "sha256": "e8374cbf4775f6ae07314380fc44214a6a0a6b2a3e2c9fefa0b85a9c99b4aa3c"
+        },
+        {
+          "path": "shard-00012.qifd",
+          "bytes": 66399006,
+          "sha256": "e432cad2101579072efae5dd5ce4671710b4988886ae541b995a172497baedbf"
+        },
+        {
+          "path": "shard-00013.qifd",
+          "bytes": 66545934,
+          "sha256": "9fb09fbcde48482fcb773bee2715ce8194c961df87b689ded4687c048167405b"
+        },
+        {
+          "path": "shard-00014.qifd",
+          "bytes": 65366962,
+          "sha256": "0636d1d554918bb84af0adc1906739a34620fe657e146211269aef61299a6cb6"
+        },
+        {
+          "path": "shard-00015.qifd",
+          "bytes": 62389129,
+          "sha256": "e72e8a5c312f4df777ff53b919f73b1b3a09ae989ea5534cec4bf27690a6ec5e"
+        }
+      ]
+    },
+    {
+      "label": "q4_0-package-zstd",
+      "configuration": {
+        "dtype": "q4_0",
+        "profile": "package",
+        "codec": "zstd",
+        "workloads": [
+          [
+            26,
+            2
+          ]
+        ]
+      },
+      "cases": [
+        {
+          "case": {
+            "name": "q4_0-package-zstd-26-t2",
+            "tokens": [
+              151644,
+              872,
+              198,
+              3838,
+              374,
+              220,
+              17,
+              488,
+              220,
+              17,
+              30,
+              17841,
+              448,
+              1172,
+              279,
+              1372,
+              13,
+              151645,
+              198,
+              151644,
+              77091,
+              198,
+              151667,
+              271,
+              151668,
+              271
+            ],
+            "threads": 2
+          },
+          "status": "passed",
+          "failures": [],
+          "medians": {
+            "reference": {
+              "model_load_ms": 5498.001066,
+              "prefill_ms": 809.39001,
+              "ttft_ms": 809.635938,
+              "profile_decode_ms": 675.8201029999999,
+              "profile_decode_tokens_per_sec": 10.357785997969938,
+              "peak_rss_kib": 1288184,
+              "resident_rss_kib_after_load": 954620,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            },
+            "current": {
+              "model_load_ms": 5448.213242,
+              "prefill_ms": 809.615229,
+              "ttft_ms": 809.8675360000001,
+              "profile_decode_ms": 662.642073,
+              "profile_decode_tokens_per_sec": 10.56377233686458,
+              "peak_rss_kib": 1288436,
+              "resident_rss_kib_after_load": 954856,
+              "kv_cache_allocated_bytes": 9633792,
+              "workspace_allocated_bytes": 168,
+              "kv_cache_bytes": 7798784,
+              "kv_cache_capacity_bytes": 9633792
+            }
+          },
+          "current_over_reference": {
+            "model_load_ms": 0.9909443771650226,
+            "prefill_ms": 1.0002782576968057,
+            "ttft_ms": 1.0002860520255217,
+            "profile_decode_ms": 0.9805006836264533,
+            "profile_decode_tokens_per_sec": 1.0198871012526243,
+            "peak_rss_kib": 1.000195624227595,
+            "resident_rss_kib_after_load": 1.000247218788628,
+            "kv_cache_allocated_bytes": 1.0,
+            "workspace_allocated_bytes": 1.0
+          },
+          "raw": [
+            {
+              "label": "reference-warmup",
+              "wall_seconds": 7.077890776999993,
+              "report": "reference-warmup.json",
+              "sha256": "96ca3c1c7a11f303fccc35cf4a5e66c5d84a9e3fb5385dd51fdb2f13a6382584",
+              "stdout_sha256": "5d38768385d634d7214d5140b8492e14ba06db4a012a0804b1913780a3d5c132",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-warmup",
+              "wall_seconds": 7.127137392000009,
+              "report": "current-warmup.json",
+              "sha256": "37845e2983f4928c0973706d6a1a6aa7cee7fcb1a31be86726895205ab353052",
+              "stdout_sha256": "10464238d6e5b24b482f2623f50d4ec141b7d5e8304971982222e60dd9986a86",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-1",
+              "wall_seconds": 7.077840220999974,
+              "report": "current-1.json",
+              "sha256": "99c0bfdd7548af11516a0c52732197574465f46c15ece46ebe6ae6466d2d1fd5",
+              "stdout_sha256": "64ace26e71d3a781f49bfe132e8a61e0520923da139fc3cc593445303089635b",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-1",
+              "wall_seconds": 7.127372278999928,
+              "report": "reference-1.json",
+              "sha256": "3553c69f18ff816155eafdd9de5e9b77809df57c05d27e981780a7891e24fee6",
+              "stdout_sha256": "4b5a5b7553d2e99d9ad7470807a8ef1a38e25a00fb95431b6fcc539c0f5de6ae",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-2",
+              "wall_seconds": 7.177030471999956,
+              "report": "reference-2.json",
+              "sha256": "7a6afb2f64c38768945012174a3df11bea797fa257bdaaa46299f3724f82aa1c",
+              "stdout_sha256": "d0e70885d712b99f06614b6c5509559d97ac3ff10a6a57c13f48d9427dbde62a",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-2",
+              "wall_seconds": 7.077951332999987,
+              "report": "current-2.json",
+              "sha256": "99ae582bc0655aca6648b1373db3e722dbad43b34d427c0e80107e6520b003eb",
+              "stdout_sha256": "cc5443fffa739f8b5f3786858aec7c69c3ce1bddd43933cbf28b4fd05504fc7e",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "current-3",
+              "wall_seconds": 7.177579038999966,
+              "report": "current-3.json",
+              "sha256": "3912b1eed50460950d59cab3665f08c81c3db51989ba1b7ba8ad6584786ab6e4",
+              "stdout_sha256": "2c5d7bbc865701b00dd8c83fbe11ced6a93b85abc580d5a25ed822761b8639a6",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            },
+            {
+              "label": "reference-3",
+              "wall_seconds": 7.176406408000048,
+              "report": "reference-3.json",
+              "sha256": "f285e0f307f4d6e170e50eaccec39e70cd9baae220ca403d12b0bc388fe0c492",
+              "stdout_sha256": "eda60aa89bc27ee477417408af251743b38aaea30c6c35e02d0fc4c7265bb189",
+              "cpu_execution": {
+                "requested_isa": "Avx512",
+                "effective_isa": "Avx512",
+                "requested_threads": 2,
+                "effective_threads": 2,
+                "matmul_dispatch": [
+                  {
+                    "dtype": "F32",
+                    "layout": "output_rows",
+                    "isa": "Scalar",
+                    "kernel": "f32_output_dot"
+                  },
+                  {
+                    "dtype": "Q4_0",
+                    "layout": "row_major",
+                    "isa": "Avx512",
+                    "kernel": "q4_0_native_add"
+                  }
+                ]
+              }
+            }
+          ],
+          "steal_fraction": 0.0,
+          "cli_sha256": {
+            "current": "3a6b0fea06240cb2d6098b07ab0cf2b02953dc969cabb2d9d373186b585d6008",
+            "reference": "a69f40513ab8847eb64b65f1416104755a18195099ab3172800c71ebeec63189"
+          },
+          "tokens": [
+            785,
+            4226,
+            374,
+            1447,
+            334,
+            17,
+            334,
+            151645
+          ]
+        }
+      ],
+      "files": [
+        {
+          "path": "index.qifi",
+          "bytes": 94402,
+          "sha256": "d4b6a64bee59d071fb582786a8be1a496ff4cbec9189457385d68126b50e0db7"
+        },
+        {
+          "path": "metadata.qmb",
+          "bytes": 6546030,
+          "sha256": "ca752ad5dc357586a475ddeb1be360db592cfc3dc6c913e1b97f8d6124b6b25e"
+        },
+        {
+          "path": "qif.json",
+          "bytes": 137907,
+          "sha256": "85fb870c5feba4369f180bc752df4cd1efa104108b118e81edd97e1c4e5d72fe"
+        },
+        {
+          "path": "shard-00000.qifd",
+          "bytes": 66409328,
+          "sha256": "36e54c6a3872318fc27ea8297b17e9a15d95e5d00933a0404b53e6e63f75b67f"
+        },
+        {
+          "path": "shard-00001.qifd",
+          "bytes": 66834519,
+          "sha256": "2b3cf25731881900a6bc431b4e58b59189220564df088ead01b495d1bf1c8eef"
+        },
+        {
+          "path": "shard-00002.qifd",
+          "bytes": 66962987,
+          "sha256": "721ba03107786af6a70b574344294c0d82cd06e66314a2800c15159b32922afe"
+        },
+        {
+          "path": "shard-00003.qifd",
+          "bytes": 66988507,
+          "sha256": "db7ddd4ef73b4c5c38bf36ba45faf45d7396929babce6d11124e069bc8c10d0c"
+        },
+        {
+          "path": "shard-00004.qifd",
+          "bytes": 66054075,
+          "sha256": "f4e3f0e8b3eea47166c36e736264723afdada7b6d3af892330f6cdc0634f3907"
+        },
+        {
+          "path": "shard-00005.qifd",
+          "bytes": 65451302,
+          "sha256": "5e70bb7b7e05b093e9551186b2c84d0938616159a4517e70a46390fa49f5893d"
+        },
+        {
+          "path": "shard-00006.qifd",
+          "bytes": 65451655,
+          "sha256": "f09d99fbcfa865190be2056b19b3109e686c32571c9812ea586484af31aa7c90"
+        },
+        {
+          "path": "shard-00007.qifd",
+          "bytes": 66804234,
+          "sha256": "c2768d380c5e5ce8033a36131dc68fdd12603945593f2cbc5334acd1cdee5c64"
+        },
+        {
+          "path": "shard-00008.qifd",
+          "bytes": 66404667,
+          "sha256": "b038072ac47e231eb2826767813ccc01306ff57069d9f13c0df1f876813879cb"
+        },
+        {
+          "path": "shard-00009.qifd",
+          "bytes": 65619584,
+          "sha256": "0ab11ef6bfede1c21946dc9afa93fbedc8f4c9588e90b08a4a7989daafe7ad79"
+        },
+        {
+          "path": "shard-00010.qifd",
+          "bytes": 66077633,
+          "sha256": "db7c5d1f57d332717b2fb7d4605190dab2eb8967880b75315531fb3cd888647d"
+        },
+        {
+          "path": "shard-00011.qifd",
+          "bytes": 62903597,
+          "sha256": "c7987babb109c162f9d3c4854e31ac92e0506be67337fee6c04b343312c73b2a"
+        }
+      ]
+    }
+  ],
+  "host_after": {
+    "kernel": "7.0.0-1024-azure",
+    "architecture": "x86_64",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "affinity": [
+      0,
+      2
+    ],
+    "loadavg": [
+      1.53125,
+      1.58935546875,
+      0.95703125
+    ],
+    "cgroup_cpu_max": null,
+    "cpus": [
+      {
+        "cpu": 0,
+        "scaling_governor": "schedutil",
+        "scaling_min_freq": "800000",
+        "scaling_max_freq": "2300000"
+      },
+      {
+        "cpu": 2,
+        "scaling_governor": "schedutil",
+        "scaling_min_freq": "800000",
+        "scaling_max_freq": "2300000"
+      }
+    ]
+  }
+}

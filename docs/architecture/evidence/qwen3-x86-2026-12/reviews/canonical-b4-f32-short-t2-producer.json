@@ -1,0 +1,30 @@
+{
+  "source": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "binaries": {
+    "quantinfer-cli": {
+      "path": "/tmp/quantinfer-canonical-runtime-target/release/quantinfer-cli",
+      "sha256": "60c9da550e9921e0f1a628a7282b9ca7a67c8efc190fc99cbd0a02d79981e757"
+    },
+    "quantinfer-convert": {
+      "path": "/tmp/quantinfer-canonical-runtime-target/release/quantinfer-convert",
+      "sha256": "1a92408e78794f20892a7cdb2062a63800658d6bac1259e3bc30a0d935585019"
+    }
+  },
+  "features": "default + cpu-simd",
+  "timestamp": "2026-12-19T19:21:26.971572+00:00",
+  "planned_affinity": [
+    4,
+    6
+  ],
+  "other_calibration_affinities": {
+    "old8e_awq": [
+      0
+    ],
+    "canonical_awq": [
+      2
+    ]
+  },
+  "exclusive_host_claim": false,
+  "started_at_utc": "2026-12-19T19:51:24.546860+00:00",
+  "purpose": "Independent fixed-core measurement of identical f32-single-none-26-t2 case whose CI reference had unstable decode; preserve original failed CI. No sample replacement or gate relaxation."
+}

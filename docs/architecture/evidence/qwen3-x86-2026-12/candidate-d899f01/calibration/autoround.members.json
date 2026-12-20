@@ -1,0 +1,40 @@
+{
+  "bundle_origin": "original GitHub API ZIP bytes",
+  "bundle_sha256": "1121a8971af9667bfd60e9df9e83e757cd2399f9c7909138932b8cddf4557fdb",
+  "original_api_artifact_id": 17331057492,
+  "run": 50538804185,
+  "head": "d899f01cf244e2ac0c6283533c2452bafd0f4c88",
+  "actual_checkout": "eb0c5b9233c53072d4fea89cf3c0f1d09dc7e2fe",
+  "files": [
+    {
+      "path": "autoround-acceptance.log",
+      "bytes": 1741,
+      "sha256": "5591a2c4c5e6a9535a2be2ed824eb4b972f3bbd7a33385b220aa0c584142fbee"
+    },
+    {
+      "path": "calibrated/autoround-quality.json",
+      "bytes": 395257,
+      "sha256": "0bff6f242e111dcd9be49ad81d1f9801ed3507d7d910afa392c2a63c6eb7b045"
+    },
+    {
+      "path": "calibrated/autoround-whole-model-acceptance.json",
+      "bytes": 472840,
+      "sha256": "44e5d7f409da59b577ec078cc7f1be2a1c9145f34601e733bedb49dd78a00ace"
+    },
+    {
+      "path": "calibrated/autoround-workflow.log",
+      "bytes": 591,
+      "sha256": "88cdf3473a8257e5801c0f3af45b82c76199a852b07cc47241673a373c666dcd"
+    },
+    {
+      "path": "calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744"
+    },
+    {
+      "path": "qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b"
+    }
+  ]
+}

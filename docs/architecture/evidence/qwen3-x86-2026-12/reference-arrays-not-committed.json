@@ -1,0 +1,32 @@
+[
+  {
+    "source": "/tmp/quantinfer-qwen3-acceptance/remote-integration-full/qwen3-reference.json",
+    "bytes": 3080071,
+    "sha256": "ec1fc97f235a59ba087622ba6c9819d24322b0b8a6a25d31346ceb40a961aabf",
+    "reason": "large independent-reference arrays; report retains binding"
+  },
+  {
+    "source": "/tmp/quantinfer-qwen3-acceptance/remote-integration-full/qwen3-sequence-reference.json",
+    "bytes": 42836880,
+    "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+    "reason": "large independent-reference arrays; report retains binding"
+  },
+  {
+    "source": "/tmp/quantinfer-qwen3-acceptance/remote-candidate986/qwen3-f16-kv-acceptance/sequence-reference.json",
+    "bytes": 42836880,
+    "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+    "reason": "large independent-reference arrays; report retains binding"
+  },
+  {
+    "source": "/tmp/quantinfer-qwen3-acceptance/remote-candidate986/qwen3-memory-plan-audit/sequence-reference.json",
+    "bytes": 42836880,
+    "sha256": "147584c8a8246f071b07105897feab4b937243c004495585bdc8b4a2ed8cc61a",
+    "reason": "large independent-reference arrays; report retains binding"
+  },
+  {
+    "source": "/tmp/quantinfer-qwen3-acceptance/remote-candidate986/qwen3-service-acceptance/sequence-reference.json",
+    "bytes": 42743803,
+    "sha256": "e9bf4a2a9f923a2c3b4df44af36f0d7d8766d4b7e95ae580c27381276e6e009d",
+    "reason": "large independent-reference arrays; report retains binding"
+  }
+]

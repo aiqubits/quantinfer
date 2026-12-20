@@ -1,0 +1,17 @@
+prepare=f32-single-none
+sample=f32-single-none-26-t2
+result=failed failures=['reference: unstable profile_decode_ms spread=1.2878', 'reference: unstable profile_decode_tokens_per_sec spread=1.2878']
+prepare=q8_0-single-none
+sample=q8_0-single-none-256-t2
+result=passed failures=[]
+prepare=q4_0-single-none
+sample=q4_0-single-none-26-t1
+result=passed failures=[]
+sample=q4_0-single-none-26-t2
+result=passed failures=[]
+sample=q4_0-single-none-256-t1
+result=passed failures=[]
+sample=q4_0-single-none-256-t2
+result=passed failures=[]
+sample=q4_0-single-none-2048-t2
+result=passed failures=[]

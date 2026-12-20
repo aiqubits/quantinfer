@@ -1,0 +1,70 @@
+{
+  "records": [
+    {
+      "algorithm": "gptq",
+      "source_head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+      "run": 50528103236,
+      "passed": true,
+      "independent_f32_error": 8.21053981781561e-05,
+      "calibration_rows": 319,
+      "source_tensors_verified": 311,
+      "quantized_projections_verified": 196,
+      "unchanged_nonprojection_payloads": 115,
+      "single_package_snapshots_verified": 2,
+      "budget_rejections": 2,
+      "top10": [
+        7,
+        6,
+        9,
+        10,
+        9,
+        8
+      ],
+      "kl": [
+        0.018528918761861427,
+        0.0006825117708337113,
+        0.009306946118681927,
+        0.006664988223242084,
+        2.4540354109403657e-05,
+        0.10230793107409297
+      ],
+      "producer_executable_sha256": "369e42557b2aaa7b1733a45cbc59b6528d6757135df8e84fbde8e3ff4d970612",
+      "report_sha256": "d99f953133e5d37ee1f82c8cc2de268731f3aeec2e969c04057e9ddabec7aa46",
+      "artifact_identity_scope": "complete logical tensor payload SHA-256 map; whole-file output digest not recorded by this acceptance harness",
+      "serialization_note": "Outer report rereads and serializes the standalone report; exact structure, strings, integer gates and payload hashes checked; F64 formatting roundtrips compared at1e-14 relative/1e-18 absolute without changing quality limits."
+    }
+  ],
+  "final_candidate_gptq_pending": false,
+  "final_candidate_awq_pending": true,
+  "actual_checkout": "df64c15b02a602c5ea12d22f777023fefd121843",
+  "git_tree": "d7e03eb66306342d9725d06ea7cecf52391668c9",
+  "api_artifact": {
+    "id": 17328496753,
+    "sha256": "3d1aeb18a8ff0018e02b94a211b936c44b8fc124f3994dd37e4652f4769c0417"
+  },
+  "prior986_payload_comparison": {
+    "same": 196,
+    "total": 196
+  },
+  "actual_calibration_backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "requested_isa": "Avx2",
+    "effective_isa": "Avx2",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx2",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q8_0_output_dot"
+    }
+  }
+}

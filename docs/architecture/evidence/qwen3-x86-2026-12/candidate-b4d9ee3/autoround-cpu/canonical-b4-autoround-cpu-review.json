@@ -1,0 +1,13 @@
+{
+  "head": "b4d9ee3d16c3ebc42a03e0d898b5e6e3113d1921",
+  "algorithm": "autoround",
+  "passed": true,
+  "output_rows": true,
+  "logical_output_projection_count": 196,
+  "scalar_avx2_threads_1_4_context26_256_rows": 8,
+  "all_logit_and_full_kv_errors": 0,
+  "generated_tokens_checked_by_test": true,
+  "model_whole_file_sha256": "8df7b5e9a9a1aacac2d2a37a5a4aa7ac7e357113168a2ee2f2ed5e2e7e16655d",
+  "report_sha256": "cd8783564ff28ae5ae982936222bc76f317ab7713948bd12ea55aae2520bb8d7",
+  "scope": "Numerical dispatch parity on local Scalar/AVX2 hardware. Single timing sample per workload, no performance inference or AVX512 model claim."
+}
