@@ -15,7 +15,9 @@
 [#52](https://github.com/aiqubits/quantinfer/pull/52) 将超时的三种 K 数值矩阵拆为独立 CI 作业。
 [#53](https://github.com/aiqubits/quantinfer/pull/53) 为 GQA 增加共享 KV 通道的 V/O 缩放搜索。
 [#54](https://github.com/aiqubits/quantinfer/pull/54) 复用 K 解码块处理四行 Prefill，
-已通过独立内核测量及逐位检查，真实模型验收正在运行。
+云端完整矩阵与 full 已通过，本地两轮完整矩阵均在加载稳定性失败。
+[#55](https://github.com/aiqubits/quantinfer/pull/55) 将浮点 GGUF 矩阵转置分块，
+独立合成逐位检查、测量和软件回归已通过，真实模型验收正在运行。
 已实现、某个源码阶段通过、最终源码验收通过与已经合入 main 分别记录。
 
 ## 剩余优先级
@@ -23,8 +25,8 @@
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
 | P0：高级量化整模型质量 | `d899f01` 的 AWQ 两端失败历史保留。新 #53 的本地与远端 AWQ 均已成功退出并独立复核，Top-10=7/7/8/10/6/6；311 源、196 投影、56 归一化、59 未改 tensor、两容器和两预算检查通过。实际产物在新 #54 上的八组 CPU parity 也通过；新 #54 的 GPTQ/AutoRound 已直接通过 | 完成远端及最新源码的 AWQ 校准验收。固定原 831/319 行、40 点搜索、32 次 AutoRound 迭代、六条留出、4-bit/32、KL≤0.5、Top-10≥6；不变更输入或门槛 |
-| P0：最终源码综合验收 | 新 #54 云端八作业、完整 15/19/152、三种 K 数值 32 行、F16 KV 及公开七变体均已通过并复核；GGUF Q4_K/Q5_K/Q6_K Prefill 比率为 0.387/0.361/0.278。首轮本地完整 19 例已结束，18 通过、1 项加载 spread=1.4486 失败，全部原始样本保留；第二轮完整隔离矩阵运行中 | 完成完整隔离矩阵、手动 full 和最新源码远端 AWQ。当前完整云端 [50556647208](https://github.com/aiqubits/quantinfer/actions/runs/50556647208) 已通过；当前校准 [50556647241](https://github.com/aiqubits/quantinfer/actions/runs/50556647241) 仅 AWQ 待完成，均仅 Qwen3-0.6B |
-| P1：合入与复核 | #46/#47/#49/#50/#51/#52/#53/#54 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #54→#53→#52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
+| P0：最终源码综合验收 | #54 云端八作业、完整 15/19/152、三种 K 数值 32 行、F16 KV、公开七变体和手动 full 均已通过并复核；本地两轮完整 15/19/152 各为 18 通过、1 项 Q4_K/GGUF 加载稳定性失败，spread=1.4486/1.2797，全部原始样本保留。新 #55 的分块转置及 231 个浮点布局 fixture 已完成软件验证 | 完成最新 #55 的原完整本地矩阵及云端质量、资源、软件和 Qwen-only full。#54 的远端 AWQ 仍待结束；各阶段 source 分列，原输入、样本数和门槛保持不变 |
+| P1：合入与复核 | #46/#47/#49/#50/#51/#52/#53/#54/#55 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #55→#54→#53→#52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
 
 集成阶段 `2aea010` 的本地和远端完整工作负载均已通过，公开质量与 mixed precision 已随 #43 合入
@@ -43,6 +45,7 @@ full 范围校验、K output-row SIMD 和两份同时存活 logits 的预算修�
 | K 数值 CI 拆分 #52 | `3aa05543b219c060c161f19ef6d30217d9809b77` | `861b27deb0e9de0593ce26198d6b30cb08367ac5` | `b21cccf236b423ec79e69b7e61ab65facc3d86a3` |
 | GQA 共享通道 #53 | `ce1632b8ecf2943b1a2e380851202d890025e354` | `a2296de21438eebba8de88f137b6a89cf0145c73` | `a176ea91b49eccb2796470d8a385f93af56b16a0` |
 | K Prefill 行复用 #54 | `f0fdc8598b1cb83ee65cdcebeaf8c6dfb5bcce9d` | `2022c9f26858e75b676f2be564b20fcd063081ea` | `3fc8971ccb3261b662aa78656b57d7942b40da5e` |
+| GGUF 浮点转置 #55 | `eba56783502acc1250fcc7d5526bcec89b2853c7` | `9f334c3afa1ad35884555e21c1a1ebca1eba5343` | `e5e335fdc9754db1d9415e51abe9317c84dd90b5` |
 
 报告保留原始 checkout SHA，不把旧报告改写为新提交通过。Git tree 相同时同时保留
 head 与 checkout。ZIP 先核对 GitHub API SHA-256，再核对内部报告、执行范围和数据。
@@ -534,6 +537,42 @@ shape 均逐项核验，不把逻辑值相同表述为源文件相同。
 身份。最新 `f0fdc85` 的远端 AWQ 和 full 仍待结束。本地第二轮尚在运行，
 已完成的 Q4_K/GGUF 用例再次触发加载 spread=1.2797>1.25；原因未确定，
 不删除失败样本或用诊断数据替代完整矩阵。
+
+
+`f0fdc85` 的第二轮完整矩阵随后实际结束（session 28492、exit 1）：15 个产物、
+19 项、152 份原始进程样本全部复算，18 通过、1 项 Q4_K/GGUF 的 current
+model_load spread=1.2797 失败。当前三次加载为 1475.226/1887.861/1563.656 ms；
+相应 Prefill spread=1.0405，Decode spread=1.0725。该事实不确立失败原因。
+全量 320 个小文件、原 producer 与审查均保留，首轮失败也保持原结论。
+
+同阶段的 [Qwen-only full](https://github.com/aiqubits/quantinfer/actions/runs/50556942097)
+成功完成并独立复核：36 组原生 QIF、2K 序列、实际可用 Scalar/AVX2 的 24 组
+CPU 数值、18 份旧标量配对进程、8 次堆审计及 312.598 秒服务均通过。
+F32/Q8_0/Q4_0 的 Decode 比率分别为 1.1384488/1.1510540/0.4379615。
+API ZIP `17341459877` 的 SHA-256 为
+`6d9e68ccb4f4303df369b325bb9d70ceaee025217a8d42082061a158e19fada9`。
+完整 68 个成员已核验；42 MB 的 sequence reference 数组保留 API 身份与精确摘要，
+其余原始报告追加归档。该 full 属于 `f0fdc85`，不改写为后续源码通过。
+
+加载诊断先用原 converter 重建 GGUF，整文件摘要与矩阵 Q4_K 完全相同，再在
+原预编译库上执行四个独立加载进程。读取为 418–660 ms，权重实体化为 995–1176 ms；
+四次原始相位、缺页和 I/O 计数均保留。部分 schedstat 增量大于 Instant 墙钟，
+两类原始计数分列，不用二者相减给原失败归因。独立合成对照的 77 组尺寸与 Q/K
+通道组合及四组较大矩阵全部逐位一致；1024×151936 的五组中位耗时比率为 0.535536。
+这些诊断与合成数据不替代任何原验收样本，也未证明原两次波动的原因。
+
+新 #55 的测试提交 `45bb68d` 先在原实现上验证三种浮点存储、77 组尺寸与通道，
+共 231 个 fixture；其生产代码前缀与 `f0fdc85` 原字节相同。
+实现提交 `eba5678` 仅在同一文件用 64×64 tile 重排独立复制，保留 bit 与 RoPE
+语义；runtime lib 为 46 通过、1 项既有忽略，Clippy/fmt 通过。默认 converter
+与 `f0fdc85` 逐字节相同，新 CLI/CPU test 的独立摘要已记录。
+最新源码的 [CI](https://github.com/aiqubits/quantinfer/actions/runs/50568880315)、
+[完整矩阵](https://github.com/aiqubits/quantinfer/actions/runs/50568880346)、
+[校准](https://github.com/aiqubits/quantinfer/actions/runs/50568880305)及
+[Qwen-only full](https://github.com/aiqubits/quantinfer/actions/runs/50568960506)均已启动；
+尚不构成真实模型或发布验收。
+本次追加保留之前全部 1093 个成员原字节；当前为 1510 个成员、147 个唯一 API
+身份。新 #55 的真实检查与原门槛完整矩阵仍需完成，尚未合入 main。
 
 ## 其它失败历史
 

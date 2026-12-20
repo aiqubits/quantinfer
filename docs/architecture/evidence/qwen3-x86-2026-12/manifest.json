@@ -79,10 +79,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "ONLYlivelocal28492completeisolated15/19/152;f0WT/modeltargetFROZEN;nootheragentlocalmodelwork. Firstlocal18pass1loadstabilityfailall152retained;actualAAQIFCPUparity8rows0errorsDONE.",
-    "Currentf0cloudall8/full15_19_152/K32/public7/GPTQ/AR/F16/resources/softwareDONErawaudited;ceAWQlocalaccepted. RemainingremoteceAWQandf0AWQ/manualfullpending.",
-    "Whenisolated28492terminalrunpreparedisolatedalloutcomesauditorwithalloriginal152samples/limits. Preservefirstfailure.",
-    "OnlyALLactualacceptance->guard54stackmerge/mainCI/components/final40requirementsaudit."
+    "Current f0 remote AWQ50556647241 remains running; ce AWQ bothlocal andcloud actually passed; original ce and f0 performance failures remain failed.",
+    "New source55 eba5678/e5e335f actual checkout9f334c3; independent synthetic copy speedup and local software accepted, real model gates pending.",
+    "Complete current55 original local15/19/152 and cloud quality/full/resources/software; do not change thresholds/inputs/counts or infer original failure cause from separate diagnosis.",
+    "Guarded merge chain55->54->53->52->51->50->49->47->46->main then48 only once latestsource acceptance truly complete; refresh all15heads/reviews/main/rules and actualtrees."
   ],
   "files": [
     {
@@ -10217,13 +10217,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 316446,
-      "sha256": "7c2342b968eb4d0fa93d5c137631b882c09143090d2fe3b5ca001fe0b70c8103"
+      "bytes": 418976,
+      "sha256": "d682353d33c8204d24df3794b5ae51b8a9e3fc558b70ee245377f6db726016c1"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 4688394,
-      "sha256": "d750a817a9d588bc30cee84cc91f1bdecb8dcddcb457d70267452960aecaf4c9"
+      "bytes": 6481062,
+      "sha256": "5c28ecfb4f290ab0863a69d22e71f4c2dafe4dbc08dc6ad05bfdbcfbbea6871a"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10317,8 +10317,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 56084,
-      "sha256": "48990abb2927de4678968c2b00c61a12c0500f31f414f5691d73ddb0f1fc5619"
+      "bytes": 56463,
+      "sha256": "e05596373edb1d5646952e08ba492e1b3902a3fc72869aac46072e99edaec748"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14802,8 +14802,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 116795,
-      "sha256": "ee3ab13bcdf010f3c4a1c263fc279781303ae7e07bf0056c947d9960f67dcb97"
+      "bytes": 180176,
+      "sha256": "331e564e50a308d1d9bc8d0db69a3da1aff4ef0ba6662cbca39054909b42f411"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",
@@ -15399,6 +15399,31 @@
     "first_complete_local_workload": "TERMINAL_FAILED_full15_19_152_18pass1currentmodelloadspread1.4486_failure_preserved",
     "isolated_complete_local_workload": "RUNNING_session28492_afterallotherlocalmodelteststerminated",
     "GPTQ": "passed_actual2022_311source196proj115unchanged319rows6holdouts2containers2budgets",
-    "public_quality": "PASSED_actual2022_all7variants1024WikiNLL32PIQA_bothscorings311inventories_mixed196selectionbudgetandnegativecases"
+    "public_quality": "PASSED_actual2022_all7variants1024WikiNLL32PIQA_bothscorings311inventories_mixed196selectionbudgetandnegativecases",
+    "full_conformance": "PASSED_actual_f0_full36_2K_CPU24_18paired_heap8_service312.6s_rawaudited",
+    "full_conformance_review": "next-candidate-f0fdc85/full-conformance-review.json",
+    "second_isolated_local_workload": "COMPLETE_15_19_152_FAILED_one_Q4K_GGUF_current_loadspread1.2797_originalallrawretained",
+    "next_load_candidate": {
+      "PR": 55,
+      "head": "eba56783502acc1250fcc7d5526bcec89b2853c7",
+      "actual_PR_checkout": "9f334c3afa1ad35884555e21c1a1ebca1eba5343",
+      "tree": "e5e335fdc9754db1d9415e51abe9317c84dd90b5",
+      "test_only_prior_commit": "45bb68dc8bc898a1bb828a2890ec0072c7549df2",
+      "software_local": "46passed_1existingignored_runtime_lib;231F32_F16_BF16_layout_fixtures;Clippy_fmt_pass",
+      "default_converter_byte_equal_f0": true,
+      "synthetic_large_transpose_median_ratio": 0.5355358961448301,
+      "real_model_acceptance": "PENDING_current_source55; all old original f0 failures preserved",
+      "workflows": {
+        "push": 50568774606,
+        "PR": 50568880315,
+        "calibration": 50568880305,
+        "workload": 50568880346,
+        "public": 50568880299,
+        "F16_KV": 50568880306,
+        "memory": 50568880321,
+        "service": 50568880366,
+        "manual_Qwen_only_full": 50568960506
+      }
+    }
   }
 }
