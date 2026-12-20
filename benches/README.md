@@ -205,6 +205,35 @@ continues to preserve failed/timeout outcomes. Instrumented runs are diagnostic
 data and do not replace original acceptance samples or establish a historical
 failure's cause. Keep the fixed reference and original failure records intact.
 
+### Manual Qwen3 resource diagnostic
+
+The workload workflow also has an explicit `resource_diagnostics=true` manual
+mode. It runs only the separately named **not acceptance** diagnostic job.
+PR, scheduled and default manual runs keep the complete original matrix and
+strict aggregate. A successful diagnostic workflow does not satisfy acceptance.
+
+This mode observes the original Qwen3-0.6B Q4 SINGLE-none, 256-token/two-worker
+case with one retained warmup and three samples per binary, in the original
+alternating order. The complete artifact SHA and all generated tokens must match
+the preserved failed observation. The original `3c591e6` reference is retained;
+a clean diagnostic copy gets only the recorded CLI observer patch and module.
+Its identity is base commit + patch/module hashes, never the unmodified reference
+identity. Builds use distinct target directories. The QIF converter output keeps
+the original `temporary-model` basename because it is part of the model ID.
+
+`benches/resource_diagnostic.py` keeps the eight profile/log/process records and
+the optional raw [perf stat](https://man7.org/linux/man-pages/man1/perf-stat.1.html)
+CSV. A no-model preflight probes user cycles/instructions/reference cycles and
+software counters; missing tools or permissions are explicit unavailable data.
+Counter values, units, run times and running percentages stay as original text,
+without rescaling or treating unsupported counters as zero. The perf wrapper is
+included in whole-child resource usage; the CLI phase counters exclude it.
+No kernel or frequency controls are changed. Failed children are retained and
+propagated without retry. The report has `acceptance_result: null` and never
+turns a historical failure into a pass. This targeted diagnostic does not replay
+the preceding full matrix or its host history, and by itself cannot establish
+why a historical timing varied.
+
 ## QIF / SafeTensors / GGUF storage measurements
 
 ```sh
