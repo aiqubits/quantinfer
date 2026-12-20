@@ -67,7 +67,70 @@
     "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
     "AWQ_status": "separate stillrunning; no AWQpass fromARpass"
   },
-  "GPTQ": "running",
+  "GPTQ": {
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "actual_checkout": "a2296de21438eebba8de88f137b6a89cf0145c73",
+    "tree": "a176ea91b49eccb2796470d8a385f93af56b16a0",
+    "run": 50550653583,
+    "job": 155978808376,
+    "algorithm": "gptq",
+    "passed": true,
+    "source_tensors": 311,
+    "projection_payloads_verified": 196,
+    "unchanged_nonprojection_payloads": 115,
+    "layer_role_coverage": "28x7exact",
+    "calibration_rows": 319,
+    "damping": 0.01,
+    "activation_order": false,
+    "all196_calibration_rows_and_weight_errors_verified": true,
+    "top10": [
+      7,
+      6,
+      9,
+      10,
+      9,
+      8
+    ],
+    "KL": [
+      0.018528918761861427,
+      0.0006825117708337113,
+      0.009306946118681927,
+      0.006664988223242084,
+      2.4540354109403657e-05,
+      0.10230793107409297
+    ],
+    "single_package_snapshots": 2,
+    "budget_rejections": 2,
+    "backend": {
+      "architecture": "x86_64",
+      "os": "linux",
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "requested_isa": "Avx2",
+      "effective_isa": "Avx2",
+      "requested_threads": 1,
+      "effective_threads": 1,
+      "float_native": {
+        "isa": "Avx2",
+        "kernel": "f32_scaled_add"
+      },
+      "q4_output_rows": {
+        "isa": "Avx2",
+        "kernel": "q4_0_output_dot"
+      },
+      "q8_output_rows": {
+        "isa": "Avx2",
+        "kernel": "q8_0_output_dot"
+      }
+    },
+    "all196_payloads_equal_prior_d899": true,
+    "producer_executable_sha256": "369e42557b2aaa7b1733a45cbc59b6528d6757135df8e84fbde8e3ff4d970612",
+    "whole_model_report_sha256": "6abb3100ad5f0f151e1560f7c2047dd5885020ca39ce7e23dda426d39cbaa051",
+    "artifact_id": 17337845313,
+    "API_ZIP_sha256": "072ee4431352b451650a115756c5ee94f4e20646cbdabb349706957c9301f015",
+    "quality_serialization_note": "Standalone and outer quality reports checked structurally; F64 roundtrips compared1e-14relative/1e-18absolute only; allqualitythresholds strictunchanged.",
+    "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
+    "AWQ_status": "separate stillrunning; no AWQpass fromGPTQpass"
+  },
   "AWQ": "running_no_accepted_artifact_yet",
   "public_quality": {
     "complete": true,

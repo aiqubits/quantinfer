@@ -57,7 +57,8 @@
     "F16_KV": "passed_currentcheckout4numeric_9originalprocesses_rawaudited",
     "workload": "TERMINAL_FAILED_GGUF2ratio_cases_and_baseline1reference_stability_case;aggregatefailed",
     "latest_source_review": 6427115309,
-    "public_quality": "passed_actualcurrent7variants_1024WikiNLL_32PIQA_bothscorings_311inventories_mixed196selectionandbudget_rawaudited"
+    "public_quality": "passed_actualcurrent7variants_1024WikiNLL_32PIQA_bothscorings_311inventories_mixed196selectionandbudget_rawaudited",
+    "GPTQ": "passed_actualce311source196projections115unchanged319rows6holdouts2containers2budgets"
   },
   "complete_local_workload": {
     "artifacts": 15,
@@ -67,10 +68,10 @@
   },
   "limits": "Reports keep their actual producer/source identities. Earlier component results and failures do not become final-candidate passes. Full independent sequence-reference arrays and model/binary payloads are not stored here; retain their hashes and CI artifact identities and reproduce with pinned source/environment.",
   "pending": [
-    "Currentce AWQ/GPTQ stillrunning; AR/F16/public7/memory/serviceactualcurrentpassesrawaudited.",
-    "Runtimefix54sourcef0fdc85 requires actualcurrentsoftwareandmodelgates; newworkload50556647208pending. OriginalceGGUFtwofailures+baselineF32reference-stabilityfailurepreserved.",
-    "AfterrealAWQquality/containers/budgetspass,verify196projections56norm59unchangedandactualartifactCPUparityonnewruntime.",
-    "Onlyalltrue->guard54->53->52->51->50->49->47->46/main,mainCIandfinaldocs/requirementsaudit."
+    "Currentce AWQ stillrunning locally28961andremote50550653583;GPTQ/AR/public7/F16/memory/service allpassedandrawaudited.",
+    "Runtimefix54 currentsoftware/model/full15_19_152/local24406 gatesstillrunning;originalceGGUFandbaselinefailuresretained.",
+    "AfteractualAWQpassverify311/196/56/59,QIFSHAandactualartifactCPUparityusingpreparednewruntime.",
+    "Onlyalltrueaccepted->guard54stackmerges,mainCIandfinaldocs/requirementsaudit."
   ],
   "files": [
     {
@@ -10205,13 +10206,13 @@
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.members.json",
-      "bytes": 83874,
-      "sha256": "1297b927c74afc9ee315c92a7001a8b1ace7e3c1aa1dcc908c11b4b2ff92cc12"
+      "bytes": 87524,
+      "sha256": "3d39f5362083786ca8d0c461fedb38ee2d26c684e6bc07eb693af3bd26f1675d"
     },
     {
       "path": "candidate-ce1632b/model-results/report-bundle.zip",
-      "bytes": 774532,
-      "sha256": "fc4109a339963096fe27133814317a2d6976b3b8d2727e7e1a33cf4388b82a66"
+      "bytes": 915634,
+      "sha256": "68be0580070505d1362dbadfe42d6cf7c5c2ad4d3e6b63b5765a0fddcd15ea90"
     },
     {
       "path": "candidate-ce1632b/prior-failure-full-and-GQA-proof/report-bundle.members.json",
@@ -10305,8 +10306,8 @@
     },
     {
       "path": "ci-artifacts-verified.json",
-      "bytes": 47006,
-      "sha256": "10f149a204ef025bfe9fcada42c34a801bed6a4587d304ffcfc9efe5debbdc91"
+      "bytes": 47382,
+      "sha256": "f1150e662a968403f329e0d86140244dbb70a46a3dd69564bfc0215128fdb379"
     },
     {
       "path": "ci-k-numerical-shards-3aa0554/report-bundle.members.json",
@@ -14790,8 +14791,8 @@
     },
     {
       "path": "reviews/ce-current-model-results-review.json",
-      "bytes": 17748,
-      "sha256": "34feb61f4004dd162f712bb86f1bdacf5ee92ddf8aefd9a24d159ac3b5235a06"
+      "bytes": 19925,
+      "sha256": "3e37198ead288d400898de426ae3b31c48f972b1153e7cc393d091b7aac21ebb"
     },
     {
       "path": "reviews/ce-software-resource-and-52-completion-review.json",

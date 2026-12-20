@@ -1,5 +1,5 @@
 {
-  "bundle_sha256": "fc4109a339963096fe27133814317a2d6976b3b8d2727e7e1a33cf4388b82a66",
+  "bundle_sha256": "68be0580070505d1362dbadfe42d6cf7c5c2ad4d3e6b63b5765a0fddcd15ea90",
   "original_api_artifacts": [
     {
       "id": 17335562991,
@@ -242,6 +242,25 @@
       "digest": "sha256:df289c0e02f9fde1fa36ded3a12962eb92d33e313a7032729e9382e3df4a22fd",
       "workflow_run": {
         "id": 50550653766,
+        "repository_id": 1422902917,
+        "head_repository_id": 1422902917,
+        "head_branch": "codex/awq-gqa-output-scales",
+        "head_sha": "ce1632b8ecf2943b1a2e380851202d890025e354"
+      }
+    },
+    {
+      "id": 17337845313,
+      "name": "qwen3-gptq-acceptance",
+      "size_in_bytes": 125349,
+      "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337845313",
+      "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337845313/zip",
+      "expired": false,
+      "created_at": "2026-12-19T23:59:58Z",
+      "expires_at": "2027-03-19T22:56:14Z",
+      "updated_at": "2026-12-19T23:59:58Z",
+      "digest": "sha256:072ee4431352b451650a115756c5ee94f4e20646cbdabb349706957c9301f015",
+      "workflow_run": {
+        "id": 50550653583,
         "repository_id": 1422902917,
         "head_repository_id": 1422902917,
         "head_branch": "codex/awq-gqa-output-scales",
@@ -1850,6 +1869,78 @@
       "path": "review-tools/append-ce-public-baseline-k-probe.py",
       "bytes": 6101,
       "sha256": "a498d25e01ca6c0816d34267ef65a300da2b9492c66546c367d2503f21e13d89",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "original-CI/17337845313-qwen3-gptq-acceptance/calibrated/gptq-quality.json",
+      "bytes": 372527,
+      "sha256": "b83bc400bcf0d454752ed27ef07fb9d760a0e5f12060897b86ac76922019d29f",
+      "original_api_artifact_id": 17337845313
+    },
+    {
+      "path": "original-CI/17337845313-qwen3-gptq-acceptance/calibrated/gptq-whole-model-acceptance.json",
+      "bytes": 448957,
+      "sha256": "6abb3100ad5f0f151e1560f7c2047dd5885020ca39ce7e23dda426d39cbaa051",
+      "original_api_artifact_id": 17337845313
+    },
+    {
+      "path": "original-CI/17337845313-qwen3-gptq-acceptance/calibrated/gptq-workflow.log",
+      "bytes": 7959,
+      "sha256": "29a4f63e52200e93df03352a9db8d265b2e0709908d57e883a890a81d8ca4cba",
+      "original_api_artifact_id": 17337845313
+    },
+    {
+      "path": "original-CI/17337845313-qwen3-gptq-acceptance/calibrated/preparation.json",
+      "bytes": 1684,
+      "sha256": "f85034be994ca43764990f28845c279189377eb9c4b8e77cc2bb2c3b4888e744",
+      "original_api_artifact_id": 17337845313
+    },
+    {
+      "path": "original-CI/17337845313-qwen3-gptq-acceptance/gptq-acceptance.log",
+      "bytes": 1721,
+      "sha256": "fcd0ae13943f6c7cdb304516a7a405b779dd5da974016c4eddf6fe21f4fec611",
+      "original_api_artifact_id": 17337845313
+    },
+    {
+      "path": "original-CI/17337845313-qwen3-gptq-acceptance/qwen3-source.sha256",
+      "bytes": 355,
+      "sha256": "34808a421437f600406fbd6b7c5ff4cf18da433bf27961da405d6d94f855823b",
+      "original_api_artifact_id": 17337845313
+    },
+    {
+      "path": "reviews/gqa-ce1632b-gptq-review.json",
+      "bytes": 2061,
+      "sha256": "512356462dae03da3fcd6d30e6272adf8cdd392200abef05b1303afece5a0e95",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/audit-gqa-gptq.py",
+      "bytes": 5546,
+      "sha256": "dfdd0c3a808f511222ab2e73db095a5eff1e53424307635985d054d3e0d155ec",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/all14-PR-remote-head-ancestry-review.json",
+      "bytes": 2642,
+      "sha256": "76d76586c0330e2bb3a918418f13c6e2e1a6049510ed6b44ef3fe985076241e0",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "reviews/all14-current-review-submissions.json",
+      "bytes": 3598,
+      "sha256": "cbebab6b01771b1dbe3cbc81fc2eedda18df83e35db551ff03c033f9ab14461f",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "next-candidate-f0fdc85/cpu-execution-ready.json",
+      "bytes": 801,
+      "sha256": "f7261e591d731073feb753d05c34a7bb043c764b01a8aeca1d2292772affa224",
+      "original_api_artifact_id": null
+    },
+    {
+      "path": "review-tools/append-ce-GPTQ-results.py",
+      "bytes": 4040,
+      "sha256": "d2b78d6f1bed8c2ee81ca2ba1015507f150a32cd271b587fd0905d416c5a9e64",
       "original_api_artifact_id": null
     }
   ],

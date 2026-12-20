@@ -22,7 +22,7 @@
 
 | 优先级 | 当前状态 | 完成条件 |
 | --- | --- | --- |
-| P0：高级量化整模型质量 | `d899f01` 的 AWQ 也已两端失败，Top-10=7/8/8/9/5/5；196 投影、56 normalization 和六条指标两端相同。GPTQ/AutoRound 通过属于该旧源码。新 #53 的 GQA 搜索通过独立合成/实际 Rust、两套 CI 和堆/服务检查；该源码 AutoRound 整模型已通过并复核，GPTQ/AWQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
+| P0：高级量化整模型质量 | `d899f01` 的 AWQ 也已两端失败，Top-10=7/8/8/9/5/5；196 投影、56 normalization 和六条指标两端相同。新 #53 的 GQA 搜索通过独立合成/实际 Rust、两套 CI 和堆/服务检查；该源码 GPTQ/AutoRound 整模型均已通过并复核，AWQ 仍在运行 | AWQ 固定 831 行/40 点搜索；GPTQ、AutoRound 固定 319 行，AutoRound 32 次迭代；均保留六条留出、4-bit/32 分组、KL≤0.5、Top-10≥6；196 投影、容器一致性和预算拒绝全部通过 |
 | P0：最终源码验收与 K 性能 | `d899f01` full36/2K 已通过并逐项复核；#52 完整数值/性能矩阵已通过。当前 `ce1632b` 的 F16 KV、服务、堆和 AutoRound 已通过且复核；当前 GGUF 的 Q4_K/Q5_K Prefill/TTFT 比率分别约 1.494/1.419，超出 1.35，三次样本一致，属于真实门禁失败。原程序相同及旧阶段通过不抵消该失败 | 在独立 checkout 诊断并修复 K 性能，保留全部样本、原门槛及 source；完成当前源码的 AWQ/GPTQ、公开七变体、实际 AWQ 产物 parity 和完整矩阵。校准 [50550653583](https://github.com/aiqubits/quantinfer/actions/runs/50550653583)，矩阵 [50550653766](https://github.com/aiqubits/quantinfer/actions/runs/50550653766)，均仅 Qwen3-0.6B |
 | P1：合入与复核 | #46/#47/#49/#50/#51/#52/#53/#54 及组件 PR 仍为草稿；最终候选尚未满足合入条件 | 验收通过后按 #54→#53→#52→#51→#50→#49→#47→#46 合入；核对实际 head、merge tree、程序与模型代码等价证据，并记录所有组件状态 |
 | P1：交付文档 | 原始数据与清单已提交为草稿 [#48](https://github.com/aiqubits/quantinfer/pull/48)；[证据清单](evidence/qwen3-x86-2026-12/manifest.json)明确标为未完成 | 补齐最终结果及失败历史，校验全部归档摘要，完成文档 PR |
@@ -393,7 +393,7 @@ Qwen3 真正验收现在额外要求 28×4=112 条 scale-stage 记录及 head_di
 新 SIMD CLI、默认 converter 在独立 target 实际编译后，与先前完整工作负载程序
 逐字节相同；高级 AWQ producer 不同，需要独立验收。本地新 AWQ 使用原 831 行与
 六条留出、固定核心 12，在隔离 target 执行，源码/程序保持冻结；新 PR 的软件 CI、
-该源码 AutoRound、F16 KV 已通过并复核，GPTQ/AWQ 和公开质量仍在运行；
+该源码 GPTQ、AutoRound、F16 KV 和公开七变体已通过并复核，AWQ 仍在运行；
 当前工作负载已发现下面记录的 GGUF 性能失败，尚未整体通过。
 
 该当前源码的堆审计八项与服务验收已直接通过并复核：全部请求 heap 峰值低于
@@ -437,7 +437,14 @@ F32/26-token/双线程的参考 Decode spread=1.3235 超出原 1.25，其它六�
 为优化前的 0.3415/0.3240/0.2438；这属于本地合成内核证据，尚非模型门禁通过。
 新源码完整工作负载 [50556647208](https://github.com/aiqubits/quantinfer/actions/runs/50556647208)
 及相关质量/资源 CI 已启动。追加归档保留此前全部 108 个 member 的原字节，
-当前 267 个 member；未改变既有报告的 source。
+追加 GPTQ 后当前 279 个 member；未改变既有报告的 source。
+
+当前源码 GPTQ 也已完成并复核：311 个源 tensor、196 个投影/28×7 角色、
+115 个未改动非投影、原 319 行/13 提示、damping=0.01、无 activation-order、
+4-bit/32 分组均核对。六条留出 Top-10=7/6/9/10/9/8，原 KL/Top-10 门槛、
+独立 F32 误差、两份 SINGLE/PACKAGE 快照和两次预算拒绝通过。
+196 个 payload 与旧 `d899f01` 相同；仍记录当前 `ce1632b/a2296de` 的实际 run，
+不把该结果改写成 #54 或 AWQ 已通过。
 
 ## 其它失败历史
 
@@ -460,7 +467,7 @@ F32/26-token/双线程的参考 Decode spread=1.3235 超出原 1.25，其它六�
 | P0 基线、Tokenizer/数值、Semantic IR、descriptor、manifest、format/provider、Qwen3、原生 Q4 与 benchmark；P1 分片、GGUF、模板、MemoryPlan、profile、量化、CPU 与门禁 | 对应实现及软件回归已存在，新增的真实 Qwen3 覆盖和本报告各源码阶段分别绑定；当前仍需完成最终源码的质量与完整验收 |
 | P0-14 第二个 Dense 模型 | 当前仅验收 Qwen3-0.6B，不新增其它 checkpoint 验收；既有模型的软件回归保留 |
 | P2-1 GPU/NPU/厂商 Kernel Provider | 本轮不新增厂商硬件实测；现有可选后端的软件回归保留，不计作该硬件已验收 |
-| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，`d899f01` 的 GPTQ/AutoRound 已通过，但 AWQ 两端失败；新 GQA 候选的 AutoRound 已直接通过并复核，GPTQ/AWQ 仍待完成 |
+| P2-2 GPTQ/AWQ/AutoRound、LLM Compressor、imatrix、mixed | provider/adapter 边界已存在；Qwen3 的 imatrix/mixed 公开质量已合入，`d899f01` 的 AWQ 两端失败；新 GQA 候选的 GPTQ/AutoRound 已直接通过并复核，AWQ 仍待完成 |
 | P2-3/4 Streaming、调度、取消/超时/配额、HTTP 生命周期 | 保留既有软件契约；本轮新增 native Q4、并发 4、有界时长、断开及活跃重载实测。未将它扩写为任意模型或 continuous-batch 吞吐验收 |
 | P2-5 QIF 与 v2 方案第 10 节 | 冻结 wire core 的 reader、codec、范围、alias、两 profile、跨语言和资源检查继续通过；QIF benchmark 报告实际加载方式及缓存边界，不声称相对其它格式的通用优势 |
 | P2-6/7 Studio、registry/profile/package、LoRA、绑定与可选 target | 保留已有实现和软件回归；原阶段证据见 [历史实施记录](remaining-implementation.md)。不扩大为本轮新增的硬件或其它真实模型验收 |

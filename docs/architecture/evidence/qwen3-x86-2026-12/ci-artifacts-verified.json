@@ -1132,5 +1132,14 @@
     "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
     "expires_at": "2027-03-19T22:56:14Z",
     "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337735223"
+  },
+  {
+    "run": 50550653583,
+    "id": 17337845313,
+    "name": "qwen3-gptq-acceptance",
+    "digest": "sha256:072ee4431352b451650a115756c5ee94f4e20646cbdabb349706957c9301f015",
+    "head": "ce1632b8ecf2943b1a2e380851202d890025e354",
+    "expires_at": "2027-03-19T22:56:14Z",
+    "api_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17337845313"
   }
 ]
