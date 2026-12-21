@@ -1,6 +1,9 @@
 # QuantInfer Qwen3-0.6B CPU 单机试运行 Runbook
 
-本文档适用于 Qwen3-0.6B Dense、CPU Scalar、单序列 Prefill/Decode 和 Q8_0 线性层量化。当前仓库提供 CLI 推理入口和可选的 HTTP 服务入口；本文只覆盖 CLI 单机流程。
+本文档适用于 Qwen3-0.6B Dense、Linux x86_64 CPU、单序列 Prefill/Decode 和 Q8_0
+线性层量化。默认构建保留 CPU Scalar；可选 SIMD 构建见下文。当前仓库提供 CLI
+推理入口和可选 HTTP 服务；本文只覆盖 CLI 单机流程，新增原生 QIF 路径并保留 GGUF
+兼容命令。实际支持矩阵与性能延期决策见[当前交付入口](../architecture/qwen3-software-mvp-closeout.md)。
 
 运行代码应固定为经过 CI 验证的 commit。发布时将本文示例中的提交替换为实际批准的 commit。
 
@@ -8,10 +11,13 @@
 多请求和 HTTP 等能力已有实现，其已验收组合、源码及状态分别见
 [验收范围](../architecture/qwen3-acceptance-scope.md)与
 [交付核验](../architecture/qwen3-x86-delivery-audit.md)。本文的支持表只描述本流程。
-当前源码 `77c4197` 的原始必需验收已通过，已合入相同整树的 main `299284e`；
+此前源码 `77c4197` 的原始必需验收已通过，已合入相同整树的 main `299284e`；
 实际 main 的本轮 Qwen 模型门禁与 CI 也已核验，既有其它 checkpoint 失败单独保留。
 交付文档的实际发布状态由 [PR #57](https://github.com/aiqubits/quantinfer/pull/57)记录；
-`<APPROVED_COMMIT>` 应填写实际批准用于部署的提交。
+后续 Q8 已随 #58 合入 main `ff0ea010`，其原始源码与实际 main 校准/模型 smoke
+已分别核验；最新工具和文档提交按对应 PR 的实际检查确认。
+`<APPROVED_COMMIT>` 应填写实际批准用于部署的提交，不能以历史报告中的 source77
+代称新的程序。新部署保留程序/模型摘要与构建 features；版本 `0.1.0` 不代表已正式发布。
 
 ## 1. 支持范围
 
@@ -21,6 +27,7 @@
 | 设备 | CPU Scalar |
 | 输入权重 | 单个或索引描述的 SafeTensors 分片 |
 | GGUF 浮点类型 | F32、F16、BF16，加载时转为 F32 |
+| 默认发布容器 | 原生 QIF SINGLE；PACKAGE/codec 的组合验收见交付入口 |
 | 量化 | Q8_0，量化线性投影层 |
 | 生成 | 单序列 Prefill、Decode、KV Cache、EOS、temperature、seed |
 | tokenizer | tokenizer.json 的 BPE vocab 和 merges |
@@ -91,6 +98,17 @@ test -x "/opt/quantinfer/current/quantinfer-cli"
 readlink -f /opt/quantinfer/current/quantinfer-cli
 ```
 
+若部署选择已有 CPU SIMD 路径，应在安装前使用以下构建，并记录与默认构建的区别：
+
+```bash
+cargo build --release --locked -p quantinfer-cli --features cpu-simd
+cargo build --release --locked -p quantinfer-convert --features quantinfer/cpu-simd
+```
+
+按上文相同安装命令将选定二进制放入版本目录；不同 feature 构建不要复用同一发布编号。
+`--threads` 与实际 ISA/dispatch 以 profile 报告为准，不能仅凭 CPU 型号或构建开关推断
+执行了某个 ISA。此处不启用尚未合入的 PR #60 attention 优化。
+
 ## 4. 下载 Qwen3 0.6B 模型
 
 `Qwen/Qwen3-0.6B` 提供单个 `model.safetensors`，适合作为当前流程的示例。更大的模型可以使用 `model.safetensors.index.json`，转换器会按索引读取分片。
@@ -134,11 +152,70 @@ sudo -H -u quantinfer sha256sum config.json tokenizer.json tokenizer_config.json
   | sudo -H -u quantinfer tee input.sha256 >/dev/null
 ```
 
+记录新下载文件的摘要不等于验证来源。转换前，使用已批准源码中的固定 manifest
+校验实际需要的 config、tokenizer、template 与权重；权重还检查固定长度：
+
+```bash
+SOURCE=/opt/quantinfer/models/source/qwen3-0.6b
+sudo -H -u quantinfer python3 - \
+  /opt/quantinfer/src/model-zoo/manifests/qwen3-0.6b.json "$SOURCE" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+manifest = json.loads(Path(sys.argv[1]).read_text())
+source = Path(sys.argv[2])
+for item in [*manifest["artifacts"], manifest["weights"]]:
+    path = source / item["path"]
+    if "size_bytes" in item and path.stat().st_size != item["size_bytes"]:
+        raise SystemExit(f"size mismatch: {path.name}")
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if digest.hexdigest() != item["sha256"]:
+        raise SystemExit(f"SHA-256 mismatch: {path.name}")
+    print(f"verified {path.name}: {item['sha256']}")
+PY
+```
+
+缺失或不一致时停止，不重新生成预期摘要来接受当前下载。额外的 merges/vocab 文件
+可留作下载记录；实际转换所需的四个已固定输入以上述 manifest 为准。
+
 转换器支持 `model.safetensors.index.json`，并按索引校验、定位和读取分片。
 这项格式能力有独立软件回归；当前真实 checkpoint 验收仍仅为本节固定的 Qwen3-0.6B。
 其它 checkpoint 的模板、数值、内存和性能需要各自的原始验收，当前不预设其结果。
 
-## 5. 转换为 Q8_0 GGUF
+## 5. 发布 Q8_0 模型
+
+### 5.1 原生 QIF
+
+默认软件交付使用原生 QIF。以下示例显式选择 SINGLE/none，并绑定官方模板：
+
+```bash
+set -euo pipefail
+SOURCE=/opt/quantinfer/models/source/qwen3-0.6b
+MODEL_DIR=/opt/quantinfer/models/qwen3/<APPROVED_COMMIT>
+sudo install -d -o quantinfer -g quantinfer -m 0750 "$MODEL_DIR"
+sudo -H -u quantinfer /opt/quantinfer/current/quantinfer-convert \
+  --config "$SOURCE/config.json" \
+  --weights "$SOURCE/model.safetensors" \
+  --tokenizer "$SOURCE/tokenizer.json" \
+  --tokenizer-config "$SOURCE/tokenizer_config.json" \
+  --output-format qif --qif-profile single --qif-codec none \
+  --output "$MODEL_DIR/qwen3-q8_0.qif" --quantize q8_0
+sudo -H -u quantinfer sha256sum "$MODEL_DIR/qwen3-q8_0.qif" \
+  | sudo -H -u quantinfer tee "$MODEL_DIR/qwen3-q8_0.qif.sha256" >/dev/null
+sudo -H -u quantinfer ln -sfn "$MODEL_DIR" /opt/quantinfer/models/qwen3/current
+```
+
+转换输出的 artifact hash 与源码、features、原始模型 hash 一同保存。更换 codec、
+profile、量化或 KV 设置需要记录新的组合，不能自动沿用另一份产物的验收结论。
+
+### 5.2 兼容 GGUF
+
+以下保留原有 Q8_0 GGUF 转换命令，使用与 QIF 不同的文件名：
 
 ```bash
 set -euo pipefail
@@ -159,7 +236,24 @@ sudo -H -u quantinfer ln -sfn "$MODEL_DIR" /opt/quantinfer/models/qwen3/current
 
 转换器会校验 SafeTensors 文件结构、Tensor 数据长度、Qwen3 配置约束、required Tensor 名称和 canonical 名称重复。完整 Tensor shape 语义会在 GGUF 模型加载时继续校验。
 
-## 6. 检查 GGUF
+## 6. 检查产物
+
+### 6.1 QIF
+
+```bash
+set -euo pipefail
+sudo -H -u quantinfer /opt/quantinfer/current/quantinfer-cli \
+  inspect --input /opt/quantinfer/models/qwen3/current/qwen3-q8_0.qif --json \
+  | sudo -H -u quantinfer tee /var/lib/quantinfer/logs/inspect-qif.json
+sudo -H -u quantinfer /opt/quantinfer/current/quantinfer-cli \
+  verify --input /opt/quantinfer/models/qwen3/current/qwen3-q8_0.qif --json \
+  | sudo -H -u quantinfer tee /var/lib/quantinfer/logs/verify-qif.json
+```
+
+`inspect` 查看控制区与 tensor 清单；`verify` 验证实际 payload。两者不替代模型数值
+对照，也不承诺任意输入的完整安全证明。
+
+### 6.2 GGUF
 
 ```bash
 set -o pipefail
@@ -186,6 +280,31 @@ grep -E 'metadata_key=(general\.architecture|qwen3\.context_length|qwen3\.embedd
 `inspect-gguf` 输出 metadata 数量、metadata key 和 Tensor inventory。模型加载阶段会读取必要 metadata 并校验其类型、必要字段和 Tensor shape，`inspect-gguf` 本身不校验 metadata 值。
 
 ## 7. 推理 smoke test
+
+### 7.0 原生 QIF
+
+对原生 QIF 使用以下独立操作示例；它不是原固定验收采样器，不用于重采样替换失败。
+不传 `--think` 时使用非思考模式；生成结果只用于操作检查，不等同于任务质量证明。
+
+```bash
+set -euo pipefail
+QWEN_QIF_REPORT="/var/lib/quantinfer/logs/qif-smoke-$(date -u +%Y%m%dT%H%M%SZ).json"
+test ! -e "$QWEN_QIF_REPORT"
+sudo -H -u quantinfer /opt/quantinfer/current/quantinfer-cli \
+  generate --backend cpu \
+  --input /opt/quantinfer/models/qwen3/current/qwen3-q8_0.qif \
+  --prompt "请用一句话说明 QuantInfer 的用途。" --chat \
+  --max-new-tokens 64 --max-sequence-length 2048 \
+  --prefill-chunk-size 128 --threads 1 --temperature 0 \
+  --profile --profile-report "$QWEN_QIF_REPORT" \
+  | sudo -H -u quantinfer tee "$QWEN_QIF_REPORT.log"
+```
+
+检查 `prompt_tokens`、`generated_tokens`、`generated_text`、退出状态及 JSON 中实际
+CPU dispatch。profile 路径须为新文件；时间/RSS 是该次运行的观测，当前仅记录性能
+波动，不据此实施优化或宣称通过原始性能矩阵。
+
+以下 7.1/7.2 保留原 GGUF 兼容 smoke 参数，未修改其历史协议。
 
 ### 7.1 Token ID 测试
 
@@ -269,7 +388,9 @@ sudo -H -u quantinfer /usr/bin/time -v \
   2>&1 | sudo -H -u quantinfer tee /var/lib/quantinfer/logs/resource-baseline.log >/dev/null
 ```
 
-记录 CPU 型号、核心数、GGUF 大小、峰值 RSS、`prefill_ms`、`decode_ms`、`decode_tokens` 和 `decode_tokens_per_sec`。`quantinfer-xtask bench` 只验证 Q8_0 CPU 算子，不代表真实模型吞吐。
+记录 CPU 型号、核心数、GGUF 大小、峰值 RSS、`prefill_ms`、`decode_ms`、`decode_tokens` 和 `decode_tokens_per_sec`。
+`quantinfer-xtask bench` 使用合成矩阵检查多种量化 CPU 算子，不代表真实模型吞吐；
+`conformance-synthetic` 也不运行真实模型。性能优化及同机外部性能分母待实际环境。
 
 `--max-sequence-length` 限制 KV Cache 的最大序列长度。Qwen3-0.6B 的模型配置是 40960，keys 和 values 使用 F32 时理论容量约为 8.75 GiB。目标主机应先使用 4096 或更小值完成内存基线，再按业务上下文需求逐步增加。
 

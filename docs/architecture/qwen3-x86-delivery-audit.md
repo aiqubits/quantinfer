@@ -1,5 +1,8 @@
 # Qwen3-0.6B x86 交付核验
 
+**当前软件交付与性能延期决策见[软件 MVP 入口](qwen3-software-mvp-closeout.md)。**
+本页各节保留自己的固定源码、原始结果与历史状态，不由新文档提交重命名其身份。
+
 真实验收固定为 **Qwen3-0.6B Dense / x86_64 CPU**，checkpoint revision 为
 `c1899de289a04d12100db370d81485cdf75e47ca`。用户附件《通用量化推理框架 MVP
 最终实施方案》与 [QIF v2 方案](../formats/qif-v2-final-plan.md)用于需求对照；
