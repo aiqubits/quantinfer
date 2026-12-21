@@ -72,6 +72,22 @@ impl<'a> CausalAttention<'a> {
         self.params
     }
 
+    pub fn query_tokens(&self) -> usize {
+        self.query_tokens
+    }
+
+    pub fn query_values(&self) -> &'a [f32] {
+        self.query
+    }
+
+    pub fn key_values(&self) -> &'a [f32] {
+        self.keys
+    }
+
+    pub fn value_values(&self) -> &'a [f32] {
+        self.values
+    }
+
     /// Reference evaluation keeps the original per-output reduction order.
     pub fn compute(self, scores: &mut Vec<f32>) -> Result<Tensor> {
         self.compute_with(

@@ -8,7 +8,7 @@ mod k_blocks;
 mod matmul;
 mod parallel;
 
-pub use config::{CpuIsa, CpuKernelInfo, CpuRuntimeConfig, CpuScalar};
+pub use config::{CpuAttentionKernelInfo, CpuIsa, CpuKernelInfo, CpuRuntimeConfig, CpuScalar};
 
 #[cfg(test)]
 mod tests;
