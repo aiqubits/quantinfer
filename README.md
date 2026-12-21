@@ -23,6 +23,8 @@ The [Qwen3-0.6B x86 delivery review](docs/architecture/qwen3-x86-delivery-audit.
 records verified source revisions, bounded acceptance, retained failures and publication checks.
 The [repository review and CPU priorities](docs/architecture/repository-review-2026-12-21.md)
 records the next implementation focus and its scoped local measurements.
+The [CPU causal attention report](docs/architecture/qwen3-cpu-attention.md)
+records the backend contract, ordered SIMD implementation and measured Qwen3-0.6B results.
 
 ## Checks
 
