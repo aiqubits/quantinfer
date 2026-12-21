@@ -1,6 +1,7 @@
 //! Shared dense attention helpers.
 
-use quantinfer_core::{Shape, Tensor};
+use quantinfer_core::Tensor;
+use quantinfer_kernel::{CausalAttention, CausalAttentionParams, KernelBackend, KernelError};
 
 use crate::{KvCache, Result, RuntimeError};
 
@@ -42,6 +43,7 @@ pub(crate) fn rope_tables(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gqa_attention(
+    backend: &impl KernelBackend,
     query: &Tensor,
     cache: &mut KvCache,
     layer_index: usize,
@@ -63,42 +65,23 @@ pub(crate) fn gqa_attention(
         .values
         .decode_into(&mut cache.decoded_values, maximum_values)?;
     let key_tokens = layer.sequence_length;
-    let query_dims = query.shape().dims();
-    if query_dims.len() != 3
-        || query_dims[1] != query_heads
-        || query_dims[2] != head_dim
-        || key_tokens == 0
-        || key_value_heads == 0
-        || key_tokens
-            .checked_mul(key_value_heads)
-            .and_then(|size| size.checked_mul(head_dim))
-            != Some(key_values.len())
-        || value_values.len() != key_values.len()
-        || !query_heads.is_multiple_of(key_value_heads)
-    {
-        return Err(RuntimeError::InvalidInput(
-            "invalid Qwen3 GQA tensor shapes".to_owned(),
-        ));
-    }
-    let query_values = query.as_f32()?;
-    let query_tokens = query_dims[0];
-    let query_end = start_position.checked_add(query_tokens).ok_or_else(|| {
-        RuntimeError::InvalidInput("attention position range overflows usize".to_owned())
+    let input = CausalAttention::new(
+        query,
+        key_values,
+        value_values,
+        CausalAttentionParams {
+            query_heads,
+            key_value_heads,
+            head_dim,
+            key_tokens,
+            start_position,
+        },
+    )
+    .map_err(|error| match error {
+        KernelError::InvalidInput(message) => RuntimeError::InvalidInput(message),
+        KernelError::Core(error) => RuntimeError::Core(error),
+        other => RuntimeError::Kernel(other),
     })?;
-    if key_tokens < query_end {
-        return Err(RuntimeError::InvalidInput(
-            "KV cache does not contain all causal attention keys".to_owned(),
-        ));
-    }
-    let group_size = query_heads / key_value_heads;
-    let scale = (head_dim as f32).sqrt().recip();
-    let output_elements = query_tokens
-        .checked_mul(query_heads)
-        .and_then(|size| size.checked_mul(head_dim))
-        .ok_or_else(|| {
-            RuntimeError::InvalidInput("attention output size overflows usize".to_owned())
-        })?;
-    let mut output = vec![0.0; output_elements];
     let mut local_scores = Vec::new();
     let scores = if reuse_workspace {
         &mut cache.attention_scores
@@ -112,50 +95,13 @@ pub(crate) fn gqa_attention(
             .min(cache.max_sequence_length);
         scores.reserve_exact(target);
     }
-    for token in 0..query_tokens {
-        let last_key = start_position + token;
-        for query_head in 0..query_heads {
-            let kv_head = query_head / group_size;
-            let query_start = (token * query_heads + query_head) * head_dim;
-            scores.clear();
-            for key_token in 0..=last_key {
-                let key_start = (key_token * key_value_heads + kv_head) * head_dim;
-                let score = query_values[query_start..query_start + head_dim]
-                    .iter()
-                    .zip(&key_values[key_start..key_start + head_dim])
-                    .map(|(left, right)| left * right)
-                    .sum::<f32>()
-                    * scale;
-                scores.push(score);
-            }
-            let maximum = scores.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let denominator = scores
-                .iter_mut()
-                .map(|score| {
-                    *score = (*score - maximum).exp();
-                    *score
-                })
-                .sum::<f32>();
-            let output_start = query_start;
-            for (key_token, score) in scores.iter().copied().enumerate() {
-                let weight = score / denominator;
-                let value_start = (key_token * key_value_heads + kv_head) * head_dim;
-                for dimension in 0..head_dim {
-                    output[output_start + dimension] +=
-                        weight * value_values[value_start + dimension];
-                }
-            }
-        }
-    }
-    Ok(Tensor::from_f32(
-        Shape::from(vec![query_tokens, query_heads, head_dim]),
-        output,
-    )?)
+    Ok(backend.causal_attention(input, scores)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use quantinfer_backend_cpu::CpuScalar;
 
     #[test]
     fn f16_attention_matches_explicitly_rounded_f32_and_reuses_bounded_decode_workspace() {
@@ -179,8 +125,10 @@ mod tests {
         for reuse in [false, true] {
             for _ in 0..2 {
                 assert_eq!(
-                    gqa_attention(&query, &mut half, 0, 2, 1, 2, 1, reuse).unwrap(),
-                    gqa_attention(&query, &mut float, 0, 2, 1, 2, 1, reuse).unwrap()
+                    gqa_attention(&CpuScalar::new(), &query, &mut half, 0, 2, 1, 2, 1, reuse)
+                        .unwrap(),
+                    gqa_attention(&CpuScalar::new(), &query, &mut float, 0, 2, 1, 2, 1, reuse)
+                        .unwrap()
                 );
                 assert!(half.workspace_allocated_bytes() <= 13 * (2 * 4 * 2 + 4));
             }
@@ -281,6 +229,7 @@ mod tests {
                 cache.layers[0].sequence_length = tokens;
                 for _ in 0..2 {
                     let actual = gqa_attention(
+                        &CpuScalar::new(),
                         &query,
                         &mut cache,
                         0,

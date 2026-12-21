@@ -4,7 +4,7 @@ use quantinfer_core::{
     PackedQuantizedTensor4, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
     QuantizedTensorQ5K, QuantizedTensorQ6K, Shape, Tensor, Q4_K_BLOCK_SIZE,
 };
-use quantinfer_kernel::{KernelBackend, KernelError, Result};
+use quantinfer_kernel::{CausalAttention, KernelBackend, KernelError, Result};
 
 use super::config::CpuScalar;
 
@@ -15,6 +15,25 @@ impl KernelBackend for CpuScalar {
 
     fn reuse_workspace(&self) -> bool {
         self.config.workspace_reuse
+    }
+
+    fn causal_attention(
+        &self,
+        input: CausalAttention<'_>,
+        scores: &mut Vec<f32>,
+    ) -> Result<Tensor> {
+        #[cfg(feature = "simd")]
+        if let (Some(dot), Some(add)) = (
+            self.config.isa.attention_dot_rows(),
+            self.config.isa.scaled_add(),
+        ) {
+            return input.compute_with(
+                scores,
+                |query, keys, stride, output| dot.apply(query, keys, stride, output),
+                |output, weight, values| add.apply(output, values, weight),
+            );
+        }
+        input.compute(scores)
     }
 
     fn supports_packed_q4_0(&self) -> bool {

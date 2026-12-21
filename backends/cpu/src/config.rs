@@ -45,6 +45,17 @@ impl CpuIsa {
     }
 
     #[cfg(feature = "simd")]
+    pub(crate) fn attention_dot_rows(
+        self,
+    ) -> Option<quantinfer_backend_cpu_simd::AttentionDotRows> {
+        use quantinfer_backend_cpu_simd::{AttentionDotRows, SimdIsa};
+        AttentionDotRows::for_isa(match self {
+            Self::Avx2 | Self::Avx512 => SimdIsa::Avx2,
+            _ => return None,
+        })
+    }
+
+    #[cfg(feature = "simd")]
     pub(crate) fn quantized_add(self) -> Option<quantinfer_backend_cpu_simd::QuantizedAdd> {
         use quantinfer_backend_cpu_simd::{QuantizedAdd, SimdIsa};
         QuantizedAdd::for_isa(match self {
@@ -108,6 +119,12 @@ pub struct CpuKernelInfo {
     pub name: &'static str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CpuAttentionKernelInfo {
+    pub qk: CpuKernelInfo,
+    pub av: CpuKernelInfo,
+}
+
 impl Default for CpuScalar {
     fn default() -> Self {
         Self::new()
@@ -136,6 +153,34 @@ impl CpuScalar {
     pub const fn with_threads(mut self, threads: usize) -> Self {
         self.config.threads = threads;
         self
+    }
+
+    /// Actual attention implementations; independent of the matmul dispatch.
+    pub fn attention_kernel_info(&self) -> CpuAttentionKernelInfo {
+        #[cfg(feature = "simd")]
+        if self.config.isa.attention_dot_rows().is_some() && self.config.isa.scaled_add().is_some()
+        {
+            return CpuAttentionKernelInfo {
+                qk: CpuKernelInfo {
+                    isa: CpuIsa::Avx2,
+                    name: "causal_qk_rows8",
+                },
+                av: CpuKernelInfo {
+                    isa: self.config.isa,
+                    name: "causal_av_scaled_add",
+                },
+            };
+        }
+        CpuAttentionKernelInfo {
+            qk: CpuKernelInfo {
+                isa: CpuIsa::Scalar,
+                name: "causal_qk_scalar",
+            },
+            av: CpuKernelInfo {
+                isa: CpuIsa::Scalar,
+                name: "causal_av_scalar",
+            },
+        }
     }
 
     pub fn kernel_info(&self, dtype: DType, output_rows: bool) -> CpuKernelInfo {

@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "status": "local_verification_complete_before_remote_publication",
+  "source_commit": "eff3e9ae3615e4b367f560472c4578e7c1d0d618",
+  "phase_reference_commit": "70e3551948448c29538a44c6cd1207f9c188a069",
+  "phase_paired_commit": "e1e68a94ac22874a785199396352b6ca3dde6071",
+  "integrated_main": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "hardware_scope": "Linux x86_64 i7-12700, actual Avx2; no new checkpoint/vendor hardware acceptance",
+  "results": {
+    "reference_phase_observations": 16,
+    "paired_phase_observations": 32,
+    "all_phase_logits_tokens_decoded_KV_byte_digests_match": true,
+    "CLI_independent_processes": 24,
+    "CLI_cases": [
+      {
+        "name": "attention-q8-26-t1",
+        "status": "passed",
+        "ratios": {
+          "model_load_ms": 0.9961873927744981,
+          "prefill_ms": 1.009861113907019,
+          "ttft_ms": 1.0098640420212377,
+          "profile_decode_ms": 0.990544501871761,
+          "profile_decode_tokens_per_sec": 1.0095457580253806,
+          "peak_rss_kib": 0.999971850281028,
+          "resident_rss_kib_after_load": 1.000003343519924,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        }
+      },
+      {
+        "name": "attention-q8-256-t4",
+        "status": "passed",
+        "ratios": {
+          "model_load_ms": 0.9916926435456057,
+          "prefill_ms": 0.9094111547681059,
+          "ttft_ms": 0.9094115981264972,
+          "profile_decode_ms": 0.8881106503825477,
+          "profile_decode_tokens_per_sec": 1.125985821214121,
+          "peak_rss_kib": 0.9999749778710547,
+          "resident_rss_kib_after_load": 0.9999063923963881,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        }
+      },
+      {
+        "name": "attention-q8-2048-t4",
+        "status": "passed",
+        "ratios": {
+          "model_load_ms": 0.9966411336715911,
+          "prefill_ms": 0.7242015115737817,
+          "ttft_ms": 0.7242019039139264,
+          "profile_decode_ms": 0.8171191167028559,
+          "profile_decode_tokens_per_sec": 1.2238117791627297,
+          "peak_rss_kib": 1.0000524228906935,
+          "resident_rss_kib_after_load": 0.9999465110137166,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        }
+      }
+    ],
+    "software": "workspace tests/clippy/fmt, CPU SIMD tests/clippy, 46 benchmark and8 conformance Python tests passed",
+    "final_source_ASan": "9 tests passed; actual ordered Avx2 execution"
+  },
+  "protocols_and_gates_changed": false,
+  "limits": [
+    "Additional phase protocol and CLI incremental observations do not replace original fixed-reference/full-matrix acceptance",
+    "All timings retain their actual source identities; C phase timings are not relabeled as D",
+    "F16 observations check equality to the existing F16 path, not new Q8+F16 quality certification",
+    "Full returned logits/KV byte digests archived; no claim of unserialized full activation arrays",
+    "Remote final-head checks and actual merge must be qualified using their own real records",
+    "Prior mixed-build/APT and historical Smol GPTQ failures retain their original outcomes"
+  ],
+  "source_files": [
+    {
+      "path": "Cargo.lock",
+      "bytes": 96169,
+      "sha256": "1d9d5765f67fd43cd5983e743813404a06f416295864e828216160cdfd21aead"
+    },
+    {
+      "path": "Cargo.toml",
+      "bytes": 2470,
+      "sha256": "d2df69f34d0da209350610eb20e3a6ddbc14f78a59a8e0f391a8103497925ac5"
+    },
+    {
+      "path": "apps/quantinfer-cli/src/backend.rs",
+      "bytes": 14369,
+      "sha256": "c9ba9584649cc4361e20d7e8e5ff62dd5218f16b088077f35d2fd38cfb2906f8"
+    },
+    {
+      "path": "backends/cpu-simd/src/attention.rs",
+      "bytes": 7659,
+      "sha256": "c3c7198b19010b04b9294e68d60dc79ac5a853f3671322fdae19214db63eab97"
+    },
+    {
+      "path": "backends/cpu-simd/src/lib.rs",
+      "bytes": 27171,
+      "sha256": "ca3b429eac23c0c098b4aeef62ae2ee2cd42d13b77ba3e9cfcf913a6e4056422"
+    },
+    {
+      "path": "backends/cpu/src/backend.rs",
+      "bytes": 15144,
+      "sha256": "81e4d8a6148fbd168db6c3d53a9e30fb48a732379877dceaea528fa6f08a9706"
+    },
+    {
+      "path": "backends/cpu/src/config.rs",
+      "bytes": 7738,
+      "sha256": "ba238079f9e19e98ffefab28adc84d3ad98de984b169828d23fe1c1a23899de5"
+    },
+    {
+      "path": "backends/cpu/src/lib.rs",
+      "bytes": 286,
+      "sha256": "2250aa45529028b8677094da5644a35d1af67694878651c1fd1d53b551c0d5de"
+    },
+    {
+      "path": "backends/cpu/src/tests.rs",
+      "bytes": 41600,
+      "sha256": "d408b6e7d95011156b1ed9f614492dde60566423a13517e1511e5d2eef0c7c2f"
+    },
+    {
+      "path": "benches/process_telemetry.py",
+      "bytes": 6410,
+      "sha256": "b5428c3165ac3ba021090792914e3da98bdf0b32a811663910f8890f7eb5edb7"
+    },
+    {
+      "path": "benches/qwen3-workload.py",
+      "bytes": 7996,
+      "sha256": "23d070a2f3946bc3c00458030cf698fe0096ddd9a9652ae5850cd17dacacc9e1"
+    },
+    {
+      "path": "benches/workload.py",
+      "bytes": 11456,
+      "sha256": "fb35fdf0a568c369ff0938e6f8c5b1c8355e03f869800568b2e431a2a7b9d190"
+    },
+    {
+      "path": "crates/quantinfer-kernel/src/attention.rs",
+      "bytes": 6062,
+      "sha256": "fe5ed4c3b707e6aedd75b92f7deb4a2e37cc55d6acc52c99204da9e999487755"
+    },
+    {
+      "path": "crates/quantinfer-kernel/src/attention/tests.rs",
+      "bytes": 6906,
+      "sha256": "9eee22b11508e3fe3a525d93376fcb224d6a2b4ac634bb55d147993b27c79c24"
+    },
+    {
+      "path": "crates/quantinfer-kernel/src/lib.rs",
+      "bytes": 5931,
+      "sha256": "1b164812a481dd03effc0cb1f33dc13b8a4064e696e4c58bdc9f2c9788e5fe19"
+    },
+    {
+      "path": "crates/quantinfer-runtime/src/attention.rs",
+      "bytes": 12036,
+      "sha256": "e607a648b6b99314a578ec5dcdb22129e286bc240f7f622baa82e25518696e67"
+    },
+    {
+      "path": "crates/quantinfer-runtime/src/batch.rs",
+      "bytes": 12273,
+      "sha256": "f4edb4b8e3deeddb21b30de9019c105e3f52a2685c2d17ba54f2560b4538d9b6"
+    },
+    {
+      "path": "crates/quantinfer/tests/qwen3_attention_profile.rs",
+      "bytes": 15460,
+      "sha256": "cafe9f5d3969c9a9fcd5a932e9268f2d57fe508f17c660c122ac39182f5f9e62"
+    },
+    {
+      "path": "model-zoo/manifests/qwen3-0.6b.json",
+      "bytes": 1084,
+      "sha256": "53bf2056bbf37ea9f069b82f7b44782cbfb6d717fb5d72d69d7a59fdfab1e916"
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "bytes": 68,
+      "sha256": "95173fd0391cf563c57c42d33d4b7ccaa67ed4606aa06326d310b6fe3fe789d2"
+    },
+    {
+      "path": "tests/fixtures/qwen3-attention/protocol.json",
+      "bytes": 1079,
+      "sha256": "8a2d41c5662bead8606857e8a462f32a9290de8c9dc301355f3a87e817bc424d"
+    }
+  ],
+  "files": [
+    {
+      "path": "report-bundle.zip",
+      "bytes": 429029,
+      "sha256": "1979855e68e07b01756b9b99e7326b868ffd010b1a928c9299a269018f8fabac",
+      "members": 185
+    },
+    {
+      "path": "report-bundle.members.json",
+      "sha256": "5727949bbbd930def36472f94eb37988315f331844f061113617a44325e0c348"
+    }
+  ]
+}

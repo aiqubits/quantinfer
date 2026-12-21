@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod attention;
+pub use attention::AttentionDotRows;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimdIsa {
     Avx2,

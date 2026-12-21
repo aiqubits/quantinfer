@@ -1056,3 +1056,88 @@ fn threaded_q8_matmul_matches_scalar_reference() {
     .unwrap();
     assert_eq!(threaded.as_f32().unwrap(), scalar.as_f32().unwrap());
 }
+
+#[test]
+fn causal_attention_keeps_scalar_bits_with_grouping_offsets_tails_and_isa_fallbacks() {
+    use quantinfer_kernel::{CausalAttention, CausalAttentionParams};
+    for (tokens, key_tokens, query_heads, key_value_heads, head_dim, start_position) in [
+        (1, 1, 1, 1, 1, 0),
+        (1, 3, 4, 2, 3, 1),
+        (2, 7, 6, 2, 7, 3),
+        (3, 17, 4, 1, 9, 7),
+        (1, 129, 16, 8, 128, 128),
+        (4, 257, 16, 8, 128, 250),
+        (1, 2048, 16, 8, 128, 2047),
+        (8, 31, 8, 8, 33, 23),
+        (2, 19, 4, 2, 129, 16),
+        (3, 35, 6, 3, 127, 32),
+    ] {
+        let params = CausalAttentionParams {
+            query_heads,
+            key_value_heads,
+            head_dim,
+            key_tokens,
+            start_position,
+        };
+        let data = |count, seed| {
+            (0..count)
+                .map(|i| ((i * 17 + seed) % 71) as f32 / 13.0 - 2.0)
+                .collect::<Vec<_>>()
+        };
+        let query = Tensor::from_f32(
+            vec![tokens, query_heads, head_dim],
+            data(tokens * query_heads * head_dim, 5),
+        )
+        .unwrap();
+        let keys = data(key_tokens * key_value_heads * head_dim, 11);
+        let values = data(keys.len(), 19);
+        let input = CausalAttention::new(&query, &keys, &values, params).unwrap();
+        let expected = input.compute(&mut Vec::new()).unwrap();
+        let expected: Vec<_> = expected
+            .as_f32()
+            .unwrap()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect();
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512, CpuIsa::Neon] {
+            for threads in [1, 4] {
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let mut workspace = Vec::with_capacity(key_tokens);
+                let pointer = workspace.as_ptr();
+                let actual = backend.causal_attention(input, &mut workspace).unwrap();
+                assert_eq!(
+                    actual
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v.to_bits())
+                        .collect::<Vec<_>>(),
+                    expected,
+                    "{isa:?}/{threads}: {params:?}"
+                );
+                assert_eq!(workspace.as_ptr(), pointer);
+                assert_eq!(workspace.capacity(), key_tokens);
+                let info = backend.attention_kernel_info();
+                let expected_isa =
+                    if matches!(isa, CpuIsa::Avx2 | CpuIsa::Avx512) && isa.effective() == isa {
+                        isa
+                    } else {
+                        CpuIsa::Scalar
+                    };
+                assert_eq!(
+                    info.qk.isa,
+                    if expected_isa == CpuIsa::Scalar {
+                        CpuIsa::Scalar
+                    } else {
+                        CpuIsa::Avx2
+                    }
+                );
+                assert_eq!(info.av.isa, expected_isa);
+            }
+        }
+    }
+}
