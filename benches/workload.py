@@ -87,6 +87,20 @@ def generated_tokens(text):
     return json.loads(matches[0])
 
 
+def execution_identity(execution):
+    """The selected CPU configuration; individual kernels may change across revisions."""
+    if not isinstance(execution, dict):
+        raise ValueError("missing CPU execution identity")
+    for key in ("requested_isa", "effective_isa"):
+        if execution.get(key) not in ("Scalar", "Avx2", "Avx512", "Neon"):
+            raise ValueError(f"missing or invalid CPU execution {key}")
+    for key in ("requested_threads", "effective_threads"):
+        if type(execution.get(key)) is not int or execution[key] < 1:
+            raise ValueError(f"missing or invalid CPU execution {key}")
+    return {key: execution[key] for key in
+            ("requested_isa", "effective_isa", "requested_threads", "effective_threads")}
+
+
 def validate_sample(report, tokens, case, cli_hash, artifact_hash, digest_scope):
     if report["cli_sha256"] != cli_hash or report["artifact_sha256"] != artifact_hash:
         raise ValueError("CLI or artifact identity differs from the fixed inputs")
@@ -94,6 +108,7 @@ def validate_sample(report, tokens, case, cli_hash, artifact_hash, digest_scope)
         raise ValueError("artifact digest scope differs")
     metrics = report["metrics"]
     execution = metrics["cpu_execution"]
+    execution_identity(execution)
     if execution["requested_threads"] != case["threads"] or execution["effective_threads"] != case["threads"]:
         raise ValueError("requested/effective thread count differs from the workload")
     if not execution["matmul_dispatch"]:
@@ -116,13 +131,17 @@ def validate_sample(report, tokens, case, cli_hash, artifact_hash, digest_scope)
 
 def compare(samples):
     """Keep every sample, check stability before comparing three-sample medians."""
-    failures, medians = [], {}
+    failures, medians, identities = [], {}, {}
     expected_tokens = samples["reference"][0]["tokens"]
     for kind in ("reference", "current"):
         rows = samples[kind]
         if len(rows) != 3:
             raise ValueError("three measured samples per executable are required")
         first = rows[0]["metrics"]
+        try:
+            identities[kind] = execution_identity(first["cpu_execution"])
+        except ValueError as error:
+            failures.append(f"{kind}: invalid cpu_execution identity: {error}")
         for row in rows:
             if row["tokens"] != expected_tokens:
                 failures.append(f"{kind}: generated tokens differ")
@@ -135,6 +154,8 @@ def compare(samples):
             values = [row["metrics"][key] for row in rows]
             if max(values) / min(values) > SAMPLE_SPREAD_LIMIT:
                 failures.append(f"{kind}: unstable {key} spread={max(values) / min(values):.4f}")
+    if len(identities) == 2 and identities["current"] != identities["reference"]:
+        failures.append("cpu_execution configuration differs between current and reference")
     for key in ("kv_cache_bytes", "kv_cache_capacity_bytes"):
         if medians["current"][key] != medians["reference"][key]:
             failures.append(f"logical {key} differs")

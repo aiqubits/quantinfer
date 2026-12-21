@@ -140,7 +140,8 @@ pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_text('123;;cycles:u;100;50.
             root = Path(directory)
             metrics = {key: 100 for key in (*TIMINGS, *MEMORY, "kv_cache_bytes", "kv_cache_capacity_bytes")}
             metrics.update(decode_tokens=8, max_sequence_length=18, prefill_chunk_size=2,
-                           cpu_execution={"requested_threads": 1, "effective_threads": 1,
+                           cpu_execution={"requested_isa": "Scalar", "effective_isa": "Scalar",
+                                          "requested_threads": 1, "effective_threads": 1,
                                           "matmul_dispatch": [{"isa": "Scalar", "layout": "row_major"}]})
             cli = executable(root / "cli", """import hashlib,json,pathlib,sys
 def arg(k):return sys.argv[sys.argv.index(k)+1]

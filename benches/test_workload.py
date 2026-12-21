@@ -12,7 +12,8 @@ from workload import (MEMORY, TIMINGS, compare, digest, generated_tokens, invent
 
 def row():
     metrics = {key: 100 for key in (*TIMINGS, *MEMORY, "kv_cache_bytes", "kv_cache_capacity_bytes")}
-    metrics["cpu_execution"] = {"effective_threads": 1, "requested_threads": 1,
+    metrics["cpu_execution"] = {"requested_isa": "Avx2", "effective_isa": "Avx2",
+                                "effective_threads": 1, "requested_threads": 1,
                                 "matmul_dispatch": [{"isa": "Avx2", "layout": "row_major"}]}
     return {"metrics": metrics, "tokens": list(range(8))}
 
@@ -22,6 +23,31 @@ def pairs():
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_current_and_reference_must_select_the_same_isa_and_threads(self):
+        for key, value in (("requested_isa", "Scalar"), ("effective_isa", "Scalar"),
+                           ("requested_threads", 2), ("effective_threads", 2)):
+            samples = pairs()
+            for sample in samples["current"]:
+                sample["metrics"]["cpu_execution"][key] = value
+            result = compare(samples)
+            self.assertEqual(result["status"], "failed", key)
+            self.assertTrue(any("execution" in failure for failure in result["failures"]))
+
+    def test_missing_or_invalid_isa_on_both_sides_cannot_count_as_equal(self):
+        for value in (None, "unknown", 1):
+            samples = pairs()
+            for rows in samples.values():
+                for sample in rows:
+                    sample["metrics"]["cpu_execution"]["effective_isa"] = value
+            self.assertEqual(compare(samples)["status"], "failed", value)
+
+    def test_same_selected_isa_can_compare_changed_kernel_dispatch(self):
+        samples = pairs()
+        for sample in samples["current"]:
+            sample["metrics"]["cpu_execution"]["matmul_dispatch"][0].update(
+                isa="Scalar", kernel="new_output_row_kernel")
+        self.assertEqual(compare(samples)["status"], "passed")
+
     def test_fixed_gates_and_all_raw_outliers_are_retained(self):
         self.assertEqual(compare(pairs())["status"], "passed")
         for key, value in (("prefill_ms", 136), ("model_load_ms", 136),
@@ -65,6 +91,12 @@ class WorkloadTests(unittest.TestCase):
             validate_sample(report, list(range(8)), case, "changed", "b", "whole_file")
         with self.assertRaises(ValueError):
             validate_sample(report, list(range(7)) + [151935], case, "a", "b", "whole_file")
+        for key, value in (("requested_isa", "unknown"), ("effective_isa", None),
+                           ("requested_threads", True), ("effective_threads", 0)):
+            changed = copy.deepcopy(report)
+            changed["metrics"]["cpu_execution"][key] = value
+            with self.assertRaises(ValueError):
+                validate_sample(changed, list(range(8)), case, "a", "b", "whole_file")
 
     def test_generated_tokens_cannot_be_missing_or_ambiguous(self):
         self.assertEqual(generated_tokens("generated_text=x=y\ngenerated_tokens=[1, 2]\n"), [1, 2])

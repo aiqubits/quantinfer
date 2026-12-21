@@ -44,7 +44,8 @@ def fixture(directory):
                         metrics = {k: 100 for k in (*TIMINGS, *MEMORY, 'kv_cache_bytes', 'kv_cache_capacity_bytes')}
                         metrics.update(decode_tokens=8, max_sequence_length=length + 16,
                                        prefill_chunk_size=min(128, length),
-                                       cpu_execution={'effective_threads': threads, 'requested_threads': threads,
+                                       cpu_execution={'requested_isa': 'Avx2', 'effective_isa': 'Avx2',
+                                                      'effective_threads': threads, 'requested_threads': threads,
                                                       'matmul_dispatch': [{'isa': 'Avx2'}]})
                         write(path, {'metrics': metrics, 'artifact_sha256': 'c' * 64,
                                      'artifact_digest_scope': 'manifest' if config['profile'] == 'package' else 'whole_file',
