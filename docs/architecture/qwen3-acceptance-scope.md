@@ -1,10 +1,14 @@
 # Qwen3-0.6B x86 验收范围
 
+当前软件交付入口、Q8 后续与性能延期决策见
+[软件 MVP 收口](qwen3-software-mvp-closeout.md)。下文保留 source77 的范围与实际
+报告身份；新增证据目录分别记录 Q8 producer/main smoke，不把它们改称新的 full。
+
 当前真实 checkpoint 仅验收固定 revision 的 Qwen3-0.6B。以实际报告和执行源码
 commit 判断覆盖范围；工作流绿色、准备阶段列出的 artifact 或其它 commit 的结果
 均不能替代当前 commit 的测试记录。
 
-当前验收源码为 `77c4197`，已随 [PR #56](https://github.com/aiqubits/quantinfer/pull/56)
+下述验收源码为 `77c4197`，已随 [PR #56](https://github.com/aiqubits/quantinfer/pull/56)
 合入相同整树的 main `299284e`；其独立本地/云端完整性能、公开七变体、F16、三种高级
 校准与手动 full 报告均已核验。实际 main 的本轮 Qwen smoke、三种校准与 CI 也已核验；
 既有 SmolLM2 GPTQ 失败单独保留，Model Conformance 不记为全绿。文档发布与最终检查

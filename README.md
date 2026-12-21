@@ -19,6 +19,10 @@ or GGUF. WGPU, CUDA, Metal, Ascend, Candle interoperability and WASI-NN deployme
 are optional. Ascend's concrete F32 CANN binding and its tested boundaries are
 documented in the [backend README](backends/ascend/README.md).
 
+The [current Qwen3-0.6B/x86 software MVP delivery index](docs/architecture/qwen3-software-mvp-closeout.md)
+collects the accepted model source, actual support/build matrix, evidence checks,
+retained failures and deferred performance work. It links the current runbook;
+the attention optimization in PR #60 remains unmerged pending an actual environment.
 The [Qwen3-0.6B x86 delivery review](docs/architecture/qwen3-x86-delivery-audit.md)
 records verified source revisions, bounded acceptance, retained failures and publication checks.
 The [repository review and CPU priorities](docs/architecture/repository-review-2026-12-21.md)
@@ -28,9 +32,13 @@ records the next implementation focus and its scoped local measurements.
 
 ```bash
 cargo fmt --all -- --check
-    cargo check --workspace --locked
-    cargo test --workspace --locked
+cargo check --workspace --locked
+cargo test --workspace --locked
 ```
+
+`xtask conformance-synthetic` (legacy alias `conformance`) checks synthetic
+fixtures only. Real-model acceptance and the separate offline evidence summary
+are described in the [developer guide](docs/developer-guide/README.md).
 
 ## MVP flow
 

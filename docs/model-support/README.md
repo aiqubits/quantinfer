@@ -1,5 +1,12 @@
 # Model support
 
+The current delivery scope is the pinned Qwen3-0.6B Dense checkpoint on Linux
+x86_64. The [software MVP delivery index](../architecture/qwen3-software-mvp-closeout.md)
+records source-specific acceptance, package/ABI versions, actual build options
+and retained failures. Implemented capabilities below do not certify every
+model/format/ISA combination. PR #60 attention optimization and further physical
+host performance work remain deferred and unmerged.
+
 QuantInfer separates model semantics from file formats. A model adapter reads
 architecture configuration and emits `ModelSpec`, tensor roles, attention,
 normalization, FFN, positional encoding, vocabulary, and LM-head semantics.
