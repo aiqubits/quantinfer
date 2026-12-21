@@ -12,10 +12,6 @@ impl AttentionDotRows {
         match isa {
             #[cfg(target_arch = "x86_64")]
             SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => Some(Self(x86::avx2)),
-            #[cfg(target_arch = "x86_64")]
-            SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
-                Some(Self(x86::avx512))
-            }
             _ => None,
         }
     }
@@ -87,44 +83,6 @@ mod x86 {
             }
             // SAFETY: destination is exactly eight floats; unaligned stores are supported.
             unsafe { _mm256_storeu_ps(destination.as_mut_ptr(), sum) };
-        }
-        super::tail(query, keys, stride, first_tail, remainder);
-    }
-
-    #[target_feature(enable = "avx512f")]
-    pub(super) unsafe fn avx512(query: &[f32], keys: &[f32], stride: usize, output: &mut [f32]) {
-        let (chunks, remainder) = output.as_chunks_mut::<16>();
-        let first_tail = chunks.len() * 16;
-        for (block, destination) in chunks.iter_mut().enumerate() {
-            let row = block * 16;
-            let mut sum = _mm512_set1_ps(-0.0);
-            for (dimension, &left) in query.iter().enumerate() {
-                // SAFETY: apply() checked all sixteen selected rows and dimensions.
-                let values = unsafe {
-                    let key = keys.as_ptr().add(row * stride + dimension);
-                    _mm512_set_ps(
-                        *key.add(15 * stride),
-                        *key.add(14 * stride),
-                        *key.add(13 * stride),
-                        *key.add(12 * stride),
-                        *key.add(11 * stride),
-                        *key.add(10 * stride),
-                        *key.add(9 * stride),
-                        *key.add(8 * stride),
-                        *key.add(7 * stride),
-                        *key.add(6 * stride),
-                        *key.add(5 * stride),
-                        *key.add(4 * stride),
-                        *key.add(3 * stride),
-                        *key.add(2 * stride),
-                        *key.add(stride),
-                        *key,
-                    )
-                };
-                sum = _mm512_add_ps(sum, _mm512_mul_ps(_mm512_set1_ps(left), values));
-            }
-            // SAFETY: destination is exactly sixteen floats.
-            unsafe { _mm512_storeu_ps(destination.as_mut_ptr(), sum) };
         }
         super::tail(query, keys, stride, first_tail, remainder);
     }

@@ -50,8 +50,7 @@ impl CpuIsa {
     ) -> Option<quantinfer_backend_cpu_simd::AttentionDotRows> {
         use quantinfer_backend_cpu_simd::{AttentionDotRows, SimdIsa};
         AttentionDotRows::for_isa(match self {
-            Self::Avx2 => SimdIsa::Avx2,
-            Self::Avx512 => SimdIsa::Avx512,
+            Self::Avx2 | Self::Avx512 => SimdIsa::Avx2,
             _ => return None,
         })
     }
@@ -163,12 +162,8 @@ impl CpuScalar {
         {
             return CpuAttentionKernelInfo {
                 qk: CpuKernelInfo {
-                    isa: self.config.isa,
-                    name: if self.config.isa == CpuIsa::Avx512 {
-                        "causal_qk_rows16"
-                    } else {
-                        "causal_qk_rows8"
-                    },
+                    isa: CpuIsa::Avx2,
+                    name: "causal_qk_rows8",
                 },
                 av: CpuKernelInfo {
                     isa: self.config.isa,

@@ -1128,7 +1128,14 @@ fn causal_attention_keeps_scalar_bits_with_grouping_offsets_tails_and_isa_fallba
                     } else {
                         CpuIsa::Scalar
                     };
-                assert_eq!(info.qk.isa, expected_isa);
+                assert_eq!(
+                    info.qk.isa,
+                    if expected_isa == CpuIsa::Scalar {
+                        CpuIsa::Scalar
+                    } else {
+                        CpuIsa::Avx2
+                    }
+                );
                 assert_eq!(info.av.isa, expected_isa);
             }
         }
