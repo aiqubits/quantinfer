@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+mod attention;
+pub use attention::{CausalAttention, CausalAttentionParams};
+
 use std::fmt;
 
 use quantinfer_core::{
@@ -90,6 +93,16 @@ pub trait KernelBackend {
     /// Keep temporary buffers across calls within one sequence.
     fn reuse_workspace(&self) -> bool {
         false
+    }
+
+    /// Causal GQA on decoded KV storage. Existing backends retain the shared
+    /// reference implementation unless they explicitly override this method.
+    fn causal_attention(
+        &self,
+        input: CausalAttention<'_>,
+        scores: &mut Vec<f32>,
+    ) -> Result<Tensor> {
+        input.compute(scores)
     }
 
     fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor>;
