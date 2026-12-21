@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "model_id": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "execution_source": {
+    "path": "execution-source.json",
+    "sha256": "e92bc57fed75477cefa73adcd50e0565d436d9f588b7144ca542ad4fa980083d"
+  },
+  "required": [
+    {
+      "id": "baseline_ci",
+      "path": "reviews/main-terminal-source.json",
+      "sha256": "67951fa0df56980d5c1b4983888a45244048c6c9928f8bf1eb44642c0a6bdd8f",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "7 original main software CI jobs; existing optional software/fixture coverage retained"
+    },
+    {
+      "id": "model_smoke",
+      "path": "reviews/main-model-smoke.json",
+      "sha256": "12828a1252f32e4bad4f96c6b78c0002731eeb5f8edd1fcce095b4e0f15dc312",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "Actual main push smoke:18 native publications,256-token long input; not full36/2K"
+    },
+    {
+      "id": "k_numerics",
+      "path": "reviews/q8-matrix.json",
+      "sha256": "eb3eae4908ad6abfd3fbf20b62a5aa7e929a574990b5832c90ee5aeff05480f1",
+      "source_commit": "a26b88c19a8275e9d2c1d0ada0c0546de3ca4074",
+      "scope": "Three K formats:12/8/12 numerical rows, actual per-shard ISA sets; full15/19/152 workload has its own pinned source"
+    },
+    {
+      "id": "public_quality",
+      "path": "reviews/q8-public-quality.json",
+      "sha256": "b77c3bd9404c2d953fce1c5d2e20a3d41fe39ba4dddfb90e4315fbf13ec900eb",
+      "source_commit": "a26b88c19a8275e9d2c1d0ada0c0546de3ca4074",
+      "scope": "7 variants,2433 raw NLL tokens and32 PIQA each;311 inventories and mixed196 projection budget"
+    },
+    {
+      "id": "awq",
+      "path": "reviews/main-awq.json",
+      "sha256": "c27326612e1a77486f7b01e747cc8beacbddeda1b0359ae24a50a3c4cf89f8a8",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "311 source tensors,196 projections,6 holdouts,2 containers/2 budget rejections; original algorithm parameters"
+    },
+    {
+      "id": "gptq",
+      "path": "reviews/main-gptq.json",
+      "sha256": "9155e43b4f5167d0c5dccb1a140147a6e36378ad937c292c0aba0abff2a4c625",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "311 source tensors,196 projections,6 holdouts,2 containers/2 budget rejections; original algorithm parameters"
+    },
+    {
+      "id": "autoround",
+      "path": "reviews/main-autoround.json",
+      "sha256": "2765adc3bada3caba14f9b06a74731ce726c1646b484c2976a992e8710a55e59",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "311 source tensors,196 projections,6 holdouts,2 containers/2 budget rejections; original algorithm parameters"
+    },
+    {
+      "id": "memory_service",
+      "path": "reviews/q8-memory-service.json",
+      "sha256": "ec32f56b72e6252a9afa9eabea0477ff053930ad78421ac030899976ec0eed75",
+      "source_commit": "a26b88c19a8275e9d2c1d0ada0c0546de3ca4074",
+      "scope": "8 heap records and302.98-second nativeQ4 service/104 requests/26 disconnects; bounded scenarios"
+    },
+    {
+      "id": "f16_kv",
+      "path": "reviews/q8-f16-kv.json",
+      "sha256": "c400ce07a124280b58926fcc7490a797f933ffc4bdf1cd456b6af30b428c2fb8",
+      "source_commit": "a26b88c19a8275e9d2c1d0ada0c0546de3ca4074",
+      "scope": "Original F32 weights/F16 KV:4 numerical records/9 processes,single-core2K; not Q8+F16 quality certification"
+    }
+  ],
+  "observations": [
+    {
+      "id": "attention_performance",
+      "path": "reviews/attention-deferred.json",
+      "sha256": "a41a8383a726d918ae2ddf69611f5e88f737615ec607e145b14b6c1a950de795",
+      "source_commit": "802c19d173e0e8e566333990671e424c9c908bfb",
+      "scope": "Original unmerged PR60 full matrix and independent local failures",
+      "disposition": "deferred",
+      "reason": "2026-12-21 user decision: record performance variation; defer optimization and same-machine denominator until an actual controlled x86 environment is available. PR60 remains draft and unmerged; failures are not passes."
+    },
+    {
+      "id": "legacy_gptq",
+      "path": "reviews/main-legacy-gptq.json",
+      "sha256": "3281e4337593a3411edce3cb265af3120e11d1bd5220c5a5a5faffdff0c7554c",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "Existing automatic SmolLM2 GPTQ failure",
+      "disposition": "outside_scope",
+      "reason": "Current real-model acceptance is Qwen3-0.6B only. Retain KL0.6397892039456728/Top10=5 and failed whole ModelConformance; no new checkpoint acceptance or claimed fix."
+    },
+    {
+      "id": "main_cpu_matrix",
+      "path": "reviews/main-model-smoke.json",
+      "sha256": "12828a1252f32e4bad4f96c6b78c0002731eeb5f8edd1fcce095b4e0f15dc312",
+      "source_commit": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+      "scope": "Actual main push smoke CPU/heap steps skipped",
+      "disposition": "informational",
+      "reason": "Original push smoke does not run the CPU configuration matrix or heap audit; separate accepted-source reports retain their identities and scopes."
+    }
+  ],
+  "limits": "Review JSONs retain original bytes and hashes, including historical paths/next-step notes. Original API ZIP/log identities remain in those reviews; this inventory does not re-execute tests or turn raw performance/legacy failures green."
+}

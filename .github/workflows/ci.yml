@@ -48,6 +48,12 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 -m unittest discover -s benches -p 'test_*.py'
       - run: python3 -m unittest discover -s tests/conformance -p 'test_*.py'
+      - name: Verify software acceptance inventory and rejection contracts
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 scripts/acceptance_summary.py \
+            --manifest docs/architecture/evidence/qwen3-software-mvp-2026-12/manifest.json \
+            --output "$RUNNER_TEMP/qwen3-software-evidence-summary.json"
       - run: cargo test --locked -p quantinfer-adapter-candle --features candle
       - name: Compile native WGPU API without requiring an adapter
         run: cargo check --locked -p quantinfer-backend-wgpu --features native

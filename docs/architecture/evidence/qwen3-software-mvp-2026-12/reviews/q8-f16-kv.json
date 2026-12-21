@@ -1,0 +1,31 @@
+{
+  "head": "a26b88c19a8275e9d2c1d0ada0c0546de3ca4074",
+  "actual_checkout": "6c75a96a8ec0dfd1b28e5f5bdffbdea8d85165f1",
+  "tree": "76e4e9ba5f7665ba08def3327db5cbe8ef943672",
+  "run": 50712457835,
+  "passed": true,
+  "numeric_records_verified": 4,
+  "raw_processes_verified": 9,
+  "comparison": {
+    "passed": true,
+    "ratios": {
+      "model_load_ms": 1.0005438712307175,
+      "prefill_ms": 1.0159940951986266,
+      "ttft_ms": 1.0159940486689463,
+      "profile_decode_ms": 0.9786008815187014,
+      "profile_decode_tokens_per_sec": 1.0218670541641952,
+      "peak_rss_kib": 0.9216165923316318,
+      "resident_rss_kib": 0.9216165923316318
+    },
+    "failures": []
+  },
+  "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "affinity": [
+    0
+  ],
+  "source_artifact_sha256": "d04640e2087664e846e58d515f3833501162f55e39ade4d4d2dc2f50b0dac276",
+  "scope": "F32 weights, native SINGLE-none, one physical core,2K paired storage. Explicit F16 KV only; no Q4+F16 orHTTP F16 claim.",
+  "all_terminal_source_job_and_24_ZIP_members_verified": true,
+  "job": 156485811031,
+  "job_log_sha256": "0abcb4e3ee26c0339e45acf3e8a98fa4a6e8e57a913de3f82ce61b3619696a1e"
+}

@@ -1,0 +1,68 @@
+{
+  "head": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "tree": "3eab2cb77c61a239ae35568d1b9b6f8ad272a9db",
+  "run": 50728240862,
+  "job": 156535916782,
+  "algorithm": "gptq",
+  "passed": true,
+  "source_tensors": 311,
+  "projection_payloads_verified": 196,
+  "unchanged_nonprojection_payloads": 115,
+  "layer_role_coverage": "28x7exact",
+  "calibration_rows": 319,
+  "damping": 0.01,
+  "activation_order": false,
+  "all196_calibration_rows_and_weight_errors_verified": true,
+  "top10": [
+    7,
+    6,
+    9,
+    10,
+    9,
+    8
+  ],
+  "KL": [
+    0.018528918761861427,
+    0.0006825117708337113,
+    0.009306946118681927,
+    0.006664988223242084,
+    2.4540354109403657e-05,
+    0.10230793107409297
+  ],
+  "single_package_snapshots": 2,
+  "budget_rejections": 2,
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "requested_isa": "Avx2",
+    "effective_isa": "Avx2",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx2",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "all196_payloads_equal_prior_d899": true,
+  "producer_executable_sha256": "4c271a497b8b8be3fe6680d639513691183b14c070f5d963afcd8025a0f20ef2",
+  "whole_model_report_sha256": "5046effb59f6f1343f72a186685eb7ad6010289c17483360febacd235f49a429",
+  "artifact_id": 17410148943,
+  "API_ZIP_sha256": "836adfc07187cd1879200a31d6c282989ee058fe931ca4415f517c0124d9a88b",
+  "quality_serialization_note": "Standalone and outer quality reports checked structurally; F64 roundtrips compared1e-14relative/1e-18absolute only; allqualitythresholds strictunchanged.",
+  "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
+  "AWQ_status": "Separate gate; this report establishes only GPTQ",
+  "original_job_source_log_verified": true,
+  "job_log_sha256": "084b0494f113fe58a0b0e0dc40936f86828e743c523c67037f51c04a4d745bbc",
+  "expected_pinned_weight_inventory_source": "6c75a96a8ec0dfd1b28e5f5bdffbdea8d85165f1",
+  "prior_PR_public_quality_not_relabelled_as_new_main_public_quality": true
+}
