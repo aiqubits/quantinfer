@@ -58,8 +58,11 @@ jobs:
           cargo clippy --locked -p quantinfer-convert --features gptq,awq,autoround --all-targets -- -D warnings
       - name: Install independent golden reader hash dependency
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libssl-dev
+          test -r /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+                       -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends libssl-dev
       - name: Compare QIF Rust, Python and C golden wire reports
         run: |
           cargo run --locked -p quantinfer-format --example qif_v2_fixture -- "$RUNNER_TEMP/qif-v2-fixture.qif"
@@ -113,8 +116,11 @@ jobs:
           toolchain: 1.99.1
       - name: Install independent reader dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libssl-dev openssl libzstd-dev liblz4-dev libjson-c-dev
+          test -r /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+                       -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" install --yes --no-install-recommends libssl-dev openssl libzstd-dev liblz4-dev libjson-c-dev
           pkg-config --modversion json-c liblz4 libzstd openssl
       - name: Compare independent Python and C core profiles with native Rust
         env:
