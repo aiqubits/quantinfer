@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "status": "local_scoped_verification_complete_before_publication",
+  "source_commit": "7f7497a9ca9e3bd7b94f46d8f2297d73d0e3ea33",
+  "reviewed_remote_main": "97bb8baa44b6c461106c553de3db60ed5289806b",
+  "model_id": "Qwen/Qwen3-0.6B",
+  "source_revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "hardware_scope": "Linux x86_64, Intel i7-12700; actual Scalar and AVX2, no new vendor hardware/checkpoint acceptance",
+  "results": {
+    "benchmark_identity_fix": "Two new regression methods failed before the fix;46 benchmarkPython tests pass after fix;19 prioraccepted storedcases remaincompatible without modelreruns/reportrewrites",
+    "Scalar_incremental": [
+      {
+        "name": "q8-native-26-t1",
+        "status": "passed",
+        "reference": "97bb8baa44b6c461106c553de3db60ed5289806b",
+        "current_over_reference": {
+          "model_load_ms": 0.9996616987462581,
+          "prefill_ms": 0.20937919137907654,
+          "ttft_ms": 0.20939614024543,
+          "profile_decode_ms": 0.38498587280141594,
+          "profile_decode_tokens_per_sec": 2.597497910048823,
+          "peak_rss_kib": 0.9999374327401958,
+          "resident_rss_kib_after_load": 1.0000334385533145,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        }
+      },
+      {
+        "name": "q8-native-256-t4",
+        "status": "passed",
+        "reference": "97bb8baa44b6c461106c553de3db60ed5289806b",
+        "current_over_reference": {
+          "model_load_ms": 1.000612696589262,
+          "prefill_ms": 0.21292460484018094,
+          "ttft_ms": 0.2129305987467069,
+          "profile_decode_ms": 0.5817795239940399,
+          "profile_decode_tokens_per_sec": 1.7188642067269537,
+          "peak_rss_kib": 1.0001251458731584,
+          "resident_rss_kib_after_load": 1.0000668791193357,
+          "kv_cache_allocated_bytes": 1.0,
+          "workspace_allocated_bytes": 1.0
+        }
+      }
+    ],
+    "original_fixed_reference_Q8_partial": "passed,256tokens/4threads,actualAvx2bothsides;8processes incl2warmups; fixed3c591reference unchanged; artifactinventory exactaccepted77",
+    "numeric": {
+      "actual_isas": [
+        "Scalar",
+        "Avx2"
+      ],
+      "configurations": 8,
+      "measured_runs": 24,
+      "max_logit_error": 0,
+      "max_kv_error": 0,
+      "actual_test_count": 1,
+      "ignored": 0
+    },
+    "first_mixed_build": "originalfailedsourcee0 run retained withall8processes andoldsampler;notvalidSIMDacceptance;separate newguard audit doesnot rewriteoriginalfailures or establishoutliercause"
+  },
+  "original_timing_RSS_spread_steal_limits_and_sample_order_unchanged": true,
+  "new_execution_identity_check": "valid matching requested/effectiveISA and thread counts, per-kernel implementations may change",
+  "limits": [
+    "Partial Q8 measurements only, not the complete15artifact19case152process matrix",
+    "Numeric test compares full logits/tokens/KV internally but serializes maxerrors andtimings; all originalserializedoutput preserved, no claimofunrecorded activation arrays",
+    "No allcheckpoint/allplatform performance orquality guarantee; existingSmolGPTQ andhistoricalfailures remainfailed",
+    "Publication/final-head CI/merge results must useactualPR records; frozenbeforepublication, no futureSHAs/results invented"
+  ],
+  "source_files": [
+    {
+      "path": "backends/cpu/src/backend.rs",
+      "sha256": "997fad0107668322b615efe3bef61e21b3b6a150e5c987e8111301ae2dd3fd8d",
+      "bytes": 14528
+    },
+    {
+      "path": "backends/cpu/src/matmul.rs",
+      "sha256": "7d87c759487573d0627710c735e4be328c1ddf2b12960161c235fbd10f777faf",
+      "bytes": 32720
+    },
+    {
+      "path": "backends/cpu/src/parallel.rs",
+      "sha256": "5e790e2e863a99edd971257daccde22d7c5158a42c920eb844a2211adbf57ea3",
+      "bytes": 1904
+    },
+    {
+      "path": "backends/cpu/src/config.rs",
+      "sha256": "a7929d6df2f59097206f05182f14417a091807074df89bfacda9ea0e97418ce0",
+      "bytes": 6287
+    },
+    {
+      "path": "backends/cpu/src/tests.rs",
+      "sha256": "57b46c240101c2929ae599f47927de011ae679b623045e4443ca97efd76a8b7f",
+      "bytes": 38431
+    },
+    {
+      "path": "backends/cpu-simd/src/lib.rs",
+      "sha256": "8a025379d7904c81620810203af342da25a6384cc90bdfafa947f67c08d8da36",
+      "bytes": 27118
+    },
+    {
+      "path": "benches/workload.py",
+      "sha256": "fb35fdf0a568c369ff0938e6f8c5b1c8355e03f869800568b2e431a2a7b9d190",
+      "bytes": 11456
+    },
+    {
+      "path": "benches/test_workload.py",
+      "sha256": "ab74721c4a112ee2e4a614e54279d49ad313c6ed283d09336897ad5f5a1d2e5a",
+      "bytes": 8486
+    },
+    {
+      "path": "benches/test_workload_matrix.py",
+      "sha256": "b53813f0fe4821fc3915358a1d2a24c1c3e66e01fc1dd5ead9adc8f561eb71dc",
+      "bytes": 11879
+    },
+    {
+      "path": "benches/test_resource_diagnostic.py",
+      "sha256": "843402335d3946c36b1e65b2b69aa96d5ae4772235a54b06b5df59e6361993e0",
+      "bytes": 11048
+    },
+    {
+      "path": "benches/qwen3-workload.py",
+      "sha256": "23d070a2f3946bc3c00458030cf698fe0096ddd9a9652ae5850cd17dacacc9e1",
+      "bytes": 7996
+    },
+    {
+      "path": "benches/process_telemetry.py",
+      "sha256": "b5428c3165ac3ba021090792914e3da98bdf0b32a811663910f8890f7eb5edb7",
+      "bytes": 6410
+    },
+    {
+      "path": "crates/quantinfer/tests/qwen3_cpu_execution.rs",
+      "sha256": "5493d2c1cb10916ec89f0e9fe68e1b0670e87e2c7fec88d96198a2e951bd48de",
+      "bytes": 8981
+    },
+    {
+      "path": "model-zoo/manifests/qwen3-0.6b.json",
+      "sha256": "53bf2056bbf37ea9f069b82f7b44782cbfb6d717fb5d72d69d7a59fdfab1e916",
+      "bytes": 1084
+    },
+    {
+      "path": "rust-toolchain.toml",
+      "sha256": "95173fd0391cf563c57c42d33d4b7ccaa67ed4606aa06326d310b6fe3fe789d2",
+      "bytes": 68
+    },
+    {
+      "path": "Cargo.toml",
+      "sha256": "d2df69f34d0da209350610eb20e3a6ddbc14f78a59a8e0f391a8103497925ac5",
+      "bytes": 2470
+    },
+    {
+      "path": "apps/quantinfer-cli/Cargo.toml",
+      "sha256": "88257dcb9d1ebbc08dbd807ae39794eec92486c05a9886cb699d6e8806e5e740",
+      "bytes": 632
+    }
+  ],
+  "files": [
+    {
+      "path": "report-bundle.zip",
+      "bytes": 198139,
+      "sha256": "f69213fcc1907853fa13e2facd399aeb4743b21ae9f3903897c2c7c9d053b496",
+      "members": 141
+    },
+    {
+      "path": "report-bundle.members.json",
+      "sha256": "5adb1902068c0e37298422b63957178b706a6041d575633ee26048fa203ff8d1"
+    }
+  ]
+}
