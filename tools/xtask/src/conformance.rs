@@ -7,6 +7,8 @@ use quantinfer_tokenizer::{
 };
 
 pub(crate) fn run() {
+    println!("conformance_scope=synthetic");
+    println!("real_model_acceptance=not_executed");
     let tokenizer = ByteTokenizer;
     let prompt = "QuantInfer 中文\n42!";
     let token_ids = tokenizer
