@@ -1,0 +1,17 @@
+{
+  "head": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "run": 50728240870,
+  "job": 156535916784,
+  "original_outcome": "failure",
+  "KL": 0.6397892039456728,
+  "top10_overlap": 5,
+  "same_exact_failure_as_original_main299_run": 50629582213,
+  "gates_unchanged": {
+    "maximum_KL": 0.5,
+    "minimum_top10": 6
+  },
+  "log_sha256": "2e1ca7d698a45ca0c256a8b3e8e2d3efe725959c0f3d5d4adfe4a34621439070",
+  "outside_current_Qwen3_checkpoint_scope": true,
+  "not_claimed_passed_or_fixed": true,
+  "original_main_workflow_conclusion": "failure"
+}

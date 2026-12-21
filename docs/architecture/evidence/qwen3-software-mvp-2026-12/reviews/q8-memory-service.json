@@ -1,0 +1,22 @@
+{
+  "head": "a26b88c19a8275e9d2c1d0ada0c0546de3ca4074",
+  "actual_checkout": "6c75a96a8ec0dfd1b28e5f5bdffbdea8d85165f1",
+  "tree": "76e4e9ba5f7665ba08def3327db5cbe8ef943672",
+  "memory": {
+    "run": 50712457713,
+    "records": 8,
+    "all_peak_below_unpadded_plan": true,
+    "retained_payload_exact": true
+  },
+  "service": {
+    "run": 50712457887,
+    "seconds": 302.97646362600005,
+    "rounds": 26,
+    "requests": 104,
+    "disconnects": 26,
+    "warm_rss_kib": 1033500,
+    "final_rss_kib": 1033648,
+    "stream_reload_order_verified": true
+  },
+  "passed": true
+}

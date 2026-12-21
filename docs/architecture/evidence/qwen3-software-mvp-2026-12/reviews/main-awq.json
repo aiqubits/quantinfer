@@ -1,0 +1,82 @@
+{
+  "at_utc": "2026-12-21T07:03:46.580377+00:00",
+  "head": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "run": 50728240862,
+  "job": 156535916506,
+  "passed": true,
+  "source_tensors": 311,
+  "projection_payloads_verified": 196,
+  "normalization_payloads_verified": 56,
+  "untouched_payloads_verified": 59,
+  "scale_searches": 112,
+  "clipping_searches": 140,
+  "all311_payloads_equal_accepted_source77": true,
+  "original831_rows_40_grid_4bits_32group_six_holdouts_preserved": true,
+  "single_package_snapshots": 2,
+  "budget_rejections": 2,
+  "API_artifact": {
+    "id": 17413969572,
+    "node_id": "MDg6QXJ0aWZhY3QxNzQxMzk2OTU3Mg==",
+    "name": "qwen3-awq-acceptance",
+    "size_in_bytes": 265898,
+    "url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17413969572",
+    "archive_download_url": "https://api.github.com/repos/aiqubits/quantinfer/actions/artifacts/17413969572/zip",
+    "expired": false,
+    "digest": "sha256:39d5f1076c241e69c9b0e3e501e32bfb825950914ee4b8dc0e12bb4f4e90fcc0",
+    "created_at": "2026-12-21T07:03:03Z",
+    "updated_at": "2026-12-21T07:03:03Z",
+    "expires_at": "2027-03-21T04:27:51Z",
+    "workflow_run": {
+      "id": 50728240862,
+      "repository_id": 1422902917,
+      "head_repository_id": 1422902917,
+      "head_branch": "main",
+      "head_sha": "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+    }
+  },
+  "whole_model_report_sha256": "2d36c35f51546c7533f89b434ba2e769e89edbcfe02970833a28fa1734b609c3",
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "requested_isa": "Avx2",
+    "effective_isa": "Avx2",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx2",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx2",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "top10": [
+    7,
+    7,
+    8,
+    10,
+    6,
+    6
+  ],
+  "KL": [
+    0.026455304495052567,
+    7.2412468129651265e-06,
+    0.0017985657833404494,
+    0.06957874882545408,
+    0.00011149381317836023,
+    0.22631868983289452
+  ],
+  "serialization_tolerance_scope": "Only duplicated JSON F64 values, 1e-14/1e-18; all quality gates remain strict and unchanged",
+  "artifact_identity_scope": "311 logical tensor payload hashes; harness does not record output whole-file SHA",
+  "original_job_source_log_verified": true,
+  "job_log_sha256": "48d4adfd8d9744cdcfc76ac86285d74d6a6818dc9af94d3cd0fcd04fa35ef537",
+  "expected_pinned_weight_inventory_source": "6c75a96a8ec0dfd1b28e5f5bdffbdea8d85165f1",
+  "prior_PR_public_quality_not_relabelled_as_new_main_public_quality": true
+}

@@ -1,0 +1,68 @@
+{
+  "head": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "tree": "3eab2cb77c61a239ae35568d1b9b6f8ad272a9db",
+  "run": 50728240862,
+  "job": 156535916825,
+  "algorithm": "autoround",
+  "passed": true,
+  "source_tensors": 311,
+  "projection_payloads_verified": 196,
+  "unchanged_nonprojection_payloads": 115,
+  "layer_role_coverage": "28x7exact",
+  "calibration_rows": 319,
+  "iterations": 32,
+  "optimizer_threads": 4,
+  "all196_improved_outputs_and_nonincreasing_MSE": true,
+  "top10": [
+    8,
+    8,
+    8,
+    9,
+    9,
+    8
+  ],
+  "KL": [
+    0.1395677678073071,
+    1.8223894991180987e-05,
+    0.0019776124780205365,
+    0.05209624192418705,
+    0.00018671747424595366,
+    0.04787026884457434
+  ],
+  "single_package_snapshots": 2,
+  "budget_rejections": 2,
+  "backend": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+    "requested_isa": "Avx512",
+    "effective_isa": "Avx512",
+    "requested_threads": 1,
+    "effective_threads": 1,
+    "float_native": {
+      "isa": "Avx512",
+      "kernel": "f32_scaled_add"
+    },
+    "q4_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q4_0_output_dot"
+    },
+    "q8_output_rows": {
+      "isa": "Avx512",
+      "kernel": "q8_0_output_dot"
+    }
+  },
+  "all196_payloads_equal_prior_d899": true,
+  "producer_executable_sha256": "c109e1f0183f29d0db9057513bbb8dacea0e2cf663fe421f86f7305160ab2beb",
+  "whole_model_report_sha256": "82e66658b9175545d404fdd7ea13327ca6b3aad1fda1cc773ac89b1ae06ea9e4",
+  "artifact_id": 17408272584,
+  "API_ZIP_sha256": "28fb4d1739fc00831df1261685b90fa937d42345155767604ade2ce2c481091d",
+  "quality_serialization_note": "Standalone and outer quality reports checked structurally; F64 roundtrips compared1e-14relative/1e-18absolute only; allqualitythresholds strictunchanged.",
+  "artifact_identity_scope": "Complete logical tensor payload hash map; outputwholefileSHA not recorded bythisharness.",
+  "AWQ_status": "Separate gate; this report establishes only AutoRound",
+  "original_job_source_log_verified": true,
+  "job_log_sha256": "eefc4eb9595d894298e90c1ffdc290f2792608d2f947b4b314dab477b6326558",
+  "expected_pinned_weight_inventory_source": "6c75a96a8ec0dfd1b28e5f5bdffbdea8d85165f1",
+  "prior_PR_public_quality_not_relabelled_as_new_main_public_quality": true
+}

@@ -1,0 +1,347 @@
+{
+  "at_utc": "2026-12-21T07:03:46.533792+00:00",
+  "scope": "Q8-main",
+  "head": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+  "records": [
+    {
+      "label": "GGUF",
+      "run": 50728240850,
+      "event": "push",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "id": 156535916000,
+          "name": "llama-cpp",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+            "0ec4027a2a0183de87c007069adddc06e665f7de"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "c92119470285ef57888c230211809889a93dfacb4ad8f61d730d4cb280cfe723"
+        }
+      ],
+      "API_archives": 0,
+      "verified_members": 0
+    },
+    {
+      "label": "CI",
+      "run": 50728240890,
+      "event": "push",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "id": 156535916008,
+          "name": "check",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "50dc137c4cb769fa3587e3bec4d702b671d6ed213e744f3eb8798684f9b5bc27"
+        },
+        {
+          "id": 156535916236,
+          "name": "qif-fuzz",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "9ec0a013a8adb2e62665e922c160664d05ebe5d2cca009b14354c3ee5f6e88e9"
+        },
+        {
+          "id": 156535916349,
+          "name": "cpu-simd (ubuntu-24.04-arm)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "b80a62651c76fa1c24e4eca9eaee726b8a9dcda1d8924f4066202d185c91df2c"
+        },
+        {
+          "id": 156535916365,
+          "name": "qif-cross-language (ubuntu-latest)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "a0c3105593c8e419900579898337699628cbf460612af730f04c82880cfc7091"
+        },
+        {
+          "id": 156535916379,
+          "name": "qif-cross-language (ubuntu-24.04)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "1417c146c0c93044e498a44c8f2f5650cea22da498ff486e9b3cd7cb86f465dd"
+        },
+        {
+          "id": 156535916401,
+          "name": "gguf-streaming",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "ce0b12c9b72368db4c21715346445921fe0a6cc7f96eb7815b52e360c4e0afa7"
+        },
+        {
+          "id": 156535916477,
+          "name": "cpu-simd (ubuntu-latest)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "85cb59d625151dbf98f4837bd43ffe624b4c8269ed6fcbfbf0f14d8f4d8e8cc7"
+        }
+      ],
+      "API_archives": 2,
+      "verified_members": 369
+    },
+    {
+      "label": "calibrated",
+      "run": 50728240862,
+      "event": "push",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "id": 156535916506,
+          "name": "qwen3-calibrated (awq)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "48d4adfd8d9744cdcfc76ac86285d74d6a6818dc9af94d3cd0fcd04fa35ef537"
+        },
+        {
+          "id": 156535916782,
+          "name": "qwen3-calibrated (gptq)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "084b0494f113fe58a0b0e0dc40936f86828e743c523c67037f51c04a4d745bbc"
+        },
+        {
+          "id": 156535916825,
+          "name": "qwen3-calibrated (autoround)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "eefc4eb9595d894298e90c1ffdc290f2792608d2f947b4b314dab477b6326558"
+        }
+      ],
+      "API_archives": 3,
+      "verified_members": 23
+    },
+    {
+      "label": "performance",
+      "run": 50728240861,
+      "event": "push",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "id": 156535915916,
+          "name": "benchmark",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "465b098b4b51a6b45a93b079337561b8baa8b64c791c9f0145e0a7d73efad332"
+        }
+      ],
+      "API_archives": 0,
+      "verified_members": 0
+    },
+    {
+      "label": "CUDA",
+      "run": 50728240871,
+      "event": "push",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "id": 156535915977,
+          "name": "compile",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "fe0b6c6bb98b1b81428b663767bb97f59f39c835afadc0597d9b872cb6f980ee"
+        },
+        {
+          "id": 156535917721,
+          "name": "native-gpu",
+          "conclusion": "skipped",
+          "not_counted_as_passed": true
+        }
+      ],
+      "API_archives": 0,
+      "verified_members": 0
+    },
+    {
+      "label": "model",
+      "run": 50728240870,
+      "event": "push",
+      "conclusion": "failure",
+      "jobs": [
+        {
+          "id": 156535916560,
+          "name": "conformance",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "3b653937bcb07acc8e239579600072c6a67ad6a1bc4a036d26787f22333f2777"
+        },
+        {
+          "id": 156535916688,
+          "name": "smollm2-f32",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+            "3cd5745116c3e5e6edf3ec20b943ddec201b4686"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "79c59ca6fe2ab039e29728502c2ed037c19782c2bf66b923f434ec338f595d59"
+        },
+        {
+          "id": 156535916692,
+          "name": "calibrated-whole-model (awq)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "b4cefb8cf9227c3cf8a8fb5f7b02edc338b4cb348a4a6398f695f659c5124f98"
+        },
+        {
+          "id": 156535916784,
+          "name": "calibrated-whole-model (gptq)",
+          "conclusion": "failure",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [
+            {
+              "name": "Gate all 210 gptq projections, holdout quality and QIF parity",
+              "conclusion": "failure"
+            }
+          ],
+          "log_sha256": "2e1ca7d698a45ca0c256a8b3e8e2d3efe725959c0f3d5d4adfe4a34621439070"
+        },
+        {
+          "id": 156535916866,
+          "name": "calibrated-whole-model (autoround)",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "ee727592435cdd9bf166a547312505d9d43cf8d2f4bf90ceea12f01e624e24ab"
+        },
+        {
+          "id": 156535916871,
+          "name": "smollm2-external-f16",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [],
+          "log_sha256": "c2dd84752615f6bff57189d4415fcf092914c5c9733e2d1c9a72c99018f58c15"
+        },
+        {
+          "id": 156536595060,
+          "name": "qwen3-conversion",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+            "0ec4027a2a0183de87c007069adddc06e665f7de",
+            "3cd5745116c3e5e6edf3ec20b943ddec201b4686"
+          ],
+          "non_success_steps": [
+            {
+              "name": "Measure Qwen3 x86 dispatch and thread parity",
+              "conclusion": "skipped"
+            },
+            {
+              "name": "Audit Qwen3 requested heap against the generation memory plan",
+              "conclusion": "skipped"
+            }
+          ],
+          "log_sha256": "7731ac9e37c98fbe85e15aebacdda2f91eaf7f12a305bfea7c2b252b3f5339d3"
+        },
+        {
+          "id": 156536596399,
+          "name": "external-artifact",
+          "conclusion": "skipped",
+          "not_counted_as_passed": true
+        }
+      ],
+      "API_archives": 5,
+      "verified_members": 113
+    },
+    {
+      "label": "WGPU",
+      "run": 50728240946,
+      "event": "push",
+      "conclusion": "success",
+      "jobs": [
+        {
+          "id": 156535916200,
+          "name": "software-vulkan",
+          "conclusion": "success",
+          "actual_checkout": "ff0ea010c23348befcdd34a067d777e8f2cdac95",
+          "all_logged_checkouts": [
+            "ff0ea010c23348befcdd34a067d777e8f2cdac95"
+          ],
+          "non_success_steps": [
+            {
+              "name": "Report unavailable software Vulkan adapter",
+              "conclusion": "skipped"
+            }
+          ],
+          "log_sha256": "643045af8c68dcacba227220b26babd1c11001f8d027d6f56343185647d4ec16"
+        }
+      ],
+      "API_archives": 0,
+      "verified_members": 0
+    }
+  ],
+  "pending": [],
+  "all_original_runs_terminal": true,
+  "all_original_runs_success": false,
+  "scope_note": "Source/API/archive verification only; independent model/protocol/numeric gate audits remain separately required. Failures and skipped steps are not reclassified."
+}

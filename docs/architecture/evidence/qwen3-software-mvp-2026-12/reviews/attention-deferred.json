@@ -1,0 +1,126 @@
+{
+  "at_utc": "2026-12-21T06:15:41.156405+00:00",
+  "head": "802c19d173e0e8e566333990671e424c9c908bfb",
+  "original_PR_checkout": "e602ec4b6c0c46c5acf552e6aad07d2881c11edb",
+  "tree": "a476bc464b45e52c5bd416c527c38524ae6b1ce6",
+  "all10_original_runs_terminal_and_source_verified": true,
+  "run_outcomes": {
+    "CI-push": "success",
+    "CI-PR": "success",
+    "matrix": "failure",
+    "calibrated": "success",
+    "f16": "success",
+    "memory": "success",
+    "service": "success",
+    "public": "success",
+    "manual": "success",
+    "diagnostic": "success"
+  },
+  "job_outcomes": {
+    "success": 37,
+    "failure": 2,
+    "skipped": 8
+  },
+  "API_archive_count": 29,
+  "API_verified_members": 1432,
+  "qualified_to_merge": false,
+  "qualification_reason": "Original performance stability gate failed; causal root not established. No threshold waiver or replacement run authorized. Functional/numerical/quality successes and separate nonacceptance diagnostic do not reclassify the failure.",
+  "remote_matrix": {
+    "artifacts": 15,
+    "cases": 19,
+    "processes": 152,
+    "passed_cases": 18,
+    "failed_cases": [
+      "q4_0-package-none-26-t2"
+    ],
+    "strict_remote_aggregate_independently_verified_failed": true
+  },
+  "independent_i7_matrix": {
+    "artifacts": 15,
+    "cases": 19,
+    "processes": 152,
+    "passed_cases": 17,
+    "failures": [
+      {
+        "name": "f32-single-none-26-t4",
+        "failures": [
+          "current: unstable model_load_ms spread=1.3864"
+        ]
+      },
+      {
+        "name": "q4_0-package-none-26-t4",
+        "failures": [
+          "reference: unstable prefill_ms spread=1.4241",
+          "reference: unstable ttft_ms spread=1.4239",
+          "reference: unstable profile_decode_ms spread=1.4170",
+          "reference: unstable profile_decode_tokens_per_sec spread=1.4170"
+        ]
+      }
+    ],
+    "replaces_original_remote_result": false
+  },
+  "full_Qwen_scope": {
+    "native_combinations": 36,
+    "independent_long_tokens": 2048,
+    "CPU_rows": 36,
+    "heap_records": 8,
+    "paired_processes": 18,
+    "service_seconds": 304.52761280699997
+  },
+  "all_original_samples_inputs_order_warmups_thresholds_and_failure_records_preserved": true,
+  "no_original_cancelled_restarted_or_head_advanced": true,
+  "local_incremental24_passed_but_does_not_replace_full_matrix": true,
+  "diagnostic_is_nonacceptance": true,
+  "causal_root_cause_established": false,
+  "remaining_independent_work": "Root Q8-main original AWQ still running; validate it before completion. Attention merge blocked by unresolved stability gates.",
+  "benchmark_environment_information_requested_async": true,
+  "existing_repository_self_hosted_runners": 0,
+  "available_connected_auxiliary_devices": 0,
+  "gate_reviews": {
+    "matrix": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/matrix-full-source-gates-review.json",
+      "sha256": "d4b343f8979cfccddf6bbcd696dbcb83edc2f378438ba841cac8f4d01594c8d2"
+    },
+    "memory_service": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/memory-service-source-gates-review.json",
+      "sha256": "6082e54fd62e36cccd9d1dab0f0fb245f9c56cf7d7a2234819e85fe8bf78a131"
+    },
+    "F16": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/f16-kv-source-gates-review.json",
+      "sha256": "6174bd1fefb4367794f4ff0060b6b75f52168198823bc599ffcbe4213f025fbb"
+    },
+    "public": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/public-seven-source-gates-review.json",
+      "sha256": "9ec316243eaad5a28ac2da9929c8769a4aff7937e12dcd75a6d99d6dfc0014c4"
+    },
+    "full": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/full-conformance-source-gates-review.json",
+      "sha256": "571ad33ef05e623fe0873de5acdba1491535258b0399715ec1117922eee08ba0"
+    },
+    "autoround": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/autoround-source-gates-review.json",
+      "sha256": "020b4f468d61af0260dc7c0685c9abc01a196e787b9c987515b29fcec414b26a"
+    },
+    "gptq": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/gptq-source-gates-review.json",
+      "sha256": "f8e53ad75ddf16b95a3d64f93fd15c34f394d51442c1686a035eeba82b3aef82"
+    },
+    "awq": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-audit/awq-source-gates-review.json",
+      "sha256": "9a207c724f58c2b0b77562ad71ea42461764c4deec26f508f2aaaad5ec93e825"
+    },
+    "dispatch": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention-dispatch-source-review.json",
+      "sha256": "d4c2c67a2cff14228e3269291a5674c10e310efa0dfeae87fcae95948b7c27ff"
+    },
+    "diagnostic": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/remote/attention/diagnostic/independent-diagnostic-review.json",
+      "sha256": "be8d861f06c777e78ab5b7da5b979c43e1e606fd6ac1419ae2c8bd21e373e75b"
+    },
+    "local_full": {
+      "path": "/tmp/quantinfer-cpu-attention-20261221/local-full-matrix-independent-review.json",
+      "sha256": "cc03bb8fc5ccd0dcac2265f9cdbb18d39cf773fa66cbd474d550d2a411389bb9"
+    }
+  },
+  "reviewer_bookkeeping_note": "An initial temporary expected aggregate20/1401 omitted the9public archives/31members. Corrected by summing each actual verified API record to29/1432; no original artifact, gate or failure changed."
+}
