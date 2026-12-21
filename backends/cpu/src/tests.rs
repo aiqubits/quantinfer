@@ -619,6 +619,71 @@ fn computes_q8_matrix_product() {
 }
 
 #[test]
+fn native_q8_blocks_match_independent_elementwise_reduction_bit_for_bit() {
+    // Include block boundaries that cross RHS rows, unaligned channel tiles,
+    // narrow/tail outputs, row groups, and parallel decode-sized matrices.
+    for (rows, inner, columns) in [
+        (1, 32, 1),
+        (3, 32, 17),
+        (1, 64, 31),
+        (5, 64, 33),
+        (1, 96, 63),
+        (7, 32, 65),
+        (1, 4, 256),
+        (8, 128, 64),
+        (17, 67, 64),
+        (3, 64, 257),
+        (1, 1024, 1024),
+    ] {
+        let left: Vec<_> = (0..rows * inner)
+            .map(|i| ((i * 29 % 137) as f32 - 68.0) / 19.0)
+            .collect();
+        let lhs = Tensor::from_f32(vec![rows, inner], left.clone()).unwrap();
+        let rhs = QuantizedTensor::from_blocks(
+            vec![inner, columns],
+            (0..inner * columns / 32)
+                .map(|b| Q8_0Block {
+                    scale: [0.0, 0.037, -0.13, 1.25, 1e-10][b % 5],
+                    values: std::array::from_fn(|i| ((i * 17 + b * 3) % 256) as i16 as i8),
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut expected = vec![0.0_f32; rows * columns];
+        for row in 0..rows {
+            for column in 0..columns {
+                for k in 0..inner {
+                    let index = k * columns + column;
+                    let block = &rhs.blocks()[index / 32];
+                    let weight = block.scale * f32::from(block.values[index % 32]);
+                    expected[row * columns + column] += left[row * inner + k] * weight;
+                }
+            }
+        }
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2, 4] {
+                let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let actual = backend.matmul_q8_0(&lhs, &rhs).unwrap();
+                assert_eq!(actual.shape().dims(), &[rows, columns]);
+                for (i, (&actual, &expected)) in
+                    actual.as_f32().unwrap().iter().zip(&expected).enumerate()
+                {
+                    assert_eq!(
+                        actual.to_bits(),
+                        expected.to_bits(),
+                        "{rows}x{inner}x{columns}, {isa:?}, threads={threads}, output={i}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn computes_q4_matrix_product() {
     let backend = CpuScalar::new();
     let lhs = Tensor::from_f32(vec![1, 32], vec![1.0; 32]).unwrap();

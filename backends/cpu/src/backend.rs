@@ -107,9 +107,21 @@ impl KernelBackend for CpuScalar {
             )?;
             return Ok(Tensor::from_f32(vec![m, n], output)?);
         }
-        let output = self.matmul_rows_with(lhs_values, m, k, n, |index| {
-            self.quantized_value(rhs, index)
-        })?;
+        let output = self.matmul_rows_blocks(
+            lhs_values,
+            m,
+            k,
+            n,
+            |output, index, left| {
+                let block = &rhs.blocks()[index];
+                // Decode each contiguous block once. Keep the original scale,
+                // multiply and per-output accumulation order (no reassociation).
+                for (output, &code) in output.iter_mut().zip(&block.values) {
+                    *output += left * (block.scale * f32::from(code));
+                }
+            },
+            |index| self.quantized_value(rhs, index),
+        )?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
 

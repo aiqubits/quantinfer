@@ -144,6 +144,16 @@ Full PACKAGE payload inventories are checked before and after sampling. Models
 are converted, measured and removed sequentially, so weights are not uploaded.
 Failures retain the summary and completed raw samples.
 
+Workload comparisons require both binaries to report the same requested/effective
+CPU ISA and thread count. Missing or invalid identities fail; a Scalar build cannot
+silently stand in for a SIMD build. The pinned workload reference was built with
+`cpu-simd`; build the candidate with that feature for this original comparison.
+To measure a Scalar optimization, use a separately labelled comparison against a
+matching Scalar build, retaining the original reference and gate results. Individual
+kernel dispatches may change as implementations improve; they remain recorded and
+are stable within each binary's samples, rather than required to match across
+revisions. This check does not change the latency, memory, spread or steal limits.
+
 Each child, including both recorded warmups, also retains a SHA256-bound
 `*.process.json` report. It records the unchanged command and affinity, outcome,
 wall time, and waited-child CPU time, page-fault and context-switch deltas. The
