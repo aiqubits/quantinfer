@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import acceptance_summary as summary
 
@@ -25,7 +26,10 @@ class AcceptanceSummaryTests(unittest.TestCase):
 
     def run_summary(self):
         self.manifest.write_text(json.dumps(self.data))
-        return summary.summarize(self.manifest, REPOSITORY)
+        # Schema tests isolate the review inventory. Source verification has
+        # a real tracked-file rejection test and a separate pinned checkout in CI.
+        with patch.object(summary, "verify_execution_source"):
+            return summary.summarize(self.manifest, REPOSITORY)
 
     def edit_review(self, item, change):
         path = self.base / item["path"]
@@ -43,6 +47,12 @@ class AcceptanceSummaryTests(unittest.TestCase):
         self.assertEqual(observed["attention_performance"]["disposition"], "deferred")
         self.assertEqual(observed["legacy_gptq"]["result"], "failed")
         self.assertEqual(observed["main_cpu_matrix"]["result"], "not_executed")
+
+    def test_candidate_is_never_certified_by_historical_evidence(self):
+        snapshot = summary.read_evidence(self.base, self.data["execution_source"])
+        status = summary.candidate_status(REPOSITORY, snapshot)
+        self.assertEqual(status["real_model_acceptance"], "not_verified")
+        self.assertEqual(status["matches_historical_source"], not status["changed_files"])
 
     def test_missing_or_duplicate_required_evidence_rejected(self):
         for items in [self.data["required"][:-1], self.data["required"][:-1] + self.data["required"][:1]]:

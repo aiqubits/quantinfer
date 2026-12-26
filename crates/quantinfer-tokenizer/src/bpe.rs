@@ -1,6 +1,9 @@
 //! GGUF byte-level BPE tokenizer.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::LazyLock;
+use unicode_normalization_alignments::{is_nfc, UnicodeNormalization};
 
 use super::{Result, Tokenizer, TokenizerError};
 
@@ -8,19 +11,20 @@ use super::{Result, Tokenizer, TokenizerError};
 #[derive(Debug, Clone)]
 pub struct GgufBpeTokenizer {
     tokens: Vec<String>,
-    token_ids: HashMap<String, usize>,
-    merge_ranks: HashMap<(String, String), usize>,
-    byte_encoder: [char; 256],
+    merge_ranks: HashMap<(usize, usize), (usize, usize)>,
+    byte_ids: [Option<usize>; 256],
     byte_decoder: HashMap<char, u8>,
     special_tokens: Vec<(String, usize)>,
     bos_token_id: Option<usize>,
     eos_token_id: Option<usize>,
     pre_tokenizer: GgufPreTokenizer,
+    skipped: HashSet<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GgufPreTokenizer {
     ByteLevel,
+    Qwen,
 }
 
 impl GgufBpeTokenizer {
@@ -43,7 +47,8 @@ impl GgufBpeTokenizer {
         pre_tokenizer: Option<&str>,
     ) -> Result<Self> {
         let pre_tokenizer = match pre_tokenizer.unwrap_or("default") {
-            "default" | "gpt2" | "qwen2" | "qwen2new" | "smollm" => GgufPreTokenizer::ByteLevel,
+            "default" | "gpt2" | "smollm" => GgufPreTokenizer::ByteLevel,
+            "qwen2" | "qwen2new" => GgufPreTokenizer::Qwen,
             value => {
                 return Err(TokenizerError::InvalidInput(format!(
                     "unsupported GGUF pre-tokenizer {value:?}"
@@ -65,7 +70,7 @@ impl GgufBpeTokenizer {
 
         let mut token_ids = HashMap::with_capacity(tokens.len());
         for (token_id, token) in tokens.iter().enumerate() {
-            token_ids.entry(token.clone()).or_insert(token_id);
+            token_ids.entry(token.as_str()).or_insert(token_id);
         }
 
         let mut merge_ranks = HashMap::with_capacity(merges.len());
@@ -86,24 +91,42 @@ impl GgufBpeTokenizer {
                     "BPE merge at rank {rank} contains more than two tokens"
                 )));
             }
+            let id = |piece: &str| {
+                token_ids.get(piece).copied().ok_or_else(|| {
+                    TokenizerError::InvalidInput(format!(
+                        "BPE merge at rank {rank} references missing token {piece:?}"
+                    ))
+                })
+            };
+            let merged = id(&format!("{left}{right}"))?;
             merge_ranks
-                .entry((left.to_owned(), right.to_owned()))
-                .or_insert(rank);
+                .entry((id(left)?, id(right)?))
+                .or_insert((rank, merged));
         }
 
         let byte_encoder = byte_encoder();
+        let byte_ids =
+            byte_encoder.map(|c| token_ids.get(c.encode_utf8(&mut [0; 4]) as &str).copied());
         let byte_decoder = byte_encoder
             .iter()
             .enumerate()
             .map(|(byte, character)| (*character, byte as u8))
             .collect();
+        let skipped = tokens
+            .iter()
+            .enumerate()
+            .filter(|(_, token)| is_decode_skipped_token(token))
+            .map(|(id, _)| id)
+            .collect();
         let mut special_tokens: Vec<_> = tokens
             .iter()
             .enumerate()
             .filter(|(token_id, token)| {
-                is_special_token(token)
-                    || Some(*token_id) == bos_token_id
-                    || Some(*token_id) == eos_token_id
+                !token.is_empty()
+                    && !is_reserved(token)
+                    && (is_special_token(token)
+                        || Some(*token_id) == bos_token_id
+                        || Some(*token_id) == eos_token_id)
             })
             .map(|(token_id, token)| (token.to_string(), token_id))
             .collect();
@@ -111,15 +134,43 @@ impl GgufBpeTokenizer {
 
         Ok(Self {
             tokens,
-            token_ids,
             merge_ranks,
-            byte_encoder,
+            byte_ids,
             byte_decoder,
             special_tokens,
             bos_token_id,
             eos_token_id,
             pre_tokenizer,
+            skipped,
         })
+    }
+
+    /// GGML control tokens are skipped, user-defined tokens are literal,
+    /// and padding rows are never matched as strings.
+    pub fn with_token_types(mut self, types: &[i32]) -> Result<Self> {
+        if types.len() != self.tokens.len() {
+            return Err(TokenizerError::InvalidInput(
+                "token types must match vocabulary".into(),
+            ));
+        }
+        self.special_tokens.clear();
+        self.skipped.clear();
+        for (id, (&kind, token)) in types.iter().zip(&self.tokens).enumerate() {
+            if matches!(kind, 3 | 5) {
+                self.skipped.insert(id);
+            }
+            if !token.is_empty()
+                && kind != 5
+                && (matches!(kind, 3 | 4)
+                    || Some(id) == self.bos_token_id
+                    || Some(id) == self.eos_token_id)
+            {
+                self.special_tokens.push((token.clone(), id));
+            }
+        }
+        self.special_tokens
+            .sort_by_key(|(text, _)| std::cmp::Reverse(text.len()));
+        Ok(self)
     }
 
     fn encode_segment(&self, text: &str) -> Result<Vec<usize>> {
@@ -127,9 +178,14 @@ impl GgufBpeTokenizer {
             return Ok(Vec::new());
         }
         let mut encoded = Vec::new();
-        let segments = match self.pre_tokenizer {
-            GgufPreTokenizer::ByteLevel => byte_level_segments(text)?,
+        let normalized;
+        let text = if self.pre_tokenizer == GgufPreTokenizer::Qwen && !is_nfc(text) {
+            normalized = text.nfc().map(|(ch, _)| ch).collect::<String>();
+            &normalized
+        } else {
+            text
         };
+        let segments = byte_level_segments(text)?;
         for segment in segments {
             encoded.extend(self.encode_piece(segment)?);
         }
@@ -137,182 +193,98 @@ impl GgufBpeTokenizer {
     }
 
     fn encode_piece(&self, text: &str) -> Result<Vec<usize>> {
-        let mut symbols: Vec<String> = text
-            .as_bytes()
-            .iter()
-            .map(|byte| self.byte_encoder[*byte as usize].to_string())
-            .collect();
-        while symbols.len() > 1 {
-            let mut best: Option<(usize, usize)> = None;
-            for index in 0..symbols.len() - 1 {
-                let pair = (&symbols[index], &symbols[index + 1]);
-                let Some(rank) = self
-                    .merge_ranks
-                    .get(&(pair.0.clone(), pair.1.clone()))
-                    .copied()
-                else {
-                    continue;
-                };
-                if best.is_none_or(|(best_rank, _)| rank < best_rank) {
-                    best = Some((rank, index));
-                }
-            }
-            let Some((_, index)) = best else {
-                break;
-            };
-            let merged = format!("{}{}", symbols[index], symbols[index + 1]);
-            symbols.splice(index..=index + 1, [merged]);
+        // A linked sequence of byte positions keeps the original left-to-right
+        // tie break. Each successful merge changes at most two adjacent pairs.
+        // Rechecking the rank invalidates obsolete entries in the priority queue.
+        struct Symbol {
+            id: usize,
+            prev: Option<usize>,
+            next: usize,
         }
-
-        symbols
-            .into_iter()
-            .map(|symbol| {
-                self.token_ids.get(&symbol).copied().ok_or_else(|| {
+        let mut symbols = text
+            .bytes()
+            .enumerate()
+            .map(|(index, byte)| {
+                let id = self.byte_ids[byte as usize].ok_or_else(|| {
                     TokenizerError::InvalidInput(format!(
-                        "GGUF tokenizer vocabulary cannot encode byte-level token {symbol:?}"
+                        "GGUF tokenizer vocabulary cannot encode byte {byte}"
                     ))
+                })?;
+                Ok(Symbol {
+                    id,
+                    prev: index.checked_sub(1),
+                    next: index + 1,
                 })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        let candidate = |symbols: &[Symbol], index: usize| {
+            let left = symbols.get(index)?;
+            let right = symbols.get(left.next)?;
+            let (rank, id) = self.merge_ranks.get(&(left.id, right.id))?;
+            Some(Reverse((*rank, index, *id)))
+        };
+        let mut queue: BinaryHeap<_> = (0..symbols.len())
+            .filter_map(|i| candidate(&symbols, i))
+            .collect();
+        while let Some(entry @ Reverse((_, index, id))) = queue.pop() {
+            if candidate(&symbols, index) != Some(entry) {
+                continue;
+            }
+            let right = symbols[index].next;
+            let next = symbols[right].next;
+            symbols[right].next = usize::MAX;
+            symbols[index].id = id;
+            symbols[index].next = next;
+            if let Some(after) = symbols.get_mut(next) {
+                after.prev = Some(index);
+            }
+            for i in [symbols[index].prev, Some(index)].into_iter().flatten() {
+                if let Some(pair) = candidate(&symbols, i) {
+                    queue.push(pair);
+                }
+            }
+        }
+        Ok(symbols
+            .into_iter()
+            .filter(|s| s.next != usize::MAX)
+            .map(|s| s.id)
+            .collect())
     }
 }
 
+// The Qwen byte-level split. Rust regex is linear-time and has no
+// negative lookahead. For a nonterminal run of spaces, leave its last
+// scalar for the next match (the official \s+(?!\S) alternative).
 fn byte_level_segments(text: &str) -> Result<Vec<&str>> {
+    static SPLIT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+        r"\A(?:(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+)"
+    ).expect("static byte-level expression")
+    });
+    let mut rest = text;
     let mut segments = Vec::new();
-    let mut cursor = 0;
-    while cursor < text.len() {
-        let start = cursor;
-        let rest = &text[cursor..];
-        if let Some(length) = contraction_length(rest) {
-            cursor += length;
-            segments.push(&text[start..cursor]);
-            continue;
-        }
-        let character = rest.chars().next().expect("cursor is below text length");
-        let next = rest[character.len_utf8()..].chars().next();
-        if character.is_alphabetic()
-            || (!character.is_alphanumeric()
-                && character != '\r'
-                && character != '\n'
-                && next.is_some_and(char::is_alphabetic))
+    while !rest.is_empty() {
+        let mut segment = SPLIT
+            .find(rest)
+            .ok_or_else(|| TokenizerError::InvalidInput("pre-tokenizer could not advance".into()))?
+            .as_str();
+        if segment.len() < rest.len()
+            && !segment.contains(['\r', '\n'])
+            && segment.chars().all(char::is_whitespace)
         {
-            if !character.is_alphabetic() {
-                cursor += character.len_utf8();
+            if let Some((offset, _)) = segment.char_indices().next_back() {
+                if offset != 0 {
+                    segment = &segment[..offset];
+                }
             }
-            consume_while(text, &mut cursor, char::is_alphabetic);
-        } else if character.is_numeric() {
-            cursor += character.len_utf8();
-        } else if character == ' ' && next.is_some_and(is_punctuation) {
-            cursor += character.len_utf8();
-            consume_punctuation(text, &mut cursor);
-        } else if is_punctuation(character) {
-            consume_punctuation(text, &mut cursor);
-        } else if character.is_whitespace() {
-            consume_whitespace(text, &mut cursor);
-        } else {
-            cursor += character.len_utf8();
         }
-        segments.push(&text[start..cursor]);
+        if segment.is_empty() {
+            return Err(TokenizerError::InvalidInput("empty BPE segment".into()));
+        }
+        segments.push(segment);
+        rest = &rest[segment.len()..];
     }
     Ok(segments)
-}
-
-fn contraction_length(text: &str) -> Option<usize> {
-    ["'s", "'t", "'re", "'ve", "'m", "'ll", "'d"]
-        .iter()
-        .find_map(|suffix| {
-            text.get(..suffix.len())
-                .filter(|prefix| prefix.eq_ignore_ascii_case(suffix))
-                .map(|_| suffix.len())
-        })
-}
-
-fn is_punctuation(character: char) -> bool {
-    !character.is_alphanumeric() && !character.is_whitespace()
-}
-
-fn consume_while(text: &str, cursor: &mut usize, predicate: fn(char) -> bool) {
-    while *cursor < text.len() {
-        let character = text[*cursor..]
-            .chars()
-            .next()
-            .expect("cursor is below text length");
-        if !predicate(character) {
-            break;
-        }
-        *cursor += character.len_utf8();
-    }
-}
-
-fn consume_punctuation(text: &str, cursor: &mut usize) {
-    consume_while(text, cursor, is_punctuation);
-    while *cursor < text.len() {
-        let character = text[*cursor..]
-            .chars()
-            .next()
-            .expect("cursor is below text length");
-        if character != '\r' && character != '\n' {
-            break;
-        }
-        *cursor += character.len_utf8();
-    }
-}
-
-fn consume_whitespace(text: &str, cursor: &mut usize) {
-    let mut scan = *cursor;
-    while scan < text.len() {
-        let character = text[scan..]
-            .chars()
-            .next()
-            .expect("scan is below text length");
-        if !character.is_whitespace() {
-            break;
-        }
-        scan += character.len_utf8();
-    }
-    let whitespace = &text[*cursor..scan];
-    if whitespace
-        .chars()
-        .any(|character| character == '\r' || character == '\n')
-    {
-        let mut newline_end = *cursor;
-        while newline_end < text.len() {
-            let character = text[newline_end..]
-                .chars()
-                .next()
-                .expect("newline scan is below text length");
-            if character != '\r' && character != '\n' {
-                break;
-            }
-            newline_end += character.len_utf8();
-        }
-        if newline_end == *cursor {
-            while *cursor < text.len() {
-                let character = text[*cursor..]
-                    .chars()
-                    .next()
-                    .expect("cursor is below text length");
-                if character != ' ' && character != '\t' {
-                    break;
-                }
-                *cursor += character.len_utf8();
-            }
-            while *cursor < text.len() {
-                let character = text[*cursor..]
-                    .chars()
-                    .next()
-                    .expect("cursor is below text length");
-                if character != '\r' && character != '\n' {
-                    break;
-                }
-                *cursor += character.len_utf8();
-            }
-        } else {
-            *cursor = newline_end;
-        }
-    } else {
-        *cursor = scan;
-    }
 }
 
 impl Tokenizer for GgufBpeTokenizer {
@@ -344,6 +316,26 @@ impl Tokenizer for GgufBpeTokenizer {
     }
 
     fn decode(&self, token_ids: &[usize]) -> Result<String> {
+        String::from_utf8(self.decoded_bytes(token_ids)?)
+            .map_err(|_| TokenizerError::InvalidInput("decoded tokens are not UTF-8".to_owned()))
+    }
+
+    fn vocab_size(&self) -> usize {
+        self.tokens.len()
+    }
+
+    fn eos_token_id(&self) -> Option<usize> {
+        self.eos_token_id
+    }
+}
+
+impl GgufBpeTokenizer {
+    /// Generated byte pieces may end in the middle of a Unicode scalar.
+    /// Unknown token IDs still fail. Keep decode() strict for validation.
+    pub fn decode_generated(&self, token_ids: &[usize]) -> Result<String> {
+        Ok(String::from_utf8_lossy(&self.decoded_bytes(token_ids)?).into_owned())
+    }
+    fn decoded_bytes(&self, token_ids: &[usize]) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
         for token_id in token_ids {
             let token = self
@@ -352,7 +344,7 @@ impl Tokenizer for GgufBpeTokenizer {
                 .ok_or(TokenizerError::UnknownToken(*token_id))?;
             if Some(*token_id) == self.bos_token_id
                 || Some(*token_id) == self.eos_token_id
-                || is_decode_skipped_token(token)
+                || self.skipped.contains(token_id)
             {
                 continue;
             }
@@ -365,17 +357,15 @@ impl Tokenizer for GgufBpeTokenizer {
                 }
             }
         }
-        String::from_utf8(bytes)
-            .map_err(|_| TokenizerError::InvalidInput("decoded tokens are not UTF-8".to_owned()))
+        Ok(bytes)
     }
+}
 
-    fn vocab_size(&self) -> usize {
-        self.tokens.len()
-    }
-
-    fn eos_token_id(&self) -> Option<usize> {
-        self.eos_token_id
-    }
+fn is_reserved(token: &str) -> bool {
+    token
+        .strip_prefix("<|reserved_")
+        .and_then(|s| s.strip_suffix("|>"))
+        .is_some_and(|n| n.parse::<usize>().is_ok())
 }
 
 fn is_special_token(token: &str) -> bool {
@@ -392,7 +382,17 @@ fn is_special_token(token: &str) -> bool {
 }
 
 fn is_decode_skipped_token(token: &str) -> bool {
-    token.starts_with("<|") && token.ends_with("|>")
+    token.starts_with("<|")
+        && token.ends_with("|>")
+        && !matches!(
+            token,
+            "<|fim_prefix|>"
+                | "<|fim_middle|>"
+                | "<|fim_suffix|>"
+                | "<|fim_pad|>"
+                | "<|repo_name|>"
+                | "<|file_sep|>"
+        )
 }
 
 fn byte_encoder() -> [char; 256] {
@@ -414,4 +414,92 @@ fn byte_encoder() -> [char; 256] {
         encoder[byte as usize] = char::from_u32(codepoint).expect("byte encoder codepoint");
     }
     encoder
+}
+
+#[cfg(test)]
+mod regression {
+    use super::*;
+    #[test]
+    fn unicode_split_is_total_and_preserves_boundaries() {
+        for space in char::from_u32(0).into_iter().chain(
+            (1..=0x10ffff)
+                .filter_map(char::from_u32)
+                .filter(|c| c.is_whitespace()),
+        ) {
+            for suffix in ["\n", "\r\n", "   x", " !", "\t  \n\n  1", ""] {
+                let s = format!("{space}{suffix}");
+                let segments = byte_level_segments(&s).unwrap();
+                assert!(segments.iter().all(|s| !s.is_empty()));
+                assert_eq!(segments.concat(), s);
+            }
+        }
+        assert_eq!(
+            byte_level_segments("    return x").unwrap(),
+            ["   ", " return", " x"]
+        );
+        assert_eq!(
+            byte_level_segments("北京  上海").unwrap(),
+            ["北京", " ", " 上海"]
+        );
+        let mut seed = 17_u32;
+        for _ in 0..100 {
+            let text: String = (0..128)
+                .filter_map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    char::from_u32(seed % 0x110000)
+                })
+                .collect();
+            assert_eq!(byte_level_segments(&text).unwrap().concat(), text);
+        }
+    }
+
+    #[test]
+    fn repeated_merges_keep_leftmost_order_and_handle_long_runs() {
+        let tokenizer = GgufBpeTokenizer::new(
+            vec!["a".into(), "aa".into(), "aaaa".into()],
+            &["a a".into(), "aa aa".into()],
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(tokenizer.encode("aaaaaaa").unwrap(), [2, 1, 0]);
+        assert_eq!(
+            tokenizer.encode(&"a".repeat(65536)).unwrap(),
+            vec![2; 16384]
+        );
+        assert!(GgufBpeTokenizer::new(vec!["a".into()], &["a a".into()], None, None).is_err());
+    }
+
+    #[test]
+    fn generation_decodes_byte_prefixes_and_uses_control_flags() {
+        let mut tokens: Vec<String> = byte_encoder().iter().map(char::to_string).collect();
+        tokens.extend([
+            "<|fim_prefix|>".to_string(),
+            "<|some_control|>".into(),
+            "<|reserved_258|>".into(),
+        ]);
+        let mut types = vec![1; 256];
+        types.extend([4, 3, 5]);
+        let bpe = GgufBpeTokenizer::new_with_pre(tokens, &[], None, None, Some("qwen2"))
+            .unwrap()
+            .with_token_types(&types)
+            .unwrap();
+        assert_eq!(
+            bpe.encode("Cafe\u{301}").unwrap(),
+            bpe.encode("Café").unwrap()
+        );
+        assert_eq!(bpe.decode(&[256, 257, 258]).unwrap(), "<|fim_prefix|>");
+        assert_ne!(bpe.encode("<|reserved_258|>").unwrap(), [258]);
+        for s in ["龘", "🦀", "Hi你好"] {
+            let ids = bpe.encode(s).unwrap();
+            for end in 0..=ids.len() {
+                assert_eq!(
+                    bpe.decode_generated(&ids[..end]).unwrap(),
+                    String::from_utf8_lossy(&s.as_bytes()[..end])
+                );
+            }
+        }
+        assert!(bpe.decode(&[0xe9]).is_err());
+        assert!(bpe.decode_generated(&[999]).is_err());
+    }
 }

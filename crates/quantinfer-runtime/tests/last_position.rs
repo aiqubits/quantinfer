@@ -9,8 +9,8 @@ use quantinfer_core::{
 use quantinfer_kernel::{KernelBackend, Result as KernelResult};
 use quantinfer_model::Qwen3Config;
 use quantinfer_runtime::{
-    generate_stream, generate_stream_with_prefill, DecodeSession, DecoderModel, GenerationConfig,
-    KvCache, LinearWeight, Qwen3LayerWeights, Qwen3Model, StreamControl,
+    generate_stream, generate_stream_with_prefill, DecodeSession, GenerationConfig, KvCache,
+    LinearWeight, Qwen3LayerWeights, Qwen3Model, StreamControl,
 };
 
 const VOCAB: usize = 19;
@@ -214,14 +214,9 @@ fn streaming_and_session_wrappers_use_the_optimized_projection() {
     }
     assert_eq!(tokens, generated);
     assert!(rows.lock().unwrap().iter().all(|&count| count == 1));
-    // generate_stream forwards the final non-EOS token, unlike a stopped session.
-    let mut completed = session.cache().clone();
-    model
-        .forward_last(&[*tokens.last().unwrap()], &mut completed)
-        .unwrap();
-    same_cache(&completed, &streamed_cache);
+    // A stop leaves the last emitted token unconsumed on both APIs.
+    same_cache(session.cache(), &streamed_cache);
     assert_eq!(session.cache().sequence_length(0).unwrap(), 5);
-    assert_eq!(streamed_cache.sequence_length(0).unwrap(), 6);
 }
 
 #[test]

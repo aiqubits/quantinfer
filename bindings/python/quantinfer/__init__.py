@@ -80,12 +80,15 @@ class Model:
             )
             return list(output[:count])
 
-    def detokenize(self, tokens):
+    def detokenize(self, tokens, *, generated=False):
+        decode = self._native.quantinfer_detokenize
+        if generated:
+            decode = getattr(self._native, "quantinfer_decode_generated", decode)
         values = _tokens(tokens)
         with self._lock:
             self._require_open()
             output, count = self._read_output(
-                lambda out, size, written: self._native.quantinfer_detokenize(
+                lambda out, size, written: decode(
                     self._handle, values, len(values), out, size, written
                 ),
                 c.c_char,
@@ -130,4 +133,4 @@ class Model:
     def generate(self, prompt, **options):
         """Encode a prompt and return its generated continuation as text."""
         with self._lock:
-            return self.detokenize(self.generate_tokens(self.tokenize(prompt), **options))
+            return self.detokenize(self.generate_tokens(self.tokenize(prompt), **options), generated=True)

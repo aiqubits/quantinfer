@@ -117,8 +117,12 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
     }
     // Architecture adapters describe tensor semantics; tokenizer IDs come from
     // the artifact. In particular Qwen3's architecture spec has no EOS ID.
-    let eos = tokenizer.eos_token_id().or(spec.vocabulary.eos_token_id);
-    let baseline = validation::capture(&model, &holdouts, context, eos)?;
+    let mut eos_ids = quantinfer::cpu::load_eos_token_ids(&reader).map_err(|e| e.to_string())?;
+    if eos_ids.is_empty() {
+        eos_ids.extend(spec.vocabulary.eos_token_id);
+    }
+    let eos = eos_ids.first().copied();
+    let baseline = validation::capture(&model, &holdouts, context, &eos_ids)?;
     let ggml = reader.uses_ggml_output_rows().map_err(|e| e.to_string())?;
     let Production {
         payloads,
@@ -133,12 +137,14 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         ggml,
         statistics_bytes: options.statistics_bytes,
     })?;
-    let actual = validation::capture(&model, &holdouts, context, eos)?;
+    let actual = validation::capture(&model, &holdouts, context, &eos_ids)?;
     let quality = validation::measure(&baseline, &actual)?;
     let mut report = json!({"schema_version":1,"algorithm":algorithm.id(),"input":options.input,"output":options.output,
         "source":identity,"producer_executable_sha256":executable_sha256,"calibration_backend":calibration_backend,
+        "calibration_tokens_sha256":dataset::tokens_sha256(&prompts)?,
+        "validation_tokens_sha256":options.validation.as_ref().map(|_|dataset::tokens_sha256(&holdouts)).transpose()?,
         "calibration_dataset_sha256":dataset.sha256,"calibration_prompts":prompts.len(),"calibration_token_rows":prompts.iter().map(Vec::len).sum::<usize>(),
-        "layers":spec.layers.len(),"eos_token_id":eos,"quantized_projections":records.len(),"projections":records,
+        "layers":spec.layers.len(),"eos_token_id":eos,"eos_token_ids":eos_ids,"quantized_projections":records.len(),"projections":records,
         "validation_dataset_sha256":validation_dataset.as_ref().map(|d|d.sha256.as_str()),"quality_status":if holdouts.is_empty(){"not_evaluated"}else{"passed"},
         "quality_thresholds":{"maximum_kl":options.maximum_kl,"minimum_top10_overlap":options.minimum_top10},"holdouts":quality,"artifact_parity":false,"payload_verified":false});
     if let Value::Object(parameters) = algorithm.parameters() {
@@ -235,11 +241,11 @@ fn execute(options: WorkflowOptions, algorithm: &impl ModelQuantizer) -> Result<
         holdouts.clone()
     };
     let parity_reference = if holdouts.is_empty() {
-        validation::capture(&model, &parity_prompts, context, eos)?
+        validation::capture(&model, &parity_prompts, context, &eos_ids)?
     } else {
         actual
     };
-    let parity = validation::capture(&reloaded, &parity_prompts, context, eos)?;
+    let parity = validation::capture(&reloaded, &parity_prompts, context, &eos_ids)?;
     validation::verify_parity(&parity_reference, &parity)?;
     drop(reloaded);
     drop(artifact_reader);

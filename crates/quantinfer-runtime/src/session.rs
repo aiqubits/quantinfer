@@ -5,7 +5,7 @@ use std::sync::Arc;
 use quantinfer_core::Tensor;
 
 use crate::{
-    last_logits, select_token, DecodeBatchItem, DecoderModel, GenerationConfig, KvCache, Result,
+    last_logits, select_token_at, DecodeBatchItem, DecoderModel, GenerationConfig, KvCache, Result,
     RuntimeError,
 };
 
@@ -71,7 +71,7 @@ pub enum DecodeStopReason {
 }
 
 enum DecodeInput {
-    Prompt(Vec<usize>),
+    Prompt(Vec<usize>, usize),
     Token(usize),
     Finished(DecodeStopReason),
 }
@@ -79,7 +79,7 @@ enum DecodeInput {
 impl DecodeInput {
     fn tokens(&self) -> Option<&[usize]> {
         match self {
-            Self::Prompt(tokens) => Some(tokens),
+            Self::Prompt(tokens, start) => Some(&tokens[*start..]),
             Self::Token(token) => Some(std::slice::from_ref(token)),
             Self::Finished(_) => None,
         }
@@ -126,7 +126,7 @@ impl<M: DecoderModel> DecodeSession<M> {
             model,
             cache,
             config,
-            next_input: DecodeInput::Prompt(prompt_tokens),
+            next_input: DecodeInput::Prompt(prompt_tokens, 0),
             emitted: 0,
         })
     }
@@ -143,10 +143,25 @@ impl<M: DecoderModel> DecodeSession<M> {
         self.next_input.tokens().map_or(0, <[usize]>::len)
     }
 
+    /// Process one non-final causal prompt chunk. The scheduler gives other
+    /// requests a turn and checks cancellation before the next chunk.
+    pub(crate) fn prefill_chunk(&mut self, limit: usize) -> Result<()> {
+        let DecodeInput::Prompt(prompt, start) = &mut self.next_input else {
+            return Err(RuntimeError::InvalidInput(
+                "expected an active prompt".into(),
+            ));
+        };
+        let end = *start + limit;
+        self.model
+            .forward_last(&prompt[*start..end], &mut self.cache)?;
+        *start = end;
+        Ok(())
+    }
+
     pub fn stop_reason(&self) -> Option<DecodeStopReason> {
         match self.next_input {
             DecodeInput::Finished(reason) => Some(reason),
-            DecodeInput::Prompt(_) | DecodeInput::Token(_) => None,
+            DecodeInput::Prompt(..) | DecodeInput::Token(_) => None,
         }
     }
 
@@ -169,7 +184,9 @@ impl<M: DecoderModel> DecodeSession<M> {
             DecodeInput::Finished(DecodeStopReason::Failed),
         );
         let logits = match input {
-            DecodeInput::Prompt(prompt) => self.model.forward_last(&prompt, &mut self.cache)?,
+            DecodeInput::Prompt(prompt, start) => {
+                self.model.forward_last(&prompt[start..], &mut self.cache)?
+            }
             DecodeInput::Token(token) => self.model.forward_last(&[token], &mut self.cache)?,
             DecodeInput::Finished(_) => unreachable!("the session was active"),
         };
@@ -177,9 +194,9 @@ impl<M: DecoderModel> DecodeSession<M> {
     }
 
     fn accept_logits(&mut self, logits: &Tensor) -> Result<usize> {
-        let token = select_token(logits, &self.config)?;
+        let token = select_token_at(logits, &self.config, self.emitted)?;
         self.emitted += 1;
-        self.next_input = if self.config.eos_token_id == Some(token) {
+        self.next_input = if self.config.is_eos(token) {
             DecodeInput::Finished(DecodeStopReason::Eos)
         } else if self.emitted == self.config.max_new_tokens {
             DecodeInput::Finished(DecodeStopReason::MaxTokens)

@@ -77,7 +77,7 @@ fn run(
             listeners.remove(&id);
             metrics.finished.fetch_add(1, Ordering::Relaxed);
         }
-        let events = scheduler.poll_batch(batch.sequences, batch.tokens);
+        let events = scheduler.poll_chunked(batch.sequences, batch.tokens);
         if events.len() > 1 {
             metrics.batched_steps.fetch_add(1, Ordering::Relaxed);
         }

@@ -9,6 +9,7 @@ use quantinfer::tokenizer::{GgufBpeTokenizer, Tokenizer};
 
 pub struct WasmModel {
     decoder: CpuModel,
+    pub eos_ids: Vec<usize>,
     tokenizer: Option<GgufBpeTokenizer>,
 }
 
@@ -24,7 +25,11 @@ impl WasmModel {
             .is_some()
             .then(|| load_gguf_tokenizer(&reader))
             .transpose()?;
-        Ok(Self { decoder, tokenizer })
+        Ok(Self {
+            decoder,
+            tokenizer,
+            eos_ids: quantinfer::cpu::load_eos_token_ids(&reader)?,
+        })
     }
 
     pub fn tokenize(&self, text: &str) -> Result<Vec<usize>> {
@@ -37,6 +42,12 @@ impl WasmModel {
         self.tokenizer()?
             .decode(tokens)
             .map_err(|error| RuntimeError::InvalidInput(error.to_string()))
+    }
+
+    pub fn decode_generated(&self, tokens: &[usize]) -> Result<String> {
+        self.tokenizer()?
+            .decode_generated(tokens)
+            .map_err(|e| RuntimeError::InvalidInput(e.to_string()))
     }
 
     pub fn generate_tokens(
@@ -54,6 +65,7 @@ impl WasmModel {
             || tokens
                 .iter()
                 .chain(config.eos_token_id.iter())
+                .chain(config.additional_eos_token_ids.iter())
                 .any(|&token| token >= self.decoder.vocab_size())
         {
             return Err(RuntimeError::InvalidInput(

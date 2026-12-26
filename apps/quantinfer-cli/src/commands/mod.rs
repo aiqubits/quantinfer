@@ -44,7 +44,13 @@ pub(crate) fn run() -> Result<(), String> {
             inspect::inspect_gguf(&options)?;
         }
         Some("inspect" | "verify") => {
-            let options = parse_options(&arguments[1..], &[("--input", true), ("--json", false)])?;
+            let options = parse_options(
+                &arguments[1..],
+                &[("--input", true), ("--json", false), ("--model", false)],
+            )?;
+            if options.has("--model") && arguments[0] != "verify" {
+                return Err("--model requires verify".into());
+            }
             inspect::native(&options, arguments[0] == "verify")?;
         }
         Some("verify-package") => {
