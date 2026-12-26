@@ -200,8 +200,7 @@ fn real_mixed_layout_weights_preserve_smollm2_logits_generation_and_storage() {
         .unwrap();
         assert_eq!(generated, baseline_generated);
         assert_eq!(emitted, generated);
-        let cached = prompt.len() + generated.len()
-            - usize::from(generated.last().copied() == config.eos_token_id);
+        let cached = prompt.len() + generated.len() - 1;
         for layer in 0..spec.layers.len() {
             assert_eq!(cache.sequence_length(layer).unwrap(), cached);
         }
