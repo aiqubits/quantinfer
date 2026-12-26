@@ -411,8 +411,8 @@ pub(crate) fn run() -> Result<(), String> {
             );
         }
         writer.insert_metadata("tokenizer.ggml.model", GgufValue::String("gpt2".to_owned()));
-        if let Some(pre) = tokenizer_pre {
-            writer.insert_metadata("tokenizer.ggml.pre", GgufValue::String(pre));
+        if let Some(pre) = tokenizer_pre.as_deref().or(tokenizer.pre) {
+            writer.insert_metadata("tokenizer.ggml.pre", GgufValue::String(pre.to_owned()));
         }
         if !legacy_metadata {
             writer.insert_metadata(

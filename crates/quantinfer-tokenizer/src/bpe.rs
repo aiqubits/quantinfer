@@ -24,6 +24,7 @@ pub struct GgufBpeTokenizer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GgufPreTokenizer {
     ByteLevel,
+    SmolLm,
     Qwen,
 }
 
@@ -47,7 +48,8 @@ impl GgufBpeTokenizer {
         pre_tokenizer: Option<&str>,
     ) -> Result<Self> {
         let pre_tokenizer = match pre_tokenizer.unwrap_or("default") {
-            "default" | "gpt2" | "smollm" => GgufPreTokenizer::ByteLevel,
+            "default" | "gpt2" => GgufPreTokenizer::ByteLevel,
+            "smollm" => GgufPreTokenizer::SmolLm,
             "qwen2" | "qwen2new" => GgufPreTokenizer::Qwen,
             value => {
                 return Err(TokenizerError::InvalidInput(format!(
@@ -185,7 +187,7 @@ impl GgufBpeTokenizer {
         } else {
             text
         };
-        let segments = byte_level_segments(text)?;
+        let segments = byte_level_segments(text, self.pre_tokenizer)?;
         for segment in segments {
             encoded.extend(self.encode_piece(segment)?);
         }
@@ -252,25 +254,41 @@ impl GgufBpeTokenizer {
     }
 }
 
-// The Qwen byte-level split. Rust regex is linear-time and has no
-// negative lookahead. For a nonterminal run of spaces, leave its last
-// scalar for the next match (the official \s+(?!\S) alternative).
-fn byte_level_segments(text: &str) -> Result<Vec<&str>> {
-    static SPLIT: LazyLock<regex::Regex> = LazyLock::new(|| {
+// Rust regex lacks negative lookahead. Reproduce \s+(?!\S) by leaving
+// the last scalar of a nonterminal whitespace run for the next match.
+fn byte_level_segments(text: &str, pre: GgufPreTokenizer) -> Result<Vec<&str>> {
+    static QWEN: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
         r"\A(?:(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+)"
     ).expect("static byte-level expression")
     });
+    static GPT2: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\A(?:'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+)")
+            .expect("static GPT-2 expression")
+    });
+    // SmolLM applies Digits(individual_digits=true) before ByteLevel. A
+    // number is a segment of its own, so whitespace before it is terminal.
+    static SMOLLM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\A(?:'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+|\s+)")
+            .expect("static SmolLM expression")
+    });
+    let split = match pre {
+        GgufPreTokenizer::Qwen => &QWEN,
+        GgufPreTokenizer::ByteLevel => &GPT2,
+        GgufPreTokenizer::SmolLm => &SMOLLM,
+    };
     let mut rest = text;
     let mut segments = Vec::new();
     while !rest.is_empty() {
-        let mut segment = SPLIT
+        let mut segment = split
             .find(rest)
             .ok_or_else(|| TokenizerError::InvalidInput("pre-tokenizer could not advance".into()))?
             .as_str();
         if segment.len() < rest.len()
-            && !segment.contains(['\r', '\n'])
+            && (pre != GgufPreTokenizer::Qwen || !segment.contains(['\r', '\n']))
             && segment.chars().all(char::is_whitespace)
+            && !(pre == GgufPreTokenizer::SmolLm
+                && rest[segment.len()..].starts_with(char::is_numeric))
         {
             if let Some((offset, _)) = segment.char_indices().next_back() {
                 if offset != 0 {
@@ -428,17 +446,23 @@ mod regression {
         ) {
             for suffix in ["\n", "\r\n", "   x", " !", "\t  \n\n  1", ""] {
                 let s = format!("{space}{suffix}");
-                let segments = byte_level_segments(&s).unwrap();
-                assert!(segments.iter().all(|s| !s.is_empty()));
-                assert_eq!(segments.concat(), s);
+                for pre in [
+                    GgufPreTokenizer::Qwen,
+                    GgufPreTokenizer::SmolLm,
+                    GgufPreTokenizer::ByteLevel,
+                ] {
+                    let segments = byte_level_segments(&s, pre).unwrap();
+                    assert!(segments.iter().all(|s| !s.is_empty()));
+                    assert_eq!(segments.concat(), s);
+                }
             }
         }
         assert_eq!(
-            byte_level_segments("    return x").unwrap(),
+            byte_level_segments("    return x", GgufPreTokenizer::Qwen).unwrap(),
             ["   ", " return", " x"]
         );
         assert_eq!(
-            byte_level_segments("北京  上海").unwrap(),
+            byte_level_segments("北京  上海", GgufPreTokenizer::Qwen).unwrap(),
             ["北京", " ", " 上海"]
         );
         let mut seed = 17_u32;
@@ -449,8 +473,30 @@ mod regression {
                     char::from_u32(seed % 0x110000)
                 })
                 .collect();
-            assert_eq!(byte_level_segments(&text).unwrap().concat(), text);
+            assert_eq!(
+                byte_level_segments(&text, GgufPreTokenizer::Qwen)
+                    .unwrap()
+                    .concat(),
+                text
+            );
         }
+    }
+
+    #[test]
+    fn smollm_isolates_digits_before_the_gpt2_whitespace_split() {
+        let text = "code.\n\nvalues  42!";
+        assert_eq!(
+            byte_level_segments(text, GgufPreTokenizer::SmolLm).unwrap(),
+            ["code", ".", "\n", "\n", "values", "  ", "4", "2", "!"]
+        );
+        assert_eq!(
+            byte_level_segments(text, GgufPreTokenizer::ByteLevel).unwrap(),
+            ["code", ".", "\n", "\n", "values", " ", " 42", "!"]
+        );
+        assert_eq!(
+            byte_level_segments(text, GgufPreTokenizer::Qwen).unwrap(),
+            ["code", ".\n\n", "values", " ", " ", "4", "2", "!"]
+        );
     }
 
     #[test]
