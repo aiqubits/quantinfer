@@ -164,7 +164,7 @@ pub(super) fn tensor_hash(tensor: &Tensor) -> Result<String, String> {
     Ok(hex(hash))
 }
 
-fn hex(hash: Sha256) -> String {
+pub(super) fn hex(hash: Sha256) -> String {
     hash.finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
