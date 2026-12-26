@@ -170,6 +170,10 @@ where
 }
 
 /// Emit selected token IDs from either supported decoder, using the supplied KV cache.
+///
+/// On success the cache includes the prompt and all but the last emitted token.
+/// Feed that token once when continuing, whether generation stopped at a length
+/// limit, an EOS token, or a request from the sink.
 pub fn generate_stream<M, S>(
     model: &M,
     prompt_tokens: &[usize],
@@ -192,6 +196,7 @@ where
 }
 
 /// Streaming generation with a bounded number of prompt tokens per forward pass.
+/// The final token remains unconsumed, as in [`generate_stream`].
 pub fn generate_stream_with_prefill<M, S>(
     model: &M,
     prompt_tokens: &[usize],

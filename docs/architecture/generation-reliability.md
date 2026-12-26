@@ -90,3 +90,15 @@ calibration. They are insufficient to certify quality. Report per-case outputs
 alongside the existing public task and perplexity gates. Follow the
 [historical evidence instructions](../../scripts/README.md) to distinguish
 old results from reruns at the candidate commit.
+
+### SmolLM2 calibration input
+
+The pinned SmolLM2-135M F32 GGUF now contains the tokenizer hash, token types,
+BOS/EOS insertion flags and stop IDs. The previous file hash began with
+`2549efaf` and the new one begins with `5d91b1e3`. Both have the same 272
+tensor descriptors and identical tensor payloads. The full file digest and
+the numeric calibration and validation digests are checked separately.
+To reproduce the latter, load the pinned `tokenizer.json` with Hugging Face
+Tokenizers 0.22.1. Encode each JSON string in the respective GPTQ fixture
+with `add_special_tokens=False` and hash the concatenated UTF-8 lines
+`{"tokens":[1,2,...]}` with no spaces and a trailing LF on every line.

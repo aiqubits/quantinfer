@@ -8,7 +8,11 @@ use quantinfer_format::{qif, sha256_hex, GgmlType};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, time::Instant};
 
-const SOURCE_SHA: &str = "2549efafb6629d3b44a3e1eba18bc2a222fcca24302fc2b7abe3f8b2d17cc762";
+// Pinned SmolLM2 F32 GGUF with token types, tokenizer digest and stop IDs.
+const SOURCE_SHA: &str = "5d91b1e3b6915832e917f1026721ecd747a958129ec0d3e4432ba9e3963ec124";
+// Independent Hugging Face tokenizers 0.22.1, add_special_tokens=False.
+const CALIBRATION_IDS: &str = "db2c4f27164f462a21e5d7282a3161f091668e9fd1b220e00c3546742a05d1be";
+const VALIDATION_IDS: &str = "164516bbed633429fa69e9f06c2017fe617807ce8bb731105998a2140d424a7c";
 const CALIBRATION: &str = include_str!("../../../tests/fixtures/gptq/calibration.jsonl");
 const VALIDATION: &str = include_str!("../../../tests/fixtures/gptq/validation.jsonl");
 
@@ -48,7 +52,7 @@ fn run(model: &CpuModel, tokens: &[usize]) -> Value {
     )
     .unwrap();
     assert_eq!(generated, repeated);
-    let expected = tokens.len() + generated.len() - usize::from(generated.last() == Some(&0));
+    let expected = tokens.len() + generated.len() - 1;
     for layer in 0..30 {
         assert_eq!(generated_cache.sequence_length(layer).unwrap(), expected);
     }
@@ -137,6 +141,11 @@ fn whole_model(algorithm: &str) {
         [process.stdout.as_slice(), process.stderr.as_slice()].concat(),
     )
     .unwrap();
+    // The converter writes per-prompt measurements even when a quality gate
+    // rejects publication. Keep them outside the temporary model directory.
+    if !process.status.success() && quality.is_file() {
+        fs::copy(&quality, report_path.with_extension("rejected.json")).unwrap();
+    }
     assert!(
         process.status.success(),
         "{}",
@@ -147,6 +156,8 @@ fn whole_model(algorithm: &str) {
     assert_eq!(quality["quantized_projections"], 210);
     assert_eq!(quality["calibration_prompts"], 13);
     assert_eq!(quality["calibration_token_rows"], 159);
+    assert_eq!(quality["calibration_tokens_sha256"], CALIBRATION_IDS);
+    assert_eq!(quality["validation_tokens_sha256"], VALIDATION_IDS);
     assert_eq!(
         quality["calibration_dataset_sha256"],
         sha256_hex(CALIBRATION.as_bytes())

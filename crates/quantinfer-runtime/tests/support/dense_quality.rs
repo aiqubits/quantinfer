@@ -150,8 +150,7 @@ pub(super) fn run(
         assert_eq!(generated, streamed);
         assert!(!generated.is_empty() && generated.len() <= 8);
         assert!(generated.iter().all(|&token| token < geometry.vocab));
-        let expected = fixture.prompt_tokens.len() + generated.len()
-            - usize::from(generated.last() == Some(&fixture.eos_token_id));
+        let expected = fixture.prompt_tokens.len() + generated.len() - 1;
         for layer in 0..geometry.layers {
             assert_eq!(cache.sequence_length(layer).unwrap(), expected);
         }

@@ -220,6 +220,35 @@ fn streaming_and_session_wrappers_use_the_optimized_projection() {
 }
 
 #[test]
+fn streaming_stop_modes_leave_the_same_cache_for_continuation() {
+    let (model, _) = model();
+    let prompt = [1, 7, 3];
+    let mut prefilled = cache();
+    let logits = model.forward_last(&prompt, &mut prefilled).unwrap();
+    let token = quantinfer_runtime::argmax(&logits).unwrap();
+    let mut continued = prefilled.clone();
+    let next = model.forward_last(&[token], &mut continued).unwrap();
+    for (limit, stops, control) in [
+        (1, vec![], StreamControl::Continue),
+        (3, vec![(token + 1) % VOCAB, token], StreamControl::Continue),
+        (3, vec![], StreamControl::Stop),
+    ] {
+        let config = GenerationConfig {
+            max_new_tokens: limit,
+            ..GenerationConfig::default()
+        }
+        .with_eos_ids(&stops);
+        let mut partial = cache();
+        let result =
+            generate_stream(&model, &prompt, &mut partial, &config, &mut |_| Ok(control)).unwrap();
+        assert_eq!(result, [token]);
+        same_cache(&partial, &prefilled);
+        assert_eq!(model.forward_last(&result, &mut partial).unwrap(), next);
+        same_cache(&partial, &continued);
+    }
+}
+
+#[test]
 fn chunked_prefill_checks_model_context_before_advancing_any_layer() {
     let (mut model, rows) = model();
     model.config.max_position_embeddings = 3;
