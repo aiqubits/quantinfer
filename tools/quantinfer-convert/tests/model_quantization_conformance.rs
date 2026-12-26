@@ -13,9 +13,27 @@ use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, time::Inst
 const SOURCE_SHA: &str = "d2724edfd86403e99780b86c02c6851ee46ddd40a0bf4522f950a8fc125efe76";
 // Independent Hugging Face tokenizers 0.22.1, add_special_tokens=False.
 const CALIBRATION_IDS: &str = "db2c4f27164f462a21e5d7282a3161f091668e9fd1b220e00c3546742a05d1be";
+const GPTQ_IDS: &str = "e866cf8a0dabc78dfe022b98d5b3beea68647b40118f2afb72f8dbb52474f67a";
 const VALIDATION_IDS: &str = "164516bbed633429fa69e9f06c2017fe617807ce8bb731105998a2140d424a7c";
 const CALIBRATION: &str = include_str!("../../../tests/fixtures/gptq/calibration.jsonl");
+const SUPPLEMENT: &str = include_str!("../../../tests/fixtures/gptq/smollm2-supplement.jsonl");
 const VALIDATION: &str = include_str!("../../../tests/fixtures/gptq/validation.jsonl");
+
+#[test]
+fn fixed_calibration_prompts_are_distinct_from_validation() {
+    let mut seen = std::collections::BTreeSet::new();
+    for (data, count) in [(CALIBRATION, 13), (SUPPLEMENT, 24), (VALIDATION, 4)] {
+        assert_eq!(data.lines().count(), count);
+        for line in data.lines() {
+            let prompt: String = serde_json::from_str(line).unwrap();
+            assert!(!prompt.trim().is_empty() && seen.insert(prompt));
+        }
+    }
+    assert_eq!(
+        sha256_hex(format!("{CALIBRATION}{SUPPLEMENT}").as_bytes()),
+        "d95041f7409d155eb98e17492db6082b7a9c0369024eeac1564795d2a3e12284"
+    );
+}
 
 fn run(model: &CpuModel, tokens: &[usize]) -> Value {
     let mut cache = model.new_cache(64).unwrap();
@@ -112,7 +130,14 @@ fn whole_model(algorithm: &str) {
     let root = tempfile::tempdir().unwrap();
     let dataset = root.path().join("calibration.jsonl");
     let validation = root.path().join("validation.jsonl");
-    fs::write(&dataset, CALIBRATION).unwrap();
+    // Keep AWQ and AutoRound on their original corpus. The GPTQ profile
+    // supplements the same 13 prompts before observing any projections.
+    let (calibration, prompts, rows, ids) = if algorithm == "gptq" {
+        (format!("{CALIBRATION}{SUPPLEMENT}"), 37, 787, GPTQ_IDS)
+    } else {
+        (CALIBRATION.to_owned(), 13, 159, CALIBRATION_IDS)
+    };
+    fs::write(&dataset, &calibration).unwrap();
     fs::write(&validation, VALIDATION).unwrap();
     let output = root.path().join("model.qif");
     let quality = root.path().join("quality.json");
@@ -162,13 +187,13 @@ fn whole_model(algorithm: &str) {
     let quality: Value = serde_json::from_slice(&fs::read(&quality).unwrap()).unwrap();
     assert_eq!(quality["quality_status"], "passed");
     assert_eq!(quality["quantized_projections"], 210);
-    assert_eq!(quality["calibration_prompts"], 13);
-    assert_eq!(quality["calibration_token_rows"], 159);
-    assert_eq!(quality["calibration_tokens_sha256"], CALIBRATION_IDS);
+    assert_eq!(quality["calibration_prompts"], prompts);
+    assert_eq!(quality["calibration_token_rows"], rows);
+    assert_eq!(quality["calibration_tokens_sha256"], ids);
     assert_eq!(quality["validation_tokens_sha256"], VALIDATION_IDS);
     assert_eq!(
         quality["calibration_dataset_sha256"],
-        sha256_hex(CALIBRATION.as_bytes())
+        sha256_hex(calibration.as_bytes())
     );
     assert_eq!(
         quality["validation_dataset_sha256"],
@@ -197,7 +222,7 @@ fn whole_model(algorithm: &str) {
                 .unwrap();
             assert_eq!(record["payload_sha256"], hash);
             if algorithm != "awq" {
-                assert_eq!(record["calibration_rows"], 159);
+                assert_eq!(record["calibration_rows"], rows);
             }
             if algorithm == "autoround" {
                 assert!(

@@ -117,14 +117,13 @@ minimum Top-10 overlap 6). Review found that the evaluator used an architecture
 spec without EOS IDs; it now reads artifact tokenizer IDs and records them.
 The corrected full workflow still needs final real-model acceptance.
 
-The separate whole-model conformance test quantizes all 210 SmolLM2 projections,
-using 13 declared calibration prompts (159 token rows) and four validation
-inputs. It keeps KL <= 0.5 nats and Top-10 overlap >= 6 per input; the stricter
-single-projection gate above remains separate. The first expanded local run
-passed with KL 0.429150/0.340109/0.092968/0.233445 and overlap 7/6/7/7.
-It does not require cross-precision generated tokens to match and does not
-establish general task accuracy. The initial 21-row whole-model quality failure
-is preserved in the [prompt provenance](../../tests/fixtures/gptq/README.md).
+The separate whole-model conformance test quantizes all 210 SmolLM2 projections
+using 37 calibration prompts (787 token rows) and four fixed validation inputs.
+It keeps KL <= 0.5 nats and Top-10 overlap >= 6 per input. The stricter
+single-projection gate above remains separate. The 13-prompt profile later
+failed on the first validation input with KL 0.639789 and overlap 5. See the
+[prompt provenance](../../tests/fixtures/gptq/README.md) for the fixed supplement,
+earlier failures and the limits of these development examples.
 CI recomputes the complete workflow in a separate model job and checks both
 SINGLE/none and PACKAGE/zstd without requantizing the output.
 

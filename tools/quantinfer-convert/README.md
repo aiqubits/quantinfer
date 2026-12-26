@@ -70,7 +70,8 @@ Native QIF typed metadata and source/tokenizer revisions are retained.
 Small tests cover both architectures, both dimension profiles, both bit widths,
 all six profile/codec choices, native inputs, failed gates and no requantization.
 The separately ignored `model_quantization_conformance` test quantizes all 210 SmolLM2
-projections and checks four fixed validation inputs and two QIF profiles. The
+projections using 37 calibration prompts and checks four fixed validation
+inputs and two QIF profiles. The
 [prompt provenance](../../tests/fixtures/gptq/README.md) states the development
 sample boundary. Fixed-prompt acceptance does not establish general task accuracy.
 
@@ -106,8 +107,8 @@ validation and publication.
 
 The [AWQ adapter](../../adapters/awq/README.md) documents the exact grid,
 upstream algorithm references and independent Torch vectors. The full
-SmolLM2 test uses the same 13 calibration and four fixed validation inputs
-as the GPTQ test.
+SmolLM2 test uses the original 13 calibration prompts and four fixed
+validation inputs. Only GPTQ uses the extra SmolLM2 calibration prompts.
 
 ## AutoRound
 
@@ -131,4 +132,4 @@ payloads are preserved.
 The [AutoRound provider guide](../../adapters/autoround/README.md) documents the
 profile, tested bounds and independent Torch autograd reference. The fixed
 SmolLM2 conformance test uses four threads and 32 iterations. It evaluates the
-same 13 calibration inputs and four held-out prompts as GPTQ and AWQ.
+same 13 calibration inputs and four validation prompts as AWQ.
