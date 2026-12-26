@@ -2179,6 +2179,7 @@ dependencies = [
  "quantinfer-model",
  "quantinfer-quant",
  "quantinfer-tokenizer",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -2303,8 +2304,10 @@ version = "0.1.0"
 dependencies = [
  "minijinja",
  "minijinja-contrib",
+ "regex",
  "serde",
  "serde_json",
+ "unicode-normalization-alignments",
 ]
 
 [[package]]

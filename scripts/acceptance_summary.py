@@ -185,10 +185,25 @@ def summarize(manifest_path, repository):
             "limits": "Offline inventory of already audited evidence. No new model execution or remote authenticity proof. Current delivery PR/main CI must be reviewed separately. Smoke, full and producer source identities are not interchangeable."}
 
 
+def candidate_status(repository, snapshot):
+    paths = subprocess.check_output(
+        ["git", "-C", str(repository), "ls-files", "--", *SOURCE_ROOTS], text=True,
+    ).splitlines()
+    original = snapshot["files"]
+    changed = sorted(set(paths).symmetric_difference(original) | {
+        p for p in paths if not (repository / p).is_file() or digest(repository / p) != original.get(p)
+    })
+    head = subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"], text=True).strip()
+    return {"source_commit": head, "changed_files": changed,
+            "matches_historical_source": not changed, "real_model_acceptance": "not_verified",
+            "required_reruns": ["Qwen3 full", "calibration", "public quality", "memory", "F16 KV", "service", "workload"] if changed else []}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--repository", type=Path, default=Path.cwd())
+    parser.add_argument("--candidate", type=Path, help="report differences separately from the pinned checkout")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     # Do not overwrite the inventory or its evidence with a generated report.
@@ -197,6 +212,10 @@ def main():
         parser.error("output must be outside the evidence inventory directory")
     try:
         report = summarize(args.manifest, args.repository)
+        if args.candidate:
+            snapshot = read_evidence(args.manifest.parent, json.loads(args.manifest.read_text())["execution_source"])
+            report["candidate"] = candidate_status(args.candidate, snapshot)
+            print(json.dumps(report["candidate"]))
         code = 0 if report["required_review_outcomes"] == "passed" else 1
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         report = {"inventory_valid": False, "required_review_outcomes": "not_verified", "error": str(error)}

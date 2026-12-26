@@ -6,10 +6,10 @@ license.workspace = true
 
 [features]
 ggml = ["dep:quantinfer-adapter-ggml"]
-gptq = ["dep:quantinfer", "dep:quantinfer-adapter-gptq", "dep:sha2"]
-awq = ["dep:quantinfer", "dep:quantinfer-adapter-awq", "dep:quantinfer-backend-cpu", "dep:sha2"]
+gptq = ["dep:quantinfer-adapter-gptq"]
+awq = ["dep:quantinfer-adapter-awq", "dep:quantinfer-backend-cpu"]
 
-autoround = ["dep:quantinfer", "dep:quantinfer-adapter-autoround", "dep:quantinfer-backend-cpu", "dep:sha2"]
+autoround = ["dep:quantinfer-adapter-autoround", "dep:quantinfer-backend-cpu"]
 
 [dependencies]
 serde.workspace = true
@@ -21,9 +21,12 @@ quantinfer-format = { workspace = true }
 quantinfer-model = { workspace = true }
 quantinfer-tokenizer.workspace = true
 quantinfer-quant = { workspace = true }
-quantinfer = { workspace = true, optional = true }
+quantinfer.workspace = true
 quantinfer-adapter-gptq = { workspace = true, optional = true }
 quantinfer-adapter-awq = { workspace = true, optional = true }
 quantinfer-backend-cpu = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
 quantinfer-adapter-autoround = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }

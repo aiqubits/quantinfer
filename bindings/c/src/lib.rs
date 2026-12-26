@@ -16,6 +16,7 @@ const EOS_DISABLED: u32 = u32::MAX - 1;
 
 pub struct Model {
     decoder: CpuModel,
+    eos_ids: Vec<usize>,
     tokenizer: Option<GgufBpeTokenizer>,
 }
 
@@ -96,7 +97,12 @@ pub unsafe extern "C" fn quantinfer_model_open(
             .then(|| load_gguf_tokenizer(&reader))
             .transpose()
             .map_err(runtime)?;
-        let handle = Box::into_raw(Box::new(Model { decoder, tokenizer }));
+        let eos_ids = quantinfer::cpu::load_eos_token_ids(&reader).map_err(runtime)?;
+        let handle = Box::into_raw(Box::new(Model {
+            decoder,
+            tokenizer,
+            eos_ids,
+        }));
         // SAFETY: The output pointer was checked and is exclusively owned by the caller.
         unsafe { out_model.write(handle) };
         Ok(())
@@ -170,6 +176,36 @@ pub unsafe extern "C" fn quantinfer_detokenize(
     })
 }
 
+/// Decode generated tokens, replacing incomplete UTF-8 at a length stop. The written byte count includes the terminating NUL.
+///
+/// # Safety
+/// The handle must remain valid. Nonempty input must address `count` initialized
+/// tokens. Output storage and its count must be writable and disjoint from inputs
+/// and each other.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quantinfer_decode_generated(
+    model: *const Model,
+    tokens: *const u32,
+    count: usize,
+    output: *mut c_char,
+    capacity: usize,
+    written: *mut usize,
+) -> Status {
+    boundary(|| {
+        // SAFETY: The C caller supplies a live model and readable token input.
+        let model = unsafe { handle(model) }?;
+        let tokens = unsafe { input_tokens(tokens, count) }?;
+        let tokenizer = model.tokenizer.as_ref().ok_or_else(missing_tokenizer)?;
+        let mut text = tokenizer
+            .decode_generated(&tokens)
+            .map_err(runtime)?
+            .into_bytes();
+        text.push(0);
+        // SAFETY: The caller supplies disjoint output storage as described above.
+        unsafe { write_output(&text, output.cast(), capacity, written) }
+    })
+}
+
 /// Generate token IDs with a fresh KV cache and no model mutation.
 ///
 /// # Safety
@@ -199,14 +235,14 @@ pub unsafe extern "C" fn quantinfer_generate_tokens(
         }
         let defaults = quantinfer_generation_defaults();
         let options = unsafe { options.as_ref() }.unwrap_or(&defaults);
-        let eos_token_id = match options.eos_token_id {
-            EOS_AUTO => model.tokenizer.as_ref().and_then(Tokenizer::eos_token_id),
-            EOS_DISABLED => None,
-            id => Some(id as usize),
+        let eos_ids = match options.eos_token_id {
+            EOS_AUTO => model.eos_ids.clone(),
+            EOS_DISABLED => Vec::new(),
+            id => vec![id as usize],
         };
         if tokens
             .iter()
-            .chain(eos_token_id.iter())
+            .chain(eos_ids.iter())
             .any(|&id| id >= model.decoder.vocab_size())
         {
             return Err(argument("token ID is outside the model vocabulary"));
@@ -216,9 +252,10 @@ pub unsafe extern "C" fn quantinfer_generate_tokens(
             temperature: options.temperature,
             top_k: (options.top_k > 0).then_some(options.top_k),
             top_p: (options.top_p != 0.0).then_some(options.top_p),
-            eos_token_id,
             seed: options.seed,
-        };
+            ..Default::default()
+        }
+        .with_eos_ids(&eos_ids);
         config
             .validate()
             .map_err(|error| argument(error.to_string()))?;

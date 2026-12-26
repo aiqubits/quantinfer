@@ -20,6 +20,7 @@ use quantinfer_quant::{
 };
 use serde_json::Value;
 
+use super::publication;
 use crate::common::{
     is_quantizable_linear, load_imatrix, metadata_u32, optional_value, required_path,
     validate_options,
@@ -109,7 +110,11 @@ pub(crate) fn run() -> Result<(), String> {
             ("--architecture", true),
             ("--tokenizer", true),
             ("--tokenizer-config", true),
+            ("--generation-config", true),
             ("--manifest", true),
+            ("--replace-package", false),
+            ("--deduplicate-tied-head", false),
+            ("--embedding-dtype", true),
             ("--quantize", true),
             ("--mixed-precision", true),
             ("--mixed-precision-policy", true),
@@ -258,6 +263,25 @@ pub(crate) fn run() -> Result<(), String> {
         None
     };
     let weights = WeightSource::open(&weights_path, weights_checksums.as_deref())?;
+    let tensors = weights.tensors()?;
+    model.validate_source(&tensors)?;
+    let dedup = arguments.iter().any(|v| v == "--deduplicate-tied-head");
+    let embedding_dtype =
+        optional_value(&arguments, "--embedding-dtype").unwrap_or_else(|| "f32".into());
+    if !matches!(embedding_dtype.as_str(), "f32" | "f16" | "bf16") {
+        return Err("--embedding-dtype must be f32, f16 or bf16".into());
+    }
+    if (dedup || embedding_dtype != "f32")
+        && (output_format != "qif" || ggml_layout || optimization_options.is_some())
+    {
+        return Err(
+            "compact embedding options require native QIF without mixed precision optimization"
+                .into(),
+        );
+    }
+    if dedup && !model.tied_head() {
+        return Err("--deduplicate-tied-head requires tie_word_embeddings".into());
+    }
     let optimized = optimize_path
         .map(|path| OptimizedConversion::prepare(&weights, path))
         .transpose()?;
@@ -317,6 +341,22 @@ pub(crate) fn run() -> Result<(), String> {
             GgufValue::String(config),
         );
     }
+    let mut eos_ids = crate::tokenizer::generation_eos(&config_json, model.vocab_size())?;
+    let generation_path = optional_value(&arguments, "--generation-config");
+    if let Some(path) = &generation_path {
+        let text =
+            fs::read_to_string(path).map_err(|e| format!("cannot read generation config: {e}"))?;
+        let ids = crate::tokenizer::generation_eos(&text, model.vocab_size())?;
+        if !ids.is_empty() {
+            eos_ids = ids;
+        }
+        writer.insert_metadata(
+            "quantinfer.generation.config_sha256",
+            GgufValue::String(sha256_hex(text.as_bytes())),
+        );
+        writer.insert_metadata("quantinfer.generation.config_json", GgufValue::String(text));
+    }
+    let mut legacy_metadata = false;
     if let Some(tokenizer_path) = tokenizer_path {
         let tokenizer = load_tokenizer_metadata(&tokenizer_path, &config_json)?;
         if tokenizer.tokens.len() > model.vocab_size() {
@@ -325,6 +365,29 @@ pub(crate) fn run() -> Result<(), String> {
                 tokenizer.tokens.len(),
                 model.vocab_size()
             ));
+        }
+        if generation_path.is_none() && tokenizer.eos_token_id != eos_ids.first().copied() {
+            return Err("inconsistent tokenizer EOS metadata".into());
+        }
+        if generation_path.is_none()
+            && model.architecture() == "qwen3"
+            && eos_ids == [151645]
+            && tokenizer
+                .tokens
+                .get(151643)
+                .is_some_and(|s| s == "<|endoftext|>")
+            && tokenizer
+                .tokens
+                .get(151645)
+                .is_some_and(|s| s == "<|im_end|>")
+        {
+            // The pinned vocabulary has a lossless legacy representation.
+            // Keep existing GGUF and QIF digests stable for this input only.
+            // --generation-config always opts into the typed stop list.
+            legacy_metadata = !ggml_layout
+                && tokenizer.sha256
+                    == "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4";
+            eos_ids.push(151643);
         }
         let mut tokens = tokenizer.tokens;
         while tokens.len() < model.vocab_size() {
@@ -350,6 +413,12 @@ pub(crate) fn run() -> Result<(), String> {
         writer.insert_metadata("tokenizer.ggml.model", GgufValue::String("gpt2".to_owned()));
         if let Some(pre) = tokenizer_pre {
             writer.insert_metadata("tokenizer.ggml.pre", GgufValue::String(pre));
+        }
+        if !legacy_metadata {
+            writer.insert_metadata(
+                "quantinfer.tokenizer.sha256",
+                GgufValue::String(tokenizer.sha256),
+            );
             let mut types = tokenizer.token_types;
             types.resize(model.vocab_size(), 5);
             writer.insert_metadata(
@@ -371,10 +440,29 @@ pub(crate) fn run() -> Result<(), String> {
                 GgufValue::U32(metadata_u32(token_id, "bos_token_id")?),
             );
         }
-        if let Some(token_id) = tokenizer.eos_token_id {
+    } else if let Some(id) = serde_json::from_str::<Value>(&config_json)
+        .map_err(|e| e.to_string())?["bos_token_id"]
+        .as_u64()
+    {
+        writer.insert_metadata(
+            "tokenizer.ggml.bos_token_id",
+            GgufValue::U32(u32::try_from(id).map_err(|_| "invalid BOS ID")?),
+        );
+    }
+    if let Some(&token_id) = eos_ids.first() {
+        writer.insert_metadata(
+            "tokenizer.ggml.eos_token_id",
+            GgufValue::U32(metadata_u32(token_id, "eos_token_id")?),
+        );
+        if !legacy_metadata {
             writer.insert_metadata(
-                "tokenizer.ggml.eos_token_id",
-                GgufValue::U32(metadata_u32(token_id, "eos_token_id")?),
+                "quantinfer.generation.eos_token_ids",
+                GgufValue::Array(
+                    eos_ids
+                        .iter()
+                        .map(|&id| metadata_u32(id, "eos_token_id").map(GgufValue::U32))
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
             );
         }
     }
@@ -389,10 +477,14 @@ pub(crate) fn run() -> Result<(), String> {
         )
     })?;
     let mut spool = GgufSpool::new(scratch, writer);
+    let mut fallbacks = Vec::new();
+    let mut quantized_count = 0;
     let mut written_names = BTreeSet::new();
     let mut manifest_tensors = Vec::new();
     let mut projection_schemes = Vec::new();
-    for (name, shape) in weights.tensors()? {
+    let mut tied_digest = None;
+    let mut omitted = 0;
+    for (name, shape) in tensors {
         let values = weights
             .tensor_f32(&name)
             .map_err(|error| format!("cannot decode tensor {name}: {error}"))?;
@@ -401,6 +493,28 @@ pub(crate) fn run() -> Result<(), String> {
             return Err(format!("unsupported source tensor {name} for GGML export"));
         }
         let output_name = canonical_name.as_deref().unwrap_or(&name);
+        let embedding = is_embedding_storage_name(output_name);
+        let head = output_name == "output.weight";
+        if dedup && (embedding || head) {
+            // Both SafeTensors matrices are in [vocab, hidden] order here.
+            // Hash one tensor at a time, before rounding or transposition.
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            for value in &values {
+                hash.update(value.to_le_bytes());
+            }
+            let digest = hash.finalize();
+            if tied_digest
+                .replace(digest)
+                .is_some_and(|previous| previous != digest)
+            {
+                return Err("explicit LM head differs from the tied embedding".into());
+            }
+            if head {
+                omitted = 1;
+                continue;
+            }
+        }
         if !written_names.insert(output_name.to_owned()) {
             return Err(format!(
                 "multiple SafeTensors entries map to GGUF tensor {output_name}"
@@ -462,6 +576,12 @@ pub(crate) fn run() -> Result<(), String> {
         {
             projection_schemes.push(scheme);
         }
+        if scheme != QuantizationScheme::None {
+            quantized_count += 1;
+        } else if is_projection && requested_scheme != QuantizationScheme::None {
+            fallbacks.push(serde_json::json!({"tensor":output_name,"requested":requested_scheme.name(),
+                "actual":"f32","reason":"block alignment","width":quantizable_width,"required_multiple":block_size}));
+        }
         let importance =
             if let (Some(weights), QuantizationScheme::Q4_0) = (&mut imatrix, scheme) {
                 Some(weights.remove(output_name).ok_or_else(|| {
@@ -507,7 +627,11 @@ pub(crate) fn run() -> Result<(), String> {
             descriptor,
             checksum_sha256: None,
         });
-        let write_result = if scheme == QuantizationScheme::None {
+        let write_result = if (embedding || head) && embedding_dtype == "bf16" {
+            spool.append(|writer| writer.add_bf16_tensor(output_name, shape, &values))
+        } else if (embedding || head) && embedding_dtype == "f16" {
+            spool.append(|writer| writer.add_f16_tensor(output_name, shape, &values))
+        } else if scheme == QuantizationScheme::None {
             spool.append(|writer| writer.add_f32_tensor(output_name, shape, &values))
         } else {
             let tensor = Tensor::from_f32(shape, values)
@@ -556,18 +680,52 @@ pub(crate) fn run() -> Result<(), String> {
             );
         }
     }
+    if artifact_quantization != QuantizationScheme::None && quantized_count == 0 {
+        return Err(format!(
+            "{} requested but zero tensors quantized; block alignment failures: {}",
+            artifact_quantization.name(),
+            serde_json::json!(fallbacks)
+        ));
+    }
+    let replace = arguments.iter().any(|v| v == "--replace-package");
+    if replace
+        && (output_format != "gguf"
+            || manifest_path.as_deref() != Some(output_dir.join("manifest.json").as_path())
+            || precision_report.is_some()
+            || output_dir == Path::new(".")
+            || output_path.file_name().is_none_or(|n| n != "model.gguf"))
+    {
+        return Err("--replace-package requires a dedicated DIR/model.gguf and DIR/manifest.json without a separate report".into());
+    }
+    let stage = tempfile::tempdir_in(if replace {
+        publication::parent(output_dir)
+    } else {
+        output_dir
+    })
+    .map_err(|e| e.to_string())?;
+    let staged = stage
+        .path()
+        .join(output_path.file_name().ok_or("invalid output path")?);
+    let mut entries = Vec::new();
+    let requested = artifact_quantization.name();
     if output_format == "qif" {
         let model_id = output_path
             .file_stem()
-            .and_then(|value| value.to_str())
+            .and_then(|name| name.to_str())
             .unwrap_or("model");
-        qif_options.publish_spool(spool, model_id, &output_path)?;
-        if let (Some(plan), Some(path)) = (&optimized, &precision_report) {
-            plan.write_report(path, &output_path)?;
+        qif_options.publish_spool(spool, model_id, &staged)?;
+        let coverage = publication::check(&staged, requested, &fallbacks)?;
+        if let (Some(plan), Some(path)) = (&optimized, precision_report) {
+            let report = stage.path().join("precision-report.tmp");
+            plan.write_report(&report, &staged)?;
+            entries.push((report, path.to_owned()));
         }
+        entries.push((staged, output_path.clone()));
+        publication::publish(&entries)?;
+        println!("quantization_report={coverage}");
         println!(
             "converted {} tensors to {}",
-            weights.tensor_count(),
+            weights.tensor_count() - omitted,
             output_path.display()
         );
         return Ok(());
@@ -592,20 +750,16 @@ pub(crate) fn run() -> Result<(), String> {
     } else {
         None
     };
-    if let Ok(metadata) = fs::metadata(&output_path) {
-        output
-            .as_file()
-            .set_permissions(metadata.permissions())
-            .map_err(|error| {
-                format!(
-                    "cannot set permissions on {}: {error}",
-                    output_path.display()
-                )
-            })?;
-    }
     output
-        .persist(&output_path)
-        .map_err(|error| format!("cannot write {}: {error}", output_path.display()))?;
+        .persist_noclobber(&staged)
+        .map_err(|e| format!("cannot stage GGUF: {e}"))?;
+    let coverage = publication::check(&staged, requested, &fallbacks)?;
+    if let (Some(plan), Some(path)) = (&optimized, precision_report) {
+        let report = stage.path().join("precision-report.tmp");
+        plan.write_report(&report, &staged)?;
+        entries.push((report, path.to_owned()));
+    }
+    entries.push((staged, output_path.clone()));
     if let (Some(manifest_path), Some(checksum)) = (manifest_path, checksum) {
         let mut manifest = ModelManifest::new(model.architecture(), model.architecture());
         manifest.source_format = "safetensors-to-gguf".to_owned();
@@ -626,19 +780,25 @@ pub(crate) fn run() -> Result<(), String> {
         let json = manifest
             .to_json()
             .map_err(|error| format!("cannot serialize model manifest: {error}"))?;
-        fs::write(&manifest_path, json)
-            .map_err(|error| format!("cannot write {}: {error}", manifest_path.display()))?;
-        if let Some(parent) = manifest_path.parent() {
-            fs::write(parent.join("checksums.sha256"), manifest.checksums_sha256())
-                .map_err(|error| format!("cannot write checksums.sha256: {error}"))?;
-        }
+        let staged_manifest = stage.path().join("manifest.json");
+        let checksums = stage.path().join("checksums.sha256");
+        fs::write(&staged_manifest, json).map_err(|e| e.to_string())?;
+        fs::write(&checksums, manifest.checksums_sha256()).map_err(|e| e.to_string())?;
+        entries.push((
+            checksums,
+            publication::parent(&manifest_path).join("checksums.sha256"),
+        ));
+        entries.push((staged_manifest, manifest_path));
     }
-    if let (Some(plan), Some(path)) = (&optimized, &precision_report) {
-        plan.write_report(path, &output_path)?;
+    if replace {
+        publication::replace(stage.path(), output_dir)?;
+    } else {
+        publication::publish(&entries)?;
     }
+    println!("quantization_report={coverage}");
     println!(
         "converted {} tensors to {}",
-        weights.tensor_count(),
+        weights.tensor_count() - omitted,
         output_path.display()
     );
     Ok(())

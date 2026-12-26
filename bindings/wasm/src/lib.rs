@@ -40,7 +40,7 @@ impl Model {
     pub fn generate(&self, prompt: &str, max_new_tokens: usize) -> Result<String, JsError> {
         let prompt = into_js(self.inner.tokenize(prompt))?;
         let output = self.generate_inner(prompt, max_new_tokens)?;
-        into_js(self.inner.detokenize(&output))
+        into_js(self.inner.decode_generated(&output))
     }
 }
 
@@ -52,9 +52,9 @@ impl Model {
     ) -> Result<Vec<usize>, JsError> {
         let config = GenerationConfig {
             max_new_tokens,
-            eos_token_id: self.inner.eos_token_id(),
             ..GenerationConfig::default()
-        };
+        }
+        .with_eos_ids(&self.inner.eos_ids);
         into_js(self.inner.generate_tokens(tokens, config))
     }
 }

@@ -19,7 +19,7 @@ pub(super) fn capture(
     model: &CpuModel,
     prompts: &[Vec<usize>],
     context: usize,
-    eos: Option<usize>,
+    eos: &[usize],
 ) -> Result<Vec<Snapshot>, String> {
     let mut result = Vec::new();
     for tokens in prompts {
@@ -41,9 +41,9 @@ pub(super) fn capture(
         let generated = if tokens.len() < context {
             let config = GenerationConfig {
                 max_new_tokens: 8.min(context - tokens.len()),
-                eos_token_id: eos,
                 ..Default::default()
-            };
+            }
+            .with_eos_ids(eos);
             drop(cache);
             cache = model.new_cache(context).map_err(|e| e.to_string())?;
             generate_stream(model, tokens, &mut cache, &config, &mut |_| {
@@ -53,8 +53,7 @@ pub(super) fn capture(
         } else {
             Vec::new()
         };
-        let cached = tokens.len() + generated.len()
-            - usize::from(!generated.is_empty() && generated.last().copied() == eos);
+        let cached = tokens.len() + generated.len() - usize::from(!generated.is_empty());
         let layers = match model {
             CpuModel::Qwen3(model) => model.layers.len(),
             CpuModel::Llama(model) => model.layers.len(),

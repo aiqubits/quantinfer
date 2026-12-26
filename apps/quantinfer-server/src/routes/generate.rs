@@ -33,6 +33,8 @@ pub(crate) struct GenerateRequest {
     enable_thinking: Option<bool>,
     max_new_tokens: Option<usize>,
     eos_token_id: Option<usize>,
+    #[serde(default)]
+    ignore_eos: bool,
     temperature: Option<f32>,
     top_k: Option<usize>,
     top_p: Option<f32>,
@@ -70,6 +72,9 @@ pub(crate) async fn generate(
 
 async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Response, ApiError> {
     let bad = |message| (StatusCode::BAD_REQUEST, message);
+    let deadline = Instant::now()
+        .checked_add(state.request_timeout)
+        .ok_or_else(|| bad("request deadline exceeds the clock range".to_owned()))?;
     let model = state.models.get(&request.model).ok_or_else(|| {
         (
             StatusCode::NOT_FOUND,
@@ -85,86 +90,121 @@ async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Res
     {
         return Err(bad("tools and enable_thinking require messages".into()));
     }
-    let tokens = match (request.prompt, request.tokens, request.messages) {
-        (Some(prompt), None, None) => model
-            .tokenizer
-            .as_ref()
-            .ok_or_else(|| bad("this model requires token IDs".to_owned()))?
-            .encode(&prompt)
-            .map_err(|error| bad(error.to_string()))?,
-        (None, Some(tokens), None) => tokens,
-        (None, None, Some(messages)) => {
-            let template = model
-                .chat_template
-                .as_ref()
-                .map_err(|error| bad(error.clone()))?
-                .as_ref()
-                .ok_or_else(|| {
-                    bad("messages require an artifact-bound official chat template".into())
-                })?;
-            let text = template
-                .render_structured(
-                    &messages,
-                    request.tools.as_deref().unwrap_or(&[]),
-                    ChatTemplateOptions {
-                        thinking: if request.enable_thinking.unwrap_or(false) {
-                            ThinkingMode::Enabled
-                        } else {
-                            ThinkingMode::Disabled
-                        },
-                        ..ChatTemplateOptions::default()
-                    },
-                )
-                .map_err(|e| bad(e.to_string()))?;
-            model
+    if request.ignore_eos && request.eos_token_id.is_some() {
+        return Err(bad("conflicting EOS options".into()));
+    }
+    let eos_ids = if request.ignore_eos {
+        vec![]
+    } else if let Some(id) = request.eos_token_id {
+        vec![id]
+    } else {
+        model.eos_ids.clone()
+    };
+    let permit = state
+        .preprocessing
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| {
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                "preprocessing at capacity".into(),
+            )
+        })?;
+    let tokenizer_model = model.clone();
+    let prepare = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let model = tokenizer_model;
+        let tokens = match (request.prompt, request.tokens, request.messages) {
+            (Some(prompt), None, None) => model
                 .tokenizer
                 .as_ref()
-                .ok_or_else(|| bad("messages require a tokenizer".into()))?
-                .encode(&text)
-                .map_err(|e| bad(e.to_string()))?
-        }
-        _ => {
-            return Err(bad(
-                "provide exactly one of prompt, tokens, or messages".to_owned()
-            ))
-        }
-    };
-    let eos_token_id = request.eos_token_id.or_else(|| {
-        model
-            .tokenizer
-            .as_ref()
-            .and_then(|tokenizer| tokenizer.eos_token_id())
+                .ok_or_else(|| bad("this model requires token IDs".to_owned()))?
+                .encode(&prompt)
+                .map_err(|error| bad(error.to_string()))?,
+            (None, Some(tokens), None) => tokens,
+            (None, None, Some(messages)) => {
+                let template = model
+                    .chat_template
+                    .as_ref()
+                    .map_err(|error| bad(error.clone()))?
+                    .as_ref()
+                    .ok_or_else(|| {
+                        bad("messages require an artifact-bound official chat template".into())
+                    })?;
+                let text = template
+                    .render_structured(
+                        &messages,
+                        request.tools.as_deref().unwrap_or(&[]),
+                        ChatTemplateOptions {
+                            thinking: if request.enable_thinking.unwrap_or(false) {
+                                ThinkingMode::Enabled
+                            } else {
+                                ThinkingMode::Disabled
+                            },
+                            ..ChatTemplateOptions::default()
+                        },
+                    )
+                    .map_err(|e| bad(e.to_string()))?;
+                model
+                    .tokenizer
+                    .as_ref()
+                    .ok_or_else(|| bad("messages require a tokenizer".into()))?
+                    .encode(&text)
+                    .map_err(|e| bad(e.to_string()))?
+            }
+            _ => {
+                return Err(bad(
+                    "provide exactly one of prompt, tokens, or messages".to_owned()
+                ))
+            }
+        };
+        Ok(tokens)
     });
+    let tokens: Vec<usize> = tokio::time::timeout_at(deadline.into(), prepare)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                "prompt processing timed out".into(),
+            )
+        })?
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "prompt processing failed".into(),
+            )
+        })??;
     if tokens
         .iter()
-        .chain(eos_token_id.iter())
+        .chain(eos_ids.iter())
         .any(|&token| token >= model.decoder.vocab_size())
     {
         return Err(bad("token ID is outside the model vocabulary".to_owned()));
     }
-    let cache = model
+    let mut cache = model
         .decoder
         .new_cache(context)
         .map_err(|error| bad(error.to_string()))?;
+    cache
+        .set_storage(state.kv_storage)
+        .map_err(|e| bad(e.to_string()))?;
     let session = DecodeSession::new(
         model.decoder.clone(),
         cache,
         tokens,
         GenerationConfig {
             max_new_tokens,
-            eos_token_id,
             temperature: request.temperature.unwrap_or(0.0),
             top_k: request.top_k,
             top_p: request.top_p,
             seed: request.seed.unwrap_or(0),
-        },
+            ..Default::default()
+        }
+        .with_eos_ids(&eos_ids),
     )
     .map_err(|error| bad(error.to_string()))?;
     let (accepted, acceptance) = oneshot::channel();
     let (output, mut events) = mpsc::channel(max_new_tokens + 1);
-    let deadline = Instant::now()
-        .checked_add(state.request_timeout)
-        .ok_or_else(|| bad("request deadline exceeds the clock range".to_owned()))?;
     state
         .queue
         .try_send(Submission {
@@ -254,7 +294,7 @@ async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Res
     let text = model
         .tokenizer
         .as_ref()
-        .map(|tokenizer| tokenizer.decode(&tokens))
+        .map(|tokenizer| tokenizer.decode_generated(&tokens))
         .transpose()
         .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(Json(json!({

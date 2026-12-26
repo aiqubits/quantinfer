@@ -11,6 +11,7 @@ pub struct GenerationConfig {
     pub top_k: Option<usize>,
     pub top_p: Option<f32>,
     pub eos_token_id: Option<usize>,
+    pub additional_eos_token_ids: Vec<usize>,
     pub seed: u64,
 }
 
@@ -22,12 +23,23 @@ impl Default for GenerationConfig {
             top_k: None,
             top_p: None,
             eos_token_id: None,
+            additional_eos_token_ids: Vec::new(),
             seed: 0,
         }
     }
 }
 
 impl GenerationConfig {
+    pub fn with_eos_ids(mut self, ids: &[usize]) -> Self {
+        self.eos_token_id = ids.first().copied();
+        self.additional_eos_token_ids = ids.iter().skip(1).copied().collect();
+        self
+    }
+
+    pub fn is_eos(&self, token: usize) -> bool {
+        self.eos_token_id == Some(token) || self.additional_eos_token_ids.contains(&token)
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.max_new_tokens == 0 {
             return Err(RuntimeError::InvalidInput(
@@ -77,6 +89,11 @@ pub fn argmax(logits: &Tensor) -> Result<usize> {
 }
 
 pub fn select_token(logits: &Tensor, config: &GenerationConfig) -> Result<usize> {
+    select_token_at(logits, config, 0)
+}
+
+/// Counter-based sampling. Only this request's emitted count advances its stream.
+pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) -> Result<usize> {
     config.validate()?;
     let values = logits.as_f32()?;
     if values.is_empty() {
@@ -89,63 +106,47 @@ pub fn select_token(logits: &Tensor, config: &GenerationConfig) -> Result<usize>
             "logits must contain only finite values".to_owned(),
         ));
     }
-    if config.temperature == 0.0 && config.top_k.is_none() && config.top_p.is_none() {
+    if config.temperature == 0.0 {
         return argmax(logits);
     }
 
     // Keep the sampling calculation in f64. A positive f32 temperature can be
     // subnormal, and dividing an ordinary f32 logit by it would otherwise
     // produce infinities even though both inputs passed validation.
-    let temperature = if config.temperature == 0.0 {
-        1.0
-    } else {
-        f64::from(config.temperature)
-    };
+    let temperature = f64::from(config.temperature);
     let mut candidates: Vec<(usize, f64)> = values
         .iter()
         .copied()
         .enumerate()
         .map(|(index, value)| (index, f64::from(value) / temperature))
         .collect();
-    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
+    candidates
+        .sort_unstable_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
     if let Some(top_k) = config.top_k {
         candidates.truncate(top_k.min(candidates.len()));
     }
     let maximum = candidates[0].1;
-    let weights: Vec<f64> = candidates
-        .iter()
-        .map(|(_, value)| (*value - maximum).exp())
-        .collect();
+    for (_, weight) in &mut candidates {
+        *weight = (*weight - maximum).exp();
+    }
+    let mut total: f64 = candidates.iter().map(|c| c.1).sum();
     if let Some(top_p) = config.top_p {
-        let total = weights.iter().sum::<f64>();
-        let mut cumulative = 0.0;
-        let mut kept = 0;
-        for weight in &weights {
-            cumulative += *weight;
-            kept += 1;
-            if cumulative / total >= f64::from(top_p) {
+        let mut cumulative = 0.;
+        for (i, (_, weight)) in candidates.iter().enumerate() {
+            cumulative += weight;
+            if cumulative >= total * f64::from(top_p) {
+                total = cumulative;
+                candidates.truncate(i + 1);
                 break;
             }
         }
-        candidates.truncate(kept.max(1));
     }
-    if config.temperature == 0.0 {
-        return candidates.first().map(|(index, _)| *index).ok_or_else(|| {
-            RuntimeError::InvalidInput("sampling candidate set is empty".to_owned())
-        });
-    }
-    let maximum = candidates[0].1;
-    let weights: Vec<f64> = candidates
-        .iter()
-        .map(|(_, value)| (*value - maximum).exp())
-        .collect();
-    let total = weights.iter().sum::<f64>();
-    let target = f64::from(deterministic_unit(config.seed, values));
-    let mut cumulative = 0.0;
-    for ((index, _), weight) in candidates.iter().zip(weights) {
-        cumulative += weight / total;
-        if target <= cumulative {
-            return Ok(*index);
+    let target = deterministic_unit(config.seed, step) * total;
+    let mut cumulative = 0.;
+    for &(index, weight) in &candidates {
+        cumulative += weight;
+        if target < cumulative {
+            return Ok(index);
         }
     }
     candidates
@@ -211,11 +212,14 @@ where
     }
     let mut logits = model.prefill_last(prompt_tokens, cache, prefill_chunk_size)?;
     let mut generated = Vec::with_capacity(config.max_new_tokens);
-    for _ in 0..config.max_new_tokens {
-        let next = select_token(&last_logits(&logits)?, config)?;
+    for step in 0..config.max_new_tokens {
+        let next = select_token_at(&last_logits(&logits)?, config, step)?;
         generated.push(next);
         let control = sink.on_token(next)?;
-        if config.eos_token_id == Some(next) || control == StreamControl::Stop {
+        if config.is_eos(next)
+            || control == StreamControl::Stop
+            || generated.len() == config.max_new_tokens
+        {
             break;
         }
         logits = model.forward_last(&[next], cache)?;
@@ -239,15 +243,14 @@ pub(crate) fn last_logits(logits: &Tensor) -> Result<Tensor> {
     )?)
 }
 
-fn deterministic_unit(seed: u64, values: &[f32]) -> f32 {
-    let mut state = seed ^ values.len() as u64;
-    for value in values {
-        state ^= u64::from(value.to_bits());
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        state = state.rotate_left(17);
-    }
-    let unit = (state >> 40) as f32 / (1_u64 << 24) as f32;
-    unit.min(1.0 - f32::EPSILON)
+fn deterministic_unit(seed: u64, step: usize) -> f64 {
+    // SplitMix64, indexed directly so batch order cannot affect the sequence.
+    let mut z = seed.wrapping_add(
+        (step as u64)
+            .wrapping_add(1)
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15),
+    );
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
 }

@@ -16,7 +16,10 @@ mod chat;
 mod model;
 
 pub use chat::load_chat_template;
-pub use model::{load_gguf_tokenizer, model_architecture, CpuModel, DenseModel, ModelSource};
+pub use model::{
+    load_eos_token_ids, load_gguf_tokenizer, model_architecture, verify_dense_model, CpuModel,
+    DenseModel, ModelSource,
+};
 
 /// Select a CPU kernel that supports the weight types recorded in a GGUF.
 pub fn resolve_backend(reader: &GgufReader, manifest: Option<&ModelManifest>) -> Result<CpuScalar> {
