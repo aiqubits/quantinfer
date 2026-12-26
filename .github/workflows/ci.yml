@@ -43,6 +43,10 @@ jobs:
           grep -F 'test result: ok. 3 passed; 0 failed; 0 ignored;' awq-gqa-output-tests.log
       - run: cargo check --workspace --locked
       - run: cargo test --workspace --locked
+      - name: Check generation across CLI, C, Python, HTTP and SSE
+        run: |
+          cargo build --locked -p quantinfer-convert -p quantinfer-cli -p quantinfer-server -p quantinfer-c
+          python3 tests/conformance/generation_contract.py
       - run: cargo run --locked -p quantinfer-xtask -- bench
       - run: cargo run --locked -p quantinfer-xtask -- qif-bench
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -51,7 +55,11 @@ jobs:
       - name: Verify software acceptance inventory and rejection contracts
         run: |
           python3 -m unittest discover -s scripts -p 'test_*.py'
+          pinned=ff0ea010c23348befcdd34a067d777e8f2cdac95
+          git fetch --no-tags --depth=1 origin "$pinned"
+          git worktree add --detach "$RUNNER_TEMP/qi-historical" "$pinned"
           python3 scripts/acceptance_summary.py \
+            --repository "$RUNNER_TEMP/qi-historical" --candidate "$GITHUB_WORKSPACE" \
             --manifest docs/architecture/evidence/qwen3-software-mvp-2026-12/manifest.json \
             --output "$RUNNER_TEMP/qwen3-software-evidence-summary.json"
       - run: cargo test --locked -p quantinfer-adapter-candle --features candle
