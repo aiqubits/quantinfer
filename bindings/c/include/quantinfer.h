@@ -53,6 +53,11 @@ quantinfer_status quantinfer_detokenize(const quantinfer_model *model, const uin
                                        size_t count, char *output, size_t capacity,
                                        size_t *written);
 
+/* Generation text accepts truncated UTF-8 and replaces invalid bytes. */
+quantinfer_status quantinfer_decode_generated(const quantinfer_model *model, const uint32_t *tokens,
+                                       size_t count, char *output, size_t capacity,
+                                       size_t *written);
+
 /* Generation requires capacity for max_new_tokens. NULL options use defaults. */
 quantinfer_status quantinfer_generate_tokens(const quantinfer_model *model,
                                             const uint32_t *tokens, size_t count,

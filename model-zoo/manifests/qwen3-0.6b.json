@@ -18,6 +18,11 @@
       "path": "tokenizer_config.json",
       "sha256": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
       "required_for": ["chat_template"]
+    },
+    {
+      "path": "generation_config.json",
+      "sha256": "2325da0f15bb848e018c5ae071b7943332e9f871d6b60e2ed22ca97d4cb993d2",
+      "required_for": ["generation_stops"]
     }
   ],
   "weights": {

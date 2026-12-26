@@ -3,6 +3,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -61,12 +62,15 @@ def stream(base, payload, first=None, disconnect=False):
     query = urllib.request.Request(base + "/v1/generate",
                                    data=json.dumps({**payload, "stream": True}).encode(),
                                    headers={"Content-Type": "application/json"})
+    started = time.monotonic()
     events = []
     with urllib.request.urlopen(query, timeout=180) as response:
         for line in response:
             if not line.startswith(b"data: "):
                 continue
             event = json.loads(line[6:])
+            if not events:
+                ttft = time.monotonic() - started
             events.append(event)
             if first is not None:
                 first.set()
@@ -75,6 +79,7 @@ def stream(base, payload, first=None, disconnect=False):
     assert events
     assert len({event["request_id"] for event in events}) == 1
     return {"tokens": [event["token_id"] for event in events],
+            "ttft_ms": ttft * 1000, "duration_ms": (time.monotonic() - started) * 1000,
             "request_id": events[0]["request_id"], "finished_at": time.monotonic(),
             "finish_reason": events[-1].get("finish_reason")}
 
@@ -92,6 +97,7 @@ def wait_finished(base, count):
 
 def soak(args, cases, expected, samples):
     rows, seen, completed = [], set(), 0
+    streams = []
     with server(args.server, "--model", f"qwen3={args.model}", "--max-requests", "4",
                 "--max-batch-sequences", "4", "--max-batch-tokens", "256",
                 "--requests-per-second", "10000", "--request-timeout-ms", "120000") as (base, process, log):
@@ -117,6 +123,9 @@ def soak(args, cases, expected, samples):
                         else:
                             assert result["tokens"] == expected[case_index], result
                             assert result["finish_reason"] == "length", result
+                        if not disconnected and "ttft_ms" in result:
+                            streams.append({"case": cases[case_index]["name"], "ttft_ms": result["ttft_ms"],
+                                            "duration_ms": result["duration_ms"]})
                         completed += 1
                     state = wait_finished(base, completed)
                     assert state["quantinfer_requests_total"] == completed, state
@@ -132,7 +141,11 @@ def soak(args, cases, expected, samples):
     # Fixed before execution: allow 10% plus 32 MiB after five warm-up rounds.
     limit = warm * 1.10 + 32 * 1024
     assert final <= limit, (warm, final, limit)
-    return {"seconds": active_seconds, "rounds": len(rows), "requests": completed,
+    latency = {}
+    for key in ("ttft_ms", "duration_ms"):
+        values = sorted(sample[key] for sample in streams)
+        latency[key] = {f"p{p}": values[math.ceil(len(values) * p / 100) - 1] for p in (50, 95, 99)}
+    return {"complete_streams": streams, "client_latency": latency, "seconds": active_seconds, "rounds": len(rows), "requests": completed,
             "disconnects": len(rows), "concurrency": 4, "samples": rows,
             "warm_rss_kib": warm, "final_rss_kib": final, "maximum_final_rss_kib": limit,
             "all_reservations_drained": True, "rss_gate_passed": True}
@@ -199,6 +212,7 @@ def reload_during_stream(args, thinking, english, expected_english, samples):
                         "successful_reload_at": succeeded_at, "stream_finished_at": previous["finished_at"],
                         "old_stream_bit_exact": True, "new_alias_works": True, "removed_alias_rejected": True,
                         "failed_reload_preserved_registry": True, "metrics_during_reload": active_state, "metrics": state,
+                        "reload_peak_rss_kib": after["VmHWM"],
                         "memory_before": before, "memory_during": during, "memory_after": after}
             finally:
                 (samples / "reload-server.log").write_text(log.read_text())

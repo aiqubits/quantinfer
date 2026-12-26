@@ -28,6 +28,8 @@ records verified source revisions, bounded acceptance, retained failures and pub
 The [repository review and CPU priorities](docs/architecture/repository-review-2026-12-21.md)
 records the next implementation focus and its scoped local measurements.
 
+See the [CPU generation and conversion checks](docs/architecture/generation-reliability.md) for model validation, compact storage, EOS settings and cross-interface tests.
+
 ## Checks
 
 ```bash

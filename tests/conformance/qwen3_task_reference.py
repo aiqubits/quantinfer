@@ -94,6 +94,10 @@ def main():
                 "reference": {"torch": torch.__version__, "transformers": transformers.__version__,
                               "pyarrow": pyarrow.__version__, "dtype":"float32", "attention":"eager", "device":"cpu", "threads":2},
                 "calibration_sha256": digest(calibration_path), "perplexity_windows":windows, "tasks":tasks}
+    # Freeze IDs independently of model-dependent scores and JSON formatting.
+    for name, rows in (("calibration", calibration), ("perplexity", perplexity), ("piqa", tasks)):
+        encoded = json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+        prepared.setdefault("token_inputs_sha256", {})[name] = hashlib.sha256(encoded).hexdigest()
     output = args.output / "reference.json"
     def save():
         output.write_text(json.dumps(prepared, ensure_ascii=False, indent=2, allow_nan=False) + "\n")

@@ -21,7 +21,7 @@ fn main() {
 
 pub(crate) fn print_help() {
     println!(
-        "Usage: quantinfer-convert --config config.json --weights model.safetensors|model.safetensors.index.json --output PATH [--output-format qif|gguf] [--qif-profile single|package] [--qif-codec none|zstd|lz4] [--max-shard-bytes N] [--weights-checksums checksums.sha256] [--architecture qwen3|llama] [--tokenizer tokenizer.json] [--tokenizer-config tokenizer_config.json] [--manifest manifest.json] [--quantize f32|q8_0|q4_0|q4_k|q5_k|q6_k] [--mixed-precision PLAN.json|--mixed-precision-policy POLICY.json|--mixed-precision-optimize POLICY.json --mixed-precision-report NEW_REPORT.json] [--imatrix CHANNEL_WEIGHTS.json|IMATRIX.gguf] [--ggml] [--gguf-layout quantinfer|ggml] [--tokenizer-pre NAME]\n       quantinfer-convert from-gguf --input model.gguf --output PATH [--model-id NAME] [--qif-profile single|package] [--qif-codec none|zstd|lz4] [--max-shard-bytes N]"
+        "Usage: quantinfer-convert --config config.json --weights model.safetensors|model.safetensors.index.json --output PATH [--output-format qif|gguf] [--qif-profile single|package] [--qif-codec none|zstd|lz4] [--max-shard-bytes N] [--weights-checksums checksums.sha256] [--architecture qwen3|llama] [--tokenizer tokenizer.json] [--tokenizer-config tokenizer_config.json] [--generation-config generation_config.json] [--manifest manifest.json] [--replace-package] [--deduplicate-tied-head] [--embedding-dtype f32|f16|bf16] [--quantize f32|q8_0|q4_0|q4_k|q5_k|q6_k] [--mixed-precision PLAN.json|--mixed-precision-policy POLICY.json|--mixed-precision-optimize POLICY.json --mixed-precision-report NEW_REPORT.json] [--imatrix CHANNEL_WEIGHTS.json|IMATRIX.gguf] [--ggml] [--gguf-layout quantinfer|ggml] [--tokenizer-pre NAME]\n       quantinfer-convert from-gguf --input model.gguf --output PATH [--model-id NAME] [--qif-profile single|package] [--qif-codec none|zstd|lz4] [--max-shard-bytes N]"
     );
     println!("       quantinfer-convert repack-qif --input MODEL.qif|PACKAGE_DIR --output PACKAGE_DIR [--qif-codec none|zstd|lz4] [--max-shard-bytes N]");
     println!("       quantinfer-convert gptq --input FLOAT_MODEL --dataset PROMPTS.jsonl --output QIF_PATH [--validation-dataset HOLDOUT.jsonl] [--report REPORT.json] [--bits 4|8] [--group-size N] [--damping FRACTION] [--activation-order] [--qif-profile single|package] [--qif-codec none|zstd|lz4] (requires feature gptq)");
@@ -82,6 +82,10 @@ mod tests {
                     "vocab": {"h": 0, "i": 1, "hi": 2},
                     "merges": [["h", "i"]]
                 },
+                "pre_tokenizer": {"type": "Sequence", "pretokenizers": [
+                    {"type": "Digits", "individual_digits": true},
+                    {"type": "ByteLevel", "add_prefix_space": false, "use_regex": true}
+                ]},
                 "added_tokens": [{"id": 3, "content": "<|im_end|>", "special": true}]
             }"#,
         )
@@ -94,6 +98,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert_eq!(metadata.tokens, vec!["h", "i", "hi", "<|im_end|>"]);
         assert_eq!(metadata.merges, vec!["h i"]);
+        assert_eq!(metadata.pre, Some("smollm"));
         assert_eq!(metadata.eos_token_id, Some(3));
     }
 

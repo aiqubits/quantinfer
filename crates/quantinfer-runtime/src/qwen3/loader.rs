@@ -23,9 +23,52 @@ impl<B: quantinfer_kernel::KernelBackend> Qwen3Model<B> {
     }
 
     pub fn from_gguf(backend: B, reader: &GgufReader) -> Result<Self> {
+        let crate::model::DenseWeights {
+            config,
+            embedding,
+            layers,
+            final_norm,
+            lm_head,
+        } = Self::read_weights(&backend, reader)?;
+        let layers = layers.collect::<Result<Vec<_>>>()?;
+        Self::new(config, backend, embedding, layers, final_norm, lm_head)
+    }
+
+    /// Execute token zero, discarding each layer after it runs.
+    pub fn probe_gguf(backend: &B, reader: &GgufReader) -> Result<quantinfer_core::Tensor> {
+        let weights = Self::read_weights(backend, reader)?;
+        let config = &weights.config;
+        let attention = crate::batch::DenseAttention {
+            query_heads: config.num_attention_heads,
+            key_value_heads: config.num_key_value_heads,
+            head_dim: config.effective_head_dim(),
+            rope_theta: config.rope_theta,
+        };
+        let epsilon = config.rms_norm_eps;
+        weights.probe(
+            backend,
+            attention,
+            epsilon,
+            &Self::spec_from_gguf(reader)?,
+            |layer, config, hidden, trace, attention, batch| {
+                layer.validate(config)?;
+                layer.forward(backend, config, hidden, trace, attention, batch)
+            },
+        )
+    }
+
+    fn read_weights<'a>(
+        backend: &'a B,
+        reader: &'a GgufReader,
+    ) -> Result<
+        crate::model::DenseWeights<
+            Qwen3Config,
+            impl Iterator<Item = Result<Qwen3LayerWeights>> + 'a,
+        >,
+    > {
         if let Some(manifest) = reader.embedded_manifest() {
             reader.validate_manifest(manifest)?;
-            crate::validate_manifest_for_backend(manifest, &backend)?;
+            crate::validate_manifest_for_backend(manifest, backend)?;
         }
         let ggml_layout = reader.uses_ggml_output_rows()?;
         let adapter = Qwen3Adapter::new(config_from_gguf(reader, ggml_layout)?, "qwen3")
@@ -72,15 +115,16 @@ impl<B: quantinfer_kernel::KernelBackend> Qwen3Model<B> {
                 Err(error) => return Err(error.into()),
             }
         };
-        let mut layers = Vec::with_capacity(spec.layers.len());
-        for layer in &spec.layers {
+        let model_config = config.clone();
+        let layers = (0..spec.layers.len()).map(move |index| {
+            let layer = &spec.layers[index];
             let name = |role| crate::tensor_source(&spec, role, Some(layer.index));
             let float = |role| Ok::<_, RuntimeError>(reader.tensor_f32(&name(role)?)?);
             let linear = |role| {
                 let name = name(role)?;
-                load_linear_for_backend(reader, &name, &backend, None)
+                load_linear_for_backend(reader, &name, backend, None)
             };
-            layers.push(Qwen3LayerWeights {
+            Ok(Qwen3LayerWeights {
                 input_layernorm: float(TensorRole::InputNormalization)?,
                 q_proj: linear(TensorRole::QueryProjection)?,
                 q_norm: float(TensorRole::QueryNormalization)?,
@@ -92,9 +136,15 @@ impl<B: quantinfer_kernel::KernelBackend> Qwen3Model<B> {
                 gate_proj: linear(TensorRole::GateProjection)?,
                 up_proj: linear(TensorRole::UpProjection)?,
                 down_proj: linear(TensorRole::DownProjection)?,
-            });
-        }
-        Self::new(config, backend, embedding, layers, final_norm, lm_head)
+            })
+        });
+        Ok(crate::model::DenseWeights {
+            config: model_config,
+            embedding,
+            layers,
+            final_norm,
+            lm_head,
+        })
     }
 }
 

@@ -28,7 +28,7 @@ pub use error::{Result, RuntimeError, StreamControl, TokenSink};
 pub(crate) use generation::last_logits;
 pub use generation::{
     argmax, generate_qwen3_stream, generate_stream, generate_stream_with_prefill, select_token,
-    GenerationConfig,
+    select_token_at, GenerationConfig,
 };
 pub use linear::LinearWeight;
 pub use llama::{LlamaLayerWeights, LlamaModel};

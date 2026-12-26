@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "tests/fixtures/qwen3-quality/**"
+      - "tests/fixtures/qwen3-heldout/**"
+      - "tests/conformance/qwen3_heldout.py"
       - "tests/conformance/qwen3_task_reference.py"
       - "crates/quantinfer/**"
       - "crates/quantinfer-core/**"
@@ -77,7 +79,8 @@ jobs:
   quality:
     needs: reference
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Includes the separate generation diagnostics on slow CPU kernels.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -168,12 +171,18 @@ jobs:
             test ! -e rejected.qif
             test ! -e rejected-report.json
           done
+      - name: Record held-out multilingual generation diagnostics separately
+        run: |
+          cargo build --release --locked -p quantinfer-server --features cpu-simd
+          python3 tests/conformance/qwen3_heldout.py --server target/release/quantinfer-server \
+            --model model.qif --output generation-heldout.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: qwen3-public-quality-${{ matrix.variant }}
           path: |
             task-quality.json
+            generation-heldout.json
             mixed-selection.json
             mixed-policy.json
             mixed-selection.log

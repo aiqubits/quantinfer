@@ -14,6 +14,18 @@ pub(super) enum PromptEntry {
     Tokens(Vec<usize>),
 }
 
+/// Hash the actual numeric rows, using the independent Python reference JSONL encoding.
+pub(super) fn tokens_sha256(rows: &[Vec<usize>]) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for tokens in rows {
+        hash.update(b"{\"tokens\":");
+        hash.update(serde_json::to_vec(tokens).map_err(|e| e.to_string())?);
+        hash.update(b"}\n");
+    }
+    Ok(super::validation::hex(hash))
+}
+
 pub(super) fn read_dataset(path: &Path, maximum_bytes: usize) -> Result<PromptDataset, String> {
     let limit = maximum_bytes
         .checked_add(1)
@@ -115,4 +127,13 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn hashes_canonical_token_rows_independent_of_source_whitespace() {
+    let digest = tokens_sha256(&[vec![1, 2], vec![3]]).unwrap();
+    assert_eq!(
+        digest,
+        sha256_hex(b"{\"tokens\":[1,2]}\n{\"tokens\":[3]}\n")
+    );
 }

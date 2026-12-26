@@ -59,6 +59,19 @@ impl MemoryPlan {
             .ok_or_else(|| {
                 RuntimeError::InvalidInput("generation logits size overflows usize".into())
             })?;
+        // The sampler sorts a single (token, probability) buffer in place.
+        // Selection and projection do not overlap. Reserve the larger workspace.
+        let sampling = model
+            .vocabulary
+            .size
+            .checked_mul(size_of::<(usize, f64)>())
+            .and_then(|bytes| {
+                bytes.checked_add(maximum_context_length.checked_mul(size_of::<f32>())?)
+            })
+            .ok_or_else(|| {
+                RuntimeError::InvalidInput("sampler workspace overflows usize".into())
+            })?;
+        plan.temporary_workspace_bytes = plan.temporary_workspace_bytes.max(sampling);
         Ok(plan)
     }
 

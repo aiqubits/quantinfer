@@ -153,3 +153,71 @@ pub(crate) fn lm_head_source(spec: &ModelSpec) -> Result<String> {
         tensor_source(spec, TensorRole::LmHead, None)
     }
 }
+
+/// The layer iterator is deliberately lazy. Conversion probes the same
+/// deserializers as inference without retaining every layer of a sharded QIF.
+pub(crate) struct DenseWeights<C, I> {
+    pub config: C,
+    pub embedding: Tensor,
+    pub final_norm: Tensor,
+    pub lm_head: Tensor,
+    pub layers: I,
+}
+
+impl<C, I> DenseWeights<C, I> {
+    pub fn probe<B: quantinfer_kernel::KernelBackend, L>(
+        self,
+        backend: &B,
+        attention: crate::batch::DenseAttention,
+        epsilon: f32,
+        spec: &ModelSpec,
+        mut forward: impl FnMut(
+            L,
+            &C,
+            &Tensor,
+            crate::calibration::ProjectionTrace<'_, '_>,
+            &crate::batch::DenseAttention,
+            &mut [DecodeBatchItem<'_>],
+        ) -> Result<Tensor>,
+    ) -> Result<Tensor>
+    where
+        I: Iterator<Item = Result<L>>,
+    {
+        let vocab = spec.vocabulary.size;
+        let width = spec.hidden_size;
+        if self.embedding.shape().dims() != [vocab, width]
+            || self.final_norm.shape().dims() != [width]
+            || self.lm_head.shape().dims() != [width, vocab]
+        {
+            return Err(RuntimeError::InvalidInput(
+                "invalid dense embedding, normalization or LM head shape".into(),
+            ));
+        }
+        let mut cache = KvCache::new(
+            spec.layers.len(),
+            1,
+            attention.key_value_heads,
+            attention.head_dim,
+        )?;
+        let mut batch = [DecodeBatchItem {
+            tokens: &[0],
+            cache: &mut cache,
+        }];
+        let mut hidden = backend.embedding(&self.embedding, &[0])?;
+        for (index, weights) in self.layers.enumerate() {
+            hidden = forward(
+                weights?,
+                &self.config,
+                &hidden,
+                crate::calibration::ProjectionTrace {
+                    layer: index,
+                    observer: &mut None,
+                },
+                &attention,
+                &mut batch,
+            )?;
+        }
+        let normalized = backend.rms_norm(&hidden, &self.final_norm, epsilon)?;
+        Ok(backend.matmul(&normalized, &self.lm_head)?)
+    }
+}

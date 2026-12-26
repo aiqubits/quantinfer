@@ -179,6 +179,34 @@ impl<M: DecoderModel> DecodeScheduler<M> {
 }
 
 impl<M: DecoderModel> DecodeScheduler<Arc<M>> {
+    /// Bounded service poll. An empty event list may mean prefill made
+    /// progress. The caller must keep polling while requests are pending.
+    pub fn poll_chunked(
+        &mut self,
+        max_sequences: NonZeroUsize,
+        max_tokens: NonZeroUsize,
+    ) -> Vec<DecodeEvent> {
+        if let Some(mut request) = self
+            .ready
+            .pop_front_if(|r| !r.timed_out() && r.session.pending_tokens() > max_tokens.get())
+        {
+            let result = request.session.prefill_chunk(max_tokens.get());
+            let event = if request.timed_out() {
+                request.timeout_event()
+            } else if let Err(error) = result {
+                DecodeEvent::Failed {
+                    request_id: request.id,
+                    error,
+                }
+            } else {
+                self.ready.push_back(request);
+                return Vec::new();
+            };
+            return vec![self.finish_poll(request, event)];
+        }
+        self.poll_batch(max_sequences, max_tokens)
+    }
+
     /// Batch ready requests for the oldest request's model. A prompt larger than
     /// the batch token budget receives an exclusive step.
     pub fn poll_batch(
@@ -376,5 +404,60 @@ mod tests {
         assert_eq!(*model.0.lock().unwrap(), [vec![2, 1], vec![1, 1]]);
         assert!(other.0.lock().unwrap().is_empty());
         assert_eq!(scheduler.reserved_kv_bytes(), 64);
+    }
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+    use crate::{GenerationConfig, KvCache};
+    use quantinfer_core::Tensor;
+    struct Causal;
+    impl DecoderModel for Causal {
+        fn forward(&self, tokens: &[usize], cache: &mut KvCache) -> Result<Tensor> {
+            assert!(tokens.len() <= 2);
+            let kv = Tensor::from_f32(vec![tokens.len(), 1, 1], vec![0.; tokens.len()])?;
+            cache.append(0, &kv, &kv)?;
+            Ok(Tensor::from_f32(
+                vec![1, 2],
+                if cache.sequence_length(0)? == 5 {
+                    vec![0., 1.]
+                } else {
+                    vec![1., 0.]
+                },
+            )?)
+        }
+    }
+    #[test]
+    fn long_prefill_yields_to_short_requests_and_releases_on_cancel() {
+        let m = Arc::new(Causal);
+        let session = |n| {
+            DecodeSession::new(
+                m.clone(),
+                KvCache::new(1, 8, 1, 1).unwrap(),
+                vec![0; n],
+                GenerationConfig {
+                    max_new_tokens: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let mut scheduler = DecodeScheduler::new(2, 128).unwrap();
+        let width = NonZeroUsize::new(2).unwrap();
+        let long = scheduler.submit(session(5), None).unwrap();
+        let short = scheduler.submit(session(1), None).unwrap();
+        assert!(scheduler.poll_chunked(width, width).is_empty());
+        assert!(
+            matches!(scheduler.poll_chunked(width,width)[0],DecodeEvent::Token{request_id,token_id:0,..} if request_id==short)
+        );
+        assert!(scheduler.poll_chunked(width, width).is_empty());
+        assert!(
+            matches!(scheduler.poll_chunked(width,width)[0],DecodeEvent::Token{request_id,token_id:1,..} if request_id==long)
+        );
+        let cancel = scheduler.submit(session(6), None).unwrap();
+        assert!(scheduler.poll_chunked(width, width).is_empty());
+        assert!(scheduler.cancel(cancel).is_some());
+        assert_eq!(scheduler.reserved_kv_bytes(), 0);
     }
 }

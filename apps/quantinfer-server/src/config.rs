@@ -16,6 +16,7 @@ pub(crate) struct Settings {
     pub(crate) maximum_requests: usize,
     pub(crate) batch: engine::BatchLimits,
     pub(crate) kv_budget_bytes: usize,
+    pub(crate) kv_storage: quantinfer::runtime::KvStorage,
     pub(crate) request_timeout: Duration,
     pub(crate) requests_per_second: Option<NonZeroUsize>,
 }
@@ -39,6 +40,7 @@ impl Settings {
                 sequences: NonZeroUsize::new(8).unwrap(),
                 tokens: NonZeroUsize::new(512).unwrap(),
             },
+            kv_storage: quantinfer::runtime::KvStorage::F32,
             kv_budget_bytes: 512 * 1024 * 1024,
             request_timeout: Duration::from_secs(60),
             requests_per_second: None,
@@ -69,6 +71,13 @@ impl Settings {
                         settings.batch.sequences = limit;
                     } else {
                         settings.batch.tokens = limit;
+                    }
+                }
+                "--kv-cache-dtype" => {
+                    settings.kv_storage = match value.as_str() {
+                        "f16" => quantinfer::runtime::KvStorage::F16,
+                        "f32" => quantinfer::runtime::KvStorage::F32,
+                        _ => return Err("--kv-cache-dtype must be f32 or f16".into()),
                     }
                 }
                 "--kv-budget-bytes" => settings.kv_budget_bytes = number()?,
