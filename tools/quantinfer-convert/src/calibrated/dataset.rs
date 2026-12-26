@@ -23,7 +23,7 @@ pub(super) fn tokens_sha256(rows: &[Vec<usize>]) -> Result<String, String> {
         hash.update(serde_json::to_vec(tokens).map_err(|e| e.to_string())?);
         hash.update(b"}\n");
     }
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(super::validation::hex(hash))
 }
 
 pub(super) fn read_dataset(path: &Path, maximum_bytes: usize) -> Result<PromptDataset, String> {
@@ -127,4 +127,13 @@ mod tests {
             );
         }
     }
+}
+
+#[test]
+fn hashes_canonical_token_rows_independent_of_source_whitespace() {
+    let digest = tokens_sha256(&[vec![1, 2], vec![3]]).unwrap();
+    assert_eq!(
+        digest,
+        sha256_hex(b"{\"tokens\":[1,2]}\n{\"tokens\":[3]}\n")
+    );
 }
