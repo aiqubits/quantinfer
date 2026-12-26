@@ -5,7 +5,11 @@ CI, model download, and benchmark orchestration scripts.
 ## Software acceptance evidence inventory
 
 ```sh
+pinned=ff0ea010c23348befcdd34a067d777e8f2cdac95
+git fetch --no-tags --depth=1 origin "$pinned"
+git worktree add --detach /tmp/qi-historical "$pinned"
 python3 scripts/acceptance_summary.py \
+  --repository /tmp/qi-historical --candidate "$PWD" \
   --manifest docs/architecture/evidence/qwen3-software-mvp-2026-12/manifest.json \
   --output /tmp/qwen3-software-evidence-summary.json
 python3 -m unittest discover -s scripts -p 'test_*.py'
@@ -30,5 +34,7 @@ Deferred attention performance remains `failed`, the out-of-scope GPTQ result
 remains `failed`, and the main push CPU matrix remains `not_executed`.
 `all_recorded_checks_passed` is therefore false even for a valid inventory.
 
-A change to bound model/runtime/test/protocol files invalidates the inventory;
-new acceptance evidence and a reviewed source snapshot are then required.
+The historical worktree must match every bound path and digest. The candidate
+section records changed paths, commit and required reruns. Its model acceptance
+remains `not_verified` until new reports are reviewed at that commit. Keep
+historical and candidate inventories separate.

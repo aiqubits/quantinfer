@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from workload import (MEMORY, TIMINGS, compare, digest, generated_tokens, inventory,
                       sample_pair, steal_fraction, validate_sample)
@@ -142,9 +143,18 @@ print("generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]")
             model = root / "model"
             model.write_bytes(b"fixture")
             cpus = [min(os.sched_getaffinity(0))]
-            result = sample_pair(current=cli, reference=cli, model=model,
-                                 case={"tokens": [1, 2], "threads": 1}, cpus=cpus,
-                                 directory=root / "samples")
+            # The child affinity, process reports and files remain real. Drive the
+            # external scheduling noise explicitly, including the rejection path.
+            def sample(steal):
+                counters = [{"cpu": [0] * 8}, {"cpu": [100 - steal] + [0] * 6 + [steal]}]
+                with patch("workload.cpu_counters", side_effect=counters):
+                    return sample_pair(current=cli, reference=cli, model=model,
+                                       case={"tokens": [1, 2], "threads": 1}, cpus=cpus,
+                                       directory=root / ("samples" if steal == 1 else "noisy"))
+            noisy = sample(2)
+            self.assertEqual(noisy["status"], "failed")
+            self.assertTrue(any("CPU steal fraction" in msg for msg in noisy["failures"]))
+            result = sample(1)
             self.assertEqual(result["status"], "passed")
             self.assertEqual(len(result["raw"]), 8)
             self.assertEqual(result["cli_sha256"]["current"], digest(cli))

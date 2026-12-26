@@ -10,7 +10,7 @@ use quantinfer::cpu::{
 };
 use quantinfer::model::ModelSpec;
 use quantinfer_format::GgufReader;
-use quantinfer_runtime::{select_token, GenerationConfig, KvStorage};
+use quantinfer_runtime::{select_token_at, GenerationConfig, KvStorage};
 use quantinfer_tokenizer::{
     ChatMessage, ChatTemplate, ChatTemplateOptions, Qwen3ChatTemplate, ThinkingMode, Tokenizer,
 };
@@ -34,6 +34,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--max-new-tokens", true),
             ("--temperature", true),
             ("--eos-token-id", true),
+            ("--ignore-eos", false),
+            ("--top-k", true),
+            ("--top-p", true),
             ("--seed", true),
             ("--max-sequence-length", true),
             ("--prefill-chunk-size", true),
@@ -204,6 +207,16 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let reader = source
         .open_reader(memory_budget_bytes)
         .map_err(|error| error.to_string())?;
+    if options.has("--ignore-eos") && eos_token_id.is_some() {
+        return Err("choose either --ignore-eos or --eos-token-id".into());
+    }
+    let eos_ids = if options.has("--ignore-eos") {
+        vec![]
+    } else if let Some(id) = eos_token_id {
+        vec![id]
+    } else {
+        quantinfer::cpu::load_eos_token_ids(&reader).map_err(|e| e.to_string())?
+    };
     let manifest = package.map(|package| &package.manifest);
     let model_read_elapsed = model_read_started.elapsed();
     if let (Some(trace), Some(span)) = (&mut phase_resources, read_span) {
@@ -358,7 +371,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     {
         return Err("prompt token id is outside the model vocabulary".to_owned());
     }
-    if eos_token_id.is_some_and(|token| token >= model.vocab_size()) {
+    if eos_ids.iter().any(|&token| token >= model.vocab_size()) {
         return Err("EOS token id is outside the model vocabulary".to_owned());
     }
     let max_sequence_length =
@@ -383,13 +396,17 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         max_new_tokens,
         temperature,
         seed,
-        eos_token_id: eos_token_id.or_else(|| {
-            tokenizer
-                .as_ref()
-                .and_then(|tokenizer| tokenizer.eos_token_id())
-        }),
+        top_k: options
+            .value("--top-k")
+            .map(|v| v.parse().map_err(|_| "invalid --top-k"))
+            .transpose()?,
+        top_p: options
+            .value("--top-p")
+            .map(|v| v.parse().map_err(|_| "invalid --top-p"))
+            .transpose()?,
         ..GenerationConfig::default()
-    };
+    }
+    .with_eos_ids(&eos_ids);
     generation_config
         .validate()
         .map_err(|error| format!("invalid generation config: {error}"))?;
@@ -417,8 +434,8 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
     let decode_started = Instant::now();
-    for _ in 0..generation_config.max_new_tokens {
-        let next = select_token(&last_logits(&logits)?, &generation_config)
+    for step in 0..generation_config.max_new_tokens {
+        let next = select_token_at(&last_logits(&logits)?, &generation_config, step)
             .map_err(|error| format!("token selection failed: {error}"))?;
         if profile {
             let now = Instant::now();
@@ -426,7 +443,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             last_token_at = Some(now);
         }
         generated.push(next);
-        if generation_config.eos_token_id == Some(next) {
+        // The frozen CLI profiler measures each emitted non-EOS token's KV.
+        // Normal generation, like DecodeSession, stops before the last forward.
+        if generation_config.is_eos(next) || (!profile && generated.len() == max_new_tokens) {
             break;
         }
         logits = model
@@ -439,6 +458,15 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     println!("prompt_tokens={prompt_tokens:?}");
     println!("generated_tokens={generated:?}");
+    let reason = if generated
+        .last()
+        .is_some_and(|&token| generation_config.is_eos(token))
+    {
+        "eos"
+    } else {
+        "length"
+    };
+    println!("finish_reason={reason}");
     println!("prefill_ms={:.3}", prefill_elapsed.as_secs_f64() * 1000.0);
     println!("decode_ms={:.3}", decode_elapsed.as_secs_f64() * 1000.0);
     println!("decode_tokens={}", generated.len());
@@ -452,7 +480,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         println!(
             "generated_text={}",
             tokenizer
-                .decode(&generated)
+                .decode_generated(&generated)
                 .map_err(|error| format!("cannot decode generated tokens: {error}"))?
         );
     }

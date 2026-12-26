@@ -291,8 +291,7 @@ fn calibrated_real_projection_preserves_native_qif_model_quality() {
         for layer in 0..30 {
             assert_eq!(
                 cache.sequence_length(layer).unwrap(),
-                prompt.len() + tokens.len()
-                    - usize::from(tokens.last().copied() == config.eos_token_id)
+                prompt.len() + tokens.len() - 1
             );
         }
         assert_eq!(reader.cached_tensor_bytes(), 0);

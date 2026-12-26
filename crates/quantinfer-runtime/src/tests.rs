@@ -43,3 +43,21 @@ fn handles_subnormal_temperature_without_non_finite_sampling() {
     };
     assert_eq!(select_token(&logits, &config).unwrap(), 0);
 }
+
+#[test]
+fn sampler_advances_per_request_and_honors_multiple_stops() {
+    let config = GenerationConfig {
+        temperature: 1.0,
+        seed: 42,
+        ..Default::default()
+    }
+    .with_eos_ids(&[2, 3]);
+    let logits = Tensor::from_f32(vec![4], vec![0.; 4]).unwrap();
+    let sample = |i| super::select_token_at(&logits, &config, i).unwrap();
+    let sequence: Vec<_> = (0..32).map(sample).collect();
+    assert!(sequence.iter().any(|id| *id != sequence[0]));
+    for i in (0..32).rev() {
+        assert_eq!(sequence[i], sample(i));
+    }
+    assert!(config.is_eos(2) && config.is_eos(3) && !config.is_eos(1));
+}

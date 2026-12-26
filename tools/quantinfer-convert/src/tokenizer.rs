@@ -26,6 +26,8 @@ pub(crate) fn load_chat_config(path: &Path) -> Result<String, String> {
 }
 
 pub(crate) struct TokenizerMetadata {
+    pub(crate) sha256: String,
+    pub(crate) pre: Option<&'static str>,
     pub(crate) tokens: Vec<String>,
     pub(crate) merges: Vec<String>,
     pub(crate) bos_token_id: Option<usize>,
@@ -180,7 +182,16 @@ pub(crate) fn load_tokenizer_metadata(
     };
     let add_bos_token = matches_special(template.and_then(|items| items.first()), bos_token_id);
     let add_eos_token = matches_special(template.and_then(|items| items.last()), eos_token_id);
+    let pre = &root["pre_tokenizer"];
+    let smollm = pre["type"] == "Sequence"
+        && matches!(pre["pretokenizers"].as_array().map(Vec::as_slice),
+            Some([digits, bytes])
+                if digits["type"] == "Digits" && digits["individual_digits"] == true
+                && bytes["type"] == "ByteLevel" && bytes["add_prefix_space"] == false
+                && bytes["use_regex"] == true);
     Ok(TokenizerMetadata {
+        sha256: quantinfer_format::sha256_hex(tokenizer_json.as_bytes()),
+        pre: smollm.then_some("smollm"),
         tokens,
         merges,
         bos_token_id,
@@ -198,4 +209,33 @@ fn token_id_from_value(value: Option<&Value>) -> Option<usize> {
             .or_else(|| value.as_array()?.first()?.as_u64())
             .and_then(|id| usize::try_from(id).ok())
     })
+}
+
+pub(crate) fn generation_eos(json: &str, vocab_size: usize) -> Result<Vec<usize>, String> {
+    let doc: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    if !doc.is_object() {
+        return Err("generation configuration must be an object".into());
+    }
+    let Some(raw) = doc.get("eos_token_id").filter(|v| !v.is_null()) else {
+        return Ok(vec![]);
+    };
+    let values = raw
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(std::slice::from_ref(raw));
+    if values.is_empty() {
+        return Err("empty EOS list".into());
+    }
+    let mut ids = Vec::new();
+    for value in values {
+        let id = value
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n < vocab_size)
+            .ok_or("invalid EOS ID for model vocabulary")?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }

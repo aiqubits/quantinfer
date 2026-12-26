@@ -82,11 +82,12 @@ fn matches_smollm2_transformers_reference() {
         reader.metadata()["tokenizer.ggml.eos_token_id"],
         GgufValue::U32(golden.eos_token_id.try_into().unwrap())
     );
-    let tokenizer = GgufBpeTokenizer::new(
+    let tokenizer = GgufBpeTokenizer::new_with_pre(
         strings("tokenizer.ggml.tokens"),
         &strings("tokenizer.ggml.merges"),
         None,
         Some(golden.eos_token_id),
+        Some("smollm"),
     )
     .unwrap();
     let prompt = tokenizer.encode(&golden.prompt).unwrap();

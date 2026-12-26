@@ -354,20 +354,71 @@ fn check_file_budget(path: &Path, budget: Option<usize>) -> Result<()> {
     Ok(())
 }
 
+/// Resolve the complete stop set without allocating the BPE tables.
+pub fn load_eos_token_ids(reader: &GgufReader) -> Result<Vec<usize>> {
+    let primary = metadata_usize(reader, "tokenizer.ggml.eos_token_id")?;
+    let mut ids: Vec<_> = primary.into_iter().collect();
+    if let Some(data) = reader.metadata_value("quantinfer.generation.eos_token_ids")? {
+        let GgufValue::Array(values) = data else {
+            return Err(RuntimeError::InvalidInput("invalid EOS list".into()));
+        };
+        for entry in values {
+            let GgufValue::U32(value) = entry else {
+                return Err(RuntimeError::InvalidInput("invalid EOS ID".into()));
+            };
+            if !ids.contains(&(*value as usize)) {
+                ids.push(*value as usize);
+            }
+        }
+    } else if primary == Some(151645)
+        && metadata_string_optional(reader, "general.architecture")?.as_deref() == Some("qwen3")
+        && matches!(reader.metadata_value("tokenizer.ggml.tokens")?, Some(GgufValue::Array(tokens)) if matches!(tokens.get(151643), Some(GgufValue::String(v)) if v=="<|endoftext|>")
+        && matches!(tokens.get(151645), Some(GgufValue::String(v)) if v=="<|im_end|>"))
+    {
+        // Older Qwen3 artifacts only carried the tokenizer's primary EOS.
+        ids.push(151643);
+    }
+    Ok(ids)
+}
+
 pub fn load_gguf_tokenizer(reader: &GgufReader) -> Result<GgufBpeTokenizer> {
     let tokens = metadata_string_array(reader, "tokenizer.ggml.tokens")?;
     let merges = metadata_string_array_or_empty(reader, "tokenizer.ggml.merges")?;
-    let pre_tokenizer = metadata_string_optional(reader, "tokenizer.ggml.pre")?;
+    let mut pre_tokenizer = metadata_string_optional(reader, "tokenizer.ggml.pre")?;
+    if pre_tokenizer.is_none()
+        && metadata_string_optional(reader, "general.architecture")?.as_deref() == Some("qwen3")
+    {
+        pre_tokenizer = Some("qwen2".into());
+    }
     let bos_token_id = metadata_usize(reader, "tokenizer.ggml.bos_token_id")?;
     let eos_token_id = metadata_usize(reader, "tokenizer.ggml.eos_token_id")?;
-    GgufBpeTokenizer::new_with_pre(
+    let tokenizer = GgufBpeTokenizer::new_with_pre(
         tokens,
         &merges,
         bos_token_id,
         eos_token_id,
         pre_tokenizer.as_deref(),
     )
-    .map_err(|error| RuntimeError::InvalidInput(format!("cannot build GGUF tokenizer: {error}")))
+    .map_err(|error| RuntimeError::InvalidInput(format!("cannot build GGUF tokenizer: {error}")))?;
+    let Some(types) = reader.metadata_value("tokenizer.ggml.token_type")? else {
+        return Ok(tokenizer);
+    };
+    let GgufValue::Array(types) = types else {
+        return Err(RuntimeError::InvalidInput(
+            "expected token type array".into(),
+        ));
+    };
+    let kinds = types
+        .iter()
+        .map(|v| match v {
+            GgufValue::I32(n) => Ok(*n),
+            GgufValue::U32(n) if *n <= i32::MAX as u32 => Ok(*n as i32),
+            _ => Err(RuntimeError::InvalidInput("invalid token type".into())),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    tokenizer
+        .with_token_types(&kinds)
+        .map_err(|e| RuntimeError::InvalidInput(e.to_string()))
 }
 
 fn metadata_string_array(reader: &GgufReader, key: &str) -> Result<Vec<String>> {
@@ -422,4 +473,53 @@ fn metadata_usize(reader: &GgufReader, key: &str) -> Result<Option<usize>> {
             "GGUF metadata {key} must be an unsigned integer"
         ))),
     }
+}
+
+/// Check the CPU execution contract independently from container integrity.
+pub fn verify_dense_model(path: &Path) -> Result<()> {
+    let source = ModelSource::open(path)?;
+    let reader = source.open_reader(None)?;
+    let manifest = source
+        .package()
+        .map(|p| &p.manifest)
+        .or(reader.embedded_manifest());
+    let spec = CpuModel::spec_from_gguf(&reader, manifest)?;
+    let backend = resolve_backend(&reader, manifest).map_err(|error| {
+        RuntimeError::InvalidInput(format!("cannot resolve CPU execution provider: {error}"))
+    })?;
+    if load_eos_token_ids(&reader)?
+        .iter()
+        .any(|id| *id >= spec.vocabulary.size)
+    {
+        return Err(RuntimeError::InvalidInput(
+            "model EOS ID exceeds vocabulary".into(),
+        ));
+    }
+    if reader.metadata_value("tokenizer.ggml.tokens")?.is_some() {
+        use quantinfer_tokenizer::Tokenizer;
+        let tokenizer = load_gguf_tokenizer(&reader)?;
+        if tokenizer.vocab_size() > spec.vocabulary.size {
+            return Err(RuntimeError::InvalidInput(
+                "tokenizer exceeds model vocabulary".into(),
+            ));
+        }
+    }
+    super::load_chat_template(&reader)?;
+    let logits = match model_architecture(&reader, manifest)? {
+        "llama" => LlamaModel::probe_gguf(&backend, &reader)?,
+        "qwen3" => Qwen3Model::probe_gguf(&backend, &reader)?,
+        other => {
+            return Err(RuntimeError::InvalidInput(format!(
+                "unsupported architecture {other}"
+            )))
+        }
+    };
+    if logits.shape().dims() != [1, spec.vocabulary.size]
+        || !logits.as_f32()?.iter().all(|v| v.is_finite())
+    {
+        return Err(RuntimeError::InvalidInput(
+            "invalid model probe logits".into(),
+        ));
+    }
+    Ok(())
 }

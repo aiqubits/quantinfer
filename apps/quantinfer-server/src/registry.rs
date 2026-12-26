@@ -30,6 +30,7 @@ pub struct ServedModel {
     entry: ModelEntry,
     managed: bool,
     pub decoder: Arc<CpuModel>,
+    pub eos_ids: Vec<usize>,
     pub tokenizer: Option<GgufBpeTokenizer>,
     pub chat_template: Result<Option<HuggingFaceChatTemplate>, String>,
 }
@@ -105,7 +106,12 @@ impl ServedModel {
                 .attach_lora(adapter)
                 .map_err(|error| error.to_string())?;
         }
+        let eos_ids = quantinfer::cpu::load_eos_token_ids(&reader).map_err(|e| e.to_string())?;
+        if eos_ids.iter().any(|id| *id >= decoder.vocab_size()) {
+            return Err("invalid model EOS ID".into());
+        }
         Ok(Self {
+            eos_ids,
             entry,
             managed,
             decoder: Arc::new(decoder),

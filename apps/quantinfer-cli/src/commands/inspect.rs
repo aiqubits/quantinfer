@@ -45,7 +45,7 @@ fn input<'a>(options: &Options<'a>) -> Result<&'a str, String> {
 pub(crate) fn native(options: &Options<'_>, verify: bool) -> Result<(), String> {
     let input = input(options)?;
     let path = Path::new(input);
-    let report = if path.is_dir() {
+    let mut report = if path.is_dir() {
         if path.join("manifest.json").exists() {
             return Err("native QIF commands require a qif.json package without manifest.json; use inspect-gguf or verify-package for a manifest.json model package".into());
         }
@@ -73,6 +73,11 @@ pub(crate) fn native(options: &Options<'_>, verify: bool) -> Result<(), String> 
             verify,
         )
     };
+    if options.has("--model") {
+        quantinfer::cpu::verify_dense_model(path)
+            .map_err(|e| format!("model verification failed: {e}"))?;
+        report["model_verified"] = json!(true);
+    }
     if options.has("--json") {
         println!("{report}");
     } else {

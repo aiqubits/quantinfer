@@ -29,7 +29,7 @@ use state::AppState;
 async fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
@@ -69,6 +69,8 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         queue,
         metrics,
         context_length: settings.context_length,
+        kv_storage: settings.kv_storage,
+        preprocessing: Arc::new(tokio::sync::Semaphore::new(settings.maximum_requests)),
         request_timeout: settings.request_timeout,
         rate_limit: settings
             .requests_per_second

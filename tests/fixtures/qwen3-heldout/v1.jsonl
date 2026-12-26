@@ -1,0 +1,6 @@
+{"id":"zh","messages":[{"role":"user","content":"“南”的反义词是什么？只写一个汉字。"}],"expected":"北"}
+{"id":"math","messages":[{"role":"user","content":"Reply with the integer only. What is 23 plus 19?"}],"expected":"42"}
+{"id":"code","messages":[{"role":"user","content":"What does this Python code print? Return the number only.\n\ndef f(x):\n    return x * 3\nprint(f(4))"}],"expected":"12"}
+{"id":"chat","messages":[{"role":"user","content":"记住代号 PINE。"},{"role":"assistant","content":"好的。"},{"role":"user","content":"把刚才的代号改成小写，只写代号。"}],"expected":"pine"}
+{"id":"tool","messages":[{"role":"user","content":"Use the lookup tool to look up key cobalt."}],"tools":[{"type":"function","function":{"name":"lookup","description":"Look up a key","parameters":{"type":"object","properties":{"key":{"type":"string"}},"required":["key"]}}}],"expected":{"name":"lookup","arguments":{"key":"cobalt"}}}
+{"id":"long","messages":[{"role":"user","content":"Remember the tag MAPLE.\n{padding}\nWhat tag did I ask you to remember? Return only the tag."}],"padding":{"sentence":"A notebook is on the desk.\n","repeat":64},"expected":"MAPLE"}

@@ -120,11 +120,12 @@ fn run_variant(path_var: &str, dtype: GgmlType, baseline: &Baseline) -> Run {
         reader.metadata()["tokenizer.ggml.eos_token_id"],
         GgufValue::U32(baseline.eos_token_id.try_into().unwrap())
     );
-    let tokenizer = GgufBpeTokenizer::new(
+    let tokenizer = GgufBpeTokenizer::new_with_pre(
         strings("tokenizer.ggml.tokens"),
         &strings("tokenizer.ggml.merges"),
         None,
         Some(baseline.eos_token_id),
+        Some("qwen2"),
     )
     .unwrap();
     let chat = Qwen3ChatTemplate
@@ -187,8 +188,7 @@ fn run_variant(path_var: &str, dtype: GgmlType, baseline: &Baseline) -> Run {
         })
         .unwrap();
         assert_eq!(tokens, streamed);
-        let eos = tokens.last() == config.eos_token_id.as_ref();
-        let cached = prompt.len() + tokens.len() - usize::from(eos);
+        let cached = prompt.len() + tokens.len() - 1;
         for layer in 0..model.config.num_hidden_layers {
             assert_eq!(cache.sequence_length(layer).unwrap(), cached);
         }

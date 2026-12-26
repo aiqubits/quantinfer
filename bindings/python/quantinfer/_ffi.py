@@ -59,6 +59,8 @@ def load_library(path):
             [c.c_void_p, tokens, c.c_size_t, c.POINTER(GenerationOptions), tokens, c.c_size_t, count],
         ),
     }
+    if hasattr(library, "quantinfer_decode_generated"):
+        signatures["quantinfer_decode_generated"] = signatures["quantinfer_detokenize"]
     for name, (result, arguments) in signatures.items():
         _function(library, name, result, arguments)
     return library
