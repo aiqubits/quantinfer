@@ -120,11 +120,12 @@ fn run_variant(path_var: &str, dtype: GgmlType, baseline: &Baseline) -> Run {
         reader.metadata()["tokenizer.ggml.eos_token_id"],
         GgufValue::U32(baseline.eos_token_id.try_into().unwrap())
     );
-    let tokenizer = GgufBpeTokenizer::new(
+    let tokenizer = GgufBpeTokenizer::new_with_pre(
         strings("tokenizer.ggml.tokens"),
         &strings("tokenizer.ggml.merges"),
         None,
         Some(baseline.eos_token_id),
+        Some("qwen2"),
     )
     .unwrap();
     let chat = Qwen3ChatTemplate

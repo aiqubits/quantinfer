@@ -82,6 +82,10 @@ mod tests {
                     "vocab": {"h": 0, "i": 1, "hi": 2},
                     "merges": [["h", "i"]]
                 },
+                "pre_tokenizer": {"type": "Sequence", "pretokenizers": [
+                    {"type": "Digits", "individual_digits": true},
+                    {"type": "ByteLevel", "add_prefix_space": false, "use_regex": true}
+                ]},
                 "added_tokens": [{"id": 3, "content": "<|im_end|>", "special": true}]
             }"#,
         )
@@ -94,6 +98,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         assert_eq!(metadata.tokens, vec!["h", "i", "hi", "<|im_end|>"]);
         assert_eq!(metadata.merges, vec!["h i"]);
+        assert_eq!(metadata.pre, Some("smollm"));
         assert_eq!(metadata.eos_token_id, Some(3));
     }
 

@@ -54,10 +54,16 @@ pub(crate) fn run() {
             }
         })
         .collect::<Vec<_>>();
-    let tokenizer = GgufBpeTokenizer::new(tokens, &merges, None, None).expect("build tokenizer");
     let golden: Value =
         serde_json::from_str(&fs::read_to_string(golden_path).expect("read golden vectors"))
             .expect("parse golden vectors");
+    let pre = match golden["model_id"].as_str() {
+        Some("Qwen/Qwen3-0.6B") => Some("qwen2"),
+        Some("HuggingFaceTB/SmolLM2-135M") => Some("smollm"),
+        _ => None,
+    };
+    let tokenizer =
+        GgufBpeTokenizer::new_with_pre(tokens, &merges, None, None, pre).expect("build tokenizer");
     for vector in golden["vectors"].as_array().expect("golden vectors array") {
         let text = vector["text"].as_str().unwrap();
         let expected = vector["token_ids"]

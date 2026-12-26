@@ -27,6 +27,7 @@ pub(crate) fn load_chat_config(path: &Path) -> Result<String, String> {
 
 pub(crate) struct TokenizerMetadata {
     pub(crate) sha256: String,
+    pub(crate) pre: Option<&'static str>,
     pub(crate) tokens: Vec<String>,
     pub(crate) merges: Vec<String>,
     pub(crate) bos_token_id: Option<usize>,
@@ -181,8 +182,16 @@ pub(crate) fn load_tokenizer_metadata(
     };
     let add_bos_token = matches_special(template.and_then(|items| items.first()), bos_token_id);
     let add_eos_token = matches_special(template.and_then(|items| items.last()), eos_token_id);
+    let pre = &root["pre_tokenizer"];
+    let smollm = pre["type"] == "Sequence"
+        && matches!(pre["pretokenizers"].as_array().map(Vec::as_slice),
+            Some([digits, bytes])
+                if digits["type"] == "Digits" && digits["individual_digits"] == true
+                && bytes["type"] == "ByteLevel" && bytes["add_prefix_space"] == false
+                && bytes["use_regex"] == true);
     Ok(TokenizerMetadata {
         sha256: quantinfer_format::sha256_hex(tokenizer_json.as_bytes()),
+        pre: smollm.then_some("smollm"),
         tokens,
         merges,
         bos_token_id,

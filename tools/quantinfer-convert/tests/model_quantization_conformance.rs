@@ -1,15 +1,16 @@
 #![cfg(any(feature = "gptq", feature = "awq", feature = "autoround"))]
 
 use quantinfer::{
-    cpu::{CpuModel, ModelSource},
+    cpu::{load_gguf_tokenizer, CpuModel, ModelSource},
     runtime::{generate_stream, DecoderModel, GenerationConfig, StreamControl},
+    tokenizer::Tokenizer,
 };
 use quantinfer_format::{qif, sha256_hex, GgmlType};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, time::Instant};
 
 // Pinned SmolLM2 F32 GGUF with token types, tokenizer digest and stop IDs.
-const SOURCE_SHA: &str = "5d91b1e3b6915832e917f1026721ecd747a958129ec0d3e4432ba9e3963ec124";
+const SOURCE_SHA: &str = "d2724edfd86403e99780b86c02c6851ee46ddd40a0bf4522f950a8fc125efe76";
 // Independent Hugging Face tokenizers 0.22.1, add_special_tokens=False.
 const CALIBRATION_IDS: &str = "db2c4f27164f462a21e5d7282a3161f091668e9fd1b220e00c3546742a05d1be";
 const VALIDATION_IDS: &str = "164516bbed633429fa69e9f06c2017fe617807ce8bb731105998a2140d424a7c";
@@ -77,6 +78,13 @@ fn whole_model(algorithm: &str) {
         let bytes = fs::read(&input).unwrap();
         assert_eq!(sha256_hex(&bytes), SOURCE_SHA);
         let reader = quantinfer_format::GgufReader::open(bytes).unwrap();
+        assert_eq!(
+            load_gguf_tokenizer(&reader)
+                .unwrap()
+                .encode("code.\n\nvalues  42!\n中文")
+                .unwrap(),
+            [4635, 30, 198, 198, 6347, 256, 36, 34, 17, 198, 28589, 29184]
+        );
         let model = CpuModel::from_gguf(&reader, None, None).unwrap();
         let logits = model
             .forward(&tokens, &mut model.new_cache(64).unwrap())

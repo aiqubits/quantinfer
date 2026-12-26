@@ -94,8 +94,9 @@ old results from reruns at the candidate commit.
 ### SmolLM2 calibration input
 
 The pinned SmolLM2-135M F32 GGUF now contains the tokenizer hash, token types,
-BOS/EOS insertion flags and stop IDs. The previous file hash began with
-`2549efaf` and the new one begins with `5d91b1e3`. Both have the same 272
+BOS/EOS insertion flags, pre-tokenizer and stop IDs. The SmolLM pre-tokenizer
+isolates digits before applying GPT-2 byte-level splitting. The previous file
+hash began with `2549efaf` and the new one begins with `d2724edf`. Both have the same 272
 tensor descriptors and identical tensor payloads. The full file digest and
 the numeric calibration and validation digests are checked separately.
 To reproduce the latter, load the pinned `tokenizer.json` with Hugging Face
