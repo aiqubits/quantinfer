@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "tests/fixtures/qwen3-quality/**"
+      - "tests/fixtures/qwen3-heldout/**"
+      - "tests/conformance/qwen3_heldout.py"
       - "tests/conformance/qwen3_task_reference.py"
       - "crates/quantinfer/**"
       - "crates/quantinfer-core/**"
@@ -147,6 +149,11 @@ jobs:
           set -euo pipefail
           cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_task_quality \
             qwen3_public_tasks -- --ignored --nocapture | tee public-quality.log
+      - name: Record held-out multilingual generation diagnostics separately
+        run: |
+          cargo build --release --locked -p quantinfer-server --features cpu-simd
+          python3 tests/conformance/qwen3_heldout.py --server target/release/quantinfer-server \
+            --model model.qif --output generation-heldout.json
       - name: Reject impossible and exhausted mixed policies without publishing
         if: matrix.variant == 'mixed'
         shell: bash
@@ -174,6 +181,7 @@ jobs:
           name: qwen3-public-quality-${{ matrix.variant }}
           path: |
             task-quality.json
+            generation-heldout.json
             mixed-selection.json
             mixed-policy.json
             mixed-selection.log

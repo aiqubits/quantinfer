@@ -630,6 +630,12 @@ jobs:
         run: |
           python tests/conformance/autoround_reference.py --check tests/golden/autoround-signed-profile.json \
             --output qwen3-autoround-reference.json
+      - name: Compare Qwen3 tokenization, truncation and calibration inputs with the pinned reference
+        run: |
+          set -euo pipefail
+          python -m pip install 'tokenizers==0.22.1' 'jinja2==3.1.6'
+          cargo build --release --locked -p quantinfer-convert -p quantinfer-cli -p quantinfer-server -p quantinfer-c
+          python tests/conformance/generation_contract.py --bin target/release --qwen3 qwen3 | tee generation-contract.log
       - name: Convert and inspect F32, Q8_0 and Q4_0 GGUF using the original command
         run: |
           cargo build --release --locked -p quantinfer-convert -p quantinfer-cli
@@ -852,6 +858,7 @@ jobs:
             qwen3-awq-reference.json
             qwen3-autoround-reference.json
             qwen3-conformance.log
+            generation-contract.log
             qwen3-native-qif-quality.*
             qwen3-scope.json
             qwen3-memory-audit.*
