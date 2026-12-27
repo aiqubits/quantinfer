@@ -194,3 +194,93 @@ fn k_quant_keeps_values_resolvable_by_subnormal_f16_scales() {
         );
     }
 }
+
+#[test]
+fn affine_k_calibration_preserves_or_improves_every_serialized_block() {
+    use crate::ImatrixKProvider;
+    use quantinfer_core::{QuantizationAxis, QuantizationScheme};
+    let mut state = 123u32;
+    let mut random = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state as i32 as f32 / i32::MAX as f32
+    };
+    let importance = std::array::from_fn::<_, 768, _>(|i| match i {
+        0..256 => random().abs().powi(4),
+        256..512 if i % 32 != 0 && i >= 288 => 1.,
+        _ => 0.,
+    });
+    let input = Tensor::from_f32(
+        vec![768, 32],
+        (0..768 * 32)
+            .map(|i| {
+                let channel = i % 768;
+                if (256..512).contains(&channel) && channel % 32 == 0 {
+                    -10.0
+                } else {
+                    (random() + ((i / 768) % 3) as f32 - 1.) * 0.02
+                }
+            })
+            .collect(),
+    )
+    .unwrap();
+    for native in [
+        &NativeQ4KProvider as &dyn QuantizationProvider,
+        &NativeQ5KProvider,
+    ] {
+        let calibrated = ImatrixKProvider::new(native.scheme(), &importance).unwrap();
+        let descriptor = calibrated
+            .storage_descriptor(input.shape().clone())
+            .unwrap();
+        assert_eq!(descriptor.quantization_axis, QuantizationAxis::Axis(0));
+        let decode =
+            |p: &dyn QuantizationProvider| p.dequantize(&p.quantize(&input).unwrap()).unwrap();
+        let control = decode(native);
+        let candidate = decode(&calibrated);
+        let mut total = [0.; 2];
+        for (i, weights) in input
+            .as_f32()
+            .unwrap()
+            .as_chunks::<256>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let offset = i * 256;
+            let channels = &importance[offset % 768..offset % 768 + 256];
+            let error = |data: &Tensor| {
+                weights
+                    .iter()
+                    .zip(channels)
+                    .zip(&data.as_f32().unwrap()[offset..offset + 256])
+                    .map(|((&x, &w), &y)| f64::from(w) * (f64::from(y) - f64::from(x)).powi(2))
+                    .sum::<f64>()
+            };
+            let (before, after) = (error(&control), error(&candidate));
+            assert!(after <= before);
+            if i % 3 == 2 {
+                assert_eq!(
+                    control.as_f32().unwrap()[offset..offset + 256],
+                    candidate.as_f32().unwrap()[offset..offset + 256]
+                );
+            }
+            if i % 3 == 0 {
+                total[0] += before;
+                total[1] += after;
+            }
+        }
+        assert!(total[1] < total[0] * 0.95, "weighted loss {total:?}");
+        eprintln!("{:?} weighted loss {total:?}", native.scheme());
+        assert!(calibrated
+            .quantize(&input.clone().reshape(vec![256, 96]).unwrap())
+            .is_err());
+        for invalid in [
+            vec![1.; 32],
+            vec![0.; 256],
+            vec![-1.; 256],
+            vec![f32::NAN; 256],
+        ] {
+            assert!(ImatrixKProvider::new(native.scheme(), &invalid).is_err());
+        }
+    }
+    assert!(ImatrixKProvider::new(QuantizationScheme::Q6_K, &importance).is_err());
+}

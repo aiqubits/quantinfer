@@ -30,7 +30,15 @@ def verified_integer(directory, revision, model_sha, dtype):
     if (candidate['variant'] != f'{dtype}_integer' or candidate['source_commit'] != revision
             or candidate['artifact_sha256'] != model_sha):
         raise ValueError('quality evidence does not cover this source, format and GGUF')
-    return dict(mode='integer', control_sha256=digest(directory / 'control.json'),
+    calibration = directory / 'imatrix.sha256'
+    metadata = {}
+    if calibration.is_file():
+        fields = calibration.read_text().split()
+        if (dtype not in ('q4_k', 'q5_k') or len(fields) != 2 or fields[1] != 'imatrix.json'
+                or len(fields[0]) != 64 or any(c not in '0123456789abcdef' for c in fields[0])):
+            raise ValueError('invalid calibrated K identity')
+        metadata['imatrix_sha256'] = fields[0]
+    return dict(mode='integer', **metadata, control_sha256=digest(directory / 'control.json'),
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'])
 

@@ -1,10 +1,13 @@
 use half::f16;
 use quantinfer_core::{
     Q4_0Block, QuantizationAxis, QuantizationScheme, QuantizedTensor4, Shape, Tensor,
-    TensorStorageDescriptor, OUTPUT_ROWS_LAYOUT, Q4_0_BLOCK_SIZE,
+    TensorStorageDescriptor, OUTPUT_ROWS_LAYOUT, Q4_0_BLOCK_SIZE, Q4_K_BLOCK_SIZE,
 };
 
-use crate::{NativeQ4_0Provider, QuantizationError, QuantizationProvider, QuantizedData, Result};
+use crate::{
+    NativeQ4KProvider, NativeQ4_0Provider, NativeQ5KProvider, QuantizationError,
+    QuantizationProvider, QuantizedData, Result,
+};
 
 /// Calibrate an output-row matrix using mean-square input activations.
 /// The logical tensor shape is [input, output]. Data is stored by output row.
@@ -14,25 +17,30 @@ pub struct ImatrixQ4_0Provider<'a> {
 
 impl<'a> ImatrixQ4_0Provider<'a> {
     pub fn new(importance: &'a [f32]) -> Result<Self> {
-        if !importance.len().is_multiple_of(Q4_0_BLOCK_SIZE)
-            || !importance.iter().any(|&weight| weight > 0.0)
-            || importance
-                .iter()
-                .any(|&weight| !weight.is_finite() || weight < 0.0)
-        {
-            return Err(invalid("imatrix weights must be finite, nonnegative, positive in at least one channel, and block aligned"));
-        }
+        validate_importance(importance, Q4_0_BLOCK_SIZE)?;
         Ok(Self { importance })
     }
+}
 
-    fn check_shape(&self, shape: &Shape) -> Result<()> {
-        if !matches!(shape.dims(), [width, _] if *width == self.importance.len()) {
-            return Err(invalid(
-                "imatrix channel count must match the matrix input width",
-            ));
-        }
-        Ok(())
+fn validate_importance(importance: &[f32], block_size: usize) -> Result<()> {
+    if !importance.len().is_multiple_of(block_size)
+        || !importance.iter().any(|&weight| weight > 0.0)
+        || importance
+            .iter()
+            .any(|&weight| !weight.is_finite() || weight < 0.0)
+    {
+        return Err(invalid("imatrix weights must be finite, nonnegative, positive in at least one channel, and block aligned"));
     }
+    Ok(())
+}
+
+fn check_shape(shape: &Shape, importance: &[f32]) -> Result<()> {
+    if !matches!(shape.dims(), [width, _] if *width == importance.len()) {
+        return Err(invalid(
+            "imatrix channel count must match the matrix input width",
+        ));
+    }
+    Ok(())
 }
 
 impl QuantizationProvider for ImatrixQ4_0Provider<'_> {
@@ -41,7 +49,7 @@ impl QuantizationProvider for ImatrixQ4_0Provider<'_> {
     }
 
     fn storage_descriptor(&self, shape: Shape) -> Result<TensorStorageDescriptor> {
-        self.check_shape(&shape)?;
+        check_shape(&shape, self.importance)?;
         let mut descriptor = NativeQ4_0Provider.storage_descriptor(shape)?;
         descriptor.physical_layout = OUTPUT_ROWS_LAYOUT.to_owned();
         descriptor.quantization_axis = QuantizationAxis::Axis(0);
@@ -49,7 +57,7 @@ impl QuantizationProvider for ImatrixQ4_0Provider<'_> {
     }
 
     fn validate(&self, input: &Tensor) -> Result<()> {
-        self.check_shape(input.shape())?;
+        check_shape(input.shape(), self.importance)?;
         if input.as_f32()?.iter().any(|value| !value.is_finite()) {
             return Err(invalid(
                 "imatrix quantization requires finite source weights",
@@ -85,6 +93,61 @@ impl QuantizationProvider for ImatrixQ4_0Provider<'_> {
 
     fn export_layout(&self) -> &'static str {
         NativeQ4_0Provider.export_layout()
+    }
+}
+
+/// Calibrate GGML affine K blocks on the input channels of each output row.
+/// Native Q4_K/Q5_K remain available for uncalibrated conversion.
+pub struct ImatrixKProvider<'a> {
+    importance: &'a [f32],
+    native: &'static dyn QuantizationProvider,
+}
+
+impl<'a> ImatrixKProvider<'a> {
+    pub fn new(scheme: QuantizationScheme, importance: &'a [f32]) -> Result<Self> {
+        let native: &dyn QuantizationProvider = match scheme {
+            QuantizationScheme::Q4_K => &NativeQ4KProvider,
+            QuantizationScheme::Q5_K => &NativeQ5KProvider,
+            _ => return Err(invalid("affine K calibration requires Q4_K or Q5_K")),
+        };
+        validate_importance(importance, Q4_K_BLOCK_SIZE)?;
+        Ok(Self { importance, native })
+    }
+}
+
+impl QuantizationProvider for ImatrixKProvider<'_> {
+    fn scheme(&self) -> QuantizationScheme {
+        self.native.scheme()
+    }
+    fn storage_descriptor(&self, shape: Shape) -> Result<TensorStorageDescriptor> {
+        check_shape(&shape, self.importance)?;
+        let mut descriptor = self.native.storage_descriptor(shape)?;
+        descriptor.physical_layout = OUTPUT_ROWS_LAYOUT.to_owned();
+        descriptor.quantization_axis = QuantizationAxis::Axis(0);
+        Ok(descriptor)
+    }
+    fn validate(&self, input: &Tensor) -> Result<()> {
+        check_shape(input.shape(), self.importance)?;
+        self.native.validate(input)
+    }
+    fn quantize(&self, input: &Tensor) -> Result<QuantizedData> {
+        check_shape(input.shape(), self.importance)?;
+        let weights = Some(self.importance);
+        match self.scheme() {
+            QuantizationScheme::Q4_K => {
+                crate::schemes::q4_k::quantize_weighted(input, weights).map(QuantizedData::Q4_K)
+            }
+            QuantizationScheme::Q5_K => {
+                crate::schemes::q5_k::quantize_weighted(input, weights).map(QuantizedData::Q5_K)
+            }
+            _ => unreachable!("validated affine K type"),
+        }
+    }
+    fn dequantize(&self, input: &QuantizedData) -> Result<Tensor> {
+        self.native.dequantize(input)
+    }
+    fn export_layout(&self) -> &'static str {
+        self.native.export_layout()
     }
 }
 

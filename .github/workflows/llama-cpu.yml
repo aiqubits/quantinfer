@@ -12,6 +12,9 @@ on:
       service_only:
         type: boolean
         default: false
+      k_imatrix:
+        type: boolean
+        default: false
       paired_quality:
         type: boolean
         required: true
@@ -58,6 +61,7 @@ jobs:
     timeout-minutes: 340
     env:
       QUALITY_RUN: ${{ inputs.paired_quality && github.run_id || inputs.vnni_quality_run }}
+      K_IMATRIX: ${{ inputs.k_imatrix || false }}
       INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' || false }}
       DTYPE: ${{ inputs.dtype }}
       MAX_PROMPT: ${{ inputs.max_prompt }}
@@ -165,13 +169,15 @@ jobs:
           if [[ "$INTEGER" == true ]]; then
             options+=(--integer-quality quality)
           elif [[ -n "$QUALITY_RUN" ]]; then
+            options+=(--vnni-quality quality)
+          fi
+          if [[ "$K_IMATRIX" == true || ( -n "$QUALITY_RUN" && "$INTEGER" != true ) ]]; then
             "${convert[@]}" --output calibration-f32.qif
             target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
               --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
             rm -- calibration-f32.qif
             test "$(sha256sum imatrix.json)" = "$(cat quality/imatrix.sha256)"
             extra=(--imatrix imatrix.json)
-            options+=(--vnni-quality quality)
           fi
           "${convert[@]}" --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
             "${extra[@]}" --output model.gguf

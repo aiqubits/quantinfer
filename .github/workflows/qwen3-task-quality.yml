@@ -8,6 +8,10 @@ on:
         type: choice
         options: [standard, extended]
         default: standard
+      k_imatrix:
+        description: Calibrate a single Q4_K or Q5_K integer pair on WikiText validation
+        type: boolean
+        default: false
       integer_only:
         description: Paired GGML strict and AVX2 integer activations for selected projection formats
         type: choice
@@ -89,6 +93,7 @@ jobs:
           python-version: '3.12'
       - name: Require a manual main activation pair for performance comparisons
         if: >-
+          inputs.k_imatrix && inputs.integer_only != 'q4_k' && inputs.integer_only != 'q5_k' ||
           (inputs.max_prompt == '4096' || inputs.max_prompt == '8192') && !inputs.compare_cpu ||
           inputs.online_attention && (github.ref != 'refs/heads/main' || !inputs.vnni_imatrix ||
           inputs.compare_service || inputs.integer_only != 'none' || inputs.kv_q8 || inputs.vnni_only) ||
@@ -184,7 +189,7 @@ jobs:
         shell: bash
         env:
           VARIANT: ${{ matrix.variant }}
-          CALIBRATE: ${{ matrix.variant == 'q4_ggml' || matrix.variant == 'q4_q8_kv' || inputs.vnni_imatrix }}
+          CALIBRATE: ${{ matrix.variant == 'q4_ggml' || matrix.variant == 'q4_q8_kv' || inputs.vnni_imatrix || inputs.k_imatrix }}
         run: |
           set -euo pipefail
           convert=(target/release/quantinfer-convert --config qwen3/config.json \
@@ -197,15 +202,14 @@ jobs:
             rm -- calibration-f32.qif
             sha256sum imatrix.json > imatrix.sha256
           fi
-          if [[ "$VARIANT" == *_integer ]]; then
-            "${convert[@]}" --quantize "${VARIANT%_integer}" --output-format gguf --gguf-layout ggml \
-              --tokenizer-pre qwen2 --output model.gguf
-          elif [[ "$VARIANT" == q4_vnni || "$VARIANT" == q4_ggml || "$VARIANT" == q4_q8_kv ]]; then
+          if [[ "$VARIANT" == *_integer || "$VARIANT" == q4_vnni || "$VARIANT" == q4_ggml || "$VARIANT" == q4_q8_kv ]]; then
             extra=()
+            dtype=q4_0
+            if [[ "$VARIANT" == *_integer ]]; then dtype=${VARIANT%_integer}; fi
             if [[ "$CALIBRATE" == true ]]; then
               extra=(--imatrix imatrix.json)
             fi
-            "${convert[@]}" --quantize q4_0 --output-format gguf --gguf-layout ggml \
+            "${convert[@]}" --quantize "$dtype" --output-format gguf --gguf-layout ggml \
               --tokenizer-pre qwen2 "${extra[@]}" --output model.gguf
           elif [[ "$VARIANT" == mixed ]]; then
             python3 - <<'PY'
@@ -310,6 +314,7 @@ jobs:
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: ${{ matrix.dtype }}
+      k_imatrix: ${{ inputs.k_imatrix }}
       max_prompt: ${{ inputs.max_prompt }}
       paired_quality: true
       accept: true

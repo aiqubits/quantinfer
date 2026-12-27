@@ -15,8 +15,8 @@ use quantinfer_format::{
     TensorManifest, GGML_OUTPUT_ROWS_LAYOUT,
 };
 use quantinfer_quant::{
-    FloatProvider, ImatrixQ4_0Provider, NativeQ4KProvider, NativeQ4_0Provider, NativeQ5KProvider,
-    NativeQ6KProvider, QuantizationProvider, QuantizedData,
+    FloatProvider, ImatrixKProvider, ImatrixQ4_0Provider, NativeQ4KProvider, NativeQ4_0Provider,
+    NativeQ5KProvider, NativeQ6KProvider, QuantizationProvider, QuantizedData,
 };
 use serde_json::Value;
 
@@ -223,8 +223,16 @@ pub(crate) fn run() -> Result<(), String> {
         .any(|argument| argument == "--imatrix")
         .then(|| required_path(&arguments, "--imatrix"))
         .transpose()?;
-    if imatrix_path.is_some() && (!ggml_layout || quantization != QuantizationScheme::Q4_0) {
-        return Err("--imatrix requires --gguf-layout ggml and --quantize q4_0".to_owned());
+    if imatrix_path.is_some()
+        && (!ggml_layout
+            || !matches!(
+                quantization,
+                QuantizationScheme::Q4_0 | QuantizationScheme::Q4_K | QuantizationScheme::Q5_K
+            ))
+    {
+        return Err(
+            "--imatrix requires --gguf-layout ggml and --quantize q4_0, q4_k or q5_k".to_owned(),
+        );
     }
     let q8_provider = q8_provider(use_ggml)?;
 
@@ -583,30 +591,38 @@ pub(crate) fn run() -> Result<(), String> {
                 "actual":"f32","reason":"block alignment","width":quantizable_width,"required_multiple":block_size}));
         }
         let importance =
-            if let (Some(weights), QuantizationScheme::Q4_0) = (&mut imatrix, scheme) {
+            if let (
+                Some(weights),
+                QuantizationScheme::Q4_0 | QuantizationScheme::Q4_K | QuantizationScheme::Q5_K,
+            ) = (&mut imatrix, scheme)
+            {
                 Some(weights.remove(output_name).ok_or_else(|| {
                     format!("imatrix has no input channel weights for {output_name}")
                 })?)
             } else {
                 None
             };
-        let calibrated = importance
-            .as_deref()
-            .map(ImatrixQ4_0Provider::new)
-            .transpose()
-            .map_err(|error| format!("invalid imatrix weights for {output_name}: {error}"))?;
-        let provider: &dyn QuantizationProvider = match scheme {
-            QuantizationScheme::None => &FloatProvider,
-            QuantizationScheme::Q8_0 => q8_provider,
-            QuantizationScheme::Q4_0 => match &calibrated {
-                Some(provider) => provider,
-                None => &NativeQ4_0Provider,
-            },
-            QuantizationScheme::Q4_K => &NativeQ4KProvider,
-            QuantizationScheme::Q5_K => &NativeQ5KProvider,
-            QuantizationScheme::Q6_K => &NativeQ6KProvider,
-            QuantizationScheme::Mixed => {
-                unreachable!("mixed precision must select a tensor scheme")
+        let calibrated: Box<dyn QuantizationProvider + '_>;
+        let provider: &dyn QuantizationProvider = if let Some(weights) = importance.as_deref() {
+            let invalid = |error| format!("invalid imatrix weights for {output_name}: {error}");
+            calibrated = match scheme {
+                QuantizationScheme::Q4_0 => {
+                    Box::new(ImatrixQ4_0Provider::new(weights).map_err(invalid)?)
+                }
+                _ => Box::new(ImatrixKProvider::new(scheme, weights).map_err(invalid)?),
+            };
+            calibrated.as_ref()
+        } else {
+            match scheme {
+                QuantizationScheme::None => &FloatProvider,
+                QuantizationScheme::Q8_0 => q8_provider,
+                QuantizationScheme::Q4_0 => &NativeQ4_0Provider,
+                QuantizationScheme::Q4_K => &NativeQ4KProvider,
+                QuantizationScheme::Q5_K => &NativeQ5KProvider,
+                QuantizationScheme::Q6_K => &NativeQ6KProvider,
+                QuantizationScheme::Mixed => {
+                    unreachable!("mixed precision must select a tensor scheme")
+                }
             }
         };
         let mut descriptor = provider

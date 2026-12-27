@@ -57,13 +57,44 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
         .concat(),
     )
     .unwrap();
-    for (dtype, file_type, provider) in [
-        ("q4_k", 14, &NativeQ4KProvider as &dyn QuantizationProvider),
-        ("q5_k", 16, &NativeQ5KProvider),
-        ("q6_k", 18, &NativeQ6KProvider),
+    let imatrix = root.path().join("imatrix.json");
+    let mut channels = serde_json::Map::new();
+    for name in [
+        "attn_q",
+        "attn_k",
+        "attn_v",
+        "attn_output",
+        "ffn_gate",
+        "ffn_up",
+        "ffn_down",
     ] {
-        let output = root.path().join(format!("{dtype}.gguf"));
-        let result = Command::new(env!("CARGO_BIN_EXE_quantinfer-convert"))
+        let k = if name == "ffn_down" { 512 } else { 256 };
+        channels.insert(
+            format!("blk.0.{name}.weight"),
+            serde_json::json!((0..k)
+                .map(|i| if i % 7 == 0 { 10. } else { 1. })
+                .collect::<Vec<_>>()),
+        );
+    }
+    fs::write(&imatrix, serde_json::to_vec(&channels).unwrap()).unwrap();
+    for (dtype, file_type, provider, calibrate) in [
+        (
+            "q4_k",
+            14,
+            &NativeQ4KProvider as &dyn QuantizationProvider,
+            false,
+        ),
+        ("q5_k", 16, &NativeQ5KProvider, false),
+        ("q4_k", 14, &NativeQ4KProvider, true),
+        ("q5_k", 16, &NativeQ5KProvider, true),
+        ("q6_k", 18, &NativeQ6KProvider, false),
+    ] {
+        let output = root.path().join(format!("{dtype}-{calibrate}.gguf"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_quantinfer-convert"));
+        if calibrate {
+            cmd.arg("--imatrix").arg(&imatrix);
+        }
+        let result = cmd
             .arg("--config")
             .arg(&config)
             .arg("--weights")
@@ -95,6 +126,13 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
             Some(&GgufValue::U32(file_type))
         );
         assert!(reader.uses_ggml_output_rows().unwrap());
+        assert_eq!(
+            reader
+                .metadata_value("quantinfer.quantization.imatrix_sha256")
+                .unwrap()
+                .is_some(),
+            calibrate
+        );
         for (name, seed, k, n) in [
             ("blk.0.ffn_gate.weight", 10, 256, 512),
             ("blk.0.ffn_down.weight", 12, 512, 256),
@@ -105,6 +143,20 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
                 _ => QuantizedData::Q6_K(reader.tensor_q6_k(name).unwrap()),
             };
             assert_eq!(data.shape().dims(), [k, n]);
+            if calibrate {
+                let weights = (0..k)
+                    .map(|i| if i % 7 == 0 { 10. } else { 1. })
+                    .collect::<Vec<_>>();
+                let encoder =
+                    quantinfer_quant::ImatrixKProvider::new(provider.scheme(), &weights).unwrap();
+                let tensor = quantinfer_core::Tensor::from_f32(
+                    vec![k, n],
+                    (0..k * n).map(|i| value(seed, i)).collect(),
+                )
+                .unwrap();
+                assert_eq!(data, encoder.quantize(&tensor).unwrap());
+                assert_ne!(data, provider.quantize(&tensor).unwrap());
+            }
             let decoded = provider.dequantize(&data).unwrap();
             // HF rows are [output,input]; GGML keeps those payload rows even
             // though its descriptor dimension vector is [input,output].

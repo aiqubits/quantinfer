@@ -10,7 +10,7 @@ mod providers;
 mod schemes;
 mod types;
 
-pub use imatrix::ImatrixQ4_0Provider;
+pub use imatrix::{ImatrixKProvider, ImatrixQ4_0Provider};
 pub use mixed_precision::{
     measure_linear_precision_candidates, optimize_mixed_precision, OptimizedPrecisionPlan,
     PrecisionCandidate, PrecisionGroup, PrecisionMeasurements, PrecisionSearchLimits,

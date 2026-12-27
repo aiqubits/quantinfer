@@ -147,6 +147,14 @@ class IntegerEvidenceTests(unittest.TestCase):
                 for mode, name in [('ggml', 'control.json'), ('integer', 'task-quality.json')]:
                     (root / name).write_text(json.dumps(dict(common, variant=f'{dtype}_{mode}')))
                 self.assertEqual(verified_integer(root, 'abc', 'sha', dtype)['mode'], 'integer')
+                imatrix = root / 'imatrix.sha256'
+                imatrix.write_text('a' * 64 + '  imatrix.json\n')
+                if dtype in ('q4_k', 'q5_k'):
+                    self.assertEqual(verified_integer(root, 'abc', 'sha', dtype)['imatrix_sha256'], 'a'*64)
+                    imatrix.write_text('malformed')
+                with self.assertRaises(ValueError):
+                    verified_integer(root, 'abc', 'sha', dtype)
+                imatrix.unlink()
                 wrong = 'q5_k' if dtype != 'q5_k' else 'q8_0'
                 for args in [('xyz', 'sha', dtype), ('abc', 'other', dtype), ('abc', 'sha', wrong),
                              ('abc', 'sha', 'q4_0'), ('abc', 'sha', 'f32')]:

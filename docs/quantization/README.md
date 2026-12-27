@@ -23,7 +23,7 @@ Each token contributes one observation. The default context limit is
 512 tokens or the model limit if it is smaller. The collector rejects
 oversized prompts and writes the output only after all samples succeed.
 
-## Importance-weighted Q4_0
+## Importance-weighted GGML projections
 
 For a Llama or Qwen3 checkpoint exported with GGML output rows, supply
 `--imatrix IMATRIX.gguf` with `--gguf-layout ggml --quantize q4_0`.
@@ -49,6 +49,16 @@ The converter evaluates several clipping points for each Q4_0 block and
 keeps the scale with the smallest weighted reconstruction error. It
 records the SHA-256 of the calibration input in the GGUF metadata. The
 result uses the standard packed Q4_0 format.
+
+For GGML Q4_K and Q5_K, use the same command with `--quantize q4_k` or
+`--quantize q5_k` and a matching output filename. Each quantized projection
+needs an input width divisible by 256. The converter fits 32-channel affine
+grids and tests neighboring six-bit scale and offset codes after rounding
+the global scales to F16. It adopts the candidate only when the weighted
+squared reconstruction error falls over the full 256 weights. Without
+`--imatrix` the converter retains the native encoding. Calibration changes
+the conversion cost and weights, while the block layout and runtime kernels
+stay the same. Measure task accuracy separately on held-out data.
 
 ## Automatic mixed-precision policy
 

@@ -1,8 +1,9 @@
 //! Native quantization and dequantization schemes.
 
+mod affine_k;
 mod q4;
-mod q4_k;
-mod q5_k;
+pub(crate) mod q4_k;
+pub(crate) mod q5_k;
 mod q6_k;
 mod q8;
 
