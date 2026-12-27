@@ -9,6 +9,23 @@ pub(super) const HEAD_DIM: usize = PAIRS * 2;
 
 pub(super) struct Balance([f32; PAIRS]);
 
+// A normalized order-four Hadamard transform across the four Q8_0 blocks.
+// Each outlier contributes to four different scales. Applying the same
+// orthogonal map to both Q and K preserves every unquantized dot product.
+fn mix_blocks(head: &mut [f32; HEAD_DIM]) {
+    let [a, b, c, d] = head.as_chunks_mut::<32>().0 else {
+        unreachable!()
+    };
+    for i in 0..32 {
+        let (p, q) = (a[i] + b[i], a[i] - b[i]);
+        let (r, s) = (c[i] + d[i], c[i] - d[i]);
+        a[i] = (p + r) * 0.5;
+        b[i] = (q + s) * 0.5;
+        c[i] = (p - r) * 0.5;
+        d[i] = (q - s) * 0.5;
+    }
+}
+
 impl Balance {
     pub(super) fn new(q_norm: &Tensor, k_norm: &Tensor) -> Result<Self> {
         let q = q_norm.as_f32()?;
@@ -45,15 +62,28 @@ impl Balance {
     pub(super) fn apply(&self, query: &mut Tensor, key: &mut Tensor) -> Result<()> {
         // (Q / s) dot (K * s) preserves the unquantized scores. Apply
         // before appending so old and new keys use the same coordinates.
-        for row in query.as_f32_mut()?.as_chunks_mut::<PAIRS>().0 {
-            for (x, &s) in row.iter_mut().zip(&self.0) {
-                *x /= s;
-            }
+        let q = query.as_f32_mut()?;
+        let k = key.as_f32_mut()?;
+        if !q.len().is_multiple_of(HEAD_DIM) || !k.len().is_multiple_of(HEAD_DIM) {
+            return Err(RuntimeError::InvalidInput(
+                "incomplete Q8_0 attention head".into(),
+            ));
         }
-        for row in key.as_f32_mut()?.as_chunks_mut::<PAIRS>().0 {
-            for (x, &s) in row.iter_mut().zip(&self.0) {
-                *x *= s;
+        for head in q.as_chunks_mut::<HEAD_DIM>().0 {
+            for row in head.as_chunks_mut::<PAIRS>().0 {
+                for (x, &s) in row.iter_mut().zip(&self.0) {
+                    *x /= s;
+                }
             }
+            mix_blocks(head);
+        }
+        for head in k.as_chunks_mut::<HEAD_DIM>().0 {
+            for row in head.as_chunks_mut::<PAIRS>().0 {
+                for (x, &s) in row.iter_mut().zip(&self.0) {
+                    *x *= s;
+                }
+            }
+            mix_blocks(head);
         }
         Ok(())
     }
@@ -89,19 +119,62 @@ mod tests {
         assert_eq!(balance.0[1], 8.);
         assert_eq!(balance.0[2], (1.0f32 / 5.0).sqrt());
         assert_eq!(balance.0[3], 1.);
-        let mut queries = Tensor::from_f32(vec![2, 4, HEAD_DIM], vec![2.; 8 * HEAD_DIM]).unwrap();
-        let mut keys = Tensor::from_f32(vec![2, 2, HEAD_DIM], vec![3.; 4 * HEAD_DIM]).unwrap();
+        let input = |n, step| {
+            (0..n * HEAD_DIM)
+                .map(|i| ((i * step % 137) as f32 - 68.) / 27.)
+                .collect::<Vec<_>>()
+        };
+        let q_input = input(8, 17);
+        let k_input = input(4, 33);
+        let mut queries = Tensor::from_f32(vec![2, 4, HEAD_DIM], q_input.clone()).unwrap();
+        let mut keys = Tensor::from_f32(vec![2, 2, HEAD_DIM], k_input.clone()).unwrap();
         balance.apply(&mut queries, &mut keys).unwrap();
-        for head in queries.as_f32().unwrap().as_chunks::<HEAD_DIM>().0 {
-            assert_eq!(head[0], 16.);
-            assert_eq!(&head[..PAIRS], &head[PAIRS..]);
-            for key in keys.as_f32().unwrap().as_chunks::<HEAD_DIM>().0 {
-                assert_eq!(key[0], 0.375);
-                assert!(head.iter().zip(key).all(|(x, y)| (x * y - 6.).abs() < 1e-6));
+        let dot = |q: &[f32], k: &[f32]| {
+            q.iter()
+                .zip(k)
+                .map(|(&x, &y)| f64::from(x) * f64::from(y))
+                .sum::<f64>()
+        };
+        for (head, old_q) in queries
+            .as_f32()
+            .unwrap()
+            .as_chunks::<HEAD_DIM>()
+            .0
+            .iter()
+            .zip(q_input.as_chunks::<HEAD_DIM>().0)
+        {
+            for (key, old_k) in keys
+                .as_f32()
+                .unwrap()
+                .as_chunks::<HEAD_DIM>()
+                .0
+                .iter()
+                .zip(k_input.as_chunks::<HEAD_DIM>().0)
+            {
+                assert!((dot(head, key) - dot(old_q, old_k)).abs() < 0.0001);
             }
         }
+        let mut partial = Tensor::from_f32(vec![64], vec![1.; 64]).unwrap();
+        let saved = queries.clone();
+        assert!(balance.apply(&mut queries, &mut partial).is_err());
+        assert_eq!(queries, saved);
         q.as_f32_mut().unwrap()[3] = f32::NAN;
         assert!(Balance::new(&q, &k).is_err());
+    }
+
+    #[test]
+    fn each_input_lane_spreads_across_four_blocks_and_round_trips() {
+        for i in 0..HEAD_DIM {
+            let mut basis = [0.; HEAD_DIM];
+            basis[i] = 1.;
+            let mut mixed = basis;
+            mix_blocks(&mut mixed);
+            for (j, &value) in mixed.iter().enumerate() {
+                assert_eq!(value.abs(), if i % 32 == j % 32 { 0.5 } else { 0. });
+            }
+            mix_blocks(&mut mixed);
+            assert_eq!(mixed, basis);
+        }
     }
 
     #[test]
@@ -178,7 +251,10 @@ mod tests {
         let first = |cache: &KvCache| cache.keys(0).unwrap().as_f32().unwrap()[0];
         assert!((first(&f32_cache) + 64.).abs() < 0.001);
         assert_eq!(first(&half), -64.);
-        assert!((first(&q8) + 8.).abs() < 0.001);
+        // Balance the first rotary pair by 1/8, then mix channels
+        // 0, 32, 64 and 96 before rounding to the block scale.
+        let mixed = (-64. / 8. + 1. + 1. / 8. + 1.) * 0.5;
+        assert!((first(&q8) - mixed).abs() < 0.04);
         assert_eq!(first(&plain), 1.);
         assert_eq!(q8.keys(0).unwrap(), single.keys(0).unwrap());
         assert_eq!(q8.values(0).unwrap(), single.values(0).unwrap());

@@ -130,8 +130,12 @@ mod tests {
         }
         let mut actual = vec![1.; simulated.len()];
         assert!(!amx_panel(&a[..a.len() - 1], &b, &mut actual));
-        if amx_panel(&a, &b, &mut actual) {
-            assert_eq!(actual, simulated);
+        let ran = amx_panel(&a, &b, &mut actual);
+        assert_eq!(ran, amx_int8_available());
+        if ran {
+            for (x, y) in actual.iter().zip(simulated) {
+                assert_eq!(x.to_bits(), y.to_bits());
+            }
             println!("verified native AMX-INT8");
         } else {
             assert!(actual.iter().all(|x| *x == 1.));

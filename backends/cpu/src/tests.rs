@@ -1425,6 +1425,8 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
     assert!(CpuScalar::new().with_q8_activations().is_err());
     let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
     let Ok(vnni) = cpu.with_q8_activations() else {
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        println!("AMX projection skipped because VNNI is unavailable");
         return;
     };
     #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
@@ -1476,12 +1478,29 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
             }
         }
         assert_ne!(exact, approx);
-        assert_eq!(
-            vnni.with_threads(2)
-                .matmul_q4_0_packed_output_rows(&input, &weights)
-                .unwrap(),
-            approx
-        );
+        let threaded = vnni.with_threads(2);
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        let start_panels = CpuScalar::amx_panels();
+        let parallel = threaded
+            .matmul_q4_0_packed_output_rows(&input, &weights)
+            .unwrap();
+        assert_eq!(parallel, approx);
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        {
+            let panels = CpuScalar::amx_panels().wrapping_sub(start_panels);
+            if rows == 32 {
+                // If any worker is denied tile state the entire projection
+                // must fall back to VNNI, with no partial AMX count.
+                assert!(panels == 0 || (amx && panels == 2));
+                println!(
+                    "AMX projection threads={} single_panels={} pool_panels={panels}",
+                    threaded.effective_threads(),
+                    start_panels.wrapping_sub(before)
+                );
+            } else {
+                assert_eq!(panels, 0);
+            }
+        }
         for (row, x) in input.as_f32().unwrap().chunks_exact(inner).enumerate() {
             for col in 0..cols {
                 let mut expected = 0.;

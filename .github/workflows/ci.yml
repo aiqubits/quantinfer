@@ -208,9 +208,19 @@ jobs:
           fi
       - name: Verify AMX integer tiles and fallback on Linux x86-64
         if: runner.os == 'Linux' && runner.arch == 'X64'
+        shell: bash
         run: |
-          cargo test --release --locked -p quantinfer-backend-cpu-simd --features amx --lib amx::tests::
-          cargo test --release --locked -p quantinfer-backend-cpu --features amx --lib dynamic_q8
+          set -euo pipefail
+          cargo test --release --locked -p quantinfer-backend-cpu-simd --features amx --lib amx::tests:: \
+            -- --show-output | tee amx-tile.log
+          cargo test --release --locked -p quantinfer-backend-cpu --features amx --lib dynamic_q8 \
+            -- --show-output | tee amx-projection.log
+          tile=$(grep -Fx -e 'verified native AMX-INT8' -e 'AMX unavailable, verified tile layout and safe decline' amx-tile.log)
+          projection=$(grep -E '^AMX projection (threads=[12] single_panels=[02] pool_panels=[02]|skipped because VNNI is unavailable)$' amx-projection.log)
+          {
+            echo '### Linux x86-64 AMX execution'
+            printf '%s\n\n' "$tile" "$projection"
+          } >> "$GITHUB_STEP_SUMMARY"
           cargo check --locked -p quantinfer-cli --features cpu-amx
       - name: Compare causal prefill, scalar tails and compact KV bit for bit
         run: |
