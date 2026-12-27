@@ -3,6 +3,11 @@ name: Qwen3 Public Task Quality
 on:
   workflow_dispatch:
     inputs:
+      cohort:
+        description: Extended uses 256 PIQA questions and 8192 predictions, defaulting to calibrated GGML Q4_0
+        type: choice
+        options: [standard, extended]
+        default: standard
       integer_only:
         description: Paired GGML strict and AVX2 integer activations for selected projection formats
         type: choice
@@ -49,15 +54,20 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || 'latest' }}
   cancel-in-progress: true
 
+env:
+  QUANTINFER_QWEN3_TASK_COHORT: ${{ inputs.cohort || 'standard' }}
+
 jobs:
   reference:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.cohort == 'extended' && 120 || 30 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Check standard and extended token windows
+        run: python3 -m unittest discover -s tests/conformance -p test_qwen3_task_reference.py
       - name: Fetch and verify Qwen3-0.6B
         shell: bash
         run: |
@@ -77,7 +87,7 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu 'torch==2.11.0'
           python -m pip install 'transformers==4.57.6' 'pyarrow==22.0.0'
           python tests/conformance/qwen3_task_reference.py qwen3 --data public-data \
-            --output quality-reference | tee reference.log
+            --cohort "$QUANTINFER_QWEN3_TASK_COHORT" --output quality-reference | tee reference.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -94,7 +104,7 @@ jobs:
     needs: reference
     runs-on: ubuntu-latest
     # Includes the separate generation diagnostics on slow CPU kernels.
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.cohort == 'extended' && 340 || 120 }}
     strategy:
       fail-fast: false
       matrix:
@@ -102,6 +112,7 @@ jobs:
           ${{ fromJSON(inputs.integer_only == 'all' && '["q4_k_integer","q5_k_integer","q6_k_integer","q8_0_integer"]'
           || (inputs.integer_only && inputs.integer_only != 'none') && format('["{0}_integer"]', inputs.integer_only)
           || (inputs.vnni_only || inputs.vnni_imatrix) && '["q4_vnni"]'
+          || inputs.cohort == 'extended' && '["q4_ggml"]'
           || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -136,13 +147,13 @@ jobs:
         shell: bash
         env:
           VARIANT: ${{ matrix.variant }}
-          CALIBRATE: ${{ inputs.vnni_imatrix }}
+          CALIBRATE: ${{ matrix.variant == 'q4_ggml' || inputs.vnni_imatrix }}
         run: |
           set -euo pipefail
           convert=(target/release/quantinfer-convert --config qwen3/config.json \
             --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
             --tokenizer-config qwen3/tokenizer_config.json)
-          if [[ "$VARIANT" == mixed || ( "$VARIANT" == q4_vnni && "$CALIBRATE" == true ) ]]; then
+          if [[ "$VARIANT" == mixed || "$CALIBRATE" == true ]]; then
             "${convert[@]}" --output calibration-f32.qif
             target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
               --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
@@ -152,7 +163,7 @@ jobs:
           if [[ "$VARIANT" == *_integer ]]; then
             "${convert[@]}" --quantize "${VARIANT%_integer}" --output-format gguf --gguf-layout ggml \
               --tokenizer-pre qwen2 --output model.gguf
-          elif [[ "$VARIANT" == q4_vnni ]]; then
+          elif [[ "$VARIANT" == q4_vnni || "$VARIANT" == q4_ggml ]]; then
             extra=()
             if [[ "$CALIBRATE" == true ]]; then
               extra=(--imatrix imatrix.json)
@@ -177,7 +188,7 @@ jobs:
       - name: Gate every scored token, public task accuracy and perplexity
         shell: bash
         env:
-          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ (matrix.variant == 'q4_vnni' || endsWith(matrix.variant, '_integer')) && 'model.gguf' || 'model.qif' }}
+          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ (matrix.variant == 'q4_vnni' || matrix.variant == 'q4_ggml' || endsWith(matrix.variant, '_integer')) && 'model.gguf' || 'model.qif' }}
           QUANTINFER_QWEN3_TASK_REFERENCE: ${{ github.workspace }}/reference/reference.json
           CONTROL_REPORT: ${{ github.workspace }}/control.json
           QUANTINFER_QWEN3_TASK_REPORT: ${{ github.workspace }}/task-quality.json
@@ -226,7 +237,7 @@ jobs:
             test ! -e rejected-report.json
           done
       - name: Record held-out multilingual generation diagnostics separately
-        if: matrix.variant != 'q4_vnni' && !endsWith(matrix.variant, '_integer')
+        if: matrix.variant != 'q4_vnni' && matrix.variant != 'q4_ggml' && !endsWith(matrix.variant, '_integer')
         run: |
           cargo build --release --locked -p quantinfer-server --features cpu-simd
           python3 tests/conformance/qwen3_heldout.py --server target/release/quantinfer-server \

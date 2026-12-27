@@ -33,16 +33,29 @@ def fetch_data(directory, protocol):
             raise ValueError(f"data hash/size mismatch: {record['file']}")
 
 
+def split_perplexity(tokens, selection):
+    count = selection["predicted_perplexity_tokens"]
+    stride = selection["perplexity_stride"]
+    window = selection["perplexity_window_tokens"]
+    if (window != stride + 1 or stride != 128 or count not in (1024, 8192)
+            or count % stride or len(tokens) != count + 1):
+        raise ValueError("incomplete or incompatible perplexity cohort")
+    return [tokens[offset:offset + window] for offset in range(0, count, stride)]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model", type=Path)
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cohort", choices=["standard", "extended"], default="standard")
     parser.add_argument("--prepare-only", action="store_true")
     args = parser.parse_args()
     if args.output.exists():
         parser.error("output directory must be new; retain previous evidence")
-    protocol = json.loads(PROTOCOL.read_text())
+    path = PROTOCOL if args.cohort == "standard" else PROTOCOL.with_name("protocol-extended.json")
+    protocol = json.loads(path.read_text())
+    protocol_sha256 = digest(path)
     fetch_data(args.data, protocol)
     manifest_path = ROOT / protocol["model_manifest"]
     manifest = json.loads(manifest_path.read_text())
@@ -66,8 +79,8 @@ def main():
     text = lambda name: "\n\n".join(pq.read_table(args.data / name)["text"].to_pylist())
     calibration = encode(text("wikitext-validation.parquet"))[:selection["calibration_validation_first_tokens"]]
     perplexity = encode(text("wikitext-test.parquet"))[:selection["wikitext_test_first_tokens"]]
-    assert len(calibration) == 512 and len(perplexity) == 1025
-    windows = [perplexity[offset:offset + 129] for offset in range(0, 1024, 128)]
+    assert len(calibration) == 512
+    windows = split_perplexity(perplexity, selection)
     questions = [json.loads(line) for line in (args.data / "piqa-valid.jsonl").read_text().splitlines()]
     labels = [int(line) for line in (args.data / "piqa-valid-labels.lst").read_text().splitlines()]
     assert len(questions) == len(labels) == 1838
@@ -89,7 +102,7 @@ def main():
     calibration_path = args.output / "calibration-tokens.jsonl"
     calibration_path.write_text("".join(json.dumps({"tokens":calibration[i:i + 64]}) + "\n" for i in range(0, 512, 64)))
     prepared = {"schema_version": 1, "status": "prepared", "source_commit": os.environ.get("GITHUB_SHA"), "protocol": protocol,
-                "protocol_sha256": digest(PROTOCOL), "driver_sha256": digest(Path(__file__)),
+                "protocol_sha256": protocol_sha256, "driver_sha256": digest(Path(__file__)),
                 "model_manifest_sha256": digest(manifest_path), "source_revision": manifest["source_revision"],
                 "reference": {"torch": torch.__version__, "transformers": transformers.__version__,
                               "pyarrow": pyarrow.__version__, "dtype":"float32", "attention":"eager", "device":"cpu", "threads":2},

@@ -48,6 +48,8 @@ struct Scores {
 fn score(model: &CpuModel, reference: &Value) -> Scores {
     let vocabulary = model.vocab_size();
     assert_eq!(vocabulary, 151936);
+    let window_count = reference["perplexity_windows"].as_array().unwrap().len();
+    let task_count = reference["tasks"].as_array().unwrap().len();
     let mut perplexity = Vec::new();
     for (index, window) in reference["perplexity_windows"]
         .as_array()
@@ -69,7 +71,7 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
                 .map(|(row, &target)| nll(row, target))
                 .collect(),
         );
-        println!("public_perplexity_window={}/8", index + 1);
+        println!("public_perplexity_window={}/{window_count}", index + 1);
     }
     let mut tasks = Vec::new();
     for task in reference["tasks"].as_array().unwrap() {
@@ -102,7 +104,7 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
         }
         assert_eq!(choices.len(), 2);
         tasks.push(choices);
-        println!("public_piqa_question={}/32", tasks.len());
+        println!("public_piqa_question={}/{task_count}", tasks.len());
     }
     Scores { perplexity, tasks }
 }
@@ -201,9 +203,42 @@ fn expected_scores(reference: &Value) -> Scores {
     }
 }
 
+fn protocol_bytes(cohort: &str) -> &'static [u8] {
+    match cohort {
+        "standard" => include_bytes!("../../../tests/fixtures/qwen3-quality/protocol.json"),
+        "extended" => {
+            include_bytes!("../../../tests/fixtures/qwen3-quality/protocol-extended.json")
+        }
+        _ => panic!("unknown quality cohort {cohort}"),
+    }
+}
+
+fn check_cohort(reference: &Value, cohort: &str) -> Value {
+    let bytes = protocol_bytes(cohort);
+    let protocol: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(reference["protocol"], protocol);
+    assert_eq!(reference["protocol_sha256"], sha256_hex(bytes));
+    let selection = &protocol["selection"];
+    let windows = reference["perplexity_windows"].as_array().unwrap();
+    assert_eq!(
+        selection["predicted_perplexity_tokens"],
+        windows.len() * 128
+    );
+    assert_eq!(
+        selection["piqa_samples"],
+        reference["tasks"].as_array().unwrap().len()
+    );
+    assert!(windows.iter().all(|w| w.as_array().unwrap().len() == 129));
+    assert!(windows.windows(2).all(|pair| pair[0][128] == pair[1][0]));
+    protocol
+}
+
 fn metrics(scores: &Scores, reference: &Value) -> Value {
     let count = scores.perplexity.iter().map(Vec::len).sum::<usize>();
-    assert_eq!(count, 1024);
+    assert_eq!(
+        reference["protocol"]["selection"]["predicted_perplexity_tokens"],
+        count
+    );
     let mean = scores.perplexity.iter().flatten().sum::<f64>() / count as f64;
     assert!(mean.is_finite() && mean >= 0.0);
     let mut predictions = Vec::new();
@@ -224,7 +259,10 @@ fn metrics(scores: &Scores, reference: &Value) -> Value {
         predictions.push(json!({"index":index,"label":label,"prediction":prediction,"token_normalized_prediction":normalized_prediction,
             "nll":total,"token_normalized_nll":normalized,"choice_lengths":choices.iter().map(Vec::len).collect::<Vec<_>>()}));
     }
-    assert_eq!(predictions.len(), 32);
+    assert_eq!(
+        reference["protocol"]["selection"]["piqa_samples"],
+        predictions.len()
+    );
     json!({"predicted_perplexity_tokens":count,"mean_nll":mean,"perplexity":mean.exp(),"correct":correct,
         "token_normalized_correct":normalized_correct,"questions":predictions})
 }
@@ -246,21 +284,12 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
             || ["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed"].contains(&variant.as_str())
     );
     let reference: Value = serde_json::from_slice(&fs::read(&reference_path).unwrap()).unwrap();
-    let protocol: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/qwen3-quality/protocol.json"
-    ))
-    .unwrap();
+    let cohort = env::var("QUANTINFER_QWEN3_TASK_COHORT").unwrap_or_else(|_| "standard".into());
+    let protocol = check_cohort(&reference, &cohort);
     assert_eq!(reference["status"], "reference_complete");
     if let Ok(commit) = env::var("GITHUB_SHA") {
         assert_eq!(reference["source_commit"], commit);
     }
-    assert_eq!(reference["protocol"], protocol);
-    assert_eq!(
-        reference["protocol_sha256"],
-        sha256_hex(include_bytes!(
-            "../../../tests/fixtures/qwen3-quality/protocol.json"
-        ))
-    );
     assert_eq!(
         reference["model_manifest_sha256"],
         sha256_hex(include_bytes!(
@@ -312,8 +341,9 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
             .map(|choices| choices.iter().map(Vec::len).collect::<Vec<_>>())
             .collect::<Vec<_>>()
     );
+    let total = scores.tasks.len();
     println!(
-        "variant={variant} raw={}/32 normalized={}/32 perplexity={}",
+        "variant={variant} cohort={cohort} raw={}/{total} normalized={}/{total} perplexity={}",
         actual["correct"], actual["token_normalized_correct"], actual["perplexity"]
     );
     let mut failures = Vec::new();
@@ -365,7 +395,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         failures.push("independent F32 token likelihood");
     }
     let mut report = json!({"schema_version":1,"source_commit":env::var("GITHUB_SHA").ok(),"test_executable_sha256":executable_sha256,"status":"failed","quality_status":if failures.is_empty(){"passed"}else{"failed"},"artifact_verification_complete":false,"variant":variant,
-        "protocol":protocol,"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
+        "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
@@ -420,4 +450,38 @@ fn likelihood_uses_stable_full_vocabulary_normalization() {
     assert!((nll(&[1000.0, 999.0, -1000.0], 0) - expected).abs() < 1e-12);
     assert!((nll(&[0.0, -1.0, -2000.0], 0) - expected).abs() < 1e-12);
     assert!((nll(&[0.0, 0.0], 1) - 2.0_f64.ln()).abs() < 1e-12);
+}
+
+#[test]
+fn extended_cohort_changes_only_the_sample_selection() {
+    let standard: Value = serde_json::from_slice(protocol_bytes("standard")).unwrap();
+    let extended: Value = serde_json::from_slice(protocol_bytes("extended")).unwrap();
+    for key in ["gates", "datasets", "mixed_precision", "model_manifest"] {
+        assert_eq!(standard[key], extended[key]);
+    }
+    for (name, protocol, count, tasks) in [
+        ("standard", standard, 1024, 32),
+        ("extended", extended, 8192, 256),
+    ] {
+        let reference = json!({"protocol":protocol,"protocol_sha256":sha256_hex(protocol_bytes(name)),
+            "tasks":vec![0;tasks],"perplexity_windows":vec![vec![0;129];count/128]});
+        assert_eq!(check_cohort(&reference, name), protocol);
+        assert_eq!(
+            protocol["selection"]["wikitext_test_first_tokens"],
+            count + 1
+        );
+        assert_eq!(
+            protocol["selection"]["calibration_validation_first_tokens"],
+            512
+        );
+    }
+}
+
+#[test]
+#[should_panic]
+fn extended_cohort_refuses_a_smaller_reference() {
+    let protocol: Value = serde_json::from_slice(protocol_bytes("extended")).unwrap();
+    let reference = json!({"protocol":protocol,"protocol_sha256":sha256_hex(protocol_bytes("extended")),
+        "tasks":vec![0;32],"perplexity_windows":vec![vec![0;129];64]});
+    check_cohort(&reference, "extended");
 }
