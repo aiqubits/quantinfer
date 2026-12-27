@@ -343,14 +343,15 @@ On x86-64 with CPU SIMD and AVX2 available, both Avx2 and Avx512 configurations
 use the AVX2 kernel for 16 query heads, 8 KV heads and head width 128. Each
 lane represents one of two query heads at one of four consecutive positions.
 Every dot product accumulates dimensions in order. Each lane normalizes and
-uses only its causal prefix. The runtime still decodes F16 KV to F32 and
-computes the remaining query rows with the scalar loop.
+uses only its causal prefix. The F16 path converts just the current tile
+and evaluates any remaining queries as single rows.
 
-For a chunk ending at context length `n > 256`, the kernel borrows the unused
+For F32 chunks ending at `256 < n <= 2048`, the kernel borrows the unused
 output tail for eight columns of `n` scores. It reserves `ceil(n / 256)`
 output rows, rounds the remaining prefix down to a multiple of four tokens
-and clears the borrowed space before scalar evaluation. Single-token decode,
-short contexts and insufficient space use the scalar path throughout.
+and clears the borrowed space before scalar evaluation. Short multi-token
+F32 chunks at or below 256 positions and incomplete F32 groups use the
+scalar loop. Single-token decode has a separate paired-head kernel.
 
 The CLI reports `cpu_execution.gqa_prefill` only when this kernel ran.
 `query_rows` counts completed token rows across layers, excluding decode.
@@ -397,6 +398,27 @@ TTFT and peak RSS (at most 105%). Profile fields `packed_q4_decode` and
 `shared_f32_decode` record actual calls during decode, overriding the general
 layout kernels in `matmul_dispatch` for those operations.
 
+### Measured Qwen3-0.6B native Q4_0 decode throughput
+
+Each column gives the ratio of candidate to baseline median tokens/s from
+its own same-runner pair. [GQA](https://github.com/aiqubits/quantinfer/actions/runs/52070458518)
+compares `5765666` with `a121420`. [GEMV](https://github.com/aiqubits/quantinfer/actions/runs/52070821074)
+compares `56f995f` with `5765666`. Use a fresh pair to measure combined
+gains or compare subsequent revisions.
+
+| Prompt tokens | Threads | Output tokens | GQA | GEMV |
+| ---: | ---: | ---: | ---: | ---: |
+| 26 | 1 | 8 | 0.974× | 3.062× |
+| 26 | 2 | 8 | 1.011× | 1.800× |
+| 256 | 1 | 8 | 1.048× | 2.941× |
+| 256 | 2 | 8 | 1.084× | 1.779× |
+| 2048 | 2 | 8 | 1.627× | 1.554× |
+| 2048 | 2 | 128 | 1.692× | 1.565× |
+
+All TTFT and peak RSS ratios stayed below 1.05. On the 128-output case,
+TTFT changed by −0.28% and +1.86%, respectively. Each run passed its
+dispatch, generated-token and model-state checks.
+
 ### Long attention and half-precision cache
 
 The x86 16:8:128 runtime uses a caller-owned score vector above 2048
@@ -406,7 +428,10 @@ F16 KV kernels expand only the current head tile (up to eight keys) and
 reuse the score vector for prefill. Decode uses two temporary scores per
 visible token per active head pair. Unsupported layouts keep the generic
 F32 view. Request workspace telemetry counts retained capacity, excluding
-transient kernel stack and heap storage.
+transient kernel stack and heap storage. The dense memory plan reserves
+the retained scores alongside the larger of sampler and projection space.
+Beyond 4096 positions it also budgets heap scores for up to eight concurrent
+head pairs. At 32K this adds 2 MiB on top of the 1 MiB prefill vector.
 
 Run `cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib long_context_dispatch -- --ignored --nocapture`
 to check the last 32- and 128-row chunks at 4K through 32K on AVX2 hosts.

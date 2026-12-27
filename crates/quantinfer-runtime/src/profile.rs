@@ -16,7 +16,7 @@ pub struct MemoryPlan {
 }
 
 impl MemoryPlan {
-    /// Include physical KV storage and the retained one-layer F32 decode workspace.
+    /// Include physical KV storage and the one-layer F32 fallback workspace.
     pub fn for_dense_generation_with_kv_storage(
         model: &ModelSpec,
         weight_bytes: usize,
@@ -24,11 +24,12 @@ impl MemoryPlan {
         prefill_tokens: usize,
         storage: crate::KvStorage,
     ) -> Result<Self> {
-        let mut plan = Self::for_dense_generation(
+        let mut plan = Self::for_dense_chunks(
             model,
             weight_bytes,
             maximum_context_length,
             prefill_tokens,
+            Some(storage),
         )?;
         if storage == crate::KvStorage::F16 {
             let decode_workspace = plan.kv_cache_bytes / model.layers.len();
@@ -42,6 +43,7 @@ impl MemoryPlan {
         }
         Ok(plan)
     }
+
     /// Plan last-position generation with at most `prefill_tokens` per chunk.
     pub fn for_dense_generation(
         model: &ModelSpec,
@@ -49,30 +51,13 @@ impl MemoryPlan {
         maximum_context_length: usize,
         prefill_tokens: usize,
     ) -> Result<Self> {
-        let mut plan =
-            Self::for_dense_prefill(model, weight_bytes, maximum_context_length, prefill_tokens)?;
-        // Generation retains the previous last-position logits while the next
-        // forward allocates its result. Token selection can also copy the last
-        // row, so a one-row plan underestimates small-chunk generation.
-        plan.output_logits_bytes = (plan.output_logits_bytes / prefill_tokens)
-            .checked_mul(2)
-            .ok_or_else(|| {
-                RuntimeError::InvalidInput("generation logits size overflows usize".into())
-            })?;
-        // The sampler sorts a single (token, probability) buffer in place.
-        // Selection and projection do not overlap. Reserve the larger workspace.
-        let sampling = model
-            .vocabulary
-            .size
-            .checked_mul(size_of::<(usize, f64)>())
-            .and_then(|bytes| {
-                bytes.checked_add(maximum_context_length.checked_mul(size_of::<f32>())?)
-            })
-            .ok_or_else(|| {
-                RuntimeError::InvalidInput("sampler workspace overflows usize".into())
-            })?;
-        plan.temporary_workspace_bytes = plan.temporary_workspace_bytes.max(sampling);
-        Ok(plan)
+        Self::for_dense_generation_with_kv_storage(
+            model,
+            weight_bytes,
+            maximum_context_length,
+            prefill_tokens,
+            crate::KvStorage::F32,
+        )
     }
 
     pub fn for_dense_prefill(
@@ -80,6 +65,22 @@ impl MemoryPlan {
         weight_bytes: usize,
         maximum_context_length: usize,
         prefill_tokens: usize,
+    ) -> Result<Self> {
+        Self::for_dense_chunks(
+            model,
+            weight_bytes,
+            maximum_context_length,
+            prefill_tokens,
+            None,
+        )
+    }
+
+    fn for_dense_chunks(
+        model: &ModelSpec,
+        weight_bytes: usize,
+        maximum_context_length: usize,
+        prefill_tokens: usize,
+        generation: Option<crate::KvStorage>,
     ) -> Result<Self> {
         if prefill_tokens == 0 || prefill_tokens > maximum_context_length {
             return Err(RuntimeError::InvalidInput(
@@ -116,18 +117,59 @@ impl MemoryPlan {
             .ok_or_else(|| {
                 RuntimeError::InvalidInput("attention width overflows usize".to_owned())
             })?;
-        let attention_scores_bytes = maximum_context_length
-            .checked_mul(std::mem::size_of::<f32>())
-            .ok_or_else(|| {
-                RuntimeError::InvalidInput("attention scratch size overflows usize".to_owned())
-            })?;
-        plan.temporary_workspace_bytes = allocation(model.intermediate_size, 4)?
-            .max(allocation(projection_width, 8)?)
-            .checked_add(attention_scores_bytes)
+        // Generation retains the previous last-position logits while the next
+        // forward allocates its result. Prefill returns one row per input token.
+        plan.output_logits_bytes = if generation.is_some() {
+            model
+                .vocabulary
+                .size
+                .checked_mul(2 * size_of::<f32>())
+                .ok_or_else(|| {
+                    RuntimeError::InvalidInput("generation logits size overflows usize".into())
+                })?
+        } else {
+            allocation(model.vocabulary.size, 1)?
+        };
+        let mut compute =
+            allocation(model.intermediate_size, 4)?.max(allocation(projection_width, 8)?);
+        if generation.is_some() {
+            // The sampler sorts a single (token, probability) buffer in place.
+            // Selection and projection do not overlap. Reserve the larger workspace.
+            let sampling = model
+                .vocabulary
+                .size
+                .checked_mul(size_of::<(usize, f64)>())
+                .ok_or_else(|| {
+                    RuntimeError::InvalidInput("sampler workspace overflows usize".into())
+                })?;
+            compute = compute.max(sampling);
+        }
+
+        // Retained scores coexist with both projection and sampling. Shape the
+        // bound independently of the ISA, because a budget can precede dispatch.
+        let gqa = (
+            attention.num_heads,
+            attention.num_key_value_heads,
+            attention.head_dim,
+        ) == (16, 8, 128);
+        let tiled = gqa
+            && prefill_tokens >= 4
+            && (maximum_context_length > 2048 || generation == Some(crate::KvStorage::F16));
+        let retained = if tiled { 8 } else { 1 };
+        // Beyond the fixed 4K stack buffer, eight KV heads can simultaneously
+        // allocate two score rows each. The worker count is unknown here.
+        let decode = if gqa && maximum_context_length > 4096 {
+            16
+        } else {
+            0
+        };
+        plan.temporary_workspace_bytes = maximum_context_length
+            .checked_mul(size_of::<f32>())
+            .and_then(|bytes| bytes.checked_mul(retained + decode))
+            .and_then(|scores| compute.checked_add(scores))
             .ok_or_else(|| {
                 RuntimeError::InvalidInput("workspace size overflows usize".to_owned())
             })?;
-        plan.output_logits_bytes = allocation(model.vocabulary.size, 1)?;
         Ok(plan)
     }
 
@@ -410,6 +452,58 @@ mod tests {
             generation.temporary_workspace_bytes + 16 * 2 * 4 * 2 * 4
         );
         assert_eq!(half.output_logits_bytes, generation.output_logits_bytes);
+    }
+
+    #[test]
+    fn gqa_scores_include_retained_tiles_and_concurrent_decode_heap() {
+        let model = quantinfer_model::LlamaConfig::from_json(
+            r#"{
+                "vocab_size": 64, "hidden_size": 2048, "intermediate_size": 4096,
+                "num_hidden_layers": 2, "num_attention_heads": 16,
+                "num_key_value_heads": 8, "max_position_embeddings": 32768
+            }"#,
+        )
+        .unwrap()
+        .to_model_spec("gqa")
+        .unwrap();
+        for (context, rows, lanes) in [
+            (2048, 4, 1),
+            (2049, 4, 8),
+            (4096, 4, 8),
+            (4097, 4, 24),
+            (32768, 32, 24),
+            (32768, 1, 17),
+        ] {
+            let plan = MemoryPlan::for_dense_generation(&model, 0, context, rows).unwrap();
+            let compute = rows * 2048 * 8 * 4;
+            assert_eq!(
+                plan.temporary_workspace_bytes,
+                compute + context * lanes * 4
+            );
+            assert!(plan.ensure_budget(plan.total_bytes().unwrap() - 1).is_err());
+            let half = MemoryPlan::for_dense_generation_with_kv_storage(
+                &model,
+                0,
+                context,
+                rows,
+                crate::KvStorage::F16,
+            )
+            .unwrap();
+            let fallback = plan.kv_cache_bytes / model.layers.len();
+            let half_lanes = if context <= 2048 { 8 } else { lanes };
+            assert_eq!(
+                half.temporary_workspace_bytes,
+                compute + context * half_lanes * 4 + fallback
+            );
+        }
+        // A sampler larger than the projection still needs the retained scores.
+        let mut big_vocab = model;
+        big_vocab.vocabulary.size = 150_000;
+        let plan = MemoryPlan::for_dense_generation(&big_vocab, 0, 4096, 4).unwrap();
+        assert_eq!(
+            plan.temporary_workspace_bytes,
+            150_000 * size_of::<(usize, f64)>() + 4096 * 8 * 4
+        );
     }
 
     #[test]
