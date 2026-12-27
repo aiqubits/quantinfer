@@ -15,6 +15,11 @@ const LANES: usize = ROWS * 2;
 pub trait KvElement: Sized + Sync {
     /// Number of physical storage units per token for 8 heads of width 128.
     const ROW: usize = KV;
+    /// Native blocks for an eight-key panel, when the decoder can transpose
+    /// signed bytes before expanding them. Other types use the F32 panel.
+    fn q8_panel(_input: &[Self]) -> Option<&[[quantinfer_core::Q8_0Block; 32]; 8]> {
+        None
+    }
     fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128];
     fn panel<'a>(
         input: &'a [Self],
@@ -54,6 +59,15 @@ impl KvElement for half::f16 {
 
 impl KvElement for quantinfer_core::Q8_0Block {
     const ROW: usize = KV / quantinfer_core::Q8_0_BLOCK_SIZE;
+
+    #[inline]
+    fn q8_panel(input: &[Self]) -> Option<&[[Self; 32]; 8]> {
+        let (rows, tail) = input.as_chunks::<32>();
+        if !tail.is_empty() {
+            return None;
+        }
+        rows.try_into().ok()
+    }
 
     #[inline(always)]
     fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; DIM]) -> &'a [f32; DIM] {

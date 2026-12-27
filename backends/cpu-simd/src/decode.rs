@@ -194,6 +194,62 @@ pub(crate) mod x86 {
         ]
     }
 
+    // Form four registers holding consecutive pairs of columns. Each
+    // column has the signed codes of eight keys in sequence order.
+    #[target_feature(enable = "avx2")]
+    fn byte_columns(x: [__m128i; 8]) -> [__m128i; 4] {
+        let a = _mm_unpacklo_epi8(x[0], x[1]);
+        let b = _mm_unpacklo_epi8(x[2], x[3]);
+        let c = _mm_unpacklo_epi8(x[4], x[5]);
+        let d = _mm_unpacklo_epi8(x[6], x[7]);
+        let ab0 = _mm_unpacklo_epi16(a, b);
+        let ab1 = _mm_unpackhi_epi16(a, b);
+        let cd0 = _mm_unpacklo_epi16(c, d);
+        let cd1 = _mm_unpackhi_epi16(c, d);
+        [
+            _mm_unpacklo_epi32(ab0, cd0),
+            _mm_unpackhi_epi32(ab0, cd0),
+            _mm_unpacklo_epi32(ab1, cd1),
+            _mm_unpackhi_epi32(ab1, cd1),
+        ]
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn q8_dots(
+        q: &[f32],
+        rows: &[[quantinfer_core::Q8_0Block; 32]; 8],
+        offset: usize,
+    ) -> [__m256; 2] {
+        let mut sums = [_mm256_set1_ps(-0.0); 2];
+        for block in 0..4 {
+            let keys = rows.each_ref().map(|row| &row[offset / 32 + block]);
+            let scales = keys.map(|key| key.scale);
+            // SAFETY: exactly eight contiguous F32 scales.
+            let scales = unsafe { _mm256_loadu_ps(scales.as_ptr()) };
+            for start in (0..32).step_by(8) {
+                let codes = keys.map(|key| {
+                    let bytes = &key.values[start..start + 8];
+                    // SAFETY: loadl reads the eight bytes checked above.
+                    unsafe { _mm_loadl_epi64(bytes.as_ptr().cast()) }
+                });
+                for (pair, cols) in byte_columns(codes).into_iter().enumerate() {
+                    for (side, col) in [cols, _mm_srli_si128::<8>(cols)].into_iter().enumerate() {
+                        let d = block * 32 + start + pair * 2 + side;
+                        let signed = _mm256_cvtepi8_epi32(col);
+                        // Match explicit dequantization before the dot product.
+                        // Scaling a partial sum instead changes the rounding.
+                        let k = _mm256_mul_ps(_mm256_cvtepi32_ps(signed), scales);
+                        for h in 0..2 {
+                            let x = _mm256_set1_ps(q[h * D + d]);
+                            sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(k, x));
+                        }
+                    }
+                }
+            }
+        }
+        sums
+    }
+
     #[target_feature(enable = "avx2")]
     pub(super) fn dots<T: crate::KvElement>(
         q: &[f32],
@@ -205,17 +261,22 @@ pub(crate) mod x86 {
         let chunks = k.chunks_exact(8 * T::ROW);
         let tail = chunks.remainder();
         for (i, rows) in chunks.enumerate() {
-            let mut tile = [0.; 8 * D];
-            let (rows, stride, base) = T::panel(rows, offset, &mut tile);
-            let mut sums = [_mm256_set1_ps(-0.0); 2];
-            for d in (0..D).step_by(8) {
-                for (j, col) in transpose(rows, stride, base + d).into_iter().enumerate() {
-                    for h in 0..2 {
-                        let x = _mm256_set1_ps(q[h * D + d + j]);
-                        sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
+            let sums = if let Some(blocks) = T::q8_panel(rows) {
+                q8_dots(q, blocks, offset)
+            } else {
+                let mut tile = [0.; 8 * D];
+                let (rows, stride, base) = T::panel(rows, offset, &mut tile);
+                let mut sums = [_mm256_set1_ps(-0.0); 2];
+                for d in (0..D).step_by(8) {
+                    for (j, col) in transpose(rows, stride, base + d).into_iter().enumerate() {
+                        for h in 0..2 {
+                            let x = _mm256_set1_ps(q[h * D + d + j]);
+                            sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
+                        }
                     }
                 }
-            }
+                sums
+            };
             for h in 0..2 {
                 let dst = &mut scores[h][i * 8..i * 8 + 8];
                 // SAFETY: the destination slice contains exactly eight scores.

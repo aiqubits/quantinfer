@@ -3,7 +3,7 @@
 use quantinfer::{
     cpu::{resolve_backend, CpuModel, ModelSource},
     format::{sha256_hex, sha256_reader, GgmlType},
-    runtime::{DecoderModel, KvCache},
+    runtime::{DecoderModel, KvCache, KvStorage},
 };
 use serde_json::{json, Value};
 use std::{
@@ -33,7 +33,15 @@ fn numbers(value: &Value) -> Vec<f64> {
 fn hash_file(path: &Path) -> String {
     sha256_reader(&mut fs::File::open(path).unwrap()).unwrap()
 }
-fn cache_length(cache: &KvCache, expected: usize) {
+fn cache_length(cache: &KvCache, expected: usize, storage: KvStorage) {
+    assert_eq!(cache.storage(), storage);
+    let bytes = match storage {
+        KvStorage::F32 => 1024 * 4,
+        KvStorage::Q8_0 => 32 * 36,
+        KvStorage::F16 => 1024 * 2,
+    };
+    assert_eq!(cache.memory_bytes(), 28 * expected * 2 * bytes);
+    assert!(cache.allocated_bytes() <= cache.capacity_bytes());
     for layer in 0..28 {
         assert_eq!(cache.sequence_length(layer).unwrap(), expected);
     }
@@ -45,7 +53,7 @@ struct Scores {
     tasks: Vec<Vec<Vec<f64>>>,
 }
 
-fn score(model: &CpuModel, reference: &Value) -> Scores {
+fn score(model: &CpuModel, reference: &Value, storage: KvStorage) -> Scores {
     let vocabulary = model.vocab_size();
     assert_eq!(vocabulary, 151936);
     let window_count = reference["perplexity_windows"].as_array().unwrap().len();
@@ -60,8 +68,9 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
         let window = tokens(window);
         assert_eq!(window.len(), 129);
         let mut cache = model.new_cache(512).unwrap();
+        cache.set_storage(storage).unwrap();
         let logits = model.forward(&window[..128], &mut cache).unwrap();
-        cache_length(&cache, 128);
+        cache_length(&cache, 128, storage);
         let logits = logits.as_f32().unwrap();
         assert_eq!(logits.len(), 128 * vocabulary);
         perplexity.push(
@@ -77,8 +86,9 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
     for task in reference["tasks"].as_array().unwrap() {
         let context = tokens(&task["context_tokens"]);
         let mut cache = model.new_cache(512).unwrap();
+        cache.set_storage(storage).unwrap();
         let first = model.prefill_last(&context, &mut cache, 128).unwrap();
-        cache_length(&cache, context.len());
+        cache_length(&cache, context.len(), storage);
         let mut choices = Vec::new();
         for choice in task["choices"].as_array().unwrap() {
             let choice = tokens(choice);
@@ -89,7 +99,7 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
                 let logits = model
                     .forward(&choice[..choice.len() - 1], &mut branch)
                     .unwrap();
-                cache_length(&branch, context.len() + choice.len() - 1);
+                cache_length(&branch, context.len() + choice.len() - 1, storage);
                 losses.extend(
                     logits
                         .as_f32()
@@ -111,7 +121,7 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
 
 fn paired_dtype(variant: &str) -> Option<GgmlType> {
     match variant {
-        "q4_vnni" | "q4_ggml" => Some(GgmlType::Q4_0),
+        "q4_vnni" | "q4_ggml" | "q4_q8_kv" => Some(GgmlType::Q4_0),
         "q4_k_integer" | "q4_k_ggml" => Some(GgmlType::Q4_K),
         "q5_k_integer" | "q5_k_ggml" => Some(GgmlType::Q5_K),
         "q6_k_integer" | "q6_k_ggml" => Some(GgmlType::Q6_K),
@@ -322,7 +332,12 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     };
     let model = CpuModel::with_backend(backend, &reader, None).unwrap();
     drop(reader);
-    let scores = score(&model, &reference);
+    let storage = if variant == "q4_q8_kv" {
+        KvStorage::Q8_0
+    } else {
+        KvStorage::F32
+    };
+    let scores = score(&model, &reference, storage);
     drop(model);
     let actual = metrics(&scores, &reference);
     assert_eq!(
@@ -394,7 +409,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     {
         failures.push("independent F32 token likelihood");
     }
-    let mut report = json!({"schema_version":1,"source_commit":env::var("GITHUB_SHA").ok(),"test_executable_sha256":executable_sha256,"status":"failed","quality_status":if failures.is_empty(){"passed"}else{"failed"},"artifact_verification_complete":false,"variant":variant,
+    let mut report = json!({"schema_version":1,"source_commit":env::var("GITHUB_SHA").ok(),"test_executable_sha256":executable_sha256,"status":"failed","quality_status":if failures.is_empty(){"passed"}else{"failed"},"artifact_verification_complete":false,"variant":variant,"kv_storage":storage,
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
@@ -423,7 +438,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         let model = CpuModel::from_gguf(&reader, None, None).unwrap();
         drop(reader);
         assert_eq!(
-            score(&model, &reference),
+            score(&model, &reference, storage),
             scores,
             "all mixed package token likelihoods"
         );

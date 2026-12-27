@@ -50,6 +50,25 @@ class QualityPair(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'VNNI candidate report is missing'):
                 main([first, Path(work) / 'missing.json'])
 
+    def test_q8_kv_is_separate_from_activation_quality(self):
+        control = dict(self.control, kv_storage='f32', actual=dict(self.control['actual'], perplexity=50),
+                       protocol={'gates': {'maximum_raw_accuracy_lost_questions': 2,
+                                           'maximum_token_normalized_accuracy_lost_questions': 2}})
+        candidate = dict(control, variant='q4_q8_kv', kv_storage='q8_0',
+                         actual=dict(control['actual'], perplexity=51))
+        compare(control, candidate, kv_q8=True)
+        with self.assertRaises(ValueError):
+            compare(control, candidate)
+        with self.assertRaises(ValueError):
+            compare(control, dict(candidate, variant='q4_vnni'))
+        for changes in [dict(kv_storage='f32'), dict(variant='q4_vnni'), dict(artifact_sha256='other')]:
+            with self.assertRaises(ValueError):
+                compare(control, dict(candidate, **changes), kv_q8=True)
+        for change in [dict(correct=19), dict(token_normalized_correct=20),
+                       dict(perplexity=51.001), dict(perplexity=float('nan'))]:
+            with self.assertRaises(ValueError):
+                compare(control, dict(candidate, actual=dict(candidate['actual'], **change)), kv_q8=True)
+
     def test_no_cross_format_integer_evidence(self):
         for name in ('q4_k', 'q5_k', 'q6_k', 'q8_0'):
             control = dict(self.control, variant=name + '_ggml')
