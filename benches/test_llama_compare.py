@@ -167,6 +167,9 @@ class IntegerEvidenceTests(unittest.TestCase):
 
         for dtype in INTEGER_DTYPES:
             cpu = {f'integer_{phase}': {dtype: 196} for phase in ('prefill', 'decode')}
+            if dtype.endswith('_k'):
+                cpu.update(effective_isa='Avx2', matmul_dispatch=[
+                    dict(dtype=dtype.upper(), layout='output_rows', isa='Avx2', kernel='k_q8_k_avx2')])
             verify_dispatch(cpu, dtype, 'integer', 26, 1)
             with self.assertRaises(ValueError):
                 verify_dispatch(cpu, dtype, 'strict', 26, 1)
@@ -176,6 +179,22 @@ class IntegerEvidenceTests(unittest.TestCase):
                 for counts in ({}, {dtype: 0}, {dtype: 195}, {dtype: 197}, {dtype: 196, 'other': 1}, {'q8_0' if dtype != 'q8_0' else 'q6_k': 1}):
                     with self.assertRaises(ValueError):
                         verify_dispatch({**cpu, f'integer_{phase}': counts}, dtype, 'integer', 26, 1)
+
+    def test_k_integer_dispatch_requires_an_exact_kernel_under_the_isa_ceiling(self):
+        from llama_compare import verify_dispatch
+
+        for dtype in ('q4_k', 'q5_k', 'q6_k'):
+            cpu = dict(effective_isa='Avx512', integer_prefill={dtype: 196}, integer_decode={dtype: 196})
+            wide = dict(dtype=dtype.upper(), layout='output_rows', isa='Avx512', kernel='k_q8_k_avx512_vnni')
+            fallback = dict(wide, isa='Avx2', kernel='k_q8_k_avx2')
+            for kernel in (wide, fallback):
+                verify_dispatch(dict(cpu, matmul_dispatch=[kernel]), dtype, 'integer', 26, 1)
+            for entries in ([], [wide, fallback], [dict(wide, isa='Avx2')], [dict(wide, dtype='F32')],
+                            [dict(wide, kernel='k_output_dot')], [dict(wide, layout='row_major')]):
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(cpu, matmul_dispatch=entries), dtype, 'integer', 26, 1)
+            with self.assertRaises(ValueError):
+                verify_dispatch(dict(cpu, effective_isa='Avx2', matmul_dispatch=[wide]), dtype, 'integer', 26, 1)
 
     def test_w8_panel_counts_cover_both_phases_or_use_row_fallback(self):
         from llama_compare import verify_dispatch

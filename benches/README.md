@@ -416,6 +416,11 @@ TTFT and peak RSS (at most 105%). Profile fields `packed_q4_decode` and
 `shared_f32_decode` record actual calls during decode, overriding the general
 layout kernels in `matmul_dispatch` for those operations.
 
+For GGML K weights with `--integer-activations`, inspect `matmul_dispatch`
+for the actual product kernel. The benchmark checks `k_q8_k_avx2` or
+`k_q8_k_avx512_vnni` against the selected ISA and the integer call totals
+for both phases. AVX-512 without BW or VNNI uses the AVX2 kernel.
+
 For GGML Q8_0 with `--integer-activations`, `ggml_q8_prefill` and
 `ggml_q8_decode` report actual 16-channel AVX-512 VNNI projections. On
 Qwen3-0.6B the benchmark checks both phases against the corresponding Q8_0

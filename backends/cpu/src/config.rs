@@ -193,13 +193,14 @@ impl CpuScalar {
     /// activation rounding and must be enabled separately from Q4 VNNI.
     pub fn with_integer_activations(self) -> Result<Self> {
         #[cfg(feature = "simd")]
-        if matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512) {
-            if let Some(dot) = quantinfer_backend_cpu_simd::IntegerDot::avx2() {
-                return Ok(Self {
-                    integer_dot: Some(dot),
-                    ..self
-                });
-            }
+        if let Some(dot) = self
+            .float_isa()
+            .and_then(quantinfer_backend_cpu_simd::IntegerDot::for_isa)
+        {
+            return Ok(Self {
+                integer_dot: Some(dot),
+                ..self
+            });
         }
         Err(KernelError::Unsupported(
             "integer activations require AVX2 and cpu-simd".into(),
@@ -242,6 +243,16 @@ impl CpuScalar {
                         return CpuKernelInfo {
                             isa: CpuIsa::Avx2,
                             name: "q8_0_q8_0_avx2",
+                        }
+                    }
+                    (DType::Q4_K | DType::Q5_K | DType::Q6_K, true)
+                        if self.integer_dot.is_some_and(|dot| {
+                            dot.k_isa() == quantinfer_backend_cpu_simd::SimdIsa::Avx512
+                        }) =>
+                    {
+                        return CpuKernelInfo {
+                            isa: CpuIsa::Avx512,
+                            name: "k_q8_k_avx512_vnni",
                         }
                     }
                     (DType::Q4_K | DType::Q5_K | DType::Q6_K, true)

@@ -66,6 +66,18 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
+    if integer and dtype.endswith('_k'):
+        # The effective float ISA can be AVX-512 on a host without VNNI.
+        # Check the selected K product as well as the per-phase counts.
+        kernels = [entry for entry in cpu.get('matmul_dispatch', [])
+                   if entry.get('dtype') == dtype.upper()]
+        allowed = {'Avx2': 'k_q8_k_avx2'}
+        if isa == 'Avx512':
+            allowed['Avx512'] = 'k_q8_k_avx512_vnni'
+        if (isa not in allowed or len(kernels) != 1 or kernels[0].get('layout') != 'output_rows'
+                or kernels[0].get('isa') not in allowed
+                or kernels[0].get('kernel') != allowed[kernels[0]['isa']]):
+            raise ValueError(f'invalid K integer projection dispatch: {kernels}')
     if online:
         rows = prompt_length // 8 * 8 * 28
         expected = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=rows)

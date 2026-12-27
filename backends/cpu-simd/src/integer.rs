@@ -39,6 +39,7 @@ type Four<A, W> = unsafe fn(&[A], &[W]) -> [f32; 4];
 
 #[derive(Clone, Copy, Debug)]
 pub struct IntegerDot {
+    k_isa: crate::SimdIsa,
     q8_four: Four<ActivationQ8, Q8_0Block>,
     q4_four: Four<ActivationQ8K, Q4KBlock>,
     q5_four: Four<ActivationQ8K, Q5KBlock>,
@@ -53,7 +54,7 @@ macro_rules! checked_product {
     ($name:ident,$a:ty,$w:ty) => {
         pub fn $name(&self, x: &[$a], w: &[$w]) -> f32 {
             assert_eq!(x.len(), w.len());
-            // SAFETY: construction checks AVX2. Both buffers have one
+            // SAFETY: construction checks all required features. Both buffers have one
             // complete block per iteration, with no partial tail.
             unsafe { (self.$name)(x, w) }
         }
@@ -64,7 +65,7 @@ macro_rules! checked_four {
     ($name:ident, $a:ty, $w:ty) => {
         pub fn $name(&self, x: &[$a], w: &[$w]) -> [f32; 4] {
             assert_eq!(w.len().checked_mul(4), Some(x.len()));
-            // SAFETY: construction checks AVX2. All four input rows have
+            // SAFETY: construction checks all required features. All four input rows have
             // exactly one activation for each complete output weight block.
             unsafe { (self.$name)(x, w) }
         }
@@ -77,10 +78,42 @@ impl IntegerDot {
     checked_four!(q5_four, ActivationQ8K, Q5KBlock);
     checked_four!(q6_four, ActivationQ8K, Q6KBlock);
 
+    /// Honor the requested ISA ceiling. K blocks can fall back to AVX2
+    /// when AVX-512 lacks byte instructions or VNNI. Q8_0 stays on AVX2.
+    pub fn for_isa(isa: crate::SimdIsa) -> Option<Self> {
+        if isa == crate::SimdIsa::Neon {
+            return None;
+        }
+        let dot = Self::avx2()?;
+        #[cfg(target_arch = "x86_64")]
+        if isa == crate::SimdIsa::Avx512
+            && std::arch::is_x86_feature_detected!("avx512f")
+            && std::arch::is_x86_feature_detected!("avx512bw")
+            && std::arch::is_x86_feature_detected!("avx512vnni")
+        {
+            return Some(Self {
+                k_isa: isa,
+                q4_four: x86::q4_wide_tile::<4>,
+                q5_four: x86::q5_wide_tile::<4>,
+                q6_four: x86::q6_wide_tile::<4>,
+                q4: x86::q4_wide,
+                q5: x86::q5_wide,
+                q6: x86::q6_wide,
+                ..dot
+            });
+        }
+        Some(dot)
+    }
+
+    pub fn k_isa(&self) -> crate::SimdIsa {
+        self.k_isa
+    }
+
     pub fn avx2() -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
         if std::arch::is_x86_feature_detected!("avx2") {
             return Some(Self {
+                k_isa: crate::SimdIsa::Avx2,
                 q8_four: x86::q8_four,
                 q4_four: x86::q4_tile::<4>,
                 q5_four: x86::q5_tile::<4>,
@@ -182,18 +215,10 @@ mod x86 {
         high: Option<&[u8; 32]>,
     ) -> [(i32, i32); M] {
         let mut total = [_mm256_setzero_si256(); M];
-        let mut correction = [0; M];
+        let (s, m) = affine_scales(scales);
         let high = high.map(|bytes| load(bytes));
         let mask = _mm256_set1_epi8(15);
         for g in 0..8 {
-            let (s, m) = if g < 4 {
-                (scales[g] & 63, scales[g + 4] & 63)
-            } else {
-                (
-                    (scales[g + 4] & 15) | ((scales[g - 4] >> 6) << 4),
-                    (scales[g + 4] >> 4) | ((scales[g] >> 6) << 4),
-                )
-            };
             let packed = load(&low.as_chunks::<32>().0[g / 2]);
             let mut codes = _mm256_and_si256(
                 if g % 2 == 0 {
@@ -209,42 +234,202 @@ mod x86 {
                 codes = _mm256_or_si256(codes, _mm256_and_si256(present, _mm256_set1_epi8(16)));
             }
             // Q5_K uses at most 31*127*2 per signed i16 pair.
-            let scale = _mm256_set1_epi16(i16::from(s));
+            let scale = _mm256_cvtepi8_epi16(_mm_shuffle_epi8(s, _mm_set1_epi8((g * 2) as i8)));
             for r in 0..M {
                 let chunk = &a[r].bytes.as_chunks::<32>().0[g];
                 let pairs = _mm256_maddubs_epi16(codes, load_signed(chunk));
                 total[r] = _mm256_add_epi32(total[r], _mm256_madd_epi16(pairs, scale));
-                correction[r] += i32::from(m) * i32::from(a[r].sums[2 * g] + a[r].sums[2 * g + 1]);
             }
         }
         let mut result = [(0, 0); M];
         for r in 0..M {
-            result[r] = (sum(total[r]), correction[r]);
+            result[r] = (sum(total[r]), sum(correction(a[r], m)));
         }
         result
     }
 
+    // Eight unsigned six-bit scales and minimums, stored as three
+    // groups of four bytes. Repeat each value for the two 16-byte sums.
+    #[target_feature(enable = "avx2")]
+    fn affine_scales(packed: &[u8; 12]) -> (__m128i, __m256i) {
+        let [s, m, both] = packed.as_chunks::<4>().0 else {
+            unreachable!()
+        };
+        let (s, m, both) = (
+            u32::from_le_bytes(*s),
+            u32::from_le_bytes(*m),
+            u32::from_le_bytes(*both),
+        );
+        let unpack = |low: u32, high: u32| {
+            let first = low & 0x3f3f3f3f;
+            let last = (high & 0x0f0f0f0f) | ((low & 0xc0c0c0c0) >> 2);
+            let bytes = _mm_cvtsi64_si128((i64::from(last) << 32) | i64::from(first));
+            _mm_unpacklo_epi8(bytes, bytes)
+        };
+        (unpack(s, both), _mm256_cvtepu8_epi16(unpack(m, both >> 4)))
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn correction(a: &ActivationQ8K, weights: __m256i) -> __m256i {
+        // SAFETY: the sixteen signed group sums occupy 32 bytes.
+        let sums = unsafe { _mm256_loadu_si256(a.sums.as_ptr().cast()) };
+        _mm256_madd_epi16(sums, weights)
+    }
+
+    // A 64-code chunk spans four 16-byte groups. Each group scale
+    // multiplies eight adjacent byte-pair sums.
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    fn expand_scales(s: __m128i, g: usize) -> __m512i {
+        let pos = _mm256_set_epi64x(
+            0x0303030303030303,
+            0x0202020202020202,
+            0x0101010101010101,
+            0,
+        );
+        let idx = _mm256_add_epi8(pos, _mm256_set1_epi8((g * 4) as i8));
+        _mm512_cvtepi8_epi16(_mm256_shuffle_epi8(_mm256_broadcastsi128_si256(s), idx))
+    }
+
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    fn accumulate<const M: usize>(
+        totals: &mut [__m512i; M],
+        rows: [&ActivationQ8K; M],
+        g: usize,
+        codes: __m512i,
+        scales: __m512i,
+    ) {
+        for r in 0..M {
+            let x = &rows[r].bytes.as_chunks::<64>().0[g];
+            // SAFETY: x spans 64 bytes. The largest adjacent sum,
+            // 2*63*127, fits a signed word without saturation.
+            let input = unsafe { _mm512_loadu_si512(x.as_ptr().cast()) };
+            totals[r] = _mm512_dpwssd_epi32(totals[r], _mm512_maddubs_epi16(codes, input), scales);
+        }
+    }
+
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    fn fold(value: __m512i) -> __m256i {
+        _mm256_add_epi32(
+            _mm512_castsi512_si256(value),
+            _mm512_extracti64x4_epi64::<1>(value),
+        )
+    }
+
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    fn affine_wide<const M: usize>(
+        a: [&ActivationQ8K; M],
+        scales: &[u8; 12],
+        low: &[u8; 128],
+        high: Option<&[u8; 32]>,
+    ) -> [(i32, i32); M] {
+        let (s, m) = affine_scales(scales);
+        let mut total = [_mm512_setzero_si512(); M];
+        let high = high.map(|bits| _mm512_broadcast_i64x4(load(bits)));
+        for g in 0..4 {
+            let packed = _mm512_broadcast_i64x4(load(&low.as_chunks::<32>().0[g]));
+            let halves = _mm512_mask_srli_epi16::<4>(packed, 0xffff0000, packed);
+            let mut codes = _mm512_and_si512(halves, _mm512_set1_epi8(15));
+            if let Some(bits) = high {
+                let flag = _mm512_mask_blend_epi8(
+                    0xffffffff00000000,
+                    _mm512_set1_epi8(1 << (2 * g)),
+                    _mm512_set1_epi8((2u8 << (2 * g)) as i8),
+                );
+                let mask = _mm512_test_epi8_mask(bits, flag);
+                codes = _mm512_mask_add_epi8(codes, mask, codes, _mm512_set1_epi8(16));
+            }
+            accumulate(&mut total, a, g, codes, expand_scales(s, g));
+        }
+        let mut result = [(0, 0); M];
+        for r in 0..M {
+            result[r] = (sum(fold(total[r])), sum(correction(a[r], m)));
+        }
+        result
+    }
+
+    #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
+    pub(super) fn q6_wide_tile<const M: usize>(x: &[ActivationQ8K], w: &[Q6KBlock]) -> [f32; M] {
+        let mut result = [0.; M];
+        for (k, b) in w.iter().enumerate() {
+            let rows: [_; M] = std::array::from_fn(|r| &x[r * w.len() + k]);
+            let mut acc = [_mm512_setzero_si512(); M];
+            // SAFETY: there are sixteen signed group scales.
+            let s = unsafe { _mm_loadu_si128(b.scales.as_ptr().cast()) };
+            for half in 0..2 {
+                let bytes = &b.low_bits.as_chunks::<64>().0[half];
+                // SAFETY: this half contains 64 bytes of packed low nibbles.
+                let packed = unsafe { _mm512_loadu_si512(bytes.as_ptr().cast()) };
+                let bits = _mm512_broadcast_i64x4(load(&b.high_bits.as_chunks::<32>().0[half]));
+                for part in 0..2 {
+                    let low = if part == 0 {
+                        packed
+                    } else {
+                        _mm512_srli_epi16::<4>(packed)
+                    };
+                    let shifts = _mm512_mask_blend_epi16(
+                        0xffff0000,
+                        _mm512_set1_epi16(4 * part),
+                        _mm512_set1_epi16(4 * part + 2),
+                    );
+                    let high = _mm512_srlv_epi16(bits, shifts);
+                    let codes = _mm512_or_si512(
+                        _mm512_and_si512(low, _mm512_set1_epi8(15)),
+                        _mm512_and_si512(_mm512_slli_epi16::<4>(high), _mm512_set1_epi8(48)),
+                    );
+                    let g = half * 2 + part as usize;
+                    accumulate(&mut acc, rows, g, codes, expand_scales(s, g));
+                }
+            }
+            let scales = _mm256_cvtepi8_epi16(s);
+            for r in 0..M {
+                // Q6_K stores signed values biased by 32. Apply the bias
+                // to the scaled group sums before converting to F32.
+                let bias = _mm256_slli_epi32::<5>(correction(rows[r], scales));
+                let dot = sum(_mm256_sub_epi32(fold(acc[r]), bias));
+                result[r] += (rows[r].scale * b.scale) * dot as f32;
+            }
+        }
+        result
+    }
     macro_rules! product {
-        ($name:ident, $tile:ident, $block:ty) => {
-            #[target_feature(enable = "avx2")]
+        ($name:ident, $tile:ident, $block:ty, $isa:literal) => {
+            #[target_feature(enable = $isa)]
             pub(super) fn $name(x: &[ActivationQ8K], w: &[$block]) -> f32 {
                 $tile::<1>(x, w)[0]
             }
         };
     }
-    product!(q4, q4_tile, Q4KBlock);
-    product!(q5, q5_tile, Q5KBlock);
-    product!(q6, q6_tile, Q6KBlock);
+    product!(q4, q4_tile, Q4KBlock, "avx2");
+    product!(
+        q4_wide,
+        q4_wide_tile,
+        Q4KBlock,
+        "avx2,avx512f,avx512bw,avx512vnni"
+    );
+    product!(q5, q5_tile, Q5KBlock, "avx2");
+    product!(
+        q5_wide,
+        q5_wide_tile,
+        Q5KBlock,
+        "avx2,avx512f,avx512bw,avx512vnni"
+    );
+    product!(q6, q6_tile, Q6KBlock, "avx2");
+    product!(
+        q6_wide,
+        q6_wide_tile,
+        Q6KBlock,
+        "avx2,avx512f,avx512bw,avx512vnni"
+    );
 
     macro_rules! affine_tile {
-        ($tile:ident, $block:ty, $b:ident, $high:expr) => {
-            #[target_feature(enable = "avx2")]
+        ($tile:ident, $block:ty, $b:ident, $high:expr, $kernel:ident, $isa:literal) => {
+            #[target_feature(enable = $isa)]
             pub(super) fn $tile<const M: usize>(x: &[ActivationQ8K], w: &[$block]) -> [f32; M] {
                 let mut result = [0.; M];
                 for (k, $b) in w.iter().enumerate() {
                     // Decode the low/high bit planes and group scales once per output block.
                     let rows: [_; M] = std::array::from_fn(|r| &x[r * w.len() + k]);
-                    let values = affine(rows, &$b.scales, &$b.values, $high);
+                    let values = $kernel(rows, &$b.scales, &$b.values, $high);
                     for r in 0..M {
                         let (weighted, mins) = values[r];
                         result[r] += rows[r].scale
@@ -255,8 +440,24 @@ mod x86 {
             }
         };
     }
-    affine_tile!(q4_tile, Q4KBlock, b, None);
-    affine_tile!(q5_tile, Q5KBlock, b, Some(&b.high_bits));
+    affine_tile!(q4_tile, Q4KBlock, b, None, affine, "avx2");
+    affine_tile!(
+        q4_wide_tile,
+        Q4KBlock,
+        b,
+        None,
+        affine_wide,
+        "avx2,avx512f,avx512bw,avx512vnni"
+    );
+    affine_tile!(q5_tile, Q5KBlock, b, Some(&b.high_bits), affine, "avx2");
+    affine_tile!(
+        q5_wide_tile,
+        Q5KBlock,
+        b,
+        Some(&b.high_bits),
+        affine_wide,
+        "avx2,avx512f,avx512bw,avx512vnni"
+    );
 
     #[target_feature(enable = "avx2")]
     pub(super) fn q6_tile<const M: usize>(x: &[ActivationQ8K], w: &[Q6KBlock]) -> [f32; M] {
@@ -264,6 +465,9 @@ mod x86 {
         for (k, b) in w.iter().enumerate() {
             let rows: [_; M] = std::array::from_fn(|r| &x[r * w.len() + k]);
             let mut acc = [_mm256_setzero_si256(); M];
+            // SAFETY: the block contains sixteen signed scale bytes.
+            let bytes = unsafe { _mm_loadu_si128(b.scales.as_ptr().cast()) };
+            let scales = _mm256_cvtepi8_epi16(bytes);
             for i in 0..8 {
                 let low = load(&b.low_bits.as_chunks::<32>().0[i / 4 * 2 + i % 2]);
                 let low = if i % 4 < 2 {
@@ -277,19 +481,22 @@ mod x86 {
                     _mm256_and_si256(low, _mm256_set1_epi8(15)),
                     _mm256_and_si256(_mm256_slli_epi16::<4>(high), _mm256_set1_epi8(48)),
                 );
-                let signed = _mm256_sub_epi8(code, _mm256_set1_epi8(32));
-                let scale = _mm256_set_m128i(
-                    _mm_set1_epi16(i16::from(b.scales[2 * i + 1])),
-                    _mm_set1_epi16(i16::from(b.scales[2 * i])),
-                );
+                let idx = _mm_set_epi64x(0x0101010101010101, 0);
+                let scale = _mm256_cvtepi8_epi16(_mm_shuffle_epi8(
+                    bytes,
+                    _mm_add_epi8(idx, _mm_set1_epi8((2 * i) as i8)),
+                ));
                 for r in 0..M {
                     let chunk = &rows[r].bytes.as_chunks::<32>().0[i];
-                    let pairs = signed_pairs(signed, load_signed(chunk));
+                    let pairs = _mm256_maddubs_epi16(code, load_signed(chunk));
                     acc[r] = _mm256_add_epi32(acc[r], _mm256_madd_epi16(pairs, scale));
                 }
             }
             for r in 0..M {
-                result[r] += (rows[r].scale * b.scale) * sum(acc[r]) as f32;
+                // Subtract the 32-code bias in i32. Even the uncorrected
+                // 256 * 63 * 127 * 128 weighted sum fits in 32 bits.
+                let bias = _mm256_slli_epi32::<5>(correction(rows[r], scales));
+                result[r] += (rows[r].scale * b.scale) * sum(_mm256_sub_epi32(acc[r], bias)) as f32;
             }
         }
         result
@@ -300,6 +507,113 @@ mod x86 {
 mod activation_tests {
     use super::*;
     use crate::SimdIsa;
+
+    #[test]
+    fn k_dot_respects_isa_ceiling_and_matches_scalar_integer_groups() {
+        assert!(IntegerDot::for_isa(SimdIsa::Neon).is_none());
+        let Some(avx2) = IntegerDot::for_isa(SimdIsa::Avx2) else {
+            return;
+        };
+        let best = IntegerDot::for_isa(SimdIsa::Avx512).unwrap();
+        assert_eq!(avx2.k_isa(), SimdIsa::Avx2);
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(
+            best.k_isa() == SimdIsa::Avx512,
+            std::arch::is_x86_feature_detected!("avx512f")
+                && std::arch::is_x86_feature_detected!("avx512bw")
+                && std::arch::is_x86_feature_detected!("avx512vnni")
+        );
+        let mut seed = 913u32;
+        for case in 0..100 {
+            let mut byte = || {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                match case {
+                    0 => 0,
+                    1 | 2 => 255,
+                    _ => (seed >> 24) as u8,
+                }
+            };
+            let q4 = Q4KBlock {
+                scale: 0.00071,
+                min_scale: 0.013,
+                scales: std::array::from_fn(|_| byte()),
+                values: std::array::from_fn(|_| byte()),
+            };
+            let q5 = Q5KBlock {
+                scale: q4.scale,
+                min_scale: q4.min_scale,
+                scales: q4.scales,
+                values: q4.values,
+                high_bits: std::array::from_fn(|_| byte()),
+            };
+            let q6 = Q6KBlock {
+                scale: -0.00019,
+                scales: std::array::from_fn(|_| match case {
+                    0 | 1 => -128,
+                    2 => 127,
+                    _ => byte() as i8,
+                }),
+                low_bits: q4.values,
+                high_bits: std::array::from_fn(|_| byte()),
+            };
+            let x: [_; 4] = std::array::from_fn(|r| {
+                ActivationQ8K::pack(
+                    std::array::from_fn(|_| match r {
+                        0 => 127,
+                        1 => -127,
+                        2 => 0,
+                        _ => (byte() as i8).max(-127),
+                    }),
+                    0.039,
+                )
+            });
+            let expected = x.each_ref().map(|row| {
+                let (mut w4, mut w5, mut w6, mut min) = (0i32, 0i32, 0i32, 0i32);
+                for (j, &input) in row.bytes.iter().enumerate() {
+                    let a = i32::from(input);
+                    let g = j / 32;
+                    let s = &q4.scales;
+                    let (scale, m) = if g < 4 {
+                        (s[g] & 63, s[g + 4] & 63)
+                    } else {
+                        (
+                            (s[g + 4] & 15) | ((s[g - 4] >> 6) << 4),
+                            (s[g + 4] >> 4) | ((s[g] >> 6) << 4),
+                        )
+                    };
+                    let low = (q4.values[j / 64 * 32 + j % 32] >> (4 * (g % 2))) & 15;
+                    let high = (q5.high_bits[j % 32] >> g) & 1;
+                    w4 += a * i32::from(scale) * i32::from(low);
+                    w5 += a * i32::from(scale) * i32::from(low + 16 * high);
+                    min += a * i32::from(m);
+                    let lo = (q6.low_bits[j / 128 * 64 + j % 64] >> (4 * (j / 64 % 2))) & 15;
+                    let hi = (q6.high_bits[j / 128 * 32 + j % 32] >> (2 * (g % 4))) & 3;
+                    w6 += a * i32::from(q6.scales[j / 16]) * (i32::from(lo + 16 * hi) - 32);
+                }
+                [
+                    row.scale * (q4.scale * w4 as f32 - q4.min_scale * min as f32),
+                    row.scale * (q5.scale * w5 as f32 - q5.min_scale * min as f32),
+                    (row.scale * q6.scale) * w6 as f32,
+                ]
+                .map(|v| (0.0 + v).to_bits())
+            });
+            for dot in [avx2, best] {
+                macro_rules! check {
+                    ($one:ident, $four:ident, $w:ident, $i:literal) => {{
+                        let w = std::slice::from_ref(&$w);
+                        let tile = dot.$four(&x, w);
+                        for r in 0..4 {
+                            assert_eq!(tile[r].to_bits(), expected[r][$i]);
+                            assert_eq!(dot.$one(&x[r..=r], w).to_bits(), expected[r][$i]);
+                        }
+                    }};
+                }
+                check!(q4, q4_four, q4, 0);
+                check!(q5, q5_four, q5, 1);
+                check!(q6, q6_four, q6, 2);
+            }
+        }
+    }
 
     #[test]
     fn batched_activation_corrections_match_per_block_quantization() {

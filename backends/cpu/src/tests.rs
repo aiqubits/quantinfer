@@ -2751,15 +2751,30 @@ fn integer_tiles_are_bit_exact_with_decode_and_uneven_thread_splits() {
     let n = 37;
     let (q4, q5, q6) = k_weight_fixture(k, n);
     let q8 = q8_weight_fixture(k, n);
-    for threads in [1, 2, 3] {
+    for (isa, threads) in [CpuIsa::Avx2, CpuIsa::Avx512]
+        .into_iter()
+        .flat_map(|isa| [1, 2, 3].map(|t| (isa, t)))
+    {
         let Ok(cpu) = CpuScalar::with_config(CpuRuntimeConfig {
-            isa: CpuIsa::Avx2,
+            isa,
             threads,
             workspace_reuse: true,
         })
         .with_integer_activations() else {
-            return;
+            continue;
         };
+        use quantinfer_core::DType;
+        let wide = cpu.integer_dot.unwrap().k_isa() == quantinfer_backend_cpu_simd::SimdIsa::Avx512;
+        let expected = if wide {
+            (CpuIsa::Avx512, "k_q8_k_avx512_vnni")
+        } else {
+            (CpuIsa::Avx2, "k_q8_k_avx2")
+        };
+        for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K] {
+            let info = cpu.kernel_info(dtype, true);
+            assert_eq!((info.isa, info.name), expected);
+        }
+        assert_eq!(cpu.kernel_info(DType::Q8_0, true).isa, CpuIsa::Avx2);
         let project = |x: &Tensor| {
             [
                 cpu.matmul_q4_k_output_rows(x, &q4).unwrap(),
