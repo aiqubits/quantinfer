@@ -67,25 +67,133 @@ impl GenerationConfig {
     }
 }
 
-pub fn argmax(logits: &Tensor) -> Result<usize> {
+fn finite_logits(values: &[f32]) -> bool {
+    let (blocks, tail) = values.as_chunks::<16>();
+    blocks
+        .iter()
+        .all(|block| block.iter().fold(true, |ok, x| ok & x.is_finite()))
+        && tail.iter().all(|x| x.is_finite())
+}
+
+// Session suppression IDs are sorted and unique. Visit contiguous runs in
+// token order without allocating a mask the size of the vocabulary.
+fn eligible<'a>(
+    values: &'a [f32],
+    suppressed: &'a [usize],
+) -> impl Iterator<Item = (usize, &'a [f32])> {
+    suppressed
+        .iter()
+        .copied()
+        .chain(std::iter::once(values.len()))
+        .scan(0, move |next, end| {
+            let start = *next;
+            *next = end + 1;
+            Some((start, &values[start..end]))
+        })
+}
+
+fn greedy(values: &[f32], suppressed: &[usize]) -> usize {
+    let (mut best, mut token) = (f32::NEG_INFINITY, 0);
+    for (start, slice) in eligible(values, suppressed) {
+        let (blocks, tail) = slice.as_chunks::<16>();
+        if !blocks.is_empty() {
+            let mut peaks = [f32::NEG_INFINITY; 16];
+            let mut ids = [0usize; 16];
+            for (block, x) in blocks.iter().enumerate() {
+                for lane in 0..16 {
+                    if x[lane] > peaks[lane] {
+                        peaks[lane] = x[lane];
+                        ids[lane] = block;
+                    }
+                }
+            }
+            // The first equal value wins even for opposite signs of zero.
+            for lane in 0..16 {
+                let id = start + ids[lane] * 16 + lane;
+                if peaks[lane] > best || (peaks[lane] == best && id < token) {
+                    best = peaks[lane];
+                    token = id;
+                }
+            }
+        }
+        for (i, &x) in tail.iter().enumerate() {
+            if x > best {
+                best = x;
+                token = start + blocks.len() * 16 + i;
+            }
+        }
+    }
+    token
+}
+
+fn compare(left: &(usize, f64), right: &(usize, f64)) -> std::cmp::Ordering {
+    right.1.total_cmp(&left.1).then(left.0.cmp(&right.0))
+}
+
+// Dividing finite f32 logits by a positive f32 temperature in f64
+// preserves their strict order, including signed zeros. Keep the original
+// f64 scaling for every survivor before computing any probabilities.
+fn ranked_logits(
+    values: &[f32],
+    suppressed: &[usize],
+    temperature: f64,
+    top_k: Option<usize>,
+) -> Vec<(usize, f64)> {
+    let len = values.len() - suppressed.len();
+    let k = top_k.unwrap_or(len).min(len);
+    if k > 512 || k > len / 8 {
+        let mut out: Vec<_> = values
+            .iter()
+            .enumerate()
+            .map(|(id, &x)| (id, f64::from(x) / temperature))
+            .collect();
+        if !suppressed.is_empty() {
+            let mut excluded = suppressed.iter().copied().peekable();
+            out.retain(|(id, _)| excluded.next_if_eq(id).is_none());
+        }
+        rank_candidates(&mut out, top_k);
+        return out;
+    }
+    // IDs arrive in ascending order, so a tie at the cutoff always loses.
+    let mut out = Vec::with_capacity(k * 2);
+    let mut cutoff = f32::NEG_INFINITY;
+    for (start, slice) in eligible(values, suppressed) {
+        for (i, &x) in slice.iter().enumerate() {
+            if x.total_cmp(&cutoff).is_gt() {
+                out.push((start + i, f64::from(x)));
+                if out.len() == 2 * k {
+                    let (_, threshold, _) = out.select_nth_unstable_by(k - 1, compare);
+                    cutoff = threshold.1 as f32;
+                    out.truncate(k);
+                }
+            }
+        }
+    }
+    rank_candidates(&mut out, top_k);
+    for (_, x) in &mut out {
+        *x /= temperature;
+    }
+    out
+}
+
+fn checked_logits(logits: &Tensor) -> Result<&[f32]> {
     let values = logits.as_f32()?;
     if values.is_empty() {
         return Err(RuntimeError::InvalidInput(
             "logits cannot be empty".to_owned(),
         ));
     }
-    if values.iter().any(|value| !value.is_finite()) {
+    if !finite_logits(values) {
         return Err(RuntimeError::InvalidInput(
             "logits must contain only finite values".to_owned(),
         ));
     }
-    let mut best_index = 0;
-    for (index, value) in values.iter().copied().enumerate().skip(1) {
-        if value > values[best_index] {
-            best_index = index;
-        }
-    }
-    Ok(best_index)
+    Ok(values)
+}
+
+pub fn argmax(logits: &Tensor) -> Result<usize> {
+    let values = checked_logits(logits)?;
+    Ok(greedy(values, &[]))
 }
 
 pub fn select_token(logits: &Tensor, config: &GenerationConfig) -> Result<usize> {
@@ -95,9 +203,6 @@ pub fn select_token(logits: &Tensor, config: &GenerationConfig) -> Result<usize>
 // Token ID breaks every tie, including at the partition boundary. Sorting
 // this exact prefix preserves the order of the f64 sums for seeded sampling.
 fn rank_candidates(candidates: &mut Vec<(usize, f64)>, top_k: Option<usize>) {
-    let compare = |left: &(usize, f64), right: &(usize, f64)| {
-        right.1.total_cmp(&left.1).then(left.0.cmp(&right.0))
-    };
     if let Some(k) = top_k.filter(|&k| k < candidates.len()) {
         candidates.select_nth_unstable_by(k, compare);
         candidates.truncate(k);
@@ -118,51 +223,20 @@ pub(crate) fn select_excluding_at(
     suppressed: &[usize],
 ) -> Result<usize> {
     config.validate()?;
-    if config.temperature == 0.0 && suppressed.is_empty() {
-        return argmax(logits);
-    }
-    let values = logits.as_f32()?;
-    if values.is_empty() {
-        return Err(RuntimeError::InvalidInput(
-            "logits cannot be empty".to_owned(),
-        ));
-    }
-    if values.iter().any(|value| !value.is_finite()) {
-        return Err(RuntimeError::InvalidInput(
-            "logits must contain only finite values".to_owned(),
-        ));
-    }
+    let values = checked_logits(logits)?;
     if suppressed.last().is_some_and(|&id| id >= values.len()) || suppressed.len() >= values.len() {
         return Err(RuntimeError::InvalidInput(
             "invalid suppression list or no tokens left".into(),
         ));
     }
-    let mut excluded = suppressed.iter().copied().peekable();
     if config.temperature == 0. {
-        let mut best = f32::NEG_INFINITY;
-        let mut token = 0;
-        for (id, &value) in values.iter().enumerate() {
-            if excluded.next_if_eq(&id).is_none() && value > best {
-                token = id;
-                best = value;
-            }
-        }
-        return Ok(token);
+        return Ok(greedy(values, suppressed));
     }
     // Keep the sampling calculation in f64. A positive f32 temperature can be
     // subnormal, and dividing an ordinary f32 logit by it would otherwise
     // produce infinities even though both inputs passed validation.
     let temperature = f64::from(config.temperature);
-    let mut candidates: Vec<(usize, f64)> = values
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(index, value)| (index, f64::from(value) / temperature))
-        .collect();
-    if !suppressed.is_empty() {
-        candidates.retain(|(id, _)| excluded.next_if_eq(id).is_none());
-    }
-    rank_candidates(&mut candidates, config.top_k);
+    let mut candidates = ranked_logits(values, suppressed, temperature, config.top_k);
     let maximum = candidates[0].1;
     for (_, weight) in &mut candidates {
         *weight = (*weight - maximum).exp();
@@ -315,6 +389,93 @@ mod ranking {
             })
             .collect()
     }
+    #[test]
+    fn streamed_candidates_match_full_ranking_and_bound_workspace() {
+        // Adjacent finite extremes, both zeros and repeated scores put ties
+        // on either side of a partition. Check the original f64 bits too.
+        let mut raw: Vec<_> = (0..4861)
+            .map(|i| match i % 109 {
+                0 => f32::MAX,
+                1 => f32::from_bits(f32::MAX.to_bits() - 1),
+                2 => -f32::MAX,
+                3 => f32::from_bits(1),
+                4 => -f32::from_bits(1),
+                5 => -0.,
+                6 => 0.,
+                _ => ((i * 649) % 283) as f32 - 137.,
+            })
+            .collect();
+        let skip = [0, 1, 17, 18, 529, 4860];
+        for order in 0..4 {
+            match order {
+                1 => raw.sort_by(f32::total_cmp),
+                2 => raw.reverse(),
+                3 => {
+                    for (i, x) in raw.iter_mut().enumerate() {
+                        *x = if i % 3 == 0 { 0. } else { -0. };
+                    }
+                }
+                _ => {}
+            }
+            for excluded in [&[][..], &skip[..]] {
+                for t in [f32::from_bits(1), 0.87, f32::MAX] {
+                    let temperature = f64::from(t);
+                    let mut reference: Vec<_> = raw
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !excluded.contains(i))
+                        .map(|(i, x)| (i, f64::from(*x) / temperature))
+                        .collect();
+                    reference.sort_by(|a, b| b.1.total_cmp(&a.1));
+                    for k in [1, 2, 17, 40, 128, 511, 512, 513, 4096, usize::MAX] {
+                        let out = ranked_logits(&raw, excluded, temperature, Some(k));
+                        assert_eq!(out.len(), k.min(reference.len()));
+                        if k <= 512 {
+                            assert!(out.capacity() <= 2 * k);
+                        }
+                        for (got, want) in out.iter().zip(&reference) {
+                            assert_eq!((got.0, got.1.to_bits()), (want.0, want.1.to_bits()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn greedy_keeps_first_max_across_lanes_tails_and_suppressed_runs() {
+        for n in 1..=133 {
+            let x: Vec<_> = (0..n).map(|i| ((i * 67) % 11) as f32 - 5.).collect();
+            let logits = Tensor::from_f32(vec![n], x.clone()).unwrap();
+            for step in [2, 3, 16, 31, 137] {
+                let skip: Vec<_> = (0..n).filter(|&i| i % step == 1).collect();
+                let want = (0..n)
+                    .filter(|i| !skip.contains(i))
+                    .reduce(|a, b| if x[b] > x[a] { b } else { a })
+                    .unwrap();
+                assert_eq!(
+                    select_excluding_at(&logits, &GenerationConfig::default(), 0, &skip).unwrap(),
+                    want
+                );
+            }
+        }
+        let mut x = vec![-1.; 65];
+        x[15] = -0.;
+        x[16] = 0.;
+        x[64] = 0.;
+        assert_eq!(greedy(&x, &[]), 15);
+        assert_eq!(greedy(&x, &[15, 16]), 64);
+        for i in [0, 2, 15, 16, 31, 48, 63, 64] {
+            for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                let mut data = x.clone();
+                data[i] = invalid;
+                let y = Tensor::from_f32(vec![65], data).unwrap();
+                assert!(argmax(&y).is_err());
+                assert!(select_excluding_at(&y, &GenerationConfig::default(), 0, &[i]).is_err());
+            }
+        }
+    }
+
     #[test]
     fn partial_rank_matches_full_sort_with_duplicate_logits() {
         let original = scores(257);
