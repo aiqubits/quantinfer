@@ -3,7 +3,9 @@ use quantinfer_kernel::KernelBackend;
 
 use crate::attention::{gqa_attention, rope_tables};
 use crate::operators::timed;
-use crate::{KvCache, Result, RuntimeError};
+use crate::{KvCache, KvStorage, Result, RuntimeError};
+
+mod balance;
 
 /// A sequence's input tokens and its private attention state for one batch step.
 pub struct DecodeBatchItem<'a> {
@@ -71,7 +73,7 @@ impl DenseAttention {
             local = self.tables(layer, batch, query.shape().dims()[0])?;
             &local
         };
-        let (query, key) = timed("qk_norm_rope", || -> quantinfer_kernel::Result<_> {
+        let (mut query, mut key) = timed("qk_norm_rope", || -> quantinfer_kernel::Result<_> {
             Ok(match norm {
                 Some((q, k, eps)) => (
                     backend.rms_norm_rope(query, q, eps, cos, sin)?,
@@ -83,7 +85,23 @@ impl DenseAttention {
                 ),
             })
         })?;
-        let attend = |query: &Tensor, key: &Tensor, value: &Tensor, cache: &mut KvCache| {
+        let balance = match norm {
+            Some((q, k, _))
+                if self.head_dim == balance::HEAD_DIM
+                    && batch
+                        .iter()
+                        .any(|item| item.cache.storage() == KvStorage::Q8_0) =>
+            {
+                Some(timed("qk_balance", || balance::Balance::new(q, k))?)
+            }
+            _ => None,
+        };
+        let attend = |query: &mut Tensor, key: &mut Tensor, value: &Tensor, cache: &mut KvCache| {
+            if cache.storage() == KvStorage::Q8_0 {
+                if let Some(scales) = &balance {
+                    timed("qk_balance", || scales.apply(query, key))?;
+                }
+            }
             let start = cache.sequence_length(layer)?;
             timed("kv_append", || cache.append(layer, key, value))?;
             timed("gqa", || {
@@ -100,7 +118,7 @@ impl DenseAttention {
             })
         };
         if let [request] = batch {
-            return attend(&query, &key, value, request.cache);
+            return attend(&mut query, &mut key, value, request.cache);
         }
 
         let mut output =
@@ -109,8 +127,8 @@ impl DenseAttention {
         for request in batch {
             let count = request.tokens.len();
             let attended = attend(
-                &token_rows(&query, offset, count)?,
-                &token_rows(&key, offset, count)?,
+                &mut token_rows(&query, offset, count)?,
+                &mut token_rows(&key, offset, count)?,
                 &token_rows(value, offset, count)?,
                 request.cache,
             )?;

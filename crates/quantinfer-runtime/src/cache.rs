@@ -219,6 +219,8 @@ impl KvCache {
         Ok(())
     }
 
+    /// Materialize the keys used by attention. For Qwen3 Q8_0 with 128-wide
+    /// heads these include the per-rotary-pair balancing applied after RoPE.
     pub fn keys(&self, layer: usize) -> Result<Tensor> {
         self.tensor_for(layer, true)
     }
