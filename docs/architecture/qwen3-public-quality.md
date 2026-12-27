@@ -51,3 +51,22 @@ CLI `collect-imatrix` 另支持 JSONL `{"tokens":[...]}`，供冻结的原始 to
 分别低于 0.032/0.0025。25 项量化测试包含实际存储网格、subnormal、溢出和
 shifted-distribution 的拟合改进。远端完整七变体仍需验证，尤其 mixed 必须用
 新 provider 重新选择、发布及评分，不能转用旧 mixed 产物的质量结果。
+
+## GGML Q4_0 与动态 Q8 的配对质量检查
+
+[首次未校准测量](https://github.com/aiqubits/quantinfer/actions/runs/52072675952)
+使用 GGML 输出行布局。独立 F32 参考的 PIQA 原始与按 token 归一化正确数分别为
+22/32、23/32，动态 Q8 为 19/32、19/32。两项均超过最多损失两题的限制。
+WikiText 困惑度从 52.352 变为 61.516，比值 1.175，满足 1.25 上限。
+此结果覆盖权重与激活同时量化的组合，不能单独归因于激活。动态 Q8 仍为实验选项。
+
+在同一份 GGUF 上分别用 F32 激活和 VNNI 动态 Q8 评分，使用以下两个手动任务。
+第二个任务只用 WikiText 验证集生成权重重要性矩阵，评分仍使用冻结的测试集。
+两份报告各自对独立 F32 参考执行原有门槛，任一失败都保留报告并使任务失败。
+对照组为 `control.json`，动态 Q8 为 `task-quality.json`。比较前核对权重、
+可执行文件、参考数据、指令集和线程数完全一致。
+
+```sh
+gh workflow run qwen3-task-quality.yml --ref main -f vnni_only=true
+gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true
+```

@@ -110,7 +110,8 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
 fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, Value> {
     let source = ModelSource::open(path).unwrap();
     let reader = source.open_reader(None).unwrap();
-    if variant != "q4_vnni" {
+    let ggml_q4 = matches!(variant, "q4_vnni" | "q4_ggml");
+    if !ggml_q4 {
         reader.verify_qif().unwrap();
     }
     let spec = CpuModel::spec_from_gguf(&reader, None).unwrap();
@@ -127,7 +128,7 @@ fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, 
         let hash = sha256_hex(reader.tensor_data(&tensor.name).unwrap().as_ref());
         // GGML stores the tied output in [vocab, hidden] byte order. The
         // independent native reference transposes only output.weight.
-        let expected_name = if variant == "q4_vnni" && tensor.name == "output.weight" {
+        let expected_name = if ggml_q4 && tensor.name == "output.weight" {
             "token_embd.weight"
         } else {
             &tensor.name
@@ -144,7 +145,7 @@ fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, 
             assert!(tensor.name.starts_with("blk.") && tensor.shape.len() == 2);
             projection_count += 1;
             kinds.insert(format!("{:?}", tensor.dtype));
-            if variant == "q4_vnni" {
+            if ggml_q4 {
                 assert_eq!(tensor.dtype, GgmlType::Q4_0);
                 assert!(reader.matrix_uses_output_rows(&tensor.name).unwrap());
             } else if variant != "mixed" {
@@ -230,7 +231,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     );
     let variant = env::var("QUANTINFER_QWEN3_TASK_VARIANT").unwrap();
     assert!(
-        ["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed", "q4_vnni"]
+        ["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed", "q4_vnni", "q4_ggml"]
             .contains(&variant.as_str())
     );
     let reference: Value = serde_json::from_slice(&fs::read(&reference_path).unwrap()).unwrap();
@@ -295,6 +296,10 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
             .iter()
             .map(|choices| choices.iter().map(Vec::len).collect::<Vec<_>>())
             .collect::<Vec<_>>()
+    );
+    println!(
+        "variant={variant} raw={}/32 normalized={}/32 perplexity={}",
+        actual["correct"], actual["token_normalized_correct"], actual["perplexity"]
     );
     let mut failures = Vec::new();
     let ratio =

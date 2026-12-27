@@ -477,8 +477,11 @@ ties away from zero. Zero blocks contribute zero. VNNI computes unsigned
 weight codes times signed activations, subtracting eight times the signed
 activation sum. This changes logits. Run the separate public quality check
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_only=true` to
-measure perplexity and PIQA against the independent F32 reference. A runner
-without VNNI cannot satisfy this check.
+measure perplexity and PIQA against the independent F32 reference. Each
+run includes a control using the same weights with F32 activations. A runner
+without VNNI cannot satisfy this check. The first uncalibrated Q4 × Q8
+run failed both PIQA accuracy thresholds. See the [quality report](../docs/architecture/qwen3-public-quality.md)
+for results and the separate validation-only calibration command.
 
 ### Experimental Linux AMX prefill
 

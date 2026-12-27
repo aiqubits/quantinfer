@@ -7,6 +7,10 @@ on:
         description: 'Check opt-in GGML Q4_0 with Q8 activation quantization on VNNI hardware'
         type: boolean
         default: false
+      vnni_imatrix:
+        description: 'Test paired F32/Q8 activations on GGML Q4_0 calibrated with WikiText validation'
+        type: boolean
+        default: false
   schedule:
     - cron: "30 6 * * 5"
   pull_request:
@@ -89,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(inputs.vnni_only && '["q4_vnni"]' || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
+        variant: ${{ fromJSON((inputs.vnni_only || inputs.vnni_imatrix) && '["q4_vnni"]' || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -117,20 +121,27 @@ jobs:
         shell: bash
         env:
           VARIANT: ${{ matrix.variant }}
+          CALIBRATE: ${{ inputs.vnni_imatrix }}
         run: |
           set -euo pipefail
           convert=(target/release/quantinfer-convert --config qwen3/config.json \
             --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
             --tokenizer-config qwen3/tokenizer_config.json)
-          if [[ "$VARIANT" == q4_vnni ]]; then
-            "${convert[@]}" --quantize q4_0 --output-format gguf --gguf-layout ggml \
-              --tokenizer-pre qwen2 --output model.gguf
-          elif [[ "$VARIANT" == mixed ]]; then
+          if [[ "$VARIANT" == mixed || ( "$VARIANT" == q4_vnni && "$CALIBRATE" == true ) ]]; then
             "${convert[@]}" --output calibration-f32.qif
             target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
               --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
             rm -- calibration-f32.qif
             sha256sum imatrix.json > imatrix.sha256
+          fi
+          if [[ "$VARIANT" == q4_vnni ]]; then
+            extra=()
+            if [[ "$CALIBRATE" == true ]]; then
+              extra=(--imatrix imatrix.json)
+            fi
+            "${convert[@]}" --quantize q4_0 --output-format gguf --gguf-layout ggml \
+              --tokenizer-pre qwen2 "${extra[@]}" --output model.gguf
+          elif [[ "$VARIANT" == mixed ]]; then
             python3 - <<'PY'
           import json, pathlib
           p = json.loads(pathlib.Path('tests/fixtures/qwen3-quality/protocol.json').read_text())['mixed_precision']
@@ -156,8 +167,30 @@ jobs:
           QUANTINFER_QWEN3_TASK_PACKAGE: ${{ github.workspace }}/mixed-package
         run: |
           set -euo pipefail
-          cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_task_quality \
-            qwen3_public_tasks -- --ignored --nocapture | tee public-quality.log
+          score=(cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_task_quality
+            qwen3_public_tasks -- --ignored --nocapture)
+          failed=0
+          if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
+            # Complete both evaluations even if one fails the frozen thresholds.
+            QUANTINFER_QWEN3_TASK_VARIANT=q4_ggml QUANTINFER_QWEN3_TASK_REPORT=control.json \
+              "${score[@]}" | tee control.log || failed=1
+          fi
+          "${score[@]}" | tee public-quality.log || failed=1
+          if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          control, test = (json.loads(Path(p).read_text()) for p in ('control.json', 'task-quality.json'))
+          assert control['variant'] == 'q4_ggml' and test['variant'] == 'q4_vnni'
+          for key in ('artifact_sha256', 'reference_sha256', 'inventory', 'test_executable_sha256',
+                      'effective_isa', 'effective_threads', 'baseline', 'protocol'):
+              assert control[key] == test[key], key
+          for row in (control, test):
+              print(row['variant'], 'PIQA', row['actual']['correct'], row['actual']['token_normalized_correct'],
+                    'perplexity ratio', row['perplexity_ratio'], row['status'])
+          PY
+          fi
+          exit "$failed"
       - name: Reject impossible and exhausted mixed policies without publishing
         if: matrix.variant == 'mixed'
         shell: bash
@@ -188,9 +221,11 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: qwen3-public-quality-${{ matrix.variant }}
+          name: qwen3-public-quality-${{ matrix.variant }}${{ inputs.vnni_imatrix && '-imatrix' || '' }}
           path: |
             task-quality.json
+            control.json
+            control.log
             generation-heldout.json
             mixed-selection.json
             mixed-policy.json

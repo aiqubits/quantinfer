@@ -370,11 +370,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if !found {
             return Err("--q4-activation-q8 requires Q4_0 projections".into());
         }
-        Some(
-            crate::backend::resolve_cpu(&reader, manifest, None, threads)?
-                .with_q8_activations()
-                .map_err(|e| e.to_string())?,
-        )
+        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?
+            .with_q8_activations()
+            .map_err(|e| e.to_string())?;
+        eprintln!("warning: experimental Q8 activations change logits. Uncalibrated Qwen3 GGML Q4 × Q8 failed the PIQA quality gates.");
+        Some(cpu)
     } else {
         None
     };
