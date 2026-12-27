@@ -1,4 +1,5 @@
 name: Qwen3 F16 KV Acceptance
+run-name: Qwen3 KV acceptance • ${{ inputs.storage || 'f16' }} • ${{ github.ref_name }}
 
 on:
   workflow_dispatch:

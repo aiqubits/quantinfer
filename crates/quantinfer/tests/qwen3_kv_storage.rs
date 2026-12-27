@@ -191,6 +191,7 @@ fn qwen3_compact_kv_storage_quality_chunking_and_allocation() {
         assert_eq!(candidate.kv, chunked.kv);
         let (mut independent, mut difference, mut divergence) = (0.0_f64, 0.0_f64, 0.0_f64);
         let mut overlap = 10;
+        let mut per_position = Vec::new();
         let steps = case["steps"].as_array().unwrap();
         assert_eq!(float.logits.len(), steps.len());
         for (i, ((a, b), step)) in float
@@ -203,12 +204,18 @@ fn qwen3_compact_kv_storage_quality_chunking_and_allocation() {
             let expected: Vec<f32> = serde_json::from_value(step["logits"].clone()).unwrap();
             independent = independent.max(max_error(a, &expected));
             assert_eq!(float.argmax[i] as u64, step["next_token"].as_u64().unwrap());
-            difference = difference.max(max_error(a, b));
+            let logit_error = max_error(a, b);
+            difference = difference.max(logit_error);
             let value = kl(a, b);
             assert!(value.is_finite() && value >= -1.0e-10);
             divergence = divergence.max(value);
             let b_top = top10(b);
-            overlap = overlap.min(top10(a).iter().filter(|i| b_top.contains(i)).count());
+            let common = top10(a).iter().filter(|i| b_top.contains(i)).count();
+            overlap = overlap.min(common);
+            per_position.push(json!({
+                "step": i, "max_logit_error": logit_error,
+                "probability_kl": value, "top10_overlap": common
+            }));
         }
         assert_eq!(candidate.used * denominator, float.used * numerator);
         assert_eq!(candidate.capacity * denominator, float.capacity * numerator);
@@ -240,7 +247,7 @@ fn qwen3_compact_kv_storage_quality_chunking_and_allocation() {
                     .unwrap()
             && (case["name"] != "english" || candidate.argmax == float.argmax);
         report["records"].as_array_mut().unwrap().push(json!({"case":case["name"],"prompt_tokens":prompt_len,
-            "positions":steps.len(),"independent_f32_error":independent,(format!("{dtype}_vs_f32_error")):difference,
+            "positions":steps.len(),"per_position":per_position,"independent_f32_error":independent,(format!("{dtype}_vs_f32_error")):difference,
             "probability_kl":divergence,"minimum_top10_overlap":overlap,"f32_teacher_forced_argmax":float.argmax,
             (format!("{dtype}_teacher_forced_argmax")):candidate.argmax,(format!("{dtype}_chunk_parity")):true,(format!("full_{dtype}_kv_sha256")):candidate.kv,
             "f32_kv_allocated_bytes":float.allocated,(format!("{dtype}_kv_allocated_bytes")):candidate.allocated,
