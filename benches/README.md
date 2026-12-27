@@ -436,3 +436,21 @@ The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
 There is no cross-runtime quality or ranking gate.
+
+### Experimental VNNI Q4 × Q8
+
+Use `generate --backend cpu --q4-activation-q8` with a CPU SIMD build and
+GGML output-row Q4_0 projections only. The model must be compatible with
+an x86 AVX-VNNI or AVX512-VNNI + VL kernel. Failure to meet these conditions
+is an explicit error. The option is incompatible with a pinned inference
+profile or memory budget. Activation scratch stores one temporary Q8 block
+per 32 input elements. The weights and artifact are unchanged. F32 activation
+arithmetic remains the default for all layouts.
+
+The Q8 scale is max(abs(x))/127 for each block. Round to nearest with
+ties away from zero. Zero blocks contribute zero. VNNI computes unsigned
+weight codes times signed activations, subtracting eight times the signed
+activation sum. This changes logits. Run the separate public quality check
+`gh workflow run qwen3-task-quality.yml --ref main -f vnni_only=true` to
+measure perplexity and PIQA against the independent F32 reference. A runner
+without VNNI cannot satisfy this check.

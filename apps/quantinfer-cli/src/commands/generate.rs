@@ -47,6 +47,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--profile-report", true),
             ("--trace-phase-resources", false),
             ("--trace-cpu-operators", false),
+            ("--q4-activation-q8", false),
             ("--inference-profile", true),
             ("--chat", false),
             ("--role", true),
@@ -345,7 +346,43 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         None
     };
-    let mut model = backend.load(&reader, manifest, inference_profile.as_ref(), threads)?;
+    let dynamic = if options.has("--q4-activation-q8") {
+        if backend != Backend::Cpu || inference_profile.is_some() || memory_budget_bytes.is_some() {
+            return Err(
+                "--q4-activation-q8 requires an unprofiled CPU model without a memory budget"
+                    .into(),
+            );
+        }
+        let mut found = false;
+        for matrix in reader.tensors().iter().filter(|t| {
+            t.name.starts_with("blk.")
+                && t.shape.len() == 2
+                && t.dtype == quantinfer_format::GgmlType::Q4_0
+        }) {
+            if !reader
+                .matrix_uses_output_rows(&matrix.name)
+                .map_err(|e| e.to_string())?
+            {
+                return Err("--q4-activation-q8 requires GGML output-row Q4_0 projections".into());
+            }
+            found = true;
+        }
+        if !found {
+            return Err("--q4-activation-q8 requires Q4_0 projections".into());
+        }
+        Some(
+            crate::backend::resolve_cpu(&reader, manifest, None, threads)?
+                .with_q8_activations()
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
+    let mut model: Box<dyn crate::backend::Generator> = if let Some(cpu) = dynamic {
+        Box::new(CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?)
+    } else {
+        backend.load(&reader, manifest, inference_profile.as_ref(), threads)?
+    };
     if let Some(adapter) = adapter {
         model
             .attach_lora(adapter)
@@ -358,7 +395,15 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut cpu_execution = if profile && backend == Backend::Cpu {
         Some(crate::backend::cpu_execution_report(
             &reader,
-            crate::backend::resolve_cpu(&reader, manifest, inference_profile.as_ref(), threads)?,
+            match dynamic {
+                Some(cpu) => cpu,
+                None => crate::backend::resolve_cpu(
+                    &reader,
+                    manifest,
+                    inference_profile.as_ref(),
+                    threads,
+                )?,
+            },
             shared_lm_head_bytes > 0,
         )?)
     } else {

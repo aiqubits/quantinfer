@@ -171,6 +171,25 @@ impl CpuScalar {
         if output_rows {
             let row_blocks = inner / 32;
             #[cfg(feature = "simd")]
+            if let Some(dot) = self.q8_dot {
+                use quantinfer_backend_cpu_simd::ActivationQ8;
+                let activations = left
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .map(ActivationQ8::quantize)
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| {
+                        KernelError::InvalidInput("invalid or unrepresentable Q8 activation".into())
+                    })?;
+                return self.map_outputs(rows, inner, columns, |row, col| {
+                    Ok(dot.apply(
+                        &activations[row * row_blocks..(row + 1) * row_blocks],
+                        &blocks[col * row_blocks..(col + 1) * row_blocks],
+                    ))
+                });
+            }
+            #[cfg(feature = "simd")]
             let dot = self.config.isa.quantized_dot();
             return self.output_rows_with(left, rows, inner, columns, |left, column| {
                 let mut sum = 0.0;
@@ -579,6 +598,15 @@ impl CpuScalar {
     where
         F: Fn(&[f32], usize) -> Result<f32> + Sync,
     {
+        self.map_outputs(rows, inner, outputs, |row, col| {
+            dot(&lhs[row * inner..(row + 1) * inner], col)
+        })
+    }
+
+    fn map_outputs<F>(&self, rows: usize, inner: usize, outputs: usize, dot: F) -> Result<Tensor>
+    where
+        F: Fn(usize, usize) -> Result<f32> + Sync,
+    {
         let elements = rows.checked_mul(outputs).ok_or_else(|| {
             KernelError::InvalidInput("matmul output size overflows usize".into())
         })?;
@@ -587,7 +615,7 @@ impl CpuScalar {
             for (local, value) in result.iter_mut().enumerate() {
                 let index = start + local;
                 let row = index / outputs;
-                *value = dot(&lhs[row * inner..(row + 1) * inner], index % outputs)?;
+                *value = dot(row, index % outputs)?;
             }
             Ok(())
         };

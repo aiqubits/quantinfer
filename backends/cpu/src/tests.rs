@@ -1400,3 +1400,69 @@ fn native_k_panels_decode_once_per_input_and_row_tile() {
         }
     }
 }
+
+#[test]
+fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
+    use quantinfer_core::{PackedQ4_0Block, PackedQuantizedTensor4};
+    assert!(CpuScalar::new().with_q8_activations().is_err());
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    let Ok(vnni) = cpu.with_q8_activations() else {
+        return;
+    };
+    let (rows, inner, cols) = (17, 64, 64);
+    let input = Tensor::from_f32(
+        vec![rows, inner],
+        (0..rows * inner)
+            .map(|i| ((i * 31 % 73) as f32 - 36.) / 17.)
+            .collect(),
+    )
+    .unwrap();
+    let weights = PackedQuantizedTensor4::from_blocks(
+        vec![inner, cols],
+        (0..cols * inner / 32)
+            .map(|b| PackedQ4_0Block {
+                scale: (b % 13) as f32 * 0.002 - 0.01,
+                values: std::array::from_fn(|j| (b * 37 + j * 23) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    assert_eq!(
+        cpu.matmul_q4_0_packed(&input, &weights).unwrap(),
+        vnni.matmul_q4_0_packed(&input, &weights).unwrap()
+    );
+    let exact = cpu
+        .matmul_q4_0_packed_output_rows(&input, &weights)
+        .unwrap();
+    let approx = vnni
+        .matmul_q4_0_packed_output_rows(&input, &weights)
+        .unwrap();
+    assert_ne!(exact, approx);
+    assert_eq!(
+        vnni.with_threads(2)
+            .matmul_q4_0_packed_output_rows(&input, &weights)
+            .unwrap(),
+        approx
+    );
+    for (row, x) in input.as_f32().unwrap().chunks_exact(inner).enumerate() {
+        for col in 0..cols {
+            let mut expected = 0.;
+            let mut bound = 0.;
+            for (i, block) in x.as_chunks::<32>().0.iter().enumerate() {
+                let scale = block.iter().map(|v| v.abs()).fold(0., f32::max) / 127.;
+                let w = &weights.blocks()[col * 2 + i];
+                let mut dot = 0;
+                for (j, v) in block.iter().enumerate() {
+                    let code = i32::from(w.code(j)) - 8;
+                    dot += (v / scale).round() as i32 * code;
+                    bound += 0.5 * scale * (w.scale * code as f32).abs();
+                }
+                expected += dot as f32 * (scale * w.scale);
+            }
+            let k = row * cols + col;
+            let value = approx.as_f32().unwrap()[k];
+            assert_eq!(expected.to_bits(), value.to_bits());
+            assert!((exact.as_f32().unwrap()[k] - value).abs() <= bound + 1e-5);
+        }
+    }
+}

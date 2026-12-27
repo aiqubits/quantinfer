@@ -109,6 +109,8 @@ impl Default for CpuRuntimeConfig {
 #[derive(Debug, Clone, Copy)]
 pub struct CpuScalar {
     pub(crate) config: CpuRuntimeConfig,
+    #[cfg(feature = "simd")]
+    pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::VnniDot>,
 }
 
 /// Dispatch information for a concrete in-memory weight dtype and layout.
@@ -126,17 +128,42 @@ impl Default for CpuScalar {
 
 impl CpuScalar {
     pub const fn new() -> Self {
-        Self {
-            config: CpuRuntimeConfig {
-                isa: CpuIsa::Scalar,
-                threads: 1,
-                workspace_reuse: true,
-            },
-        }
+        Self::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::Scalar,
+            threads: 1,
+            workspace_reuse: true,
+        })
     }
 
     pub const fn with_config(config: CpuRuntimeConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            #[cfg(feature = "simd")]
+            q8_dot: None,
+        }
+    }
+
+    /// Opt into lossy per-block activation quantization for packed GGML Q4_0
+    /// output rows only. The native QIF axis and other formats remain strict.
+    pub fn with_q8_activations(self) -> Result<Self> {
+        #[cfg(feature = "simd")]
+        {
+            use quantinfer_backend_cpu_simd::{SimdIsa, VnniDot};
+            let isa = match self.config.isa.effective() {
+                CpuIsa::Avx2 => Some(SimdIsa::Avx2),
+                CpuIsa::Avx512 => Some(SimdIsa::Avx512),
+                _ => None,
+            };
+            if let Some(dot) = isa.and_then(VnniDot::for_isa) {
+                return Ok(Self {
+                    q8_dot: Some(dot),
+                    ..self
+                });
+            }
+        }
+        Err(KernelError::Unsupported(
+            "Q8 activations require x86 VNNI and the cpu-simd feature".into(),
+        ))
     }
 
     pub const fn config(&self) -> CpuRuntimeConfig {
@@ -162,6 +189,7 @@ impl CpuScalar {
                 let name = match (dtype, output_rows) {
                     (DType::F32 | DType::F16 | DType::BF16, _) => Some("f32_scaled_add"),
                     (DType::Q8_0, true) => Some("q8_0_output_dot"),
+                    (DType::Q4_0, true) if self.q8_dot.is_some() => Some("q4_0_q8_vnni"),
                     (DType::Q4_0, true) => Some("q4_0_output_dot"),
                     (DType::Q4_K | DType::Q5_K | DType::Q6_K, true)
                         if isa.decoded_k_dot().is_some() =>

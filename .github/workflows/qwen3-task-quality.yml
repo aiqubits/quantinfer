@@ -2,6 +2,11 @@ name: Qwen3 Public Task Quality
 
 on:
   workflow_dispatch:
+    inputs:
+      vnni_only:
+        description: 'Check opt-in GGML Q4_0 with Q8 activation quantization on VNNI hardware'
+        type: boolean
+        default: false
   schedule:
     - cron: "30 6 * * 5"
   pull_request:
@@ -84,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [f32, q8_0, q4_0, q4_k, q5_k, q6_k, mixed]
+        variant: ${{ fromJSON(inputs.vnni_only && '["q4_vnni"]' || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -108,7 +113,7 @@ jobs:
           done < source.sha256
           sha256sum --check source.sha256
           cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
-      - name: Publish native or calibrated mixed QIF
+      - name: Prepare the selected Qwen3 artifact
         shell: bash
         env:
           VARIANT: ${{ matrix.variant }}
@@ -117,7 +122,10 @@ jobs:
           convert=(target/release/quantinfer-convert --config qwen3/config.json \
             --weights qwen3/model.safetensors --tokenizer qwen3/tokenizer.json \
             --tokenizer-config qwen3/tokenizer_config.json)
-          if [[ "$VARIANT" == mixed ]]; then
+          if [[ "$VARIANT" == q4_vnni ]]; then
+            "${convert[@]}" --quantize q4_0 --output-format gguf --gguf-layout ggml \
+              --tokenizer-pre qwen2 --output model.gguf
+          elif [[ "$VARIANT" == mixed ]]; then
             "${convert[@]}" --output calibration-f32.qif
             target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
               --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
@@ -140,7 +148,7 @@ jobs:
       - name: Gate every scored token, public task accuracy and perplexity
         shell: bash
         env:
-          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/model.qif
+          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ matrix.variant == 'q4_vnni' && 'model.gguf' || 'model.qif' }}
           QUANTINFER_QWEN3_TASK_REFERENCE: ${{ github.workspace }}/reference/reference.json
           QUANTINFER_QWEN3_TASK_REPORT: ${{ github.workspace }}/task-quality.json
           QUANTINFER_QWEN3_TASK_VARIANT: ${{ matrix.variant }}
@@ -172,6 +180,7 @@ jobs:
             test ! -e rejected-report.json
           done
       - name: Record held-out multilingual generation diagnostics separately
+        if: matrix.variant != 'q4_vnni'
         run: |
           cargo build --release --locked -p quantinfer-server --features cpu-simd
           python3 tests/conformance/qwen3_heldout.py --server target/release/quantinfer-server \

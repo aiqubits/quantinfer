@@ -110,7 +110,9 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
 fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, Value> {
     let source = ModelSource::open(path).unwrap();
     let reader = source.open_reader(None).unwrap();
-    reader.verify_qif().unwrap();
+    if variant != "q4_vnni" {
+        reader.verify_qif().unwrap();
+    }
     let spec = CpuModel::spec_from_gguf(&reader, None).unwrap();
     assert_eq!(spec.architecture, "qwen3");
     assert_eq!(spec.layers.len(), 28);
@@ -123,7 +125,14 @@ fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, 
     let mut inventory = BTreeMap::new();
     for tensor in reader.tensors() {
         let hash = sha256_hex(reader.tensor_data(&tensor.name).unwrap().as_ref());
-        if let Some(expected) = expected.get(&tensor.name) {
+        // GGML stores the tied output in [vocab, hidden] byte order. The
+        // independent native reference transposes only output.weight.
+        let expected_name = if variant == "q4_vnni" && tensor.name == "output.weight" {
+            "token_embd.weight"
+        } else {
+            &tensor.name
+        };
+        if let Some(expected) = expected.get(expected_name) {
             assert_eq!(tensor.dtype, GgmlType::F32);
             assert_eq!(
                 hash,
@@ -135,7 +144,10 @@ fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, 
             assert!(tensor.name.starts_with("blk.") && tensor.shape.len() == 2);
             projection_count += 1;
             kinds.insert(format!("{:?}", tensor.dtype));
-            if variant != "mixed" {
+            if variant == "q4_vnni" {
+                assert_eq!(tensor.dtype, GgmlType::Q4_0);
+                assert!(reader.matrix_uses_output_rows(&tensor.name).unwrap());
+            } else if variant != "mixed" {
                 assert_eq!(format!("{:?}", tensor.dtype).to_lowercase(), variant);
             }
         }
@@ -217,7 +229,10 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "retain previous reports, choose a new output"
     );
     let variant = env::var("QUANTINFER_QWEN3_TASK_VARIANT").unwrap();
-    assert!(["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed"].contains(&variant.as_str()));
+    assert!(
+        ["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed", "q4_vnni"]
+            .contains(&variant.as_str())
+    );
     let reference: Value = serde_json::from_slice(&fs::read(&reference_path).unwrap()).unwrap();
     let protocol: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/qwen3-quality/protocol.json"
@@ -253,7 +268,14 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let source = ModelSource::open(&path).unwrap();
     let reader = source.open_reader(None).unwrap();
     let backend = resolve_backend(&reader, None).unwrap();
-    let model = CpuModel::from_gguf(&reader, None, None).unwrap();
+    let backend = if variant == "q4_vnni" {
+        backend
+            .with_q8_activations()
+            .expect("VNNI is required for the opt-in Q4 × Q8 quality comparison")
+    } else {
+        backend
+    };
+    let model = CpuModel::with_backend(backend, &reader, None).unwrap();
     drop(reader);
     let scores = score(&model, &reference);
     drop(model);
