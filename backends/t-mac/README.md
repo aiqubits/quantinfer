@@ -2,7 +2,7 @@
 
 `NativeLut4Kernel` implements the bit-plane/table-lookup method described by
 [T-MAC](https://github.com/microsoft/T-MAC) in Rust. The concrete profile is
-Q4_0 output-row weights with F32 activations/scales. It includes AVX2 gather,
+Q4_0 output-row weights with F32 activations/scales. It includes AVX2 permutation and gather,
 AArch64 NEON byte-table lookup and a scalar LUT fallback. This implementation
 does not invoke Microsoft's TVM compiler, generated binaries or autotuner, and
 does not claim their benchmark results. The existing `TmacKernel` hook remains
@@ -28,7 +28,16 @@ Each plane supplies a four-bit lookup mask `p0..p3`; its contribution is:
 L[p0] + 2*L[p1] + 4*L[p2] - 8*L[p3]
 ```
 
-Eight such groups share a Q4_0 block scale. The kernel consumes packed planes
+Eight such groups share a Q4_0 block scale. On AVX2, the packed snapshot
+interleaves eight output columns. The inner loop looks up the same table
+for all eight columns by permuting each half and blending on the fourth
+index bit. The reduction order matches the original AVX2 gather, which
+still handles incomplete column groups. Scalar and NEON selectors can read
+the same packed snapshot.
+
+Run `cargo test --release --locked -p quantinfer-backend-tmac --lib lut_eight_probe -- --ignored --nocapture`
+to compare single-column and eight-column lookup on identical snapshots.
+The kernel consumes packed planes
 without expanding a floating-point weight matrix. It preserves the original
 F32 weight scales and does not introduce activation Q8/F16 quantization;
 floating-point reassociation still permits small rounding differences from

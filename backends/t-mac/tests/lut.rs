@@ -6,7 +6,15 @@ use quantinfer_kernel::KernelBackend;
 fn scalar_and_simd_lut_matrices_match_an_independent_f64_dot_product() {
     let native = NativeLut4Kernel::new();
     let scalar = NativeLut4Kernel::scalar();
-    for (m, n, k) in [(1, 1, 32), (3, 5, 64), (17, 9, 96), (2, 3, 128)] {
+    for (m, n, k) in [
+        (1, 1, 32),
+        (3, 5, 64),
+        (17, 9, 96),
+        (2, 3, 128),
+        (1, 8, 32),
+        (7, 16, 64),
+        (3, 31, 256),
+    ] {
         let rhs = QuantizedTensor4::from_blocks(
             vec![k, n],
             (0..k * n / 32)

@@ -36,22 +36,25 @@ impl Lut4Weights {
         scales
             .try_reserve_exact(rhs.blocks().len())
             .map_err(|_| KernelError::InvalidInput("cannot allocate LUT4 scales".into()))?;
-        for block in rhs.blocks() {
-            if !block.scale.is_finite() || block.values.iter().any(|&code| code > 15) {
-                return Err(KernelError::InvalidInput(
-                    "LUT4 requires finite scales and valid four-bit codes".into(),
-                ));
-            }
-            scales.push(block.scale);
-            for group in block.values.as_chunks::<4>().0 {
-                let mut word = 0u16;
-                for bit in 0..4 {
-                    for (lane, &code) in group.iter().enumerate() {
-                        // Offset-binary (code-8) to signed two's-complement planes.
-                        word |= u16::from(((code ^ 8) >> bit) & 1) << (bit * 4 + lane);
-                    }
+
+        planes.resize(count, 0);
+        scales.resize(rhs.blocks().len(), 0.);
+        let blocks = k / 32;
+        // Adjacent output columns share the same activation tables. Keep
+        // incomplete groups in the original single-column layout.
+        for (column, weights) in rhs.blocks().chunks_exact(blocks).enumerate() {
+            let (base, lane, width) = layout(column, *n);
+            for (b, block) in weights.iter().enumerate() {
+                if !block.scale.is_finite() || block.values.iter().any(|&code| code > 15) {
+                    return Err(KernelError::InvalidInput(
+                        "LUT4 requires finite scales and valid four-bit codes".into(),
+                    ));
                 }
-                planes.push(word);
+                let offset = base * blocks + b * width;
+                scales[offset + lane] = block.scale;
+                for (g, group) in block.values.as_chunks::<4>().0.iter().enumerate() {
+                    planes[8 * offset + width * g + lane] = transpose(*group);
+                }
             }
         }
         Ok(Self {
@@ -68,5 +71,38 @@ impl Lut4Weights {
     /// Bit-plane/scale payload only; excludes allocator and struct overhead.
     pub fn packed_bytes(&self) -> usize {
         self.planes.len() * size_of::<u16>() + self.scales.len() * size_of::<f32>()
+    }
+}
+
+pub(super) fn layout(column: usize, n: usize) -> (usize, usize, usize) {
+    if column < n / 8 * 8 {
+        (column / 8 * 8, column % 8, 8)
+    } else {
+        (column, 0, 1)
+    }
+}
+
+// Convert offset binary to signed 4-bit codes, then transpose the 4 x 4
+// bit matrix. Exchange the low index bits and then the high index bits.
+fn transpose(codes: [u8; 4]) -> u16 {
+    let [a, b, c, d] = codes.map(u16::from);
+    let mut x = (a | (b << 4) | (c << 8) | (d << 12)) ^ 0x8888;
+    let t = (x ^ (x >> 3)) & 0x0a0a;
+    x ^= t ^ (t << 3);
+    let t = (x ^ (x >> 6)) & 0x00cc;
+    x ^ t ^ (t << 6)
+}
+
+#[test]
+fn all_code_groups_preserve_the_original_signed_planes() {
+    for word in 0..=u16::MAX {
+        let codes = std::array::from_fn(|i| ((word >> (i * 4)) & 15) as u8);
+        let mut reference = 0;
+        for bit in 0..4 {
+            for (lane, &code) in codes.iter().enumerate() {
+                reference |= u16::from(((code ^ 8) >> bit) & 1) << (bit * 4 + lane);
+            }
+        }
+        assert_eq!(transpose(codes), reference);
     }
 }

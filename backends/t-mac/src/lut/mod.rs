@@ -45,6 +45,10 @@ impl NativeLut4Kernel {
     }
 
     pub fn matmul_prepared(&self, lhs: &Tensor, rhs: &Lut4Weights) -> Result<Tensor> {
+        self.project::<true>(lhs, rhs)
+    }
+
+    fn project<const GROUPED: bool>(&self, lhs: &Tensor, rhs: &Lut4Weights) -> Result<Tensor> {
         let [m, k] = lhs.shape().dims() else {
             return Err(KernelError::InvalidInput(
                 "LUT4 lhs must be a matrix".into(),
@@ -90,22 +94,31 @@ impl NativeLut4Kernel {
                     ));
                 }
             }
-            for column in 0..rhs.n {
+            let out = &mut output[row * rhs.n..(row + 1) * rhs.n];
+            let done = if GROUPED {
+                self.selector.project_eight(&tables, rhs, out)
+            } else {
+                0
+            };
+            for (column, dst) in out.iter_mut().enumerate().skip(done) {
+                let (base, lane, width) = weights::layout(column, rhs.n);
+                let offset = base * (k / 32);
                 let mut sum = 0.0;
                 for block in 0..k / 32 {
                     let mut unscaled = 0.0;
                     for group in 0..8 {
                         let index = block * 8 + group;
-                        unscaled += self
-                            .selector
-                            .dot(&tables[index], rhs.planes[column * (k / 4) + index]);
+                        unscaled += self.selector.dot(
+                            &tables[index],
+                            rhs.planes[8 * offset + index * width + lane],
+                        );
                     }
-                    sum += unscaled * rhs.scales[column * (k / 32) + block];
+                    sum += unscaled * rhs.scales[offset + block * width + lane];
                 }
-                if !sum.is_finite() {
-                    return Err(KernelError::InvalidInput("LUT4 matmul overflow".into()));
-                }
-                output[row * rhs.n + column] = sum;
+                *dst = sum;
+            }
+            if out.iter().any(|x| !x.is_finite()) {
+                return Err(KernelError::InvalidInput("LUT4 matmul overflow".into()));
             }
         }
         Ok(Tensor::from_f32(vec![*m, rhs.n], output)?)
@@ -139,3 +152,6 @@ impl TmacBackend<NativeLut4Kernel> {
         self.kernel.isa()
     }
 }
+
+#[cfg(test)]
+mod tests;

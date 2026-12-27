@@ -96,9 +96,115 @@ unsafe fn neon(table: &[f32; 16], word: u16) -> f32 {
     }
 }
 
+impl Selector {
+    pub(super) fn project_eight(
+        self,
+        tables: &[[f32; 16]],
+        rhs: &super::Lut4Weights,
+        out: &mut [f32],
+    ) -> usize {
+        #[cfg(target_arch = "x86_64")]
+        if self.isa == LutIsa::Avx2 && out.len() >= 8 && std::arch::is_x86_feature_detected!("avx2")
+        {
+            let complete = out.len() / 8 * 8;
+            // SAFETY: AVX2 checked above. The
+            // kernel consumes only complete groups from the validated snapshot.
+            unsafe {
+                eight(tables, &rhs.planes, &rhs.scales, &mut out[..complete]);
+            }
+            return complete;
+        }
+        let _ = (self, tables, rhs, out);
+        0
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn eight(tables: &[[f32; 16]], planes: &[u16], scales: &[f32], out: &mut [f32]) {
+    use std::arch::x86_64::*;
+    // For each index the low three bits select within a half. The fourth
+    // bit selects the upper half. Higher bit planes need no extra mask.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn get(low: __m256, high: __m256, index: __m256i) -> __m256 {
+        _mm256_blendv_ps(
+            _mm256_permutevar8x32_ps(low, index),
+            _mm256_permutevar8x32_ps(high, index),
+            _mm256_castsi256_ps(_mm256_slli_epi32::<28>(index)),
+        )
+    }
+    let groups = tables.as_chunks::<8>().0;
+    let mut words = planes.as_chunks::<8>().0.iter();
+    let mut factors = scales.as_chunks::<8>().0.iter();
+    for dst in out.as_chunks_mut::<8>().0 {
+        let mut sum = _mm256_setzero_ps();
+        for group in groups {
+            let mut unscaled = _mm256_setzero_ps();
+            for table in group {
+                let codes = words.next().unwrap();
+                // SAFETY: codes holds eight u16s and table holds sixteen f32s.
+                let (w, lo, hi) = unsafe {
+                    (
+                        _mm256_cvtepu16_epi32(_mm_loadu_si128(codes.as_ptr().cast())),
+                        _mm256_loadu_ps(table.as_ptr()),
+                        _mm256_loadu_ps(table.as_ptr().add(8)),
+                    )
+                };
+                let a = get(lo, hi, w);
+                let b = get(lo, hi, _mm256_srli_epi32::<4>(w));
+                let c = get(lo, hi, _mm256_srli_epi32::<8>(w));
+                let d = get(lo, hi, _mm256_srli_epi32::<12>(w));
+                // Match the original AVX2 selector's (0+2) + (1+3)
+                // reduction, including the sign of the last coefficient.
+                let ac = _mm256_add_ps(a, _mm256_mul_ps(_mm256_set1_ps(4.), c));
+                let bd = _mm256_add_ps(
+                    _mm256_mul_ps(_mm256_set1_ps(2.), b),
+                    _mm256_mul_ps(_mm256_set1_ps(-8.), d),
+                );
+                unscaled = _mm256_add_ps(unscaled, _mm256_add_ps(ac, bd));
+            }
+            // SAFETY: one complete tile of eight scales.
+            let scale = unsafe { _mm256_loadu_ps(factors.next().unwrap().as_ptr()) };
+            sum = _mm256_add_ps(sum, _mm256_mul_ps(unscaled, scale));
+        }
+        // SAFETY: the output is one exclusive eight-column tile.
+        unsafe {
+            _mm256_storeu_ps(dst.as_mut_ptr(), sum);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn grouped_lookup_matches_prior_avx2_order_for_every_plane_word() {
+        let selector = Selector::detect();
+        if selector.isa != LutIsa::Avx2 {
+            return;
+        }
+        let mut tables = [[0.; 16]; 8];
+        tables[0] = std::array::from_fn(|i| (i as f32 - 5.25) / 3.7);
+        let n = 65536;
+        let mut rhs = crate::Lut4Weights {
+            k: 32,
+            n,
+            planes: vec![0; 8 * n],
+            scales: vec![1.; n],
+        };
+        for i in 0..n {
+            rhs.planes[(i / 8) * 64 + i % 8] = i as u16;
+        }
+        let mut out = vec![f32::NAN; n];
+        assert_eq!(selector.project_eight(&tables, &rhs, &mut out), n);
+        for (i, actual) in out.into_iter().enumerate() {
+            let expected = 0. + selector.dot(&tables[0], i as u16);
+            assert_eq!(actual.to_bits(), expected.to_bits(), "word {i}");
+        }
+    }
+
     #[test]
     fn every_bit_plane_index_matches_the_scalar_selector() {
         let selector = Selector::detect();
