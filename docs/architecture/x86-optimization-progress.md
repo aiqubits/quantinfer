@@ -329,7 +329,7 @@ Qwen3 和 Llama 先检查嵌入与输出权重是否可共享。对于独立头�
 | 256 | 1 | 0.352 | 3.219 | 0.963 |
 | 256 | 4 | 0.374 | 2.781 | 2.799 |
 
-`quantinfer-server --model qwen3=model.gguf --q4-activation-q8 qwen3` 仅对指定的固定模型显式开启有损激活，要求 CPU 支持 VNNI 且全部解码层投影都已装载为 GGML Q4_0 面板。其他模型保留默认行为。服务启动不验证模型质量。校准对标使用 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f compare_service=true`，以同一次工作流中的质量通过结果、提交及 GGUF 哈希为准，并逐批核对实际投影计数。校准对标待验收，严格模式仍保留首轮结果。
+`quantinfer-server --model qwen3=model.gguf --q4-activation-q8 qwen3` 仅对指定的固定模型显式开启有损激活，要求 CPU 支持 VNNI 且全部解码层投影都已装载为 GGML Q4_0 面板。其他模型保留默认行为。服务启动不验证模型质量。校准对标使用 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f compare_service=true`，以同一次工作流中的质量通过结果、提交及 GGUF 哈希为准，并逐批核对实际投影计数。校准结果见下文，严格模式保留首轮结果。
 
 本地发布版 HTTP 服务用单层合成 GGUF 检查分派，两个模型名引用同一文件，按严格、VNNI、严格顺序各请求八个 token。目标路径每次 56 次投影，另一条为零。将其中一层的 FFN Up 换为 F32，显式 VNNI 模型被拒绝。256 输入的单路和四路流式测试分别完成四个请求、32 个输出 token，两种模式的实际合批步数均分别为 0 和 7。此项只验证路由和计数器。
 
@@ -353,6 +353,27 @@ Qwen3 和 Llama 先检查嵌入与输出权重是否可共享。对于独立头�
 
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f online_attention=true -f compare_cpu=true -f max_prompt=8192` 先校验校准 Q4_0 的 VNNI 与在线注意力组合，再复用同一模型做五对 llama.cpp 对标。原六组保持不变，`max_prompt` 可选 4096 或 8192，按上限追加双线程、8 个输出的长输入，沿用 2048 的全部门槛。单独的 VNNI 质量记录不能证明新组合达标。缺少 ISA、分派证据、测量结果均保留待验收。
 
+## LoRA 分组与临时内存
+
+同为 Q4_0 输出面板的 QKV 或 Gate/Up 先合并计算底座，对有适配器的矩阵单独计时 `lora_delta`。混合底座和嵌套适配器仍独立投影。`KernelBackend::try_add_lora` 默认返回 false 且不修改输出。可用 AVX2 时，秩为 1、4、8、16、32、64 且输出为 32 列的整数倍时逐行计算，保留原有浮点累加和缩放次序。每行主要临时数组为秩向量和 32 个增量值，最多 384 字节。Qwen3 128 行、秩 8 的 Q 投影省去 1 MiB 的完整增量张量及 4 KiB 的低秩张量。其他形状保留两次矩阵乘法。
+
+`cargo test --release --locked -p quantinfer-runtime -p quantinfer-backend-cpu --features quantinfer-backend-cpu/simd --lib lora_group_probe -- --ignored --nocapture --test-threads=1`。Qwen3 尺寸的合成 QKV 在 Q、V 上使用秩 8 的适配器。Xeon 8370C 双线程，5 轮各 7 对。下表为五个轮内中位数的中位数。共享机器噪声明显，第一轮严格单行从 3.67 增至 5.30 毫秒，其他四轮下降。所有被测输出均与原独立投影和完整增量逐位相同。需在真实适配器上复测。
+
+| 模式 | 行数 | 独立投影 ms | 分组与直接累加 ms |
+| --- | ---: | ---: | ---: |
+| 严格 | 1 | 3.6166 | 2.1950 |
+| 严格 | 128 | 154.8478 | 134.1345 |
+| VNNI | 1 | 1.3571 | 0.5013 |
+| VNNI | 128 | 40.3271 | 22.7082 |
+
+## 校准 VNNI 服务首次对标
+
+[84b2f3d 的服务对照](https://github.com/aiqubits/quantinfer/actions/runs/52129651848) 在 EPYC 9V74 上完成五对。256 token 单路和四路吞吐分别为对照的 1.550、1.671 倍，首字 p95 为 0.677、0.585 倍，逐 token p95 为 0.494、0.633 倍，均通过。26 token 两组从第二个输出起分歧，整体未通过。同一 GGUF 的 [b8850bc CLI 对照](https://github.com/aiqubits/quantinfer/actions/runs/52124415513) 两端第二个 token 都是 151645。HTTP 的 llama-server 开启 `ignore_eos` 时会给结束标记添加负无穷偏置，QuantInfer 只取消提前停止。需要按相同的候选集合复验。
+
+## 有序 softmax 后的校准 VNNI 对照
+
+[a0ee4fb 五对实测](https://github.com/aiqubits/quantinfer/actions/runs/52128419128) 在 Xeon Platinum 8573C 上六组均稳定且逐 token 一致。相对固定 llama.cpp，26 输入单线程、双线程首字比值为 0.560、0.727，256 输入为 0.629、0.748，四组全部通过。2048 输入、双线程、输出 8 或 128 的首字分别为 1.233、1.230，解码吞吐为 1.820、1.926，整请求时间为 1.189、0.833。长输入的首字及预填充仍超出 1.10 上限。最后一组 GQA 占预填充算子时间 65.6%。[a368fac 在线组合](https://github.com/aiqubits/quantinfer/actions/runs/52131625024) 另行跟踪。
+
 ## 分阶段进度
 
 | 优先级与轮次 | 已有实现与剩余证据 |
@@ -365,6 +386,6 @@ Qwen3 和 Llama 先检查嵌入与输出权重是否可共享。对于独立头�
 | P0 10 | QKV、Gate/Up 共用输入量化和一次线程池调度。待整模型对照。 |
 | P1 11–13 | W8A8 已通过小样本与扩展质量配对，待整模型对标。F32 分块、BF16/FP16 紧凑驻留和 F32 累加已接入。可选 FMA 和原生低精度计算仍待验证。 |
 | P1 14–18 | 已有 RMSNorm 与 RoPE 融合、逐次前向复用旋转表、原地 SwiGLU、单次指数 softmax、F16 KV 和 Top‑K 分区。显式 Q8_0 KV 的存储、预算、直接 SIMD 和回退已接入。进程配对通过，短输入数值与扩展 PIQA 未达标。仍需扩大 SIMD 覆盖并完成回归。 |
-| P1 19–22 | 多种 MHA、MQA、GQA 头型通过合成验证。LoRA、T‑MAC、工作区、ISA 分派和跨模型整机仍需逐项验证与测量。 |
-| P2 23–26 | 已有分页存储、直接分页 SIMD 注意力、批调度、克隆隔离与配对服务压测入口。内部连续和分页配对通过，前缀克隆及回滚隔离压力通过，严格 Q4_0 跨框架四组均未通过，校准 VNNI 待验收。目标吞吐至少达到同条件参考的 90%，首字与逐 token 延迟 p95 不超过 115%。 |
+| P1 19–22 | 多种 MHA、MQA、GQA 头型通过合成验证。LoRA 分组与直接累加通过合成逐位对照。真实适配器、T‑MAC、工作区、ISA 分派和跨模型整机仍需验证。 |
+| P2 23–26 | 已有分页存储、直接分页 SIMD 注意力、批调度、克隆隔离与配对服务压测入口。内部连续和分页配对通过，前缀克隆及回滚隔离压力通过，严格 Q4_0 跨框架四组均未通过，校准 VNNI 的 256 token 通过，26 token 的结束标记策略待对齐。目标吞吐至少达到同条件参考的 90%，首字与逐 token 延迟 p95 不超过 115%。 |
 | P2 27–30 | 已有可选 AMX 与回退及多节点并发服务测量入口。AMX 真机及多 NUMA 的调度、绑核、带宽和尾延迟仍需专用环境验证。 |

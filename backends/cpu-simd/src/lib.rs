@@ -16,6 +16,9 @@ pub use gqa::{
     KvElement,
 };
 
+mod lora;
+pub use lora::LoraTile;
+
 mod float_tiles;
 pub use float_tiles::FloatTile;
 

@@ -72,6 +72,28 @@ impl LoraProjection {
         input: &Tensor,
         mut output: Tensor,
     ) -> Result<Tensor> {
+        self.add_in_place(backend, input, &mut output)?;
+        Ok(output)
+    }
+
+    pub(crate) fn add_in_place(
+        &self,
+        backend: &impl KernelBackend,
+        input: &Tensor,
+        output: &mut Tensor,
+    ) -> Result<()> {
+        if backend.try_add_lora(input, &self.down, &self.up, self.scale, output)? {
+            return Ok(());
+        }
+        self.add_portable(backend, input, output)
+    }
+
+    fn add_portable(
+        &self,
+        backend: &impl KernelBackend,
+        input: &Tensor,
+        output: &mut Tensor,
+    ) -> Result<()> {
         let low_rank = backend.matmul(input, &self.down)?;
         let delta = backend.matmul(&low_rank, &self.up)?;
         if output.shape() != delta.shape() {
@@ -80,7 +102,7 @@ impl LoraProjection {
         for (value, &adjustment) in output.as_f32_mut()?.iter_mut().zip(delta.as_f32()?) {
             *value += self.scale * adjustment;
         }
-        Ok(output)
+        Ok(())
     }
 }
 
@@ -232,3 +254,6 @@ mod tests {
         assert!(head.is_none());
     }
 }
+
+#[cfg(test)]
+mod grouped_tests;

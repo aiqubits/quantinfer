@@ -71,7 +71,8 @@ impl LinearWeight {
     }
 
     /// A homogeneous panel group shares input conversion and worker dispatch.
-    /// Mixed dtypes and LoRA retain their individual projection semantics.
+    /// Apply each adapter to its own grouped base output. Mixed base dtypes
+    /// and nested adapters keep the independent projection path.
     pub(crate) fn project_group<const N: usize>(
         backend: &impl KernelBackend,
         input: &Tensor,
@@ -80,14 +81,29 @@ impl LinearWeight {
         names: [&'static str; N],
     ) -> Result<[Tensor; N]> {
         use crate::operators::timed;
-        if weights.iter().all(|w| matches!(w, Self::PanelsQ4_0(_))) {
-            let panels = weights.map(|w| match w {
+        let bases = weights.map(|w| match w {
+            Self::Lora { base, .. } => base.as_ref(),
+            _ => w,
+        });
+        if bases.iter().all(|w| matches!(w, Self::PanelsQ4_0(_))) {
+            let panels = bases.map(|w| match w {
                 Self::PanelsQ4_0(p) => p,
                 _ => unreachable!(),
             });
-            return timed(group, || backend.matmul_q4_panel_group(input, &panels))?
-                .try_into()
-                .map_err(|_| RuntimeError::InvalidInput("incorrect projection group size".into()));
+            let mut outputs: [Tensor; N] =
+                timed(group, || backend.matmul_q4_panel_group(input, &panels))?
+                    .try_into()
+                    .map_err(|_| {
+                        RuntimeError::InvalidInput("incorrect projection group size".into())
+                    })?;
+            for (w, output) in weights.into_iter().zip(&mut outputs) {
+                if let Self::Lora { projection, .. } = w {
+                    timed("lora_delta", || {
+                        projection.add_in_place(backend, input, output)
+                    })?;
+                }
+            }
+            return Ok(outputs);
         }
         let mut out: [Option<Tensor>; N] = std::array::from_fn(|_| None);
         for ((slot, w), name) in out.iter_mut().zip(weights).zip(names) {

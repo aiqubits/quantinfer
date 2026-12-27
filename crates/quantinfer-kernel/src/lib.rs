@@ -175,6 +175,19 @@ pub trait KernelBackend {
 
     fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor>;
 
+    /// Optionally add scale * ((input @ down) @ up) in place, preserving
+    /// both reductions. Returning false leaves output untouched.
+    fn try_add_lora(
+        &self,
+        _input: &Tensor,
+        _down: &Tensor,
+        _up: &Tensor,
+        _scale: f32,
+        _output: &mut Tensor,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Keep row-major projection weights as FP16 or BF16. Backends that
     /// decline continue to receive their existing F32 tensor representation.
     fn supports_compact_float(&self, _dtype: quantinfer_core::DType, _shape: &[usize]) -> bool {

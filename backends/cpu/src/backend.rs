@@ -10,6 +10,7 @@ use super::config::CpuScalar;
 
 thread_local! {
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
+    static LORA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
@@ -30,6 +31,11 @@ impl CpuScalar {
         let mut counts = INTEGER_PROJECTIONS.get();
         counts[index] = counts[index].wrapping_add(1);
         INTEGER_PROJECTIONS.set(counts);
+    }
+
+    /// Adapter rows completed without materializing a full output delta.
+    pub fn lora_rows() -> u64 {
+        LORA_ROWS.get()
     }
 
     /// Causal query rows evaluated directly on paged F32 storage.
@@ -452,6 +458,56 @@ impl KernelBackend for CpuScalar {
             .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
         let output = self.float_rows(self.f32_values(lhs, "lhs")?, bits, rows, inner, n, kernel)?;
         Ok(Tensor::from_f32(vec![rows, n], output)?)
+    }
+
+    #[cfg(feature = "simd")]
+    fn try_add_lora(
+        &self,
+        input: &Tensor,
+        down: &Tensor,
+        up: &Tensor,
+        scale: f32,
+        output: &mut Tensor,
+    ) -> Result<bool> {
+        use rayon::prelude::*;
+        let Some(isa) = self.float_isa() else {
+            return Ok(false);
+        };
+        let (m, k) = self.expect_matrix(input, "input")?;
+        let (inner, rank) = self.expect_matrix(down, "LoRA down")?;
+        let (r, n) = self.expect_matrix(up, "LoRA up")?;
+        if k != inner || rank != r || output.shape().dims() != [m, n] {
+            return Err(KernelError::InvalidInput(
+                "inconsistent LoRA dimensions".into(),
+            ));
+        }
+        let Some(tile) = quantinfer_backend_cpu_simd::LoraTile::new(
+            isa,
+            rank,
+            down.as_f32()?,
+            up.as_f32()?,
+            scale,
+        ) else {
+            return Ok(false);
+        };
+        let input = input.as_f32()?;
+        let output = output.as_f32_mut()?;
+        let threads = self.effective_threads();
+        if threads > 1
+            && m >= 8
+            && (input.len().saturating_add(output.len())).saturating_mul(rank) >= 32768
+        {
+            Self::pool_for(threads)?.install(|| {
+                input
+                    .par_chunks(4 * k)
+                    .zip(output.par_chunks_mut(4 * n))
+                    .for_each(|(x, y)| tile.apply(x, y))
+            });
+        } else {
+            tile.apply(input, output);
+        }
+        LORA_ROWS.set(LORA_ROWS.get().wrapping_add(m as u64));
+        Ok(true)
     }
 
     fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor> {
