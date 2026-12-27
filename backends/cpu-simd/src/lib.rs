@@ -11,7 +11,9 @@ mod decode;
 pub use decode::GqaDecode;
 
 mod gqa;
-pub use gqa::{gqa_prefill_16x8x128, gqa_wide, gqa_with_buffer, gqa_with_scores, KvElement};
+pub use gqa::{
+    gqa_prefill_16x8x128, gqa_wide, gqa_with_buffer, gqa_with_scores, DenseAttention, KvElement,
+};
 
 mod float_tiles;
 pub use float_tiles::FloatTile;

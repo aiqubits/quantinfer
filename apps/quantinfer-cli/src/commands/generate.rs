@@ -533,6 +533,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tiles = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::packed_q4_tile_count());
+    let before_dense = quantinfer::cpu::CpuScalar::gqa_dense_rows();
     let before_wide = quantinfer::cpu::CpuScalar::gqa_wide_rows();
     let before_gqa = cpu_execution
         .as_ref()
@@ -555,6 +556,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_workspace_allocated_bytes = cache.workspace_allocated_bytes();
+    let after_dense = quantinfer::cpu::CpuScalar::gqa_dense_rows();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
     if let Some(report) = &mut cpu_execution {
         let heads = quantinfer::cpu::CpuScalar::tied_head_calls().wrapping_sub(before_tied);
@@ -685,6 +687,13 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
     }
     if let (Some(report), Some(rows)) = (&mut cpu_execution, gqa_rows) {
+        let prefill = after_dense.wrapping_sub(before_dense);
+        let decode = quantinfer::cpu::CpuScalar::gqa_dense_rows().wrapping_sub(after_dense);
+        if prefill != 0 || decode != 0 {
+            report["gqa_dense"] = serde_json::json!({
+                "kernel": "dense_gqa_8keys", "isa": "Avx2", "prefill_rows": prefill, "decode_rows": decode
+            });
+        }
         let wide = quantinfer::cpu::CpuScalar::gqa_wide_rows().wrapping_sub(before_wide);
         if wide > 0 {
             report["gqa_prefill_wide"] =

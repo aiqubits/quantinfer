@@ -11,14 +11,18 @@ fn backend(isa: CpuIsa, workspace_reuse: bool) -> CpuScalar {
     })
 }
 
-fn tensor(tokens: usize, heads: usize, mut seed: u32) -> Tensor {
-    let values = (0..tokens * heads * 128)
+fn tensor(tokens: usize, heads: usize, seed: u32) -> Tensor {
+    dense_tensor(tokens, heads, 128, seed)
+}
+
+fn dense_tensor(rows: usize, heads: usize, d: usize, mut seed: u32) -> Tensor {
+    let data = (0..rows * heads * d)
         .map(|_| {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            (seed as i32 as f32) / (1_u32 << 30) as f32
+            seed as i32 as f32 / (1u32 << 30) as f32
         })
         .collect();
-    Tensor::from_f32(vec![tokens, heads, 128], values).unwrap()
+    Tensor::from_f32(vec![rows, heads, d], data).unwrap()
 }
 
 fn cache(tokens: usize, storage: KvStorage) -> KvCache {
@@ -128,7 +132,7 @@ fn gqa_prefill_paired_measurements() {
     for (x, y) in expected.iter().zip(execute(&cpus[1])) {
         equal_bits(x, &y);
     }
-    // Two scalar chunks, six AVX2 prefixes of 124 rows and eight of 120.
+    // Reserved score tiles cover all sixteen chunks, including short prefixes.
     assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before), 2048);
     let mut samples = [[0.0; 3]; 2];
     for (pair, order) in [[1, 0], [0, 1], [1, 0]].into_iter().enumerate() {
@@ -702,6 +706,131 @@ fn concurrent_paged_prefixes_detach_only_the_written_tail() {
             for v in [&parent.layers[0].keys, &parent.layers[0].values] {
                 assert!(pages(v).iter().all(|page| Arc::strong_count(page) == 1));
             }
+        }
+    }
+}
+
+#[test]
+fn dense_attention_matches_scalar_across_head_layouts_storage_and_offsets() {
+    for (heads, kv_heads, d, rows, start) in [
+        (8, 8, 64, 1, 6),
+        (8, 8, 64, 1, 7),
+        (9, 3, 64, 7, 3),
+        (8, 1, 128, 4, 7),
+        (32, 8, 128, 1, 70),
+        (16, 4, 64, 9, 21),
+        (3, 1, 256, 13, 15),
+        (4, 2, 96, 6, 129),
+    ] {
+        let q = dense_tensor(rows, heads, d, 27);
+        let len = rows + start + 3;
+        for storage in [KvStorage::F32, KvStorage::F16, KvStorage::Q8_0] {
+            let mut kv = KvCache::new(1, len, kv_heads, d).unwrap();
+            kv.set_storage(storage).unwrap();
+            kv.append(
+                0,
+                &dense_tensor(len, kv_heads, d, 54),
+                &dense_tensor(len, kv_heads, d, 19),
+            )
+            .unwrap();
+            let run = |kv: &mut KvCache, isa| {
+                gqa_attention(&q, kv, 0, heads, kv_heads, d, start, &backend(isa, true)).unwrap()
+            };
+            let before = CpuScalar::gqa_dense_rows();
+            let expected = run(&mut kv, CpuIsa::Scalar);
+            assert_eq!(before, CpuScalar::gqa_dense_rows());
+            for isa in [CpuIsa::Avx2, CpuIsa::Avx512, CpuIsa::Neon] {
+                let before = CpuScalar::gqa_dense_rows();
+                equal_bits(&expected, &run(&mut kv, isa));
+                let hit = matches!(isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
+                    && CpuIsa::Avx2.effective() == CpuIsa::Avx2
+                    && d != 96
+                    && start + rows >= 8;
+                assert_eq!(
+                    CpuScalar::gqa_dense_rows().wrapping_sub(before),
+                    if hit { rows as u64 } else { 0 }
+                );
+                assert!(kv.attention_scores.capacity() <= 4 * len);
+                assert_eq!(kv.sequence_length(0).unwrap(), len);
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_attention_masks_nonfinite_future_keys_and_values_inside_tiles() {
+    let mut kv = KvCache::new(1, 10, 1, 64).unwrap();
+    let finite = Tensor::from_f32(vec![7, 1, 64], vec![1.; 7 * 64]).unwrap();
+    let nan = Tensor::from_f32(vec![3, 1, 64], vec![f32::NAN; 3 * 64]).unwrap();
+    kv.append(0, &finite, &finite).unwrap();
+    kv.append(0, &nan, &nan).unwrap();
+    let q = dense_tensor(4, 1, 64, 82);
+    let result = gqa_attention(
+        &q,
+        &mut kv,
+        0,
+        1,
+        1,
+        64,
+        4,
+        &backend(CpuIsa::detect(), false),
+    )
+    .unwrap();
+    let (visible, last) = result.as_f32().unwrap().split_at(3 * 64);
+    assert!(visible.iter().all(|x| (*x - 1.).abs() < 1e-6));
+    assert!(last.iter().all(|x| x.is_nan()));
+    assert_eq!(kv.attention_scores.capacity(), 0);
+}
+
+#[test]
+#[ignore = "release-only one-layer paired dense attention probe"]
+fn dense_attention_probe() {
+    use std::{hint::black_box, time::Instant};
+    assert_eq!(CpuIsa::Avx2.effective(), CpuIsa::Avx2);
+    for (heads, kv_heads, d) in [(8, 8, 64), (9, 3, 64), (32, 8, 128), (8, 1, 256)] {
+        for (rows, end) in [(1, 1024), (26, 26), (128, 256)] {
+            let q = dense_tensor(rows, heads, d, 61);
+            let mut kv = KvCache::new(1, end, kv_heads, d).unwrap();
+            kv.append(
+                0,
+                &dense_tensor(end, kv_heads, d, 17),
+                &dense_tensor(end, kv_heads, d, 35),
+            )
+            .unwrap();
+            let mut run = |isa| {
+                gqa_attention(
+                    &q,
+                    &mut kv,
+                    0,
+                    heads,
+                    kv_heads,
+                    d,
+                    end - rows,
+                    &backend(isa, true),
+                )
+                .unwrap()
+            };
+            let cpus = [CpuIsa::Scalar, CpuIsa::Avx2];
+            let expected = run(cpus[0]);
+            equal_bits(&expected, &run(cpus[1]));
+            let mut times = [Vec::with_capacity(9), Vec::with_capacity(9)];
+            for pair in 0..9 {
+                for side in [pair % 2, 1 - pair % 2] {
+                    let t = Instant::now();
+                    let result = black_box(run(cpus[side]));
+                    times[side].push(t.elapsed().as_secs_f64() * 1e3);
+                    equal_bits(&expected, &result);
+                }
+            }
+            for t in &mut times {
+                t.sort_by(f64::total_cmp);
+            }
+            println!(
+                "{heads}/{kv_heads}/{d} {rows}/{end} scalar={:.4} avx2={:.4} ratio={:.3}",
+                times[0][4],
+                times[1][4],
+                times[1][4] / times[0][4]
+            );
         }
     }
 }

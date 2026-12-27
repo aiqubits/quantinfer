@@ -13,6 +13,7 @@ thread_local! {
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
+    static DENSE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -45,7 +46,12 @@ impl CpuScalar {
         GQA_WIDE.get()
     }
 
-    /// Completed SIMD GQA query-token rows, summed across layers on this caller.
+    /// Dense variable-head SIMD query rows across prefill and decode.
+    pub fn gqa_dense_rows() -> u64 {
+        DENSE_ROWS.get()
+    }
+
+    /// Specialized SIMD GQA prefill rows, summed across layers on this caller.
     pub fn gqa_prefill_rows() -> u64 {
         GQA_ROWS.get()
     }
@@ -53,6 +59,32 @@ impl CpuScalar {
 
 #[cfg(feature = "simd")]
 impl CpuScalar {
+    fn dense_gqa(
+        &self,
+        input: quantinfer_kernel::GqaPrefill<'_>,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+    ) -> Result<usize> {
+        if self.float_isa().is_none() || !matches!(input.head_dim, 64 | 128 | 256) {
+            return Ok(0);
+        }
+        let rows = quantinfer_backend_cpu_simd::DenseAttention {
+            queries: input.queries,
+            keys: input.keys,
+            values: input.values,
+            query_heads: input.query_heads,
+            kv_heads: input.key_value_heads,
+            head_dim: input.head_dim,
+            start: input.start_position,
+        }
+        .apply(output, scores)
+        .ok_or_else(|| {
+            KernelError::InvalidInput("inconsistent dense attention buffers or scratch".into())
+        })?;
+        DENSE_ROWS.set(DENSE_ROWS.get().wrapping_add(rows as u64));
+        Ok(rows)
+    }
+
     fn compact_gqa<T: quantinfer_backend_cpu_simd::KvElement>(
         &self,
         input: quantinfer_kernel::GqaPrefill<'_, T>,
@@ -203,6 +235,14 @@ impl KernelBackend for CpuScalar {
         input: quantinfer_kernel::GqaPrefill<'_>,
         output: &mut [f32],
     ) -> Result<bool> {
+        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128) {
+            if input.query_heads.checked_mul(input.head_dim) != Some(input.queries.len()) {
+                return Ok(false);
+            }
+            return self
+                .dense_gqa(input, output, &mut Vec::new())
+                .map(|n| n == 1);
+        }
         let hit = self.decode_group(input, output)?;
         if hit {
             DECODE_ROWS.set(DECODE_ROWS.get().wrapping_add(1));
@@ -238,6 +278,9 @@ impl KernelBackend for CpuScalar {
         scores: &mut Vec<f32>,
     ) -> Result<usize> {
         use super::CpuIsa;
+        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128) {
+            return self.dense_gqa(input, output, scores);
+        }
         // Tiny chunks can still borrow the uncomputed output suffix.
         // For larger ones reserve scores so that every full tile uses SIMD.
         if input.queries.len() / 2048 < 16
@@ -248,9 +291,7 @@ impl KernelBackend for CpuScalar {
         {
             return self.gqa_prefill_prefix(input, output);
         }
-        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128)
-            || !matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
-        {
+        if !matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512) {
             return Ok(0);
         }
         let wide =
