@@ -124,7 +124,7 @@ fn gqa_prefill_paired_measurements() {
         equal_bits(x, &y);
     }
     // Two scalar chunks, six AVX2 prefixes of 124 rows and eight of 120.
-    assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before), 1704);
+    assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before), 2048);
     let mut samples = [[0.0; 3]; 2];
     for (pair, order) in [[1, 0], [0, 1], [1, 0]].into_iter().enumerate() {
         for kind in order {
@@ -134,7 +134,7 @@ fn gqa_prefill_paired_measurements() {
             samples[kind][pair] = start.elapsed().as_secs_f64();
             assert_eq!(
                 CpuScalar::gqa_prefill_rows().wrapping_sub(rows),
-                [0, 1704][kind]
+                [0, 2048][kind]
             );
             for (x, y) in expected.iter().zip(result) {
                 equal_bits(x, &y);
@@ -232,17 +232,19 @@ fn direct_half_gqa_avoids_layer_expansion_for_prefill_and_decode() {
     if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
         return;
     }
-    let mut compact = cache(2057, KvStorage::F16);
-    let mut reference = compact.clone();
-    let cpu = backend(CpuIsa::detect(), true).with_threads(2);
-    for (start, count) in [(0, 2), (0, 32), (252, 9), (2016, 32), (2048, 7), (2055, 1)] {
-        let input = tensor(count, 16, 102);
-        let expected = run(&input, &mut reference, start, &CpuScalar::new());
-        let actual = run(&input, &mut compact, start, &cpu);
-        equal_bits(&expected, &actual);
-        assert_eq!(compact.decoded_keys.capacity(), 0);
-        assert_eq!(compact.decoded_values.capacity(), 0);
-        assert!(compact.workspace_allocated_bytes() <= 2057 * 8 * 4);
+    let mut reference = cache(2057, KvStorage::F16);
+    for threads in [1, 2] {
+        let cpu = backend(CpuIsa::detect(), true).with_threads(threads);
+        let mut compact = cache(2057, KvStorage::F16);
+        for (start, count) in [(0, 2), (0, 32), (252, 9), (2016, 32), (2048, 7), (2055, 1)] {
+            let input = tensor(count, 16, 102);
+            let expected = run(&input, &mut reference, start, &CpuScalar::new());
+            let actual = run(&input, &mut compact, start, &cpu);
+            equal_bits(&expected, &actual);
+            assert_eq!(compact.decoded_keys.capacity(), 0);
+            assert_eq!(compact.decoded_values.capacity(), 0);
+            assert!(compact.workspace_allocated_bytes() <= 2057 * 8 * cpu.effective_threads() * 4);
+        }
     }
 }
 
@@ -337,5 +339,61 @@ fn paged_kv_preserves_prefix_on_clone_truncate_and_page_crossings() {
         assert_eq!(paged.allocated_bytes(), 0);
         paged.set_storage(KvStorage::F16).unwrap();
         assert!(paged.set_page_tokens(size).is_err());
+    }
+}
+
+#[test]
+fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+        threads: 2,
+        ..Default::default()
+    });
+    for storage in [KvStorage::F32, KvStorage::F16] {
+        for (start, n) in [(0, 26), (0, 128), (115, 19), (2040, 17)] {
+            let q = tensor(n, 16, 101);
+            let mut kv = cache(start + n + 3, storage);
+            let actual = run(&q, &mut kv, start, &cpu);
+            assert!(kv.workspace_allocated_bytes() <= (start + n) * 16 * 4);
+            let expected = run(&q, &mut kv, start, &CpuScalar::new());
+            equal_bits(&expected, &actual);
+        }
+    }
+}
+
+#[test]
+#[ignore = "paired one and two worker causal query tiles"]
+fn gqa_thread_probe() {
+    let single = backend(CpuIsa::detect(), true);
+    let multi = CpuScalar::with_config(CpuRuntimeConfig {
+        threads: 2,
+        ..single.config()
+    });
+    assert_eq!(multi.effective_threads(), 2);
+    let mut kv = cache(2048, KvStorage::F32);
+    let query = tensor(128, 16, 67);
+    for start in [0, 1920] {
+        let mut times = [[0.; 5]; 2];
+        let [a, b] = &mut times;
+        let expected = run(&query, &mut kv, start, &single);
+        equal_bits(&expected, &run(&query, &mut kv, start, &multi));
+        for (i, (x, y)) in a.iter_mut().zip(b).enumerate() {
+            let pair = [x, y];
+            for j in [i % 2, 1 - i % 2] {
+                let begin = std::time::Instant::now();
+                let result = run(&query, &mut kv, start, [&single, &multi][j]);
+                *pair[j] = begin.elapsed().as_secs_f64() * 1000.;
+                equal_bits(&expected, &result);
+            }
+        }
+        for t in &mut times {
+            t.sort_by(f64::total_cmp)
+        }
+        eprintln!(
+            "GQA start={start} rows=128 single={:.4} dual={:.4} ms",
+            times[0][2], times[1][2]
+        );
     }
 }

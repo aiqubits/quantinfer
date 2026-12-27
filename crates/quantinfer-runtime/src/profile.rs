@@ -160,7 +160,19 @@ impl MemoryPlan {
         let tiled = gqa
             && prefill_tokens >= 4
             && (maximum_context_length > 2048 || generation == Some(crate::KvStorage::F16));
-        let retained = if tiled { 8 } else { 1 };
+        // Larger queries can use separate, disjoint score slices for two
+        // workers. The scorer and cache retain no token-by-token square.
+        let retained = if gqa && prefill_tokens >= 16 {
+            if maximum_context_length >= 128 {
+                16
+            } else {
+                8
+            }
+        } else if tiled {
+            8
+        } else {
+            1
+        };
         // Beyond the fixed 4K stack buffer, eight KV heads can simultaneously
         // allocate two score rows each. The worker count is unknown here.
         let decode = if gqa && maximum_context_length > 4096 {
@@ -479,7 +491,10 @@ mod tests {
             (2049, 4, 8),
             (4096, 4, 8),
             (4097, 4, 24),
-            (32768, 32, 24),
+            (127, 16, 8),
+            (128, 16, 16),
+            (2048, 128, 16),
+            (32768, 32, 32),
             (32768, 1, 17),
         ] {
             let plan = MemoryPlan::for_dense_generation(&model, 0, context, rows).unwrap();
@@ -498,7 +513,11 @@ mod tests {
             )
             .unwrap();
             let fallback = plan.kv_cache_bytes / model.layers.len();
-            let half_lanes = if context <= 2048 { 8 } else { lanes };
+            let half_lanes = if context <= 2048 && rows < 16 {
+                8
+            } else {
+                lanes
+            };
             assert_eq!(
                 half.temporary_workspace_bytes,
                 compute + context * half_lanes * 4 + fallback

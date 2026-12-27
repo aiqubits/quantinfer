@@ -24,6 +24,7 @@ impl CpuScalar {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn worker_pool(&self) -> Result<Arc<ThreadPool>> {
         Self::pool_for(self.effective_threads())
     }

@@ -82,6 +82,50 @@ pub fn gqa_with_scores<T: KvElement>(
     output: &mut [f32],
     scratch: Option<&mut Vec<f32>>,
 ) -> Option<usize> {
+    run(
+        queries,
+        keys,
+        values,
+        start,
+        output,
+        scratch.map(Scores::Grow),
+    )
+}
+
+/// Use caller-partitioned score storage for complete query tiles. Each
+/// partition is exclusive to one worker. The causal offset is absolute.
+pub fn gqa_with_buffer<T: KvElement>(
+    queries: &[f32],
+    keys: &[T],
+    values: &[T],
+    start: usize,
+    output: &mut [f32],
+    scores: &mut [f32],
+) -> Option<usize> {
+    run(
+        queries,
+        keys,
+        values,
+        start,
+        output,
+        Some(Scores::Slice(scores)),
+    )
+}
+
+#[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
+enum Scores<'a> {
+    Grow(&'a mut Vec<f32>),
+    Slice(&'a mut [f32]),
+}
+
+fn run<T: KvElement>(
+    queries: &[f32],
+    keys: &[T],
+    values: &[T],
+    start: usize,
+    output: &mut [f32],
+    scratch: Option<Scores<'_>>,
+) -> Option<usize> {
     let (queries, q_tail) = queries.as_chunks::<Q>();
     let (keys, k_tail) = keys.as_chunks::<KV>();
     let end = start.checked_add(queries.len())?;
@@ -107,14 +151,16 @@ pub fn gqa_with_scores<T: KvElement>(
         let (prefix, suffix) = output.split_at_mut(rows * Q);
         let count = end.checked_mul(LANES)?;
         let borrowed = scratch.is_none();
-        let scores = if let Some(buf) = scratch {
-            if buf.len() < count {
-                buf.try_reserve_exact(count - buf.len()).ok()?;
-                buf.resize(count, 0.);
+        let scores = match scratch {
+            Some(Scores::Grow(buf)) => {
+                if buf.len() < count {
+                    buf.try_reserve_exact(count - buf.len()).ok()?;
+                    buf.resize(count, 0.);
+                }
+                &mut buf[..count]
             }
-            &mut buf[..count]
-        } else {
-            &mut suffix[..count]
+            Some(Scores::Slice(buf)) => buf.get_mut(..count)?,
+            None => &mut suffix[..count],
         };
         // SAFETY: AVX2 is available. The checked complete rows and disjoint
         // slices bound the output prefix and all visible KV and score rows.

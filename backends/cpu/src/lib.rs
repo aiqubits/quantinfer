@@ -7,6 +7,8 @@ mod config;
 mod k_blocks;
 mod matmul;
 mod parallel;
+#[cfg(feature = "simd")]
+mod prefill;
 
 pub use config::{CpuIsa, CpuKernelInfo, CpuRuntimeConfig, CpuScalar};
 

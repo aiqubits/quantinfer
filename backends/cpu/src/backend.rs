@@ -69,8 +69,13 @@ impl CpuScalar {
                 out,
             );
         };
-        if input.start_position >= 511 && self.effective_threads() > 1 {
-            self.worker_pool()?
+        let threads = if input.start_position >= 511 {
+            self.effective_threads()
+        } else {
+            1
+        };
+        if threads > 1 {
+            Self::pool_for(threads)?
                 .install(|| output.par_chunks_mut(256).enumerate().for_each(pair));
         } else {
             output.chunks_mut(256).enumerate().for_each(pair);
@@ -141,15 +146,7 @@ impl KernelBackend for CpuScalar {
             }
             return Ok(hit);
         }
-        let rows = quantinfer_backend_cpu_simd::gqa_with_scores(
-            input.queries,
-            input.keys,
-            input.values,
-            input.start_position,
-            output,
-            Some(scores),
-        )
-        .ok_or_else(|| KernelError::InvalidInput("inconsistent F16 GQA buffers".into()))?;
+        let rows = self.tiled_prefill(input, output, scores)?;
         for (i, dst) in output.chunks_mut(2048).enumerate().skip(rows) {
             let single = quantinfer_kernel::GqaPrefill {
                 queries: &input.queries[i * 2048..(i + 1) * 2048],
@@ -172,12 +169,13 @@ impl KernelBackend for CpuScalar {
         scores: &mut Vec<f32>,
     ) -> Result<usize> {
         use super::CpuIsa;
-        // Preserve the established small-prompt path and its memory budget.
-        // Above 2K, the scratch requirement would grow into the output tile.
-        if input
-            .start_position
-            .saturating_add(input.queries.len() / 2048)
-            <= 2048
+        // Tiny chunks can still borrow the uncomputed output suffix.
+        // For larger ones reserve scores so that every full tile uses SIMD.
+        if input.queries.len() / 2048 < 16
+            && input
+                .start_position
+                .saturating_add(input.queries.len() / 2048)
+                <= 2048
         {
             return self.gqa_prefill_prefix(input, output);
         }
@@ -186,15 +184,7 @@ impl KernelBackend for CpuScalar {
         {
             return Ok(0);
         }
-        let rows = quantinfer_backend_cpu_simd::gqa_with_scores(
-            input.queries,
-            input.keys,
-            input.values,
-            input.start_position,
-            output,
-            Some(scores),
-        )
-        .ok_or_else(|| KernelError::InvalidInput("inconsistent long GQA buffers".into()))?;
+        let rows = self.tiled_prefill(input, output, scores)?;
         GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
         Ok(rows)
     }
