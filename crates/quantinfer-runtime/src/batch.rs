@@ -366,6 +366,74 @@ mod tests {
     }
 
     #[test]
+    fn paged_rollback_clears_failed_suffixes_and_supports_retry() {
+        use crate::cache::KvValues;
+        let mut parent = KvCache::new(2, 10, 1, 2).unwrap();
+        parent.set_page_tokens(4).unwrap();
+        let row =
+            |tokens, value| Tensor::from_f32(vec![tokens, 1, 2], vec![value; tokens * 2]).unwrap();
+        let first = row(3, 1.);
+        for layer in 0..2 {
+            parent.append(layer, &first, &first).unwrap();
+        }
+        let mut child = parent.clone();
+        let limits = DenseBatchLimits {
+            vocab_size: 2,
+            max_positions: 10,
+            layers: 2,
+            key_value_heads: 1,
+            head_dim: 2,
+        };
+        let failed = row(3, 123.);
+        let error = limits.run(
+            &mut [DecodeBatchItem {
+                tokens: &[1, 1, 1],
+                cache: &mut child,
+            }],
+            |_, items| {
+                items[0].cache.append(0, &failed, &failed)?;
+                Err(RuntimeError::InvalidInput(
+                    "operator failed after first layer".into(),
+                ))
+            },
+        );
+        assert!(error[0].is_err());
+        for layer in &child.layers {
+            assert_eq!(layer.sequence_length, 3);
+            for values in [&layer.keys, &layer.values] {
+                let KvValues::Paged(pages) = values else {
+                    unreachable!()
+                };
+                assert_eq!(pages.blocks().len(), 1);
+                assert_eq!(pages.blocks()[0][..6], [1.; 6]);
+                assert_eq!(pages.blocks()[0][6..], [0.; 2]);
+            }
+        }
+        let retry = row(1, 2.);
+        let result = limits.run(
+            &mut [DecodeBatchItem {
+                tokens: &[0],
+                cache: &mut child,
+            }],
+            |_, items| {
+                for layer in 0..2 {
+                    items[0].cache.append(layer, &retry, &retry)?;
+                }
+                Ok(Tensor::from_f32(vec![1, 2], vec![0., 1.])?)
+            },
+        );
+        assert!(result[0].is_ok());
+        for i in 0..2 {
+            assert_eq!(parent.keys(i).unwrap(), first);
+            assert_eq!(parent.values(i).unwrap(), first);
+            assert_eq!(
+                child.values(i).unwrap().as_f32().unwrap(),
+                &[1., 1., 1., 1., 1., 1., 2., 2.]
+            );
+        }
+    }
+
+    #[test]
     fn rolls_back_every_cache_after_a_shared_operator_error() {
         let mut left = KvCache::new(2, 4, 1, 2).unwrap();
         let mut right = left.clone();

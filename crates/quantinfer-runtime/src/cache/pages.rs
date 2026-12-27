@@ -36,12 +36,27 @@ impl Pages {
         self.pages
             .try_reserve(needed.saturating_sub(self.pages.len()))
             .map_err(|_| fail())?;
-        while self.pages.len() < needed {
-            let capacity = (maximum - self.pages.len() * self.size).min(self.size);
+        let allocate = |capacity, prefix: &[f32]| -> Result<_> {
             let mut page = Vec::new();
             page.try_reserve_exact(capacity).map_err(|_| fail())?;
+            page.extend_from_slice(prefix);
             page.resize(capacity, 0.);
-            self.pages.push(Arc::new(page));
+            Ok(Arc::new(page))
+        };
+        // Detach shared write targets while allocation can still fail before
+        // either K or V is appended. Copy only the visible part of the tail.
+        if n > self.len {
+            for i in self.len / self.size..needed.min(self.pages.len()) {
+                let page = &mut self.pages[i];
+                if Arc::strong_count(page) > 1 {
+                    let visible = self.len.saturating_sub(i * self.size);
+                    *page = allocate(page.len(), &page[..visible])?;
+                }
+            }
+        }
+        while self.pages.len() < needed {
+            let capacity = (maximum - self.pages.len() * self.size).min(self.size);
+            self.pages.push(allocate(capacity, &[])?);
         }
         Ok(())
     }
@@ -56,8 +71,15 @@ impl Pages {
         }
     }
     pub fn truncate(&mut self, len: usize) {
+        let old = self.len;
         self.len = self.len.min(len);
         self.pages.truncate(self.len.div_ceil(self.size));
+        if self.len < old && !self.len.is_multiple_of(self.size) {
+            // A failed batched forward may leave a suffix in the final page.
+            // Never expose those values to the next paged attention call.
+            let page = Arc::make_mut(self.pages.last_mut().unwrap());
+            page[self.len % self.size..].fill(0.);
+        }
     }
     pub fn decoded(&self) -> Vec<f32> {
         self.pages

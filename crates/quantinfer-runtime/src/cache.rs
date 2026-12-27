@@ -16,7 +16,9 @@ pub(crate) struct LayerKvCache {
 }
 
 /// Per-layer KV storage and attention scratch space for single-sequence inference.
-#[derive(Debug, Clone)]
+/// Cloning preserves the history and storage policy. Temporary attention and
+/// unpacking buffers are request-local and start empty in the new cache.
+#[derive(Debug)]
 pub struct KvCache {
     pub(crate) layers: Vec<LayerKvCache>,
     pub(crate) attention_scores: Vec<f32>,
@@ -26,6 +28,21 @@ pub struct KvCache {
     storage: KvStorage,
     pub(crate) decoded_keys: Vec<f32>,
     pub(crate) decoded_values: Vec<f32>,
+}
+
+impl Clone for KvCache {
+    fn clone(&self) -> Self {
+        Self {
+            layers: self.layers.clone(),
+            attention_scores: Vec::new(),
+            max_sequence_length: self.max_sequence_length,
+            num_key_value_heads: self.num_key_value_heads,
+            head_dim: self.head_dim,
+            storage: self.storage,
+            decoded_keys: Vec::new(),
+            decoded_values: Vec::new(),
+        }
+    }
 }
 
 impl KvCache {

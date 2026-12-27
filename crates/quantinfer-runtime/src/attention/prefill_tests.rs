@@ -626,3 +626,82 @@ fn q8_direct_gqa_probe() {
         }
     }
 }
+
+#[test]
+fn compact_clones_rebuild_workspace_instead_of_copying_decoded_history() {
+    let cpu = backend(CpuIsa::Scalar, true);
+    for storage in [KvStorage::F16, KvStorage::Q8_0] {
+        let mut original = cache(33, storage);
+        let q = tensor(1, 16, 91);
+        let expected = run(&q, &mut original, 32, &cpu);
+        let retained = original.workspace_allocated_bytes();
+        assert!(retained >= 2 * 33 * 1024 * 4);
+        let mut branch = original.clone();
+        assert_eq!(branch.workspace_allocated_bytes(), 0);
+        assert_eq!(branch.memory_bytes(), original.memory_bytes());
+        original.clear();
+        equal_bits(&expected, &run(&q, &mut branch, 32, &cpu));
+        assert_eq!(original.workspace_allocated_bytes(), retained);
+    }
+}
+
+#[test]
+fn concurrent_paged_prefixes_detach_only_the_written_tail() {
+    use crate::cache::KvValues;
+    use std::sync::Arc;
+    fn pages(v: &KvValues) -> &[Arc<Vec<f32>>] {
+        let KvValues::Paged(p) = v else {
+            unreachable!()
+        };
+        p.blocks()
+    }
+    for page in [1, 16, 32, 64] {
+        for prefix in [page, 2 * page - 1] {
+            let max = prefix + 5;
+            let mut parent = KvCache::new(1, max, 8, 128).unwrap();
+            parent.set_page_tokens(page).unwrap();
+            let k = tensor(prefix, 8, 32);
+            let v = tensor(prefix, 8, 87);
+            parent.append(0, &k, &v).unwrap();
+            std::thread::scope(|scope| {
+                for id in 0..8 {
+                    let parent = &parent;
+                    let mut child = parent.clone();
+                    let (k, v) = (&k, &v);
+                    scope.spawn(move || {
+                        let state = |c: &KvCache| c.sequence_length(0).unwrap();
+                        let suffix = 1 + id as usize % 5;
+                        let sk = tensor(suffix, 8, 101 + id);
+                        let sv = tensor(suffix, 8, 501 + id);
+                        let query = tensor(1, 16, 123 + id);
+                        let mut dense = KvCache::new(1, max, 8, 128).unwrap();
+                        dense.append(0, k, v).unwrap();
+                        dense.append(0, &sk, &sv).unwrap();
+                        child.append(0, &sk, &sv).unwrap();
+                        assert_eq!(state(&child), prefix + suffix);
+                        assert!(child.allocated_bytes() <= child.capacity_bytes());
+                        let (a, b) = (&parent.layers[0], &child.layers[0]);
+                        for (x, y) in [(&a.keys, &b.keys), (&a.values, &b.values)] {
+                            for (i, (x, y)) in pages(x).iter().zip(pages(y)).enumerate() {
+                                assert_eq!(Arc::ptr_eq(x, y), i < prefix / page);
+                            }
+                        }
+                        let pos = prefix + suffix - 1;
+                        let expected = run(&query, &mut dense, pos, &backend(CpuIsa::Scalar, true));
+                        let actual = run(&query, &mut child, pos, &backend(CpuIsa::detect(), true));
+                        equal_bits(&expected, &actual);
+                        assert_eq!(child.keys(0).unwrap(), dense.keys(0).unwrap());
+                        assert_eq!(child.values(0).unwrap(), dense.values(0).unwrap());
+                        child.clear();
+                        assert_eq!(child.allocated_bytes(), 0);
+                    });
+                }
+            });
+            assert_eq!(parent.keys(0).unwrap(), k);
+            assert_eq!(parent.values(0).unwrap(), v);
+            for v in [&parent.layers[0].keys, &parent.layers[0].values] {
+                assert!(pages(v).iter().all(|page| Arc::strong_count(page) == 1));
+            }
+        }
+    }
+}
