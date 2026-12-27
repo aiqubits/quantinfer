@@ -41,6 +41,19 @@ pub(crate) fn rope_tables(
     Ok((cos, sin))
 }
 
+enum Rows<'a> {
+    Dense(&'a [f32]),
+    Paged(&'a crate::cache::pages::Pages),
+}
+impl Rows<'_> {
+    fn head(&self, start: usize, width: usize) -> &[f32] {
+        match self {
+            Self::Dense(x) => &x[start..start + width],
+            Self::Paged(p) => p.head(start, width),
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gqa_attention(
     query: &Tensor,
@@ -119,27 +132,36 @@ pub(crate) fn gqa_attention(
             )?);
         }
     }
-    let maximum_values = cache.max_sequence_length * cache.num_key_value_heads * cache.head_dim;
-    let key_values = layer
-        .keys
-        .decode_into(&mut cache.decoded_keys, maximum_values)?;
-    let value_values = layer
-        .values
-        .decode_into(&mut cache.decoded_values, maximum_values)?;
-    let input = GqaPrefill {
-        queries: query_values,
-        keys: key_values,
-        values: value_values,
-        query_heads,
-        key_value_heads,
-        head_dim,
-        start_position,
-    };
-    let completed = match query_tokens {
-        0 => 0,
-        1 => usize::from(backend.gqa_decode(input, &mut output)?),
-        _ => backend.gqa_prefill_with_scratch(input, &mut output, scores)?,
-    };
+    let (key_values, value_values, completed) =
+        if let (crate::cache::KvValues::Paged(k), crate::cache::KvValues::Paged(v)) =
+            (&layer.keys, &layer.values)
+        {
+            (Rows::Paged(k), Rows::Paged(v), 0)
+        } else {
+            let maximum_values =
+                cache.max_sequence_length * cache.num_key_value_heads * cache.head_dim;
+            let key_values = layer
+                .keys
+                .decode_into(&mut cache.decoded_keys, maximum_values)?;
+            let value_values = layer
+                .values
+                .decode_into(&mut cache.decoded_values, maximum_values)?;
+            let input = GqaPrefill {
+                queries: query_values,
+                keys: key_values,
+                values: value_values,
+                query_heads,
+                key_value_heads,
+                head_dim,
+                start_position,
+            };
+            let n = match query_tokens {
+                0 => 0,
+                1 => usize::from(backend.gqa_decode(input, &mut output)?),
+                _ => backend.gqa_prefill_with_scratch(input, &mut output, scores)?,
+            };
+            (Rows::Dense(key_values), Rows::Dense(value_values), n)
+        };
     if completed > query_tokens {
         return Err(RuntimeError::InvalidInput(
             "GQA backend returned too many query rows".into(),
@@ -162,7 +184,7 @@ pub(crate) fn gqa_attention(
                 let key_start = (key_token * key_value_heads + kv_head) * head_dim;
                 let score = query_values[query_start..query_start + head_dim]
                     .iter()
-                    .zip(&key_values[key_start..key_start + head_dim])
+                    .zip(key_values.head(key_start, head_dim))
                     .map(|(left, right)| left * right)
                     .sum::<f32>()
                     * scale;
@@ -180,9 +202,9 @@ pub(crate) fn gqa_attention(
             for (key_token, score) in scores.iter().copied().enumerate() {
                 let weight = score / denominator;
                 let value_start = (key_token * key_value_heads + kv_head) * head_dim;
+                let value = value_values.head(value_start, head_dim);
                 for dimension in 0..head_dim {
-                    output[output_start + dimension] +=
-                        weight * value_values[value_start + dimension];
+                    output[output_start + dimension] += weight * value[dimension];
                 }
             }
         }

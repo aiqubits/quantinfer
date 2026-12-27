@@ -295,3 +295,47 @@ fn long_context_dispatch_4k_to_32k() {
         }
     }
 }
+
+#[test]
+fn paged_kv_preserves_prefix_on_clone_truncate_and_page_crossings() {
+    let cpu = backend(CpuIsa::detect(), true);
+    let mut dense = cache(19, KvStorage::F32);
+    for size in [1, 4, 7, 32] {
+        let mut paged = KvCache::new(1, 19, 8, 128).unwrap();
+        assert!(paged.set_page_tokens(0).is_err());
+        paged.set_page_tokens(size).unwrap();
+        let k = tensor(19, 8, 32);
+        let v = tensor(19, 8, 87);
+        let part = |x: &Tensor, start: usize, end: usize| {
+            Tensor::from_f32(
+                vec![end - start, 8, 128],
+                x.as_f32().unwrap()[start * 1024..end * 1024].to_vec(),
+            )
+            .unwrap()
+        };
+        paged.append(0, &part(&k, 0, 5), &part(&v, 0, 5)).unwrap();
+        assert!(paged.set_page_tokens(size).is_err());
+        let branch = paged.clone();
+        paged.append(0, &part(&k, 5, 19), &part(&v, 5, 19)).unwrap();
+        assert_eq!(branch.keys(0).unwrap(), part(&k, 0, 5));
+        assert_eq!(paged.allocated_bytes(), paged.capacity_bytes());
+        assert_eq!(paged.keys(0).unwrap(), dense.keys(0).unwrap());
+        for (offset, n) in [(2, 13), (18, 1)] {
+            let q = tensor(n, 16, 284);
+            equal_bits(
+                &run(&q, &mut dense, offset, &cpu),
+                &run(&q, &mut paged, offset, &cpu),
+            );
+        }
+        assert!(paged.key_values(0).is_err());
+        paged.layers[0].keys.truncate(3 * 1024);
+        paged.layers[0].values.truncate(3 * 1024);
+        paged.layers[0].sequence_length = 3;
+        paged.append(0, &part(&k, 3, 8), &part(&v, 3, 8)).unwrap();
+        assert_eq!(paged.values(0).unwrap(), part(&v, 0, 8));
+        paged.clear();
+        assert_eq!(paged.allocated_bytes(), 0);
+        paged.set_storage(KvStorage::F16).unwrap();
+        assert!(paged.set_page_tokens(size).is_err());
+    }
+}

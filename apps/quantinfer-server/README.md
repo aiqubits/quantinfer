@@ -60,3 +60,20 @@ target/release/quantinfer-cli generate --input package.qif --prompt 'Write a sho
 The fixed SmolLM2 integration test exercises real calibration and quantization,
 cancel and failure cleanup, repacking, profile and LoRA serving, benchmark
 reports, and persistence across a fresh server process.
+
+## CPU placement and KV pages
+
+On Linux, `--numa-node 0` restricts the service to CPUs on node 0 that
+are already allowed by its affinity mask. Placement happens before starting
+Tokio and loading the model. Worker threads inherit the mask. This does
+not change the OS memory policy. An absent node or empty intersection
+fails startup. Omit the flag to retain the original mask.
+
+With F32 KV, `--kv-page-tokens 32` allocates fixed-size token pages as each
+request grows. The last page is capped by the request context. Cloned caches
+share immutable pages and copy a partial page on write. Pages are released
+on rollback or clear. The scheduler still reserves each request's full
+logical context against the KV budget. There is no sharing between unrelated
+requests. The paged reader performs ordered attention directly on pages,
+without flattening the cache. It uses the generic attention path, so keep
+the default contiguous storage for the x86 SIMD single-request workload.

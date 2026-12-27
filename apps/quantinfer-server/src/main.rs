@@ -2,6 +2,7 @@
 
 mod config;
 mod engine;
+mod numa;
 mod rate;
 mod registry;
 mod routes;
@@ -25,22 +26,27 @@ use rate::RateLimit;
 use registry::ModelRegistry;
 use routes::{error_response, generate, list_models, metrics_response, studio, studio_registry};
 use state::AppState;
-#[tokio::main]
-async fn main() {
+fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
-    if let Err(error) = run(args).await {
+    let result = Settings::parse(args).and_then(|settings| {
+        if let Some(node) = settings.numa_node {
+            numa::bind(node)?;
+        }
+        run(settings)
+    });
+    if let Err(error) = result {
         eprintln!("quantinfer-server: {error}");
         std::process::exit(1);
     }
 }
 
-async fn run(args: Vec<String>) -> Result<(), String> {
-    let settings = Settings::parse(args)?;
+#[tokio::main]
+async fn run(settings: Settings) -> Result<(), String> {
     let listener = TcpListener::bind(&settings.bind)
         .await
         .map_err(|error| format!("cannot bind {}: {error}", settings.bind))?;
@@ -70,6 +76,7 @@ async fn run(args: Vec<String>) -> Result<(), String> {
         metrics,
         context_length: settings.context_length,
         kv_storage: settings.kv_storage,
+        kv_page_tokens: settings.kv_page_tokens,
         preprocessing: Arc::new(tokio::sync::Semaphore::new(settings.maximum_requests)),
         request_timeout: settings.request_timeout,
         rate_limit: settings
@@ -139,6 +146,18 @@ mod tests {
         let settings = Settings::parse(args.into_iter().map(str::to_owned)).unwrap();
         assert_eq!(settings.models.len(), 2);
         assert_eq!(settings.maximum_requests, 4);
+        let parsed =
+            Settings::parse(["--kv-page-tokens", "16", "--numa-node", "0"].map(str::to_owned))
+                .unwrap();
+        assert_eq!(
+            (parsed.kv_page_tokens, parsed.numa_node),
+            (Some(16), Some(0))
+        );
+        assert!(Settings::parse(["--kv-page-tokens", "0"].map(str::to_owned)).is_err());
+        assert!(Settings::parse(
+            ["--kv-page-tokens", "16", "--kv-cache-dtype", "f16"].map(str::to_owned)
+        )
+        .is_err());
         assert!(Settings::parse(["--max-requests", "0"].into_iter().map(str::to_owned)).is_err());
         assert!(Settings::parse(
             ["--bind", "127.0.0.1:1", "--bind", "127.0.0.1:2"]

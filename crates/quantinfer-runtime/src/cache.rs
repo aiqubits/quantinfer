@@ -3,6 +3,7 @@
 use quantinfer_core::{Shape, Tensor};
 
 use crate::{Result, RuntimeError};
+pub(crate) mod pages;
 mod storage;
 pub use storage::KvStorage;
 pub(crate) use storage::KvValues;
@@ -91,6 +92,25 @@ impl KvCache {
         self.decoded_keys = Vec::new();
         self.decoded_values = Vec::new();
         self.storage = storage;
+        Ok(())
+    }
+
+    /// Enable request-local F32 pages. Clones share pages until a write.
+    /// Dense storage remains the default. Page boundaries are whole tokens.
+    pub fn set_page_tokens(&mut self, tokens: usize) -> Result<()> {
+        if self.storage != KvStorage::F32
+            || tokens == 0
+            || self.layers.iter().any(|l| l.sequence_length != 0)
+        {
+            return Err(RuntimeError::InvalidInput(
+                "KV paging requires a positive page size and an empty F32 cache".into(),
+            ));
+        }
+        let size = tokens.min(self.max_sequence_length) * self.num_key_value_heads * self.head_dim;
+        for layer in &mut self.layers {
+            layer.keys = KvValues::Paged(pages::Pages::new(size));
+            layer.values = KvValues::Paged(pages::Pages::new(size));
+        }
         Ok(())
     }
 

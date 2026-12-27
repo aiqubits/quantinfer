@@ -188,6 +188,11 @@ async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Res
     cache
         .set_storage(state.kv_storage)
         .map_err(|e| bad(e.to_string()))?;
+    if let Some(page) = state.kv_page_tokens {
+        cache
+            .set_page_tokens(page)
+            .map_err(|e| bad(e.to_string()))?;
+    }
     let session = DecodeSession::new(
         model.decoder.clone(),
         cache,

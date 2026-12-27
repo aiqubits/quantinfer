@@ -16,6 +16,8 @@ pub(crate) struct Settings {
     pub(crate) maximum_requests: usize,
     pub(crate) batch: engine::BatchLimits,
     pub(crate) kv_budget_bytes: usize,
+    pub(crate) numa_node: Option<usize>,
+    pub(crate) kv_page_tokens: Option<usize>,
     pub(crate) kv_storage: quantinfer::runtime::KvStorage,
     pub(crate) request_timeout: Duration,
     pub(crate) requests_per_second: Option<NonZeroUsize>,
@@ -40,6 +42,8 @@ impl Settings {
                 sequences: NonZeroUsize::new(8).unwrap(),
                 tokens: NonZeroUsize::new(512).unwrap(),
             },
+            numa_node: None,
+            kv_page_tokens: None,
             kv_storage: quantinfer::runtime::KvStorage::F32,
             kv_budget_bytes: 512 * 1024 * 1024,
             request_timeout: Duration::from_secs(60),
@@ -73,6 +77,8 @@ impl Settings {
                         settings.batch.tokens = limit;
                     }
                 }
+                "--numa-node" => settings.numa_node = Some(number()?),
+                "--kv-page-tokens" => settings.kv_page_tokens = Some(number()?),
                 "--kv-cache-dtype" => {
                     settings.kv_storage = match value.as_str() {
                         "f16" => quantinfer::runtime::KvStorage::F16,
@@ -116,6 +122,14 @@ impl Settings {
             || settings.request_timeout.is_zero()
         {
             return Err("context, request timeout and KV budget must be positive and --max-requests must be 1..=1024".to_owned());
+        }
+        if let Some(size) = settings.kv_page_tokens {
+            if size == 0
+                || size > settings.context_length
+                || settings.kv_storage != quantinfer::runtime::KvStorage::F32
+            {
+                return Err("--kv-page-tokens requires F32 KV and a size between one and the configured context length".into());
+            }
         }
         settings.studio = match (studio_root, studio_converter, studio_cli) {
             (None, None, None) => None,

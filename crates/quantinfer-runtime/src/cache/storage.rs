@@ -25,6 +25,7 @@ impl KvStorage {
 pub(crate) enum KvValues {
     F32(Vec<f32>),
     F16(Vec<f16>),
+    Paged(super::pages::Pages),
 }
 
 fn allocation_error() -> RuntimeError {
@@ -57,6 +58,7 @@ impl KvValues {
     pub fn len(&self) -> usize {
         match self {
             Self::F32(v) => v.len(),
+            Self::Paged(p) => p.len(),
             Self::F16(v) => v.len(),
         }
     }
@@ -64,6 +66,7 @@ impl KvValues {
     pub fn memory_bytes(&self) -> usize {
         match self {
             Self::F32(v) => v.len() * 4,
+            Self::Paged(p) => p.len() * 4,
             Self::F16(v) => v.len() * 2,
         }
     }
@@ -71,6 +74,7 @@ impl KvValues {
     pub fn allocated_bytes(&self) -> usize {
         match self {
             Self::F32(v) => v.capacity() * 4,
+            Self::Paged(p) => p.allocated() * 4,
             Self::F16(v) => v.capacity() * 2,
         }
     }
@@ -91,6 +95,7 @@ impl KvValues {
     pub fn reserve(&mut self, required: usize, maximum: usize) -> Result<()> {
         match self {
             Self::F32(v) => reserve(v, required, maximum),
+            Self::Paged(p) => p.reserve(required, maximum),
             Self::F16(v) => reserve(v, required, maximum),
         }
     }
@@ -98,6 +103,7 @@ impl KvValues {
     pub fn extend_from_slice(&mut self, values: &[f32]) {
         match self {
             Self::F32(v) => v.extend_from_slice(values),
+            Self::Paged(p) => p.extend(values),
             Self::F16(v) => {
                 let start = v.len();
                 v.resize(start + values.len(), f16::ZERO);
@@ -109,6 +115,7 @@ impl KvValues {
     pub fn truncate(&mut self, len: usize) {
         match self {
             Self::F32(v) => v.truncate(len),
+            Self::Paged(p) => p.truncate(len),
             Self::F16(v) => v.truncate(len),
         }
     }
@@ -120,6 +127,9 @@ impl KvValues {
     pub fn as_f32(&self) -> Result<&[f32]> {
         match self {
             Self::F32(v) => Ok(v),
+            Self::Paged(_) => Err(RuntimeError::InvalidInput(
+                "paged KV is non-contiguous, use keys()/values()".into(),
+            )),
             Self::F16(_) => Err(RuntimeError::InvalidInput(
                 "F16 KV has no borrowed F32 slice; use keys()/values() to decode".into(),
             )),
@@ -129,6 +139,7 @@ impl KvValues {
     pub fn decoded(&self) -> Vec<f32> {
         match self {
             Self::F32(v) => v.clone(),
+            Self::Paged(p) => p.decoded(),
             Self::F16(v) => {
                 let mut decoded = vec![0.0; v.len()];
                 v.convert_to_f32_slice(&mut decoded);
@@ -144,6 +155,9 @@ impl KvValues {
     ) -> Result<&'a [f32]> {
         match self {
             Self::F32(values) => Ok(values),
+            Self::Paged(_) => Err(RuntimeError::InvalidInput(
+                "paged KV requires a page view".into(),
+            )),
             Self::F16(values) => {
                 reserve(scratch, values.len(), maximum)?;
                 scratch.resize(values.len(), 0.0);
