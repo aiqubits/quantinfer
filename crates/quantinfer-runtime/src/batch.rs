@@ -54,6 +54,7 @@ impl DenseAttention {
             let start = cache.sequence_length(layer)?;
             cache.append(layer, key, value)?;
             gqa_attention(
+                backend,
                 query,
                 cache,
                 layer,

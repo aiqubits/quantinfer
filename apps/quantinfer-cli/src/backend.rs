@@ -249,11 +249,17 @@ pub fn cpu_execution_report(
             "dtype":"F32","layout":if shared_head {"output_rows"} else {"row_major"},"isa":format!("{:?}",head.isa),"kernel":head.name,
         }),
     );
+    let attention = backend.attention_kernel_info();
     Ok(
         serde_json::json!({"requested_isa":format!("{:?}",backend.config().isa),
         "effective_isa":format!("{:?}",backend.config().isa.effective()),
         "requested_threads":backend.config().threads,"effective_threads":backend.effective_threads(),
-        "matmul_dispatch":kernels.into_values().collect::<Vec<_>>() }),
+        "matmul_dispatch":kernels.into_values().collect::<Vec<_>>(),
+        "attention_dispatch": {
+            "qk":{"isa":format!("{:?}",attention.qk.isa),"kernel":attention.qk.name},
+            "av":{"isa":format!("{:?}",attention.av.isa),"kernel":attention.av.name},
+            "softmax":"scalar","threads":1
+        } }),
     )
 }
 
