@@ -460,7 +460,14 @@ alternating measurements per case. Loading and tokenization are excluded.
 The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
-There is no cross-runtime quality or ranking gate.
+Use `-f accept=true` for five pairs with enforced speed and token gates.
+For a strict HTTP comparison, select `-f service_only=true` instead. This
+measures 26 and 256 input tokens with one or four simultaneous streams on
+a single server core. The driver runs on another core. Every case has 20
+measured streams per server. Prompt reuse, mismatched greedy tokens,
+missing projection calls or missing multi-request batches invalidate a run.
+See `results/service.json` in the `qwen3-llama-service` artifact for the
+raw streams and the throughput, p95 TTFT and p95 TPOT gates.
 
 ### Experimental VNNI Q4 × Q8
 
@@ -482,6 +489,23 @@ run includes a control using the same weights with F32 activations. A runner
 without VNNI cannot satisfy this check. The first uncalibrated Q4 × Q8
 run failed both PIQA accuracy thresholds. See the [quality report](../docs/architecture/qwen3-public-quality.md)
 for results and the separate validation-only calibration command.
+
+### Calibrated VNNI HTTP comparison
+
+With a `cpu-simd` server build, specify `--model qwen3=model.gguf
+--q4-activation-q8 qwen3` to opt in **only** for that fixed model. The name
+must occur in a `--model` option. All seven projections per layer must load
+as GGML Q4_0 panels and the CPU must support VNNI. Other models retain
+strict execution. The two counters `quantinfer_q4_strict_calls_total` and
+`quantinfer_q4_vnni_calls_total` on `/metrics` aggregate across all models.
+This flag changes logits. The server does not verify calibration or public
+quality at startup.
+
+For measured comparisons run
+`gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f compare_service=true`.
+Only a passing calibration and public quality pair enables HTTP timing.
+The driver checks the exact source commit, model hash and actual VNNI
+dispatch. Both servers consume the same calibrated GGUF and use F32 KV.
 
 ### Experimental Linux AMX prefill
 

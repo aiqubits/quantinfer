@@ -29,7 +29,7 @@ use state::AppState;
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
@@ -61,6 +61,7 @@ async fn run(settings: Settings) -> Result<(), String> {
         .transpose()?;
     let models = Arc::new(ModelRegistry::new(
         settings.models,
+        settings.q8_activation_model,
         settings.model_registry,
         jobs.as_deref().map(studio::Jobs::registry_path),
     )?);
@@ -135,6 +136,23 @@ async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::{config::Settings, routes::STUDIO_HTML};
+
+    #[test]
+    fn q8_activations_require_one_explicitly_named_fixed_model() {
+        let parse = |args: &[&str]| Settings::parse(args.iter().map(|s| s.to_string()));
+        let models = ["--model", "a=a.gguf", "--model", "b=b.gguf"];
+        assert!(parse(&models).unwrap().q8_activation_model.is_none());
+        let mut args = models.to_vec();
+        args.extend(["--q4-activation-q8", "b"]);
+        assert_eq!(
+            parse(&args).unwrap().q8_activation_model.as_deref(),
+            Some("b")
+        );
+        args.extend(["--q4-activation-q8", "a"]);
+        assert!(parse(&args).is_err());
+        assert!(parse(&["--model-registry", "models.json", "--q4-activation-q8", "a"]).is_err());
+        assert!(parse(&["--q4-activation-q8", "missing", "--model", "b=x"]).is_err());
+    }
 
     #[test]
     fn parses_multiple_models_and_rejects_invalid_limits() {

@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from llama_compare import FIXTURE, LLAMA
+from llama_compare import FIXTURE, LLAMA, verified_vnni
 from workload import cpu_counters, digest, host_report, physical_cpus, steal_fraction
 
 COUNT = 8
@@ -21,7 +21,7 @@ PAIRS = 5
 NAMES = ("llama", "quantinfer")
 
 
-def command(name, binary, model, port):
+def command(name, binary, model, port, vnni=False):
     if name == "llama":
         return [binary, "--model", model, "--host", "127.0.0.1", "--port", str(port),
                 "--threads", "1", "--threads-batch", "1", "--n-gpu-layers", "0",
@@ -29,7 +29,8 @@ def command(name, binary, model, port):
                 "--cache-type-k", "f32", "--cache-type-v", "f32",
                 "--batch-size", "128", "--ubatch-size", "128", "--cont-batching",
                 "--no-cache-prompt", "--cache-ram", "0", "--no-webui"]
-    return [binary, "--model", f"qwen3={model}", "--bind", f"127.0.0.1:{port}",
+    activation = ["--q4-activation-q8", "qwen3"] if vnni else []
+    return [binary, "--model", f"qwen3={model}", *activation, "--bind", f"127.0.0.1:{port}",
             "--context-length", "512", "--kv-cache-dtype", "f32", "--max-requests", "4",
             "--max-batch-sequences", "4", "--max-batch-tokens", "128",
             "--requests-per-second", "10000", "--request-timeout-ms", "180000"]
@@ -57,7 +58,7 @@ def launch(args, name, cpu):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    cmd = command(name, getattr(args, name), args.model, port)
+    cmd = command(name, getattr(args, name), args.model, port, bool(args.vnni_quality))
     path = "/health" if name == "llama" else "/healthz"
     with (args.output / f"{name}.log").open("w") as log:
         process = subprocess.Popen(["taskset", "-c", str(cpu), *cmd], stdout=log, stderr=log)
@@ -170,8 +171,13 @@ def counters(port):
         client.close()
 
 
-def check_counts(before, after, concurrency):
+def check_counts(before, after, concurrency, vnni=False):
     delta = {k: after[k] - v for k, v in before.items()}
+    strict_calls = delta["q4_strict_calls_total"]
+    vnni_calls = delta["q4_vnni_calls_total"]
+    expected, other = (vnni_calls, strict_calls) if vnni else (strict_calls, vnni_calls)
+    if expected <= 0 or other != 0:
+        raise ValueError(f"unexpected Q4 activation dispatch {delta}")
     if (delta["requests_total"] != REQUESTS or delta["requests_finished_total"] != REQUESTS
             or delta["requests_rejected_total"] or delta["generated_tokens_total"] != COUNT * REQUESTS
             or delta["batched_forward_steps_total"] < 0
@@ -180,7 +186,7 @@ def check_counts(before, after, concurrency):
     return delta
 
 
-def measure(pool, name, service, prompt, concurrency, cpu):
+def measure(pool, name, service, prompt, concurrency, cpu, vnni):
     port, process = service
     workers = check_affinity(process, cpu)
     initial = counters(port) if name == "quantinfer" else None
@@ -193,7 +199,7 @@ def measure(pool, name, service, prompt, concurrency, cpu):
         streams.extend(task.result() for task in tasks)
     seconds = time.perf_counter() - start
     steal = steal_fraction(before, cpu_counters([cpu]))
-    metrics = check_counts(initial, counters(port), concurrency) if initial is not None else None
+    metrics = check_counts(initial, counters(port), concurrency, vnni) if initial is not None else None
     return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
                 workers_after=check_affinity(process, cpu))
 
@@ -237,6 +243,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in (*NAMES, "model", "output"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--vnni-quality", type=Path, help="paired calibrated Q4_0 quality evidence")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=False)
     cpus = physical_cpus()[:2]
@@ -251,6 +258,9 @@ def main():
     path = args.output / "service.json"
     original = os.sched_getaffinity(0)
     try:
+        report["activation"] = (verified_vnni(args.vnni_quality, report["source_commit"],
+                                              report["gguf_sha256"], "q4_0")
+                                if args.vnni_quality else {"mode": "strict"})
         with ExitStack() as stack:
             services = {key: stack.enter_context(launch(args, key, cpu)) for key in NAMES}
             os.sched_setaffinity(0, [driver])
@@ -260,7 +270,8 @@ def main():
                     samples = {key: [] for key in NAMES}
                     for pair in range(PAIRS + 1):
                         for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
-                            samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpu))
+                            samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpu,
+                                                         bool(args.vnni_quality)))
                     gate = assess(samples)
                     print(len(prompt), concurrency, gate, flush=True)
                     report["cases"].append(dict(prompt=prompt, concurrency=concurrency,

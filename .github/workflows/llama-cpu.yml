@@ -6,6 +6,9 @@ on:
       dtype:
         type: string
         required: true
+      service_only:
+        type: boolean
+        default: false
       paired_quality:
         type: boolean
         required: true
@@ -23,7 +26,7 @@ on:
         options: [q4_0, q8_0, q4_k, q5_k, q6_k, f32]
         default: q4_0
       service_only:
-        description: Run five HTTP service pairs for strict Q4_0, excluding CLI timings
+        description: Run five HTTP service pairs for Q4_0, excluding CLI timings
         type: boolean
         default: false
       vnni_quality_run:
@@ -105,7 +108,7 @@ jobs:
         if: inputs.service_only
         run: |
           set -euo pipefail
-          [[ "$DTYPE" == q4_0 && -z "$QUALITY_RUN" ]]
+          [[ "$DTYPE" == q4_0 && "$INTEGER" == false ]]
           python3 -m unittest discover -s benches -p test_llama_service.py
       - name: Build both CPU executables
         run: |
@@ -120,6 +123,9 @@ jobs:
             -DLLAMA_BUILD_SERVER="$tools" -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF
           if [[ "$SERVICE" == true ]]; then
             cmake --build "$out" --target llama-server --parallel 2
+            if [[ -n "$QUALITY_RUN" ]]; then
+              cargo build --release --locked -p quantinfer-cli --features quantinfer-cli/cpu-simd
+            fi
             cargo build --release --locked -p quantinfer-server -p quantinfer-convert --features quantinfer-server/cpu-simd
             exit 0
           fi
@@ -159,7 +165,9 @@ jobs:
           "${convert[@]}" --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
             "${extra[@]}" --output model.gguf
           if [[ "$SERVICE" == true ]]; then
-            python3 benches/llama_service.py --model model.gguf --llama "$RUNNER_TEMP/llama/bin/llama-server" \
+            service_options=()
+            if [[ -n "$QUALITY_RUN" ]]; then service_options+=(--vnni-quality quality); fi
+            python3 benches/llama_service.py "${service_options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/bin/llama-server" \
               --quantinfer target/release/quantinfer-server --output results
             exit 0
           fi

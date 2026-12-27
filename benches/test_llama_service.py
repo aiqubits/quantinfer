@@ -75,7 +75,8 @@ class ServiceComparison(unittest.TestCase):
 
     def test_counters_require_real_batches_and_exact_completions(self):
         before = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
-                      generated_tokens_total=32, batched_forward_steps_total=1)
+                      generated_tokens_total=32, batched_forward_steps_total=1,
+                      q4_strict_calls_total=1, q4_vnni_calls_total=0)
         after = {k: v * 2 for k, v in before.items()}
         self.assertEqual(check_counts(before, after, 4), before)
         for key in after:
@@ -85,6 +86,23 @@ class ServiceComparison(unittest.TestCase):
             check_counts(before, after, 1)
         after["batched_forward_steps_total"] = 1
         self.assertEqual(check_counts(before, after, 1)["batched_forward_steps_total"], 0)
+
+    def test_service_cannot_silently_fall_back_to_strict_q4(self):
+        args = ("quantinfer", "server", "weights", 1234)
+        self.assertNotIn("--q4-activation-q8", command(*args))
+        self.assertIn("--q4-activation-q8", command(*args, vnni=True))
+        self.assertNotIn("--q4-activation-q8", command("llama", *args[1:], vnni=True))
+        after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
+                     generated_tokens_total=32, batched_forward_steps_total=0,
+                     q4_strict_calls_total=0, q4_vnni_calls_total=28)
+        before = dict.fromkeys(after, 0)
+        self.assertEqual(check_counts(before, after, 1, True), after)
+        with self.assertRaises(ValueError):
+            check_counts(before, after, 1, False)
+        for change in [dict(q4_vnni_calls_total=0), dict(q4_strict_calls_total=1),
+                       dict(q4_vnni_calls_total=0, q4_strict_calls_total=28)]:
+            with self.assertRaises(ValueError):
+                check_counts(before, {**after, **change}, 1, True)
 
     def test_enforces_p95_throughput_and_noise(self):
         rows = samples()

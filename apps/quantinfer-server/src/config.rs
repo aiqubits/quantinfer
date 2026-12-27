@@ -10,6 +10,7 @@ use crate::engine;
 pub(crate) struct Settings {
     pub(crate) bind: String,
     pub(crate) models: BTreeMap<String, PathBuf>,
+    pub(crate) q8_activation_model: Option<String>,
     pub(crate) model_registry: Option<PathBuf>,
     pub(crate) studio: Option<StudioSettings>,
     pub(crate) context_length: usize,
@@ -35,6 +36,7 @@ impl Settings {
             bind: "127.0.0.1:8080".to_owned(),
             models: BTreeMap::new(),
             model_registry: None,
+            q8_activation_model: None,
             studio: None,
             context_length: 512,
             maximum_requests: 8,
@@ -77,6 +79,7 @@ impl Settings {
                         settings.batch.tokens = limit;
                     }
                 }
+                "--q4-activation-q8" => settings.q8_activation_model = Some(value),
                 "--numa-node" => settings.numa_node = Some(number()?),
                 "--kv-page-tokens" => settings.kv_page_tokens = Some(number()?),
                 "--kv-cache-dtype" => {
@@ -115,6 +118,11 @@ impl Settings {
                     }
                 }
                 _ => return Err(format!("unknown server option {flag}")),
+            }
+        }
+        if let Some(ref name) = settings.q8_activation_model {
+            if !settings.models.contains_key(name) {
+                return Err("--q4-activation-q8 must name a fixed --model".into());
             }
         }
         if settings.context_length == 0
