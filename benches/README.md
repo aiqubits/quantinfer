@@ -317,8 +317,9 @@ three two-thread prompts on the verified QIF. Digests cover the returned
 prefill logits, eight decode outputs and both full KV arrays per layer.
 The profile advances the last token for the fixed workload.
 
-After downloading the unmodified check artifact, recompute at its candidate
-revision with `python3 benches/q4_prefill.py paired --reference BASE_SHA
---current CANDIDATE_SHA`. Inspect `build.sha256` for binary identities.
+Extract the full artifact, keeping `build.sha256` beside `paired/`. At the
+candidate revision, recompute with `python3 benches/q4_prefill.py paired --reference BASE_SHA --current CANDIDATE_SHA`.
+The verifier checks both CLI digests for every workload, the converter
+digest and the replay probe source against the build inventory.
 Review unsuccessful runs with their original samples. No speed is implied for
 other hosts, formats, thread counts or end-to-end HTTP requests.

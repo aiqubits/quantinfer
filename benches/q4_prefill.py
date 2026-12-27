@@ -1,15 +1,46 @@
-"""Additional Q4_0 2K gate against the base of the optimization branch."""
+"""Additional Q4_0 2K gate against an explicit baseline commit."""
 import argparse
 import json
 from pathlib import Path
 import re
 
 from workload import digest
-from workload_matrix import check_selection, read, require
+from workload_matrix import ROOT, check_selection, read, require
 
 MAX_TTFT_RATIO = 0.85
 LABEL = 'q4_0-single-none'
 LONG = LABEL + '-2048-t2'
+
+
+def check_build(directory, summary):
+    """Bind every timed CLI to the same build, including warmups checked by check_selection."""
+    manifest = directory.parent / 'build.sha256'
+    require(manifest.is_file(), 'missing build.sha256 next to the paired directory')
+    builds = {}
+    for line in manifest.read_text().splitlines():
+        sha, separator, name = line.partition('  ')
+        require(separator and name and re.fullmatch('[0-9a-f]{64}', sha), 'invalid build digest')
+        # Reference paths contain the absolute RUNNER_TEMP directory. Treat them
+        # only as labels, never as paths to open on the verifying machine.
+        if Path(name).is_absolute():
+            prefix, marker, tail = name.rpartition('/ref/target/release/')
+            require(prefix and marker and tail, 'unexpected reference build label')
+            name = 'ref/target/release/' + tail
+        require(name not in builds, 'duplicate build label')
+        builds[name] = sha
+
+    probe = 'crates/quantinfer/examples/q4_prefill_state.rs'
+    release = 'target/release/'
+    cli = release + 'quantinfer-cli'
+    replay = release + 'examples/q4_prefill_state'
+    converter = release + 'quantinfer-convert'
+    require(set(builds) == {probe, cli, converter, replay, 'ref/' + cli, 'ref/' + replay},
+            'incomplete or unexpected build inventory')
+    require(builds[probe] == digest(ROOT / probe), 'state probe source differs')
+    require(builds[converter] == summary['converter_sha256'], 'converter build differs')
+    expected = {'current': builds[cli], 'reference': builds['ref/' + cli]}
+    for case in summary['artifacts'][0]['cases']:
+        require(case['cli_sha256'] == expected, 'CLI build differs between inventory and sample')
 
 
 def check_dispatch(case):
@@ -45,7 +76,9 @@ def verify(directory, current, reference):
                                          for sha in (current, reference)), 'invalid commit pair')
     report = check_selection(path, 'q4-prefill', [LABEL], current, reference)
     require(len(report['host']['affinity']) == 2, 'expected two physical cores')
-    entry = read(path)['artifacts'][0]
+    summary = read(path)
+    check_build(directory, summary)
+    entry = summary['artifacts'][0]
     for case in entry['cases']:
         check_dispatch(case)
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
