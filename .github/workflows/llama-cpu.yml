@@ -117,7 +117,7 @@ jobs:
           cmake -S "$src" -B "$out" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON \
             -DGGML_CUDA=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_BUILD_TOOLS="$tools" \
-            -DLLAMA_BUILD_SERVER="$tools" -DLLAMA_OPENSSL=OFF
+            -DLLAMA_BUILD_SERVER="$tools" -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF
           if [[ "$SERVICE" == true ]]; then
             cmake --build "$out" --target llama-server --parallel 2
             cargo build --release --locked -p quantinfer-server -p quantinfer-convert --features quantinfer-server/cpu-simd
