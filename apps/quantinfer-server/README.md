@@ -75,5 +75,13 @@ share immutable pages and copy a partial page on write. Pages are released
 on rollback or clear. The scheduler still reserves each request's full
 logical context against the KV budget. There is no sharing between unrelated
 requests. The paged reader performs ordered attention directly on pages,
-without flattening the cache. It uses the generic attention path, so keep
-the default contiguous storage for the x86 SIMD single-request workload.
+without flattening the cache. With `cpu-simd`, x86 AVX2 or AVX-512 handles
+16 query heads, eight KV heads and width 128 directly on the pages. Other
+shapes keep the generic reader. The counter `quantinfer_paged_gqa_rows_total`
+in `/metrics` counts completed SIMD rows across layers. Contiguous storage
+remains the default.
+
+For a matched dense and paged soak, run the manual Qwen3 CPU Service
+Acceptance workflow with `kv_page_tokens=16`. It compares client-observed
+throughput, p95 time to first token and p95 mean time per subsequent token
+over the same request sequence. It also checks disconnects and hot reload.

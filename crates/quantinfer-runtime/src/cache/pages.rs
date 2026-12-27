@@ -21,6 +21,9 @@ impl Pages {
     pub fn len(&self) -> usize {
         self.len
     }
+    pub fn blocks(&self) -> &[Arc<Vec<f32>>] {
+        &self.pages
+    }
     pub fn allocated(&self) -> usize {
         self.pages.iter().map(|p| p.capacity()).sum()
     }

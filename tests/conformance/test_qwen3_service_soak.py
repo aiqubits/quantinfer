@@ -1,0 +1,58 @@
+"""Offline checks for paired dense and paged service acceptance."""
+import unittest
+
+from qwen3_service_soak import compare_paged, page_options
+
+
+def sample(page, rounds=10, seconds=1., latency=100.):
+    return {
+        "rounds": rounds, "kv_page_tokens": page,
+        "samples": [{"elapsed_seconds": seconds,
+                     "metrics": {"quantinfer_paged_gqa_rows_total": (i + 1) * 28 if page else 0}}
+                    for i in range(rounds)],
+        "complete_streams": [{"case": str(i), "ttft_ms": latency, "tpot_ms": latency}
+                             for i in range(2 * rounds)],
+    }
+
+
+class ServicePair(unittest.TestCase):
+    def test_common_work_and_boundaries(self):
+        self.assertFalse(page_options(0))
+        self.assertEqual(page_options(16), ("--kv-page-tokens", "16"))
+        report = compare_paged(sample(0, 11), sample(16, latency=115.))
+        self.assertTrue(report["passed"])
+        self.assertEqual(report["rounds"], 10)
+        self.assertEqual(report["dense"]["delivered_tokens_per_second"], 25.)
+        self.assertFalse(compare_paged(sample(0), sample(16, seconds=1.12))["passed"])
+        for key in ("ttft_ms", "tpot_ms"):
+            slow = sample(16)
+            for row in slow["complete_streams"][-2:]:
+                row[key] = 115.01
+            self.assertFalse(compare_paged(sample(0), slow)["passed"])
+
+    def test_missing_or_wrong_dispatch_fails(self):
+        for a, b in [(0, 0), (16, 32)]:
+            with self.assertRaises(ValueError):
+                compare_paged(sample(a), sample(b))
+        missing = sample(16)
+        missing["samples"][-1]["metrics"]["quantinfer_paged_gqa_rows_total"] = 0
+        with self.assertRaises(ValueError):
+            compare_paged(sample(0), missing)
+
+    def test_invalid_round_stream_or_order_fails(self):
+        for bad in ("short", "nan", "reordered", "incomplete"):
+            report = sample(16)
+            if bad == "short":
+                report["rounds"] = 9
+            if bad == "nan":
+                report["complete_streams"][0]["tpot_ms"] = float("nan")
+            if bad == "reordered":
+                report["complete_streams"].reverse()
+            if bad == "incomplete":
+                report["samples"].pop()
+            with self.assertRaises(ValueError):
+                compare_paged(sample(0), report)
+
+
+if __name__ == "__main__":
+    unittest.main()

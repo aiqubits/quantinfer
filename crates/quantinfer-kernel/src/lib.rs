@@ -93,6 +93,10 @@ pub struct GqaPrefill<'a, T = f32> {
     pub start_position: usize,
 }
 
+/// F32 KV pages in logical token order. Each page contains complete
+/// [token, kv_head, dimension] rows. Capacity beyond the causal end is invisible.
+pub type PagedGqa<'a> = GqaPrefill<'a, std::sync::Arc<Vec<f32>>>;
+
 /// The minimal operator contract required by the first native CPU runtime.
 pub trait KernelBackend {
     /// Custom backends default to no registered identity. This cannot satisfy
@@ -104,6 +108,17 @@ pub trait KernelBackend {
     /// Keep temporary buffers across calls within one sequence.
     fn reuse_workspace(&self) -> bool {
         false
+    }
+
+    /// Optional direct paged attention. A decline leaves output untouched.
+    /// A successful implementation completes every causal query independently.
+    fn gqa_paged(
+        &self,
+        _input: PagedGqa<'_>,
+        _output: &mut [f32],
+        _scores: &mut Vec<f32>,
+    ) -> Result<bool> {
+        Ok(false)
     }
 
     /// Optional direct F16 KV attention. True completes all rows. A decline

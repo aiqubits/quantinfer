@@ -52,7 +52,23 @@ impl GqaDecode {
         unsafe {
             x86::dots(q, k, head * D, &mut scores);
         }
-        for row in &mut scores {
+        Self::normalize(&mut scores);
+        // SAFETY: the constructor also checks AVX512F when selected. The
+        // slices above cover two complete outputs and every visible value.
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            match self.isa {
+                SimdIsa::Avx512 => x86::values512(v, head * D, scores, out, false),
+                SimdIsa::Avx2 => x86::values256(v, head * D, scores, out, false),
+                _ => unreachable!(),
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = self.isa;
+    }
+
+    fn normalize(scores: &mut [&mut [f32]; 2]) {
+        for row in scores {
             let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
             let denominator = row
                 .iter_mut()
@@ -65,18 +81,68 @@ impl GqaDecode {
                 *x /= denominator;
             }
         }
-        // SAFETY: the constructor also checks AVX512F when selected. The
-        // slices above cover two complete outputs and every visible value.
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            match self.isa {
-                SimdIsa::Avx512 => x86::values512(v, head * D, scores, out),
-                SimdIsa::Avx2 => x86::values256(v, head * D, scores, out),
-                _ => unreachable!(),
+    }
+
+    /// Score only the prefix described by the caller-owned score slice.
+    /// No KV data is copied. The two heads share page traversal and each
+    /// softmax spans the entire visible history, including the final page.
+    pub fn paged_pair(
+        self,
+        head: usize,
+        q: &[f32],
+        keys: &[std::sync::Arc<Vec<f32>>],
+        values: &[std::sync::Arc<Vec<f32>>],
+        out: &mut [f32],
+        scratch: &mut [f32],
+    ) {
+        assert!(head < 8 && q.len() == 2 * D && out.len() == 2 * D);
+        assert!(!scratch.is_empty() && scratch.len().is_multiple_of(2));
+        let n = scratch.len() / 2;
+        let (a, b) = scratch.split_at_mut(n);
+        let mut pos = 0;
+        for page in keys {
+            let count = (page.len() / KV).min(n - pos);
+            let end = pos + count;
+            // SAFETY: construction guarantees AVX2. Only complete, visible
+            // rows are passed and both score slices hold exactly count rows.
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                x86::dots(
+                    q,
+                    &page[..count * KV],
+                    head * D,
+                    &mut [&mut a[pos..end], &mut b[pos..end]],
+                );
+            }
+            pos = end;
+            if pos == n {
+                break;
             }
         }
-        #[cfg(not(target_arch = "x86_64"))]
-        let _ = self.isa;
+        assert_eq!(pos, n);
+        Self::normalize(&mut [a, b]);
+        pos = 0;
+        for page in values {
+            let count = (page.len() / KV).min(n - pos);
+            let end = pos + count;
+            // SAFETY: same validated prefix and checked ISA as contiguous
+            // decode. Continue the exact sums from the preceding page.
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                let scores = [&mut a[pos..end], &mut b[pos..end]];
+                let data = &page[..count * KV];
+                match self.isa {
+                    SimdIsa::Avx512 => x86::values512(data, head * D, scores, out, pos != 0),
+                    SimdIsa::Avx2 => x86::values256(data, head * D, scores, out, pos != 0),
+                    _ => unreachable!(),
+                }
+            }
+            pos = end;
+            if pos == n {
+                break;
+            }
+        }
+        assert_eq!(pos, n);
     }
 }
 
@@ -178,8 +244,15 @@ pub(crate) mod x86 {
                 offset: usize,
                 scores: [&mut [f32]; 2],
                 out: &mut [f32],
+                resume: bool,
             ) {
                 let mut sums = [[$zero(); D / $lanes]; 2];
+                if resume {
+                    for (src, dst) in out.chunks_exact($lanes).zip(sums.iter_mut().flatten()) {
+                        // SAFETY: each initialized output chunk holds one vector.
+                        *dst = unsafe { $load(src.as_ptr()) };
+                    }
+                }
                 for (i, row) in v.chunks_exact(KV).enumerate() {
                     let weights = [$set(scores[0][i]), $set(scores[1][i])];
                     let mut tile = [0.; D];

@@ -2211,3 +2211,34 @@ fn tied_batch_probe() {
         }
     }
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn paged_attention_rejects_misaligned_and_short_tables_before_writing() {
+    use std::sync::Arc;
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    if !matches!(cpu.config().isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512) {
+        return;
+    }
+    let mut dst = vec![42.; 2048];
+    let mut scores = vec![];
+    for (n, m, start) in [
+        (1023, 1023, 0),
+        (1024, 2048, 0),
+        (1024, 1024, 1),
+        (1024, 1024, usize::MAX),
+        (0, 0, 0),
+    ] {
+        let input = quantinfer_kernel::PagedGqa {
+            queries: &[0.; 2048],
+            keys: &[Arc::new(vec![0.; n])],
+            values: &[Arc::new(vec![0.; m])],
+            query_heads: 16,
+            key_value_heads: 8,
+            head_dim: 128,
+            start_position: start,
+        };
+        assert!(cpu.gqa_paged(input, &mut dst, &mut scores).is_err());
+        assert!(dst.iter().all(|&v| v == 42.));
+    }
+}

@@ -126,6 +126,11 @@ pub(crate) fn gqa_attention(
         };
         if backend.gqa_f16(half, &mut output, scores)? {
             scores.clear();
+            if query_tokens == 1 {
+                // The native decoder owns its pair-local scratch. Release
+                // the much larger prefill buffer once, on the first layer.
+                *scores = Vec::new();
+            }
             return Ok(Tensor::from_f32(
                 Shape::from(vec![query_tokens, query_heads, head_dim]),
                 output,
@@ -136,6 +141,22 @@ pub(crate) fn gqa_attention(
         if let (crate::cache::KvValues::Paged(k), crate::cache::KvValues::Paged(v)) =
             (&layer.keys, &layer.values)
         {
+            let input = quantinfer_kernel::PagedGqa {
+                queries: query_values,
+                keys: k.blocks(),
+                values: v.blocks(),
+                query_heads,
+                key_value_heads,
+                head_dim,
+                start_position,
+            };
+            if backend.gqa_paged(input, &mut output, scores)? {
+                scores.clear();
+                return Ok(Tensor::from_f32(
+                    vec![query_tokens, query_heads, head_dim],
+                    output,
+                )?);
+            }
             (Rows::Paged(k), Rows::Paged(v), 0)
         } else {
             let maximum_values =
@@ -168,6 +189,17 @@ pub(crate) fn gqa_attention(
         ));
     }
     scores.clear();
+    if completed == query_tokens {
+        // A completed dense decode uses no cache scores. Never allocate the
+        // scalar fallback buffer when no suffix remains to be evaluated.
+        if query_tokens == 1 {
+            *scores = Vec::new();
+        }
+        return Ok(Tensor::from_f32(
+            vec![query_tokens, query_heads, head_dim],
+            output,
+        )?);
+    }
     if scores.capacity() < key_tokens {
         let target = key_tokens
             .max(scores.capacity().saturating_mul(2))

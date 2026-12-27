@@ -4,11 +4,12 @@
 configuration can select runtime-checked SIMD kernels when compiled with
 `--features simd` (facade/CLI: `--features cpu-simd`). Unsupported or uncompiled
 ISAs use the scalar implementation. `CpuIsa::effective()` and
-`CpuScalar::kernel_info(dtype, output_rows)` describe the concrete dispatch.
+`CpuScalar::kernel_info(dtype, output_rows)` describe the device and baseline dispatch. Shape-specific calls are recorded in CLI profiles.
 
 | In-memory weights | Native row-major | Output rows |
 | --- | --- | --- |
-| F32 | Scalar or SIMD scaled updates | Shared tied head uses scalar dot products; other heads load row-major |
+| F32 | Scalar or SIMD scaled updates, ordered 4-row tiles | Tied head uses AVX2 row dots, lossless panels or scalar fallback |
+| F16 / BF16 | Compact projections widen during SIMD multiply, with F32 fallback | Reordered before multiplication |
 | Q8_0 / Q4_0 | AVX2/AVX-512 code conversion and scaled updates, scalar tails | SIMD block dot products or scalar |
 | Q4_K / Q5_K / Q6_K | Bounded 256-element decoding, scalar or SIMD scaled updates | Bounded decoding and AVX2/AVX-512 block dot products, scalar fallback |
 
@@ -70,6 +71,17 @@ time. Flat F32 access materializes an independent compatibility buffer. Prefligh
 and include an independent head because explicit equality is verified at load.
 `peak_rss_kib` includes loading buffers and can remain unchanged even when
 resident projection storage decreases.
+
+Native dense decode releases the prefill score buffer when it stops using it.
+`prefill_workspace_allocated_bytes` records retained workspace at the end of
+prefill, and `workspace_allocated_bytes` records it after generation. Neither
+measure includes temporary stack storage or replaces peak RSS.
+
+With `--kv-page-tokens` the CPU server can traverse F32 pages directly for
+16 query heads, 8 KV heads and head width 128. One score pair per worker
+spans the visible prefix across pages. The server metric
+`quantinfer_paged_gqa_rows_total` counts completed SIMD query rows across
+layers on the decode scheduler. Other shapes keep the scalar page reader.
 
 The ignored `qwen3_cpu_execution` facade test accepts a pinned real artifact
 through `QUANTINFER_QWEN3_CPU_MODEL`, independent-reference prompts through

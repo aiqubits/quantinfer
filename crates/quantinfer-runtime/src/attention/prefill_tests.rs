@@ -71,7 +71,9 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
                 if available { optimized } else { 0 }
             );
             equal_bits(&expected, &actual);
-            if storage == KvStorage::F32 || !reuse {
+            if count == 1 && available {
+                assert_eq!(kv.workspace_allocated_bytes(), 0);
+            } else if storage == KvStorage::F32 || !reuse {
                 assert_eq!(kv.workspace_allocated_bytes(), workspace);
             } else {
                 assert!(kv.workspace_allocated_bytes() <= workspace + 8 * (start + count) * 4);
@@ -423,5 +425,120 @@ fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {
             "GQA start={start} rows=128 first={:.4} second={:.4} ms",
             times[0][2], times[1][2]
         );
+    }
+}
+
+fn paged_cache(tokens: usize, page: usize) -> KvCache {
+    let mut kv = KvCache::new(1, tokens + 3, 8, 128).unwrap();
+    kv.set_page_tokens(page).unwrap();
+    kv.append(0, &tensor(tokens, 8, 32), &tensor(tokens, 8, 87))
+        .unwrap();
+    kv
+}
+
+#[test]
+fn paged_attention_shares_one_softmax_and_hides_uncommitted_rows() {
+    for (page, start, rows) in [
+        (1, 0, 3),
+        (7, 8, 6),
+        (8, 7, 2),
+        (16, 16, 1),
+        (16, 29, 7),
+        (32, 510, 5),
+        (128, 512, 1),
+        (16, 4096, 1),
+    ] {
+        let tokens = start + rows;
+        let q = tensor(rows, 16, 183);
+        let mut dense = cache(tokens, KvStorage::F32);
+        let expected = run(&q, &mut dense, start, &CpuScalar::new());
+        let mut kv = paged_cache(tokens, page);
+        let mut fork = kv.clone();
+        let future = Tensor::from_f32(vec![2, 8, 128], vec![f32::NAN; 2048]).unwrap();
+        fork.append(0, &future, &future).unwrap();
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2] {
+                let cpu = backend(isa, true).with_threads(threads);
+                let enabled = isa != CpuIsa::Scalar
+                    && isa.effective() == isa
+                    && CpuIsa::Avx2.effective() == CpuIsa::Avx2;
+                let before = CpuScalar::gqa_paged_rows();
+                equal_bits(&expected, &run(&q, &mut fork, start, &cpu));
+                equal_bits(&expected, &run(&q, &mut kv, start, &cpu));
+                assert_eq!(
+                    CpuScalar::gqa_paged_rows().wrapping_sub(before),
+                    if enabled { 2 * rows as u64 } else { 0 }
+                );
+                // Two scratch arrays for each of at most two workers. No decoded KV copies.
+                assert!(kv.workspace_allocated_bytes() <= 4 * tokens * size_of::<f32>());
+            }
+        }
+        assert_eq!(kv.memory_bytes(), tokens * 2 * 1024 * 4);
+        assert_eq!(fork.memory_bytes(), (tokens + 2) * 2 * 1024 * 4);
+    }
+}
+
+#[test]
+#[ignore = "direct paged prefill and decode on synthetic Qwen3 heads"]
+fn paged_gqa_probe() {
+    let isa = CpuIsa::detect();
+    if !matches!(isa, CpuIsa::Avx2 | CpuIsa::Avx512) {
+        return;
+    }
+    for (start, rows) in [(0, 128), (2047, 1), (1920, 128)] {
+        let mut kv = paged_cache(start + rows, 16);
+        let q = tensor(rows, 16, 1677);
+        let paths = [
+            backend(CpuIsa::Scalar, true),
+            backend(isa, true).with_threads(2),
+        ];
+        let reference = run(&q, &mut kv, start, &paths[0]);
+        let mut times = [[0.; 5]; 2];
+        for i in 0..6 {
+            for j in [i % 2, 1 - i % 2] {
+                let now = std::time::Instant::now();
+                let out = run(&q, &mut kv, start, &paths[j]);
+                let elapsed = now.elapsed().as_secs_f64() * 1e3;
+                equal_bits(&reference, &out);
+                if i > 0 {
+                    times[j][i - 1] = elapsed;
+                }
+            }
+        }
+        for t in &mut times {
+            t.sort_by(f64::total_cmp);
+        }
+        eprintln!(
+            "paged {isa:?} start={start} rows={rows} scalar={:.3} simd2={:.3} ms",
+            times[0][2], times[1][2]
+        );
+    }
+}
+
+#[test]
+fn native_decode_releases_dense_prefill_scratch_without_reallocating() {
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+            continue;
+        }
+        for storage in [KvStorage::F32, KvStorage::F16] {
+            let cpu = backend(isa, true).with_threads(2);
+            let mut kv = cache(259, storage);
+            let query = tensor(128, 16, 424);
+            let out = run(&query, &mut kv, 128, &cpu);
+            let scratch = kv.workspace_allocated_bytes();
+            assert!(scratch > 0 && scratch <= 256 * 16 * 2 * 4);
+            // Same shape is reused across transformer layers, then the
+            // transition to native single-token attention drops the buffer.
+            equal_bits(&out, &run(&query, &mut kv, 128, &cpu));
+            assert_eq!(kv.workspace_allocated_bytes(), scratch);
+            for step in 256..259 {
+                let query = tensor(1, 16, step as u32);
+                let actual = run(&query, &mut kv, step, &cpu);
+                assert_eq!(kv.workspace_allocated_bytes(), 0);
+                let mut control = cache(259, storage);
+                equal_bits(&run(&query, &mut control, step, &CpuScalar::new()), &actual);
+            }
+        }
     }
 }

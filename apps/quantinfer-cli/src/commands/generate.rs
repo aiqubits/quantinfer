@@ -549,6 +549,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
+    let prefill_workspace_allocated_bytes = cache.workspace_allocated_bytes();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
     if let Some(report) = &mut cpu_execution {
         let heads = quantinfer::cpu::CpuScalar::tied_head_calls().wrapping_sub(before_tied);
@@ -731,6 +732,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             println!("profile_decode_tokens_per_sec={rate:.3}");
         }
         println!("kv_cache_bytes={}", cache.memory_bytes());
+        println!("prefill_workspace_allocated_bytes={prefill_workspace_allocated_bytes}");
         println!("shared_lm_head_bytes={shared_lm_head_bytes}");
         if let Some(bytes) = resident_weight_estimate_bytes {
             println!("resident_weight_estimate_bytes={bytes}");
@@ -778,6 +780,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                     "kv_cache_capacity_bytes": cache.capacity_bytes(),
                     "kv_cache_allocated_bytes": cache.allocated_bytes(),
                     "workspace_allocated_bytes": cache.workspace_allocated_bytes(),
+                    "prefill_workspace_allocated_bytes": prefill_workspace_allocated_bytes,
                     "prefill_chunk_size": prefill_chunk_size.unwrap_or(prompt_tokens.len()).min(prompt_tokens.len()),
                     "max_sequence_length": max_sequence_length,
                     "peak_rss_kib": peak_rss,

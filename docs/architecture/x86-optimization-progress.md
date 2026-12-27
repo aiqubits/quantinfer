@@ -21,7 +21,7 @@ Q4 仅重排完整 16 输出通道，每组 32 个输入。带符号的缩放、
 
 ```sh
 cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib
-for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe float_tile_probe tied_head_probe tied_batch_probe gqa_thread_probe long_context_dispatch_4k_to_32k
+for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe float_tile_probe tied_head_probe tied_batch_probe gqa_thread_probe paged_gqa_probe long_context_dispatch_4k_to_32k
 do
   cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib "$probe" -- --ignored --nocapture --test-threads=1
 done
@@ -84,7 +84,7 @@ AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K
 | Q6_K | 22 / 22 | 22 / 22 | 1.00420 | 1.01765 |
 | Q8_0 | 22 / 22 | 22 / 22 | 0.99695 | 0.99323 |
 
-[7570f76 的 F16 KV 运行](https://github.com/aiqubits/quantinfer/actions/runs/52110551487) 数值测试通过，验收脚本仍扣除了原本用作分数缓冲的输出行，导致执行计数不符。使用独立分数缓冲后，32 行查询块的两种存储都覆盖 57344 行。按修正的检查重放全部三对原始样本通过，F16 除以 F32 的常驻 RSS、首字耗时和吞吐分别为 0.9190、1.0654、0.9878。历史工作流仍标为失败，后续提交另行复验。
+[7570f76 的 F16 KV 运行](https://github.com/aiqubits/quantinfer/actions/runs/52110551487) 数值测试通过，验收脚本仍扣除了原本用作分数缓冲的输出行，导致执行计数不符。使用独立分数缓冲后，32 行查询块的两种存储都覆盖 57344 行。按修正的检查重放全部三对原始样本通过，F16 除以 F32 的常驻 RSS、首字耗时和吞吐分别为 0.9190、1.0654、0.9878。历史工作流仍标为失败。[dada628 的新一轮 F16 KV 专项](https://github.com/aiqubits/quantinfer/actions/runs/52114664649) 已通过，常驻 RSS、首字耗时、吞吐的比值为 0.9088、1.0385、1.0533。实测共享输出头驻留 311164928 字节，预填充调用一次，解码调用四次。
 
 ## 正式对照与浮点投影
 
@@ -111,6 +111,14 @@ AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K
 
 手动执行 `gh workflow run qwen3-task-quality.yml --ref main -f cohort=extended`，默认验证校准 GGML Q4_0 严格路径。附加 `-f vnni_imatrix=true` 可在支持的 CPU 上验证校准 VNNI 与严格路径，或使用 `-f integer_only=q4_k` 指定一组整数激活配对。扩展协议固定 PIQA 验证集前 256 题和 WikiText 测试集前 8193 个 token，按 64 个相邻重叠窗口预测 8192 个位置。保留原校准集、F32 独立参考、最多损失两题及困惑度比不超过 1.25 的限制。定时与默认检查仍使用 32 题和 1024 个预测位置。
 
+## 整模型复核与分页 KV
+
+- [9e7340b 的 QIF GQA 对照](https://github.com/aiqubits/quantinfer/actions/runs/52112435196) 在 AVX2 双线程上，2048 输入的首字中位耗时从 170.869 秒降至 43.592 秒，解码从 3.253 升到 9.120 token/s。参考提交为 e7ca0a2。运行未通过，五组都在请求结束后保留过多工作区，长输入分别为 8256 和 129024 字节。后续的 logits 与 KV 重放未执行。这些数据不能代替外部对标或完整验收。
+- 原生单行解码改为释放预填充分数缓冲，保留跨层和多块预填充复用。CLI 增加 `prefill_workspace_allocated_bytes`，与请求结束时的 `workspace_allocated_bytes` 分开记录。保持原内存门槛和预检上界。
+- [c72526a F32 三对诊断](https://github.com/aiqubits/quantinfer/actions/runs/52113675228) 六组贪心结果与 llama.cpp 相同，2048 输入、双线程、128 输出首字时间为对照的 1.907 倍，吞吐为 0.821 倍。该次尚未使用无损共享 BF16 词表。后续 [dada628 内存审核](https://github.com/aiqubits/quantinfer/actions/runs/52114669464) 已通过。
+- 对于 16 个查询头、8 个 KV 头、每头 128 维的 F32 分页缓存，AVX2 和 AVX‑512 直接遍历共享页面，按可见前缀计算两个查询头的全局 softmax，页间按原顺序累计输出。工作区上限为每个可见 token 四个 F32。按 16 token 分页的三组本地合成测试均逐位通过。测试时有并行编译，耗时不计入正式结论。
+- 用 `gh workflow run qwen3-service.yml --ref main -f kv_page_tokens=16` 依次测试同一服务二进制的连续缓存和分页缓存。四路并发，每轮三条完整输出和一次首 token 后断连。两次运行均保留全部健康检查，性能比较截取相同输入顺序的共同轮次，核对实际分页行数。吞吐以客户端收到的 token 计，TPOT 为每条完整流首尾 token 时间差除以后续 token 数。此项仅衡量内部差距。
+
 ## 分阶段进度
 
 | 优先级与轮次 | 已有实现与剩余证据 |
@@ -124,5 +132,5 @@ AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K
 | P1 11–13 | W8A8 已通过小样本质量配对，待整模型对标。F32 分块、BF16/FP16 紧凑驻留和 F32 累加已接入。可选 FMA 和原生低精度计算仍待验证。 |
 | P1 14–18 | 已有 RMSNorm 与 RoPE 融合、逐次前向复用旋转表、原地 SwiGLU、单次指数 softmax、F16 KV 和 Top‑K 分区。仍需 SIMD 覆盖、量化 KV 和完整回归。 |
 | P1 19–22 | LoRA、T‑MAC、工作区、ISA 分派、跨模型头型仍需逐项验证和性能测量。 |
-| P2 23–26 | 已有分页存储和批调度基础。直接分页注意力、前缀隔离和连续批处理待服务压测。目标吞吐至少达到同条件参考的 90%，首字与逐 token 延迟 p95 不超过 115%。 |
+| P2 23–26 | 已有分页存储、直接分页 SIMD 注意力、批调度、克隆隔离与配对服务压测入口。服务门槛、前缀隔离压力和跨框架验证待完成。目标吞吐至少达到同条件参考的 90%，首字与逐 token 延迟 p95 不超过 115%。 |
 | P2 27–30 | 已有可选 AMX 与回退。AMX 真机及多 NUMA 的调度、绑核、带宽和尾延迟仍需专用环境验证。 |

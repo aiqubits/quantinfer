@@ -69,8 +69,9 @@ def stream(base, payload, first=None, disconnect=False):
             if not line.startswith(b"data: "):
                 continue
             event = json.loads(line[6:])
+            arrived = time.monotonic()
             if not events:
-                ttft = time.monotonic() - started
+                first_token = arrived
             events.append(event)
             if first is not None:
                 first.set()
@@ -79,7 +80,8 @@ def stream(base, payload, first=None, disconnect=False):
     assert events
     assert len({event["request_id"] for event in events}) == 1
     return {"tokens": [event["token_id"] for event in events],
-            "ttft_ms": ttft * 1000, "duration_ms": (time.monotonic() - started) * 1000,
+            "ttft_ms": (first_token - started) * 1000,
+            "tpot_ms": (arrived - first_token) * 1000 / max(1, len(events) - 1), "duration_ms": (time.monotonic() - started) * 1000,
             "request_id": events[0]["request_id"], "finished_at": time.monotonic(),
             "finish_reason": events[-1].get("finish_reason")}
 
@@ -95,16 +97,28 @@ def wait_finished(base, count):
     raise AssertionError(f"request reservations did not drain: {state}, expected={count}")
 
 
-def soak(args, cases, expected, samples):
+def page_options(tokens):
+    return ("--kv-page-tokens", str(tokens)) if tokens else ()
+
+
+def check_dispatch(state, page_tokens):
+    rows = state["quantinfer_paged_gqa_rows_total"]
+    if (rows <= 0 if page_tokens else rows != 0):
+        raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")
+
+
+def soak(args, cases, expected, samples, page_tokens=0):
     rows, seen, completed = [], set(), 0
     streams = []
     with server(args.server, "--model", f"qwen3={args.model}", "--max-requests", "4",
                 "--max-batch-sequences", "4", "--max-batch-tokens", "256",
-                "--requests-per-second", "10000", "--request-timeout-ms", "120000") as (base, process, log):
+                "--requests-per-second", "10000", "--request-timeout-ms", "120000",
+                *page_options(page_tokens)) as (base, process, log):
         try:
             start = time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 while len(rows) < args.minimum_rounds or time.monotonic() - start < args.duration_seconds:
+                    round_start = time.monotonic()
                     work = []
                     for index in range(4):
                         case_index = (len(rows) + index) % len(cases)
@@ -125,14 +139,16 @@ def soak(args, cases, expected, samples):
                             assert result["finish_reason"] == "length", result
                         if not disconnected and "ttft_ms" in result:
                             streams.append({"case": cases[case_index]["name"], "ttft_ms": result["ttft_ms"],
-                                            "duration_ms": result["duration_ms"]})
+                                            "duration_ms": result["duration_ms"], "tpot_ms": result["tpot_ms"]})
                         completed += 1
+                    elapsed = time.monotonic() - round_start
                     state = wait_finished(base, completed)
                     assert state["quantinfer_requests_total"] == completed, state
                     assert state["quantinfer_requests_rejected_total"] == 0, state
-                    rows.append({"round": len(rows) + 1, "memory": memory(process), "metrics": state})
+                    rows.append({"round": len(rows) + 1, "elapsed_seconds": elapsed, "memory": memory(process), "metrics": state})
                     print(f"soak_round={len(rows)} requests={completed} rss_kib={rows[-1]['memory']['VmRSS']}", flush=True)
             assert state["quantinfer_batched_forward_steps_total"] > 0, state
+            check_dispatch(state, page_tokens)
             active_seconds = time.monotonic() - start
         finally:
             (samples / "soak-server.log").write_text(log.read_text())
@@ -142,13 +158,43 @@ def soak(args, cases, expected, samples):
     limit = warm * 1.10 + 32 * 1024
     assert final <= limit, (warm, final, limit)
     latency = {}
-    for key in ("ttft_ms", "duration_ms"):
+    for key in ("ttft_ms", "duration_ms", "tpot_ms"):
         values = sorted(sample[key] for sample in streams)
         latency[key] = {f"p{p}": values[math.ceil(len(values) * p / 100) - 1] for p in (50, 95, 99)}
-    return {"complete_streams": streams, "client_latency": latency, "seconds": active_seconds, "rounds": len(rows), "requests": completed,
+    return {"kv_page_tokens": page_tokens, "complete_streams": streams, "client_latency": latency, "seconds": active_seconds, "rounds": len(rows), "requests": completed,
             "disconnects": len(rows), "concurrency": 4, "samples": rows,
             "warm_rss_kib": warm, "final_rss_kib": final, "maximum_final_rss_kib": limit,
             "all_reservations_drained": True, "rss_gate_passed": True}
+
+
+def compare_paged(dense, paged):
+    # Both processes must pass the entire soak. Compare the common prefix of
+    # deterministic rounds so faster runs cannot change the workload mix.
+    count = min(dense["rounds"], paged["rounds"])
+    if count < 10 or dense["kv_page_tokens"] != 0 or not paged["kv_page_tokens"]:
+        raise ValueError("incomplete or mismatched service pair")
+    rows = []
+    for report in (dense, paged):
+        streams = report["complete_streams"][:2 * count]
+        samples = report["samples"][:count]
+        if len(streams) != count * 2 or len(samples) != count:
+            raise ValueError("incomplete service streams or rounds")
+        check_dispatch(samples[-1]["metrics"], report["kv_page_tokens"])
+        durations = [s["elapsed_seconds"] for s in samples]
+        times = {key: sorted(s[key] for s in streams) for key in ("ttft_ms", "tpot_ms")}
+        if not all(math.isfinite(x) and x > 0 for group in [durations, *times.values()] for x in group):
+            raise ValueError("invalid service timing")
+        # Three complete 8-token requests and one disconnected after token 1.
+        rows.append({"delivered_tokens_per_second": count * 25 / sum(durations),
+                     **{key + "_p95": values[math.ceil(0.95 * len(streams)) - 1]
+                        for key, values in times.items()}})
+    if ([s["case"] for s in dense["complete_streams"][:2 * count]] !=
+            [s["case"] for s in paged["complete_streams"][:2 * count]]):
+        raise ValueError("request order differs between service runs")
+    ratios = {key: rows[1][key] / rows[0][key] for key in rows[0]}
+    passed = (ratios["delivered_tokens_per_second"] >= 0.90 and
+              ratios["ttft_ms_p95"] <= 1.15 and ratios["tpot_ms_p95"] <= 1.15)
+    return {"rounds": count, "dense": rows[0], "paged": rows[1], "ratios": ratios, "passed": passed}
 
 
 def reload_during_stream(args, thinking, english, expected_english, samples):
@@ -158,7 +204,7 @@ def reload_during_stream(args, thinking, english, expected_english, samples):
         registry.write_text(json.dumps({"qwen3": {"path": str(args.model)}}))
         with server(args.server, "--model-registry", str(registry),
                     "--max-requests", "2", "--request-timeout-ms", "180000",
-                    "--requests-per-second", "10000", context_length=1024) as (base, process, log):
+                    "--requests-per-second", "10000", *page_options(args.kv_page_tokens), context_length=1024) as (base, process, log):
             def ids():
                 return [entry["id"] for entry in json.loads(request(base, "/v1/models"))["data"]]
 
@@ -206,6 +252,7 @@ def reload_during_stream(args, thinking, english, expected_english, samples):
                 assert previous["request_id"] != new["request_id"]
                 assert first_at <= failed_at < succeeded_at < previous["finished_at"]
                 state = wait_finished(base, 2)
+                check_dispatch(state, args.kv_page_tokens)
                 assert state["quantinfer_generated_tokens_total"] == args.reload_tokens + 8, state
                 after = memory(process)
                 return {"tokens": args.reload_tokens, "first_at": first_at, "failed_reload_at": failed_at,
@@ -227,6 +274,7 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--duration-seconds", type=int, default=300)
     parser.add_argument("--minimum-rounds", type=int, default=10)
+    parser.add_argument("--kv-page-tokens", type=int, choices=[0, 16, 32, 64], default=0)
     parser.add_argument("--reload-tokens", type=int, default=512)
     args = parser.parse_args()
     if not 1 <= args.duration_seconds <= 3600 or args.minimum_rounds < 10:
@@ -255,8 +303,16 @@ def main():
               "platform": platform.platform(), "passed": False}
     try:
         expected = [cli_tokens(args, case["prompt_tokens"], 8, 64, samples, case["name"]) for case in chosen]
-        report["soak"] = soak(args, chosen, expected, samples)
+        if args.kv_page_tokens:
+            baseline = samples / "dense"
+            baseline.mkdir()
+            report["dense_soak"] = soak(args, chosen, expected, baseline)
+        report["soak"] = soak(args, chosen, expected, samples, args.kv_page_tokens)
+        if args.kv_page_tokens:
+            report["paged_comparison"] = compare_paged(report["dense_soak"], report["soak"])
         report["reload"] = reload_during_stream(args, cases["thinking"], cases["english"], expected[0], samples)
+        if args.kv_page_tokens and not report["paged_comparison"]["passed"]:
+            raise ValueError("paged service performance outside acceptance limits")
         report["passed"] = True
         print("qwen3_service_soak_ok", flush=True)
     except Exception:

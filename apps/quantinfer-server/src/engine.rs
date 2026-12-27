@@ -16,6 +16,7 @@ pub struct Metrics {
     pub generated_tokens: AtomicU64,
     pub finished: AtomicU64,
     pub batched_steps: AtomicU64,
+    pub paged_gqa_rows: AtomicU64,
 }
 
 #[derive(Clone, Copy)]
@@ -77,7 +78,12 @@ fn run(
             listeners.remove(&id);
             metrics.finished.fetch_add(1, Ordering::Relaxed);
         }
+        let paged = quantinfer::cpu::CpuScalar::gqa_paged_rows();
         let events = scheduler.poll_chunked(batch.sequences, batch.tokens);
+        let rows = quantinfer::cpu::CpuScalar::gqa_paged_rows().wrapping_sub(paged);
+        if rows != 0 {
+            metrics.paged_gqa_rows.fetch_add(rows, Ordering::Relaxed);
+        }
         if events.len() > 1 {
             metrics.batched_steps.fetch_add(1, Ordering::Relaxed);
         }

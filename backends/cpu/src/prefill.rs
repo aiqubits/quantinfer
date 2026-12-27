@@ -99,3 +99,70 @@ fn reserve_scores(scores: &mut Vec<f32>, count: usize) -> Result<()> {
 
     Ok(())
 }
+
+impl CpuScalar {
+    pub(crate) fn paged_attention(
+        &self,
+        input: quantinfer_kernel::PagedGqa<'_>,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+        kernel: quantinfer_backend_cpu_simd::GqaDecode,
+    ) -> Result<()> {
+        let invalid = || KernelError::InvalidInput("inconsistent paged GQA buffers".into());
+        if input.queries.is_empty()
+            || !input.queries.len().is_multiple_of(2048)
+            || output.len() != input.queries.len()
+            || input.keys.len() != input.values.len()
+        {
+            return Err(invalid());
+        }
+        let rows = output.len() / 2048;
+        let end = input.start_position.checked_add(rows).ok_or_else(invalid)?;
+        let available = input
+            .keys
+            .iter()
+            .zip(input.values)
+            .try_fold(0usize, |n, (k, v)| {
+                if k.len() != v.len() || k.is_empty() || !k.len().is_multiple_of(1024) {
+                    return Err(invalid());
+                }
+                n.checked_add(k.len() / 1024).ok_or_else(invalid)
+            })?;
+        if end > available {
+            return Err(invalid());
+        }
+        let stride = end.checked_mul(2).ok_or_else(invalid)?;
+        let parallel = self.effective_threads() > 1 && end.saturating_mul(rows) >= 512;
+        let count = stride
+            .checked_mul(if parallel { 2 } else { 1 })
+            .ok_or_else(invalid)?;
+        reserve_scores(scores, count)?;
+        let compute = |base: usize, out: &mut [f32], buf: &mut [f32]| {
+            for (i, dst) in out.as_chunks_mut::<256>().0.iter_mut().enumerate() {
+                let pair = base + i;
+                let visible = input.start_position + pair / 8 + 1;
+                kernel.paged_pair(
+                    pair % 8,
+                    &input.queries[pair * 256..(pair + 1) * 256],
+                    input.keys,
+                    input.values,
+                    dst,
+                    &mut buf[..visible * 2],
+                );
+            }
+        };
+        if parallel {
+            // Split whole head pairs. Both jobs share the KV page table and
+            // keep separate scoring buffers, even for single-token decode.
+            let split = rows * 4;
+            let (first, last) = output.split_at_mut(split * 256);
+            let (a, b) = scores.split_at_mut(stride);
+            Self::pool_for(2)?
+                .install(|| rayon::join(|| compute(0, first, a), || compute(split, last, b)));
+        } else {
+            compute(0, output, scores);
+        }
+        scores.clear();
+        Ok(())
+    }
+}

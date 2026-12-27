@@ -9,12 +9,18 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use super::config::CpuScalar;
 
 thread_local! {
+    static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
     static GQA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl CpuScalar {
+    /// Causal query rows evaluated directly on paged F32 storage.
+    pub fn gqa_paged_rows() -> u64 {
+        PAGED_ROWS.get()
+    }
+
     /// Successful single-query calls, summed across layers on the caller.
     pub fn gqa_decode_rows() -> u64 {
         DECODE_ROWS.get()
@@ -92,6 +98,28 @@ impl CpuScalar {
 }
 
 impl KernelBackend for CpuScalar {
+    #[cfg(feature = "simd")]
+    fn gqa_paged(
+        &self,
+        input: quantinfer_kernel::PagedGqa<'_>,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+    ) -> Result<bool> {
+        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128) {
+            return Ok(false);
+        }
+        let Some(kernel) = self
+            .float_isa()
+            .and_then(quantinfer_backend_cpu_simd::GqaDecode::for_isa)
+        else {
+            return Ok(false);
+        };
+        let rows = input.queries.len() / 2048;
+        self.paged_attention(input, output, scores, kernel)?;
+        PAGED_ROWS.set(PAGED_ROWS.get().wrapping_add(rows as u64));
+        Ok(true)
+    }
+
     #[cfg(feature = "simd")]
     fn supports_q4_panels(&self) -> bool {
         self.panel_kernel().is_some()

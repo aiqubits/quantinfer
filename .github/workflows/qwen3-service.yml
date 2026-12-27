@@ -2,6 +2,12 @@ name: Qwen3 CPU Service Acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      kv_page_tokens:
+        description: Compare dense and paged F32 service with this page size, or 0 for dense only
+        type: choice
+        options: ['0', '16', '32', '64']
+        default: '0'
   schedule:
     - cron: '30 7 * * 5'
   pull_request:
@@ -37,7 +43,7 @@ concurrency:
 jobs:
   qwen3-service:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.kv_page_tokens && inputs.kv_page_tokens != '0' && 90 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -74,12 +80,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m unittest discover -s tests/conformance -p test_qwen3_service_soak.py
           duration=300
           if [[ '${{ github.event_name }}' == schedule ]]; then duration=900; fi
           python3 tests/conformance/qwen3_service_soak.py \
             --cli target/release/quantinfer-cli --server target/release/quantinfer-server \
             --model service-model.qif --reference sequence-reference.json \
-            --duration-seconds "$duration" --report service-quality.json | tee service-quality.log
+            --kv-page-tokens "${{ inputs.kv_page_tokens || '0' }}" --duration-seconds "$duration" --report service-quality.json | tee service-quality.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
