@@ -149,3 +149,76 @@ fn gqa_prefill_paired_measurements() {
         samples[1][1] / samples[0][1]
     );
 }
+
+#[test]
+fn gqa_decode_ordered_pairs_and_causal_tails() {
+    let q = tensor(1, 16, 193);
+    for n in [1, 7, 8, 9, 26, 255, 256, 257, 2048, 4097] {
+        for storage in [KvStorage::F32, KvStorage::F16] {
+            let mut kv = cache(n + 3, storage);
+            let expected = run(&q, &mut kv, n - 1, &CpuScalar::new());
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+                for threads in [1, 2] {
+                    let before = CpuScalar::gqa_decode_rows();
+                    let actual = run(
+                        &q,
+                        &mut kv,
+                        n - 1,
+                        &backend(isa, threads == 1).with_threads(threads),
+                    );
+                    let enabled = isa != CpuIsa::Scalar
+                        && isa.effective() == isa
+                        && CpuIsa::Avx2.effective() == CpuIsa::Avx2;
+                    assert_eq!(
+                        CpuScalar::gqa_decode_rows().wrapping_sub(before),
+                        u64::from(enabled)
+                    );
+                    equal_bits(&expected, &actual);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "release-only one layer, excludes projections and sampling"]
+fn gqa_decode_paired_measurements() {
+    use std::{hint::black_box, time::Instant};
+    let q = tensor(1, 16, 193);
+    for n in [26, 256, 2048] {
+        let mut kv = cache(n, KvStorage::F32);
+        let expected = run(&q, &mut kv, n - 1, &CpuScalar::new());
+        let mut cpus = vec![CpuScalar::new()];
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() == isa {
+                cpus.extend([backend(isa, true), backend(isa, true).with_threads(2)]);
+            }
+        }
+        let mut samples = vec![Vec::new(); cpus.len()];
+        for round in 0..6 {
+            for offset in 0..cpus.len() {
+                let index = if round % 2 == 0 {
+                    offset
+                } else {
+                    cpus.len() - 1 - offset
+                };
+                let start = Instant::now();
+                let output = black_box(run(&q, &mut kv, n - 1, &cpus[index]));
+                let elapsed = start.elapsed().as_secs_f64() * 1e6;
+                equal_bits(&expected, &output);
+                if round != 0 {
+                    samples[index].push(elapsed);
+                }
+            }
+        }
+        for (cpu, mut times) in cpus.iter().zip(samples) {
+            times.sort_by(f64::total_cmp);
+            println!(
+                "decode n={n} {:?} threads={} median_us={:.2}",
+                cpu.config().isa,
+                cpu.effective_threads(),
+                times[2]
+            );
+        }
+    }
+}

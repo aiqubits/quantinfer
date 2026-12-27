@@ -106,6 +106,12 @@ pub trait KernelBackend {
         false
     }
 
+    /// Compute one causal row. False leaves the zeroed output untouched.
+    /// Implementations must ignore KV rows after start_position.
+    fn gqa_decode(&self, _input: GqaPrefill<'_>, _output: &mut [f32]) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Write a prefix of complete query tokens into zeroed, query-shaped output.
     /// Return the number of completed tokens, leaving all remaining rows zero
     /// for the runtime's ordered scalar implementation. Zero declines the work.

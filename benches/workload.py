@@ -101,7 +101,7 @@ def execution_identity(execution):
             ("requested_isa", "effective_isa", "requested_threads", "effective_threads")}
 
 
-def validate_sample(report, tokens, case, cli_hash, artifact_hash, digest_scope):
+def validate_sample(report, tokens, case, cli_hash, artifact_hash, digest_scope, *, decode_tokens=8):
     if report["cli_sha256"] != cli_hash or report["artifact_sha256"] != artifact_hash:
         raise ValueError("CLI or artifact identity differs from the fixed inputs")
     if report["artifact_digest_scope"] != digest_scope:
@@ -113,9 +113,9 @@ def validate_sample(report, tokens, case, cli_hash, artifact_hash, digest_scope)
         raise ValueError("requested/effective thread count differs from the workload")
     if not execution["matmul_dispatch"]:
         raise ValueError("missing actual matrix dispatch")
-    if metrics["decode_tokens"] != 8 or len(tokens) != 8 or 151935 in tokens:
-        raise ValueError("fixed decode workload must generate eight non-override-EOS tokens")
-    if metrics["max_sequence_length"] != len(case["tokens"]) + 16:
+    if metrics["decode_tokens"] != decode_tokens or len(tokens) != decode_tokens or 151935 in tokens:
+        raise ValueError("fixed decode workload must generate the requested non-override-EOS tokens")
+    if metrics["max_sequence_length"] != len(case["tokens"]) + decode_tokens + 8:
         raise ValueError("context length differs from the workload")
     if metrics["prefill_chunk_size"] != min(128, len(case["tokens"])):
         raise ValueError("prefill chunk size differs from the workload")
@@ -176,7 +176,7 @@ def compare(samples):
             "medians": medians, "current_over_reference": ratios}
 
 
-def sample_pair(*, current, reference, model, case, cpus, directory):
+def sample_pair(*, current, reference, model, case, cpus, directory, decode_tokens=8):
     directory.mkdir(parents=True, exist_ok=False)
     binaries = {"current": current, "reference": reference}
     hashes = {kind: digest(path) for kind, path in binaries.items()}
@@ -192,7 +192,7 @@ def sample_pair(*, current, reference, model, case, cpus, directory):
             report_path = directory / f"{label}.json"
             command = [str(binaries[kind]), "generate", "--backend", "cpu", "--input", str(model),
                        "--tokens", ",".join(map(str, case["tokens"])), "--threads", str(case["threads"]),
-                       "--max-new-tokens", "8", "--max-sequence-length", str(len(case["tokens"]) + 16),
+                       "--max-new-tokens", str(decode_tokens), "--max-sequence-length", str(len(case["tokens"]) + decode_tokens + 8),
                        "--prefill-chunk-size", "128", "--temperature", "0", "--eos-token-id", "151935",
                        "--profile", "--profile-report", str(report_path)]
             started = time.monotonic()
@@ -204,7 +204,7 @@ def sample_pair(*, current, reference, model, case, cpus, directory):
                              timeout=3600)
             text = (directory / f"{label}.log").read_text()
             row = validate_sample(json.loads(report_path.read_text()), generated_tokens(text), case,
-                                  hashes[kind], artifact_hash, scope)
+                                  hashes[kind], artifact_hash, scope, decode_tokens=decode_tokens)
             raw.append({"label": label, "wall_seconds": time.monotonic() - started,
                         "report": report_path.name, "sha256": digest(report_path),
                         "stdout_sha256": digest(directory / f"{label}.log"),

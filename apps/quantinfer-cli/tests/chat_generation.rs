@@ -112,6 +112,10 @@ fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
         let profile: serde_json::Value =
             serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
         let cpu = &profile["metrics"]["cpu_execution"];
+        assert_eq!(
+            cpu["gqa_decode"],
+            serde_json::json!({"kernel":"gqa_1x2","isa":cpu["effective_isa"],"query_rows":1,"calls":1})
+        );
         if rows == 0 {
             assert!(cpu.get("gqa_prefill").is_none());
         } else {

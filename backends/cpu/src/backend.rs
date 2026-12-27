@@ -9,10 +9,16 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use super::config::CpuScalar;
 
 thread_local! {
+    static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl CpuScalar {
+    /// Successful single-query calls, summed across layers on the caller.
+    pub fn gqa_decode_rows() -> u64 {
+        DECODE_ROWS.get()
+    }
+
     /// Completed AVX2 GQA query-token rows, summed across layers on this caller.
     pub fn gqa_prefill_rows() -> u64 {
         GQA_ROWS.get()
@@ -20,6 +26,59 @@ impl CpuScalar {
 }
 
 impl KernelBackend for CpuScalar {
+    #[cfg(feature = "simd")]
+    fn gqa_decode(
+        &self,
+        input: quantinfer_kernel::GqaPrefill<'_>,
+        output: &mut [f32],
+    ) -> Result<bool> {
+        use super::CpuIsa;
+        use quantinfer_backend_cpu_simd::{GqaDecode, SimdIsa};
+        use rayon::prelude::*;
+        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128) {
+            return Ok(false);
+        }
+        let isa = match self.config.isa.effective() {
+            CpuIsa::Avx2 => SimdIsa::Avx2,
+            CpuIsa::Avx512 => SimdIsa::Avx512,
+            _ => return Ok(false),
+        };
+        let Some(kernel) = GqaDecode::for_isa(isa) else {
+            return Ok(false);
+        };
+        let invalid = || KernelError::InvalidInput("inconsistent GQA decode buffers".into());
+        let end = input
+            .start_position
+            .checked_add(1)
+            .and_then(|n| n.checked_mul(1024))
+            .ok_or_else(invalid)?;
+        if input.queries.len() != 2048
+            || output.len() != 2048
+            || input.keys.len() != input.values.len()
+            || !input.keys.len().is_multiple_of(1024)
+            || input.keys.len() < end
+        {
+            return Err(invalid());
+        }
+        let pair = |(head, out): (usize, &mut [f32])| {
+            kernel.pair(
+                head,
+                &input.queries[head * 256..(head + 1) * 256],
+                &input.keys[..end],
+                &input.values[..end],
+                out,
+            );
+        };
+        if input.start_position >= 511 && self.effective_threads() > 1 {
+            self.worker_pool()?
+                .install(|| output.par_chunks_mut(256).enumerate().for_each(pair));
+        } else {
+            output.chunks_mut(256).enumerate().for_each(pair);
+        }
+        DECODE_ROWS.set(DECODE_ROWS.get().wrapping_add(1));
+        Ok(true)
+    }
+
     #[cfg(feature = "simd")]
     fn gqa_prefill_prefix(
         &self,

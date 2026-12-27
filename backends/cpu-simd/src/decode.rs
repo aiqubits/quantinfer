@@ -1,0 +1,206 @@
+//! Single-token 16:8:128 GQA. Each task owns the two outputs for one KV head.
+//! Keys are transposed eight at a time, so every lane reduces in scalar order.
+use super::SimdIsa;
+const D: usize = 128;
+const KV: usize = 8 * D;
+const STACK_ROWS: usize = 4096;
+
+#[derive(Clone, Copy)]
+pub struct GqaDecode {
+    isa: SimdIsa,
+}
+
+impl GqaDecode {
+    pub fn for_isa(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2")
+            && (isa == SimdIsa::Avx2
+                || (isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f")))
+        {
+            return Some(Self { isa });
+        }
+        let _ = isa;
+        None
+    }
+
+    /// All KV rows supplied here must be visible to this query.
+    pub fn pair(self, head: usize, q: &[f32], k: &[f32], v: &[f32], out: &mut [f32]) {
+        assert!(head < 8 && q.len() == 2 * D && out.len() == 2 * D);
+        assert!(!k.is_empty() && k.len().is_multiple_of(KV) && k.len() == v.len());
+        let n = k.len() / KV;
+        let mut stack;
+        let mut heap;
+        let scores = if n <= STACK_ROWS {
+            stack = [0.0; 2 * STACK_ROWS];
+            &mut stack[..2 * n]
+        } else {
+            heap = vec![0.0; 2 * n];
+            &mut heap[..]
+        };
+        let (a, b) = scores.split_at_mut(n);
+        let mut scores = [a, b];
+        // SAFETY: construction requires AVX2. Buffers contain complete rows and
+        // the selected head is in range. Both score arrays have one entry per row.
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            x86::dots(q, k, head * D, &mut scores);
+        }
+        for row in &mut scores {
+            let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let denominator = row
+                .iter_mut()
+                .map(|x| {
+                    *x = (*x - max).exp();
+                    *x
+                })
+                .sum::<f32>();
+            for x in row.iter_mut() {
+                *x /= denominator;
+            }
+        }
+        // SAFETY: the constructor also checks AVX512F when selected. The
+        // slices above cover two complete outputs and every visible value.
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            match self.isa {
+                SimdIsa::Avx512 => x86::values512(v, head * D, scores, out),
+                SimdIsa::Avx2 => x86::values256(v, head * D, scores, out),
+                _ => unreachable!(),
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = self.isa;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod x86 {
+    use super::{D, KV};
+    use std::arch::x86_64::*;
+
+    /// Transpose an in-bounds 8x8 patch without gathering strided scalars.
+    #[target_feature(enable = "avx2")]
+    pub(crate) fn transpose(rows: &[f32], stride: usize, start: usize) -> [__m256; 8] {
+        assert!(stride <= rows.len() / 8 && start <= stride.saturating_sub(8) && stride >= 8);
+        // SAFETY: eight complete rows, eight contiguous elements per load.
+        let x: [__m256; 8] = std::array::from_fn(|i| unsafe {
+            _mm256_loadu_ps(rows.as_ptr().add(i * stride + start))
+        });
+        let a = _mm256_unpacklo_ps(x[0], x[1]);
+        let b = _mm256_unpackhi_ps(x[0], x[1]);
+        let c = _mm256_unpacklo_ps(x[2], x[3]);
+        let d = _mm256_unpackhi_ps(x[2], x[3]);
+        let e = _mm256_unpacklo_ps(x[4], x[5]);
+        let f = _mm256_unpackhi_ps(x[4], x[5]);
+        let g = _mm256_unpacklo_ps(x[6], x[7]);
+        let h = _mm256_unpackhi_ps(x[6], x[7]);
+        let x = [
+            _mm256_shuffle_ps::<0x44>(a, c),
+            _mm256_shuffle_ps::<0xee>(a, c),
+            _mm256_shuffle_ps::<0x44>(b, d),
+            _mm256_shuffle_ps::<0xee>(b, d),
+            _mm256_shuffle_ps::<0x44>(e, g),
+            _mm256_shuffle_ps::<0xee>(e, g),
+            _mm256_shuffle_ps::<0x44>(f, h),
+            _mm256_shuffle_ps::<0xee>(f, h),
+        ];
+        [
+            _mm256_permute2f128_ps::<0x20>(x[0], x[4]),
+            _mm256_permute2f128_ps::<0x20>(x[1], x[5]),
+            _mm256_permute2f128_ps::<0x20>(x[2], x[6]),
+            _mm256_permute2f128_ps::<0x20>(x[3], x[7]),
+            _mm256_permute2f128_ps::<0x31>(x[0], x[4]),
+            _mm256_permute2f128_ps::<0x31>(x[1], x[5]),
+            _mm256_permute2f128_ps::<0x31>(x[2], x[6]),
+            _mm256_permute2f128_ps::<0x31>(x[3], x[7]),
+        ]
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn dots(q: &[f32], k: &[f32], offset: usize, scores: &mut [&mut [f32]; 2]) {
+        let scale = (D as f32).sqrt().recip();
+        let (chunks, tail) = k.as_chunks::<{ 8 * KV }>();
+        for (i, rows) in chunks.iter().enumerate() {
+            let mut sums = [_mm256_set1_ps(-0.0); 2];
+            for d in (0..D).step_by(8) {
+                for (j, col) in transpose(rows, KV, offset + d).into_iter().enumerate() {
+                    for h in 0..2 {
+                        let x = _mm256_set1_ps(q[h * D + d + j]);
+                        sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
+                    }
+                }
+            }
+            for h in 0..2 {
+                let dst = &mut scores[h][i * 8..i * 8 + 8];
+                // SAFETY: the destination slice contains exactly eight scores.
+                unsafe {
+                    _mm256_storeu_ps(
+                        dst.as_mut_ptr(),
+                        _mm256_mul_ps(sums[h], _mm256_set1_ps(scale)),
+                    )
+                };
+            }
+        }
+        let start = (k.len() - tail.len()) / KV;
+        for (i, key) in tail.as_chunks::<KV>().0.iter().enumerate() {
+            for h in 0..2 {
+                scores[h][start + i] = q[h * D..(h + 1) * D]
+                    .iter()
+                    .zip(&key[offset..offset + D])
+                    .map(|(x, y)| x * y)
+                    .sum::<f32>()
+                    * scale;
+            }
+        }
+    }
+
+    macro_rules! weighted {
+        ($name:ident,$isa:literal,$lanes:literal,$zero:ident,$set:ident,$load:ident,$mul:ident,$add:ident,$store:ident) => {
+            #[target_feature(enable=$isa)]
+            pub(super) fn $name(
+                v: &[f32],
+                offset: usize,
+                scores: [&mut [f32]; 2],
+                out: &mut [f32],
+            ) {
+                let mut sums = [[$zero(); D / $lanes]; 2];
+                for (i, row) in v.chunks_exact(KV).enumerate() {
+                    let weights = [$set(scores[0][i]), $set(scores[1][i])];
+                    for (j, col) in row[offset..offset + D].chunks_exact($lanes).enumerate() {
+                        // SAFETY: each chunk contains a full vector.
+                        let x = unsafe { $load(col.as_ptr()) };
+                        for h in 0..2 {
+                            sums[h][j] = $add(sums[h][j], $mul(weights[h], x));
+                        }
+                    }
+                }
+                for (dst, x) in out.chunks_exact_mut($lanes).zip(sums.into_iter().flatten()) {
+                    // SAFETY: each destination contains one full vector.
+                    unsafe { $store(dst.as_mut_ptr(), x) };
+                }
+            }
+        };
+    }
+    weighted!(
+        values256,
+        "avx2",
+        8,
+        _mm256_setzero_ps,
+        _mm256_set1_ps,
+        _mm256_loadu_ps,
+        _mm256_mul_ps,
+        _mm256_add_ps,
+        _mm256_storeu_ps
+    );
+    weighted!(
+        values512,
+        "avx512f",
+        16,
+        _mm512_setzero_ps,
+        _mm512_set1_ps,
+        _mm512_loadu_ps,
+        _mm512_mul_ps,
+        _mm512_add_ps,
+        _mm512_storeu_ps
+    );
+}

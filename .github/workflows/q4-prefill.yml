@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare Q4 projections or incremental GQA prefill on top of Q4'
+        description: 'Compare Q4 prefill, GQA prefill or single-token GQA decode'
         type: choice
-        options: [q4, gqa]
+        options: [q4, gqa, decode]
         default: q4
         required: true
       baseline:
@@ -75,7 +75,7 @@ jobs:
             --only q4_0-single-none --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
             --reference-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli" --reference-commit "$BASE" | tee paired.log
-      - name: Replay all logits and KV on the same QIF and enforce 15 percent improvement
+      - name: Replay all logits and KV on the same QIF and enforce the selected gate
         shell: bash
         run: |
           set -euo pipefail
@@ -85,7 +85,11 @@ jobs:
             paired/temporary-model paired/summary.json paired/reference-state.json
           taskset -c "$CORES" target/release/examples/q4_prefill_state \
             paired/temporary-model paired/summary.json paired/current-state.json
-          python3 benches/q4_prefill.py paired --mode "$PAIR_MODE" --reference "$BASE" --current "$GITHUB_SHA" | tee q4-result.json
+          extra=()
+          if [[ "$PAIR_MODE" == decode ]]; then
+            extra=(--steady-clis target/release/quantinfer-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli")
+          fi
+          taskset -c "$CORES" python3 benches/q4_prefill.py paired --mode "$PAIR_MODE" --reference "$BASE" --current "$GITHUB_SHA" "${extra[@]}" | tee q4-result.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

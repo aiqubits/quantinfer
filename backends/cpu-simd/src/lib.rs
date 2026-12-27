@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod decode;
+pub use decode::GqaDecode;
+
 mod gqa;
 pub use gqa::gqa_prefill_16x8x128;
 

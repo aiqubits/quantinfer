@@ -100,21 +100,19 @@ pub(crate) fn gqa_attention(
             RuntimeError::InvalidInput("attention output size overflows usize".to_owned())
         })?;
     let mut output = vec![0.0; output_elements];
-    let completed = if query_tokens > 1 {
-        backend.gqa_prefill_prefix(
-            GqaPrefill {
-                queries: query_values,
-                keys: key_values,
-                values: value_values,
-                query_heads,
-                key_value_heads,
-                head_dim,
-                start_position,
-            },
-            &mut output,
-        )?
-    } else {
-        0
+    let input = GqaPrefill {
+        queries: query_values,
+        keys: key_values,
+        values: value_values,
+        query_heads,
+        key_value_heads,
+        head_dim,
+        start_position,
+    };
+    let completed = match query_tokens {
+        0 => 0,
+        1 => usize::from(backend.gqa_decode(input, &mut output)?),
+        _ => backend.gqa_prefill_prefix(input, &mut output)?,
     };
     if completed > query_tokens {
         return Err(RuntimeError::InvalidInput(

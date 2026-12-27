@@ -368,3 +368,18 @@ after warmup. The measurement excludes model projections and token selection.
 cargo test --locked --release -p quantinfer-runtime --features quantinfer-backend-cpu/simd \
   --lib gqa_prefill_paired_measurements -- --ignored --nocapture --test-threads=1
 ```
+
+### Single-token CPU attention
+
+Run the one-layer ordered F32 GQA comparison (includes scalar checks) with
+`cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib gqa_decode_paired_measurements -- --ignored --nocapture`.
+
+For the post-prefill baseline use
+`gh workflow run q4-prefill.yml --ref main -f mode=decode -f baseline=a121420058a7597aea5c0227adb3ad761f3b6bd8`.
+The regular eight-token profiles are retained. A second paired workload emits
+128 tokens at 2048 input tokens on two cores. Both 2K medians must improve
+decode throughput by 20% with at most 5% regression in short decode, TTFT
+and peak RSS. The CLI times the intervals between emitted tokens (7 or 127),
+while the profile updates KV after every non-EOS token (8 or 128 forwards).
+The checker validates actual decode calls separately from prefill, compares
+all generated IDs and replays eight steps for full logits and KV hashes.

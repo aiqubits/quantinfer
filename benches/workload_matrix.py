@@ -30,7 +30,7 @@ def read(path):
     return json.loads(path.read_text())
 
 
-def check_case(directory, entry, case, expected):
+def check_case(directory, entry, case, expected, *, decode_tokens=8):
     require(case['case'] == expected, 'workload tokens/threads/name differ')
     package = entry['configuration']['profile'] == 'package'
     files = entry['files']
@@ -66,7 +66,7 @@ def check_case(directory, entry, case, expected):
                                            'artifact_sha256': artifact_hash, 'artifact_digest_scope': scope},
                 'process report outcome or identity differs')
         row = validate_sample(read(report), generated_tokens(stdout.read_text()), expected,
-                              case['cli_sha256'][kind], artifact_hash, scope)
+                              case['cli_sha256'][kind], artifact_hash, scope, decode_tokens=decode_tokens)
         require(row['metrics']['cpu_execution'] == raw['cpu_execution'], 'dispatch provenance differs')
         require(row['tokens'] == case['tokens'], 'warmup/measured tokens differ')
         if suffix != 'warmup':

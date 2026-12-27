@@ -4,17 +4,20 @@ import json
 from pathlib import Path
 import re
 
-from workload import digest, execution_identity
-from workload_matrix import ROOT, check_selection, read, require
+from workload import digest, execution_identity, sample_pair
+from workload_matrix import ROOT, check_case, check_selection, read, require
 
 MAX_TTFT_RATIO = 0.85
+DECODE_REFERENCE = 'a121420058a7597aea5c0227adb3ad761f3b6bd8'
 LABEL = 'q4_0-single-none'
 LONG = LABEL + '-2048-t2'
 GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
 
 
 def check_mode(mode, reference):
-    require(mode in ('q4', 'gqa'), 'unknown prefill comparison')
+    require(mode in ('q4', 'gqa', 'decode'), 'unknown prefill comparison')
+    if mode == 'decode':
+        require(reference == DECODE_REFERENCE, f'Decode requires the post-GQA baseline {DECODE_REFERENCE}')
     if mode == 'gqa':
         require(reference == GQA_REFERENCE, f'GQA requires the post-Q4 baseline {GQA_REFERENCE}')
 
@@ -50,7 +53,7 @@ def check_build(directory, summary):
         require(case['cli_sha256'] == expected, 'CLI build differs between inventory and sample')
 
 
-def check_dispatch(case, mode):
+def check_dispatch(case, mode, decode_tokens=8):
     # Per layer Q/K/V/O and gate/up/down have 12,288 output channels.
     expected = {'kernel': 'q4_0_native_packed_4x32', 'rows': 4, 'columns': 32,
                 'tiles': len(case['case']['tokens']) // 4 * 28 * (12288 // 32)}
@@ -59,13 +62,20 @@ def check_dispatch(case, mode):
         cpu = row['cpu_execution']
         require(cpu['effective_isa'] in ('Avx2', 'Avx512'), 'expected x86 SIMD')
         current = row['label'].startswith('current-')
-        if current or mode == 'gqa':
+        if current or mode in ('gqa', 'decode'):
             require(cpu.get('packed_q4_prefill') == expected, 'missing or wrong SIMD tile count')
-        if mode == 'gqa':
+        if mode == 'decode':
+            if current:
+                require(cpu.get('gqa_decode') == {'kernel': 'gqa_1x2', 'isa': cpu['effective_isa'],
+                                                  'query_rows': 28 * decode_tokens, 'calls': 28 * decode_tokens},
+                        'missing or wrong decode dispatch')
+            else:
+                require('gqa_decode' not in cpu, 'unexpected decode dispatch on reference')
+        if mode in ('gqa', 'decode'):
             require(execution_identity(cpu) == execution_identity(first)
                     and cpu['matmul_dispatch'] == first['matmul_dispatch'],
                     'GQA comparison changed CPU or matrix dispatch')
-            if current and case['case']['name'] == LONG:
+            if (current or mode == 'decode') and len(case['case']['tokens']) == 2048:
                 # Per layer: two scalar chunks, then six 124-row and eight
                 # 120-row prefixes. Count complete tokens, not query heads.
                 require(cpu.get('gqa_prefill') == {'kernel': 'gqa_4x2', 'isa': 'Avx2',
@@ -91,6 +101,25 @@ def check_states(entry, reference, current):
         require(all(re.fullmatch('[0-9a-f]{64}', h) for h in hashes), 'invalid state digest')
 
 
+def decode_gate(row):
+    ratios = row['ratios']
+    goal = 1.20 if row['name'].startswith(LONG) else 0.95
+    require(ratios['profile_decode_tokens_per_sec'] >= goal, f"{row['name']} decode ratio below {goal}")
+    for metric in ('ttft_ms', 'peak_rss_kib'):
+        require(ratios[metric] <= 1.05, f"{row['name']} regressed {metric}")
+
+
+def steady_pair(directory, current, reference):
+    entry = read(directory / 'summary.json')['artifacts'][0]
+    long = next(c for c in entry['cases'] if c['case']['name'] == LONG)
+    case = dict(long['case'], name=LONG + '-steady')
+    import os
+    result = sample_pair(current=current, reference=reference, model=directory / 'temporary-model',
+                         case=case, cpus=sorted(os.sched_getaffinity(0)),
+                         directory=directory / case['name'], decode_tokens=128)
+    (directory / 'steady.json').write_text(json.dumps({'case': case, **result}, indent=2))
+
+
 def verify(directory, current, reference, mode='q4'):
     check_mode(mode, reference)
     path = directory / 'summary.json'
@@ -106,6 +135,19 @@ def verify(directory, current, reference, mode='q4'):
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))
     ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == LONG)
+    if mode == 'decode':
+        long = next(c for c in entry['cases'] if c['case']['name'] == LONG)
+        steady = read(directory / 'steady.json')
+        require(steady['cli_sha256'] == long['cli_sha256'], 'steady pair changed CLI')
+        expected = dict(long['case'], name=LONG + '-steady')
+        steady_row = check_case(directory, entry, steady, expected, decode_tokens=128)
+        check_dispatch(steady, mode, 128)
+        require(steady['tokens'][:8] == long['tokens'], 'steady decode prefix differs')
+        report['cases'].append(steady_row)
+        for row in report['cases']:
+            decode_gate(row)
+        return {**report, 'mode': mode, 'base': reference, 'candidate': current,
+                'minimum_decode_ratio': 1.20, 'passed': True}
     require(ratio <= MAX_TTFT_RATIO, f'2K TTFT ratio {ratio} exceeds {MAX_TTFT_RATIO}')
     return {**report, 'mode': mode, 'base': reference, 'candidate': current, 'ttft_ratio': ratio,
             'maximum_ratio': MAX_TTFT_RATIO, 'probe_sha256': {p.name: digest(p) for p in probes},
@@ -115,8 +157,13 @@ def verify(directory, current, reference, mode='q4'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--mode', choices=('q4', 'gqa'), default='q4')
+    parser.add_argument('--mode', choices=('q4', 'gqa', 'decode'), default='q4')
     parser.add_argument('--current', required=True)
     parser.add_argument('--reference', required=True)
+    parser.add_argument('--steady-clis', nargs=2, type=Path)
     args = parser.parse_args()
+    if args.steady_clis:
+        check_mode(args.mode, args.reference)
+        require(args.mode == 'decode', 'steady workloads only supported for decode')
+        steady_pair(args.directory, *args.steady_clis)
     print(json.dumps(verify(args.directory, args.current, args.reference, args.mode), indent=2, allow_nan=False))

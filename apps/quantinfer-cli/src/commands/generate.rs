@@ -443,6 +443,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         trace.end("prefill", span);
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_decode = cpu_execution
+        .as_ref()
+        .map(|_| quantinfer::cpu::CpuScalar::gqa_decode_rows());
     let decode_started = Instant::now();
     for step in 0..generation_config.max_new_tokens {
         let next = select_token_at(&last_logits(&logits)?, &generation_config, step)
@@ -463,6 +466,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
+    if let (Some(report), Some(before)) = (&mut cpu_execution, before_decode) {
+        let rows = quantinfer::cpu::CpuScalar::gqa_decode_rows().wrapping_sub(before);
+        if rows != 0 {
+            report["gqa_decode"] = serde_json::json!({
+                "kernel":"gqa_1x2", "isa":report["effective_isa"], "query_rows":rows, "calls":rows
+            });
+        }
+    }
     if let (Some(trace), Some(span)) = (&mut phase_resources, decode_span) {
         trace.end("decode_loop", span);
     }

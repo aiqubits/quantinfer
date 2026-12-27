@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from q4_prefill import GQA_REFERENCE, LABEL, LONG, verify
+from q4_prefill import DECODE_REFERENCE, GQA_REFERENCE, LABEL, LONG, verify
 from test_workload_matrix import CURRENT, REFERENCE, fixture, write
 from workload import digest
 from workload_matrix import ROOT, read
@@ -102,6 +102,51 @@ class PrefillTests(unittest.TestCase):
         write(self.path, doc)
         with self.assertRaisesRegex(ValueError, 'tile count'):
             verify(self.root, CURRENT, REFERENCE)
+
+    def test_decode_requires_both_8_and_128_token_pairs_and_actual_dispatch(self):
+        import shutil
+        import copy
+        doc = read(self.path)
+        doc['code_commits']['reference'] = DECODE_REFERENCE
+        cases = doc['artifacts'][0]['cases']
+        steady = copy.deepcopy(cases[-1])
+        steady['case']['name'] = LONG + '-steady'
+        steady['tokens'] = list(range(128))
+        shutil.copytree(self.root / LONG, self.root / (LONG + '-steady'))
+        for case in [*cases, steady]:
+            n = len(case['case']['tokens'])
+            size = len(case['tokens'])
+            for raw in case['raw']:
+                path = self.root / case['case']['name'] / raw['report']
+                sample = read(path)
+                cpu = raw['cpu_execution']
+                cpu['packed_q4_prefill'] = {'kernel': 'q4_0_native_packed_4x32', 'rows': 4,
+                                            'columns': 32, 'tiles': n // 4 * 10752}
+                if n == 2048:
+                    cpu['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=47712)
+                if raw['label'].startswith('current-'):
+                    cpu['gqa_decode'] = dict(kernel='gqa_1x2', isa='Avx2', calls=28*size, query_rows=28*size)
+                    sample['metrics']['profile_decode_tokens_per_sec'] = 120
+                sample['metrics'].update(cpu_execution=cpu, decode_tokens=size, max_sequence_length=n+size+8)
+                write(path, sample)
+                raw['sha256'] = digest(path)
+                path.with_suffix('.log').write_text('generated_tokens=' + str(case['tokens']))
+                raw['stdout_sha256'] = digest(path.with_suffix('.log'))
+        write(self.path, doc)
+        write(self.root / 'steady.json', steady)
+        self.assertTrue(verify(self.root, CURRENT, DECODE_REFERENCE, 'decode')['passed'])
+        for raw in steady['raw']:
+            if raw['label'].startswith('current-'):
+                path = self.root / steady['case']['name'] / raw['report']
+                sample = read(path)
+                sample['metrics']['profile_decode_tokens_per_sec'] = 119.99
+                write(path, sample)
+                raw['sha256'] = digest(path)
+        write(self.root / 'steady.json', steady)
+        with self.assertRaisesRegex(ValueError, 'decode ratio'):
+            verify(self.root, CURRENT, DECODE_REFERENCE, 'decode')
+        with self.assertRaisesRegex(ValueError, 'post-GQA baseline'):
+            verify(self.root, CURRENT, REFERENCE, 'decode')
 
     def test_incremental_gqa_requires_post_q4_baseline_and_actual_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'post-Q4 baseline'):
