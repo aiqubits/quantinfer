@@ -306,7 +306,9 @@ The pair uses two physical cores and the original sampler with
 `--only q4_0-single-none --long-context`. It requires all five workloads
 and all stability, token, resource and timing checks. The additional gate
 requires the ratio of candidate to base 2,048-token median TTFT to be at
-most 0.85. The same probe source built against each revision replays the
+most 0.85. The flag `--retain-q4-for-replay` leaves the original single file in the
+runner workspace as `paired/temporary-model`, excluded from the upload.
+The same probe source built against each revision replays the
 three two-thread prompts on the verified QIF. Digests cover the returned
 prefill logits, eight decode outputs and both full KV arrays per layer.
 The profile advances the last token for the fixed workload.
