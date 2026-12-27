@@ -128,29 +128,42 @@ mod x86 {
         }
     }
 
-    // All queries see the prefix. Keep each reduction in increasing key
-    // order, skipping masked columns for the triangular tail.
-    #[target_feature(enable = "avx512f")]
-    fn normalize(scores: &mut [[f32; WIDTH]]) {
-        let mut maximum = [f32::NEG_INFINITY; WIDTH];
-        let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
-        for row in visible.iter() {
-            for (m, &x) in maximum.iter_mut().zip(row) {
-                *m = m.max(x);
-            }
+    // Keep scalar exp separate from vector operations to avoid spilling
+    // live vector accumulators across every libm call.
+    #[inline(never)]
+    fn exponentiate(values: &mut [f32]) {
+        for v in values {
+            *v = v.exp();
         }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn normalize(scores: &mut [[f32; WIDTH]]) {
+        let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
+        let mut peaks = _mm512_set1_ps(f32::NEG_INFINITY);
+        for row in visible.iter() {
+            // MAXPS returns its second operand on NaN, so each lane
+            // keeps its non-NaN running maximum like f32::max.
+            peaks = _mm512_max_ps(load(row), peaks);
+        }
+        let mut maximum = [0.; WIDTH];
+        store(&mut maximum, peaks);
         for (i, row) in tail.iter().enumerate() {
             for j in (i + 1) * 2..WIDTH {
                 maximum[j] = maximum[j].max(row[j]);
             }
         }
-        let mut denominator = [0.; WIDTH];
-        for row in visible {
-            for j in 0..WIDTH {
-                row[j] = (row[j] - maximum[j]).exp();
-                denominator[j] += row[j];
-            }
+        let peak = load(&maximum);
+        for row in visible.iter_mut() {
+            store(row, _mm512_sub_ps(load(row), peak));
         }
+        exponentiate(visible.as_flattened_mut());
+        let mut totals = _mm512_setzero_ps();
+        for row in visible {
+            totals = _mm512_add_ps(totals, load(row));
+        }
+        let mut denominator = [0.; WIDTH];
+        store(&mut denominator, totals);
         for (i, row) in tail.iter_mut().enumerate() {
             for j in (i + 1) * 2..WIDTH {
                 row[j] = (row[j] - maximum[j]).exp();
@@ -224,6 +237,48 @@ mod tests {
             .map(|i| ((i * 73 % 257) as f32 - 120.) / 71.)
             .collect()
     }
+    #[test]
+    fn softmax_keeps_order_with_extreme_scores_and_poisoned_triangles() {
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        for n in [8, 9, 31, 128, 2048, 4099] {
+            let mut scores = vec![[f32::NAN; WIDTH]; n];
+            for lane in 0..WIDTH {
+                let count = n - (ROWS - 1) + lane / 2;
+                for (i, row) in scores[..count].iter_mut().enumerate() {
+                    row[lane] = match i % 11 {
+                        0 => -0.,
+                        1 => 0.,
+                        2 => -106.,
+                        3 => f32::NEG_INFINITY,
+                        4 => -90.,
+                        _ => ((i * 13 + lane) % 89) as f32 / 21. - 2.,
+                    };
+                }
+            }
+            let original = scores.clone();
+            // SAFETY: AVX512F is available and every tile has at least eight rows.
+            unsafe { super::x86::normalize(&mut scores) };
+            for lane in 0..WIDTH {
+                let count = n - (ROWS - 1) + lane / 2;
+                let visible = &original[..count];
+                let max = visible
+                    .iter()
+                    .map(|r| r[lane])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let denom = visible.iter().map(|r| (r[lane] - max).exp()).sum::<f32>();
+                for (row, expected) in scores.iter().zip(visible) {
+                    assert_eq!(
+                        row[lane].to_bits(),
+                        ((expected[lane] - max).exp() / denom).to_bits()
+                    );
+                }
+                assert!(scores[count..].iter().all(|r| r[lane].is_nan()));
+            }
+        }
+    }
+
     #[test]
     fn matches_ordered_avx2_and_ignores_invisible_values() {
         if !std::arch::is_x86_feature_detected!("avx512f") {
