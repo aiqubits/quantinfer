@@ -2212,6 +2212,60 @@ fn integer_product_probe() {
 
 #[cfg(feature = "simd")]
 #[test]
+fn row_gemv_streams_four_weights_in_order_and_checks_tails() {
+    let mut state = 3192u32;
+    let mut data = |len: usize| {
+        (0..len)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                state as i32 as f32 / 1.3e8
+            })
+            .collect::<Vec<_>>()
+    };
+    for (m, k, n, hit) in [
+        (1, 63, 1024, false),
+        (1, 65, 1024, false),
+        (1, 64, 480, false),
+        (1, 128, 516, false),
+        (2, 128, 512, false),
+        (1, 64, 512, true),
+        (1, 68, 544, true),
+        (1, 1024, 1024, true),
+        (1, 128, 4128, true),
+        (1, 64, 12384, true),
+    ] {
+        let x = Tensor::from_f32(vec![m, k], data(m * k)).unwrap();
+        let w = Tensor::from_f32(vec![k, n], data(k * n)).unwrap();
+        let reference = CpuScalar::new().matmul(&x, &w).unwrap();
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2, 3] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let before = CpuScalar::row_gemv_calls();
+                let out = cpu.matmul(&x, &w).unwrap();
+                assert_eq!(
+                    CpuScalar::row_gemv_calls() - before,
+                    u64::from(hit && isa.effective() == isa)
+                );
+                assert_eq!(out.shape(), reference.shape());
+                assert!(
+                    out.as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(reference.as_f32().unwrap())
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "shape={m},{k},{n} isa={isa:?} threads={threads}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
 fn floating_tiles_preserve_k_order_row_tails_and_partial_cache_blocks() {
     use quantinfer_core::DType;
     for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {

@@ -1,6 +1,42 @@
-//! Ordered matrix-vector products for native packed weights and a shared embedding.
+//! Ordered matrix-vector products for row-major F32, native packed weights and shared embeddings.
 use super::SimdIsa;
 use quantinfer_core::PackedQ4_0Block;
+
+type RowRun = unsafe fn(&[f32], &[f32], &mut [f32], usize, usize);
+
+#[derive(Clone, Copy)]
+pub struct RowGemv(RowRun);
+
+impl RowGemv {
+    pub fn for_isa(isa: SimdIsa) -> Option<Self> {
+        match isa {
+            #[cfg(target_arch = "x86_64")]
+            SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => Some(Self(x86::row256)),
+            #[cfg(target_arch = "x86_64")]
+            SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
+                Some(Self(x86::row512))
+            }
+            _ => None,
+        }
+    }
+
+    /// Add a row-vector product to consecutive output columns, in K order.
+    pub fn accumulate(
+        self,
+        input: &[f32],
+        weights: &[f32],
+        out: &mut [f32],
+        stride: usize,
+        start: usize,
+    ) {
+        assert!(stride > 0 && input.len().is_multiple_of(4));
+        assert_eq!(input.len().checked_mul(stride), Some(weights.len()));
+        assert!(out.len().is_multiple_of(16) && start <= stride && out.len() <= stride - start);
+        // SAFETY: CPU features, all groups of four rows and the complete
+        // destination range within each weight row have been checked.
+        unsafe { (self.0)(input, weights, out, stride, start) };
+    }
+}
 
 type Packed = unsafe fn(&[f32], &[PackedQ4_0Block], usize, usize, &mut [f32]);
 
@@ -63,6 +99,53 @@ mod x86 {
     use super::PackedQ4_0Block;
     use crate::decode::x86::transpose;
     use std::arch::x86_64::*;
+
+    macro_rules! row {
+        ($name:ident,$isa:literal,$lanes:literal,$load:ident,$splat:ident,$add:ident,$mul:ident,$store:ident) => {
+            #[target_feature(enable=$isa)]
+            pub(super) fn $name(x: &[f32], w: &[f32], y: &mut [f32], stride: usize, start: usize) {
+                // Stream four complete weight rows together. Each output is
+                // updated in the original K order, with no fused operations.
+                for (i, factors) in x.as_chunks::<4>().0.iter().enumerate() {
+                    let [a, b, c, d] = factors.map(|f| $splat(f));
+                    let base = i * 4 * stride + start;
+                    for (j, out) in y.as_chunks_mut::<$lanes>().0.iter_mut().enumerate() {
+                        // SAFETY: the wrapper validates all four input rows
+                        // and a full output vector within each row's stride.
+                        unsafe {
+                            let p = w.as_ptr().add(base + j * $lanes);
+                            let t = $load(out.as_ptr());
+                            let t = $add(t, $mul(a, $load(p)));
+                            let t = $add(t, $mul(b, $load(p.add(stride))));
+                            let t = $add(t, $mul(c, $load(p.add(2 * stride))));
+                            let t = $add(t, $mul(d, $load(p.add(3 * stride))));
+                            $store(out.as_mut_ptr(), t);
+                        }
+                    }
+                }
+            }
+        };
+    }
+    row!(
+        row256,
+        "avx2",
+        8,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_add_ps,
+        _mm256_mul_ps,
+        _mm256_storeu_ps
+    );
+    row!(
+        row512,
+        "avx512f",
+        16,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_add_ps,
+        _mm512_mul_ps,
+        _mm512_storeu_ps
+    );
 
     #[target_feature(enable = "avx2")]
     pub(super) fn shared(input: &[f32], rows: &[f32], out: &mut [f32]) {

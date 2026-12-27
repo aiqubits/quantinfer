@@ -36,7 +36,7 @@ mod tied;
 pub use tied::TiedHead;
 
 mod gemv;
-pub use gemv::{shared_f32_gemv, PackedQ4Gemv};
+pub use gemv::{shared_f32_gemv, PackedQ4Gemv, RowGemv};
 
 mod panels;
 pub use panels::PanelKernel;

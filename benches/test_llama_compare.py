@@ -117,10 +117,11 @@ class VnniEvidenceTests(unittest.TestCase):
     def test_float_tiles_cover_every_prefill_chunk_and_skip_decode(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):
-            cpu = dict(effective_isa=isa, prefill_float_tile_calls=3136)
+            cpu = dict(effective_isa=isa, prefill_float_tile_calls=3136, decode_row_gemv_calls=25088)
             verify_dispatch(cpu, 'f32', 'strict', 2048, 128)
             for change in [dict(effective_isa='Scalar'), dict(prefill_float_tile_calls=0),
-                           dict(prefill_float_tile_calls=3135), dict(decode_float_tile_calls=1)]:
+                           dict(prefill_float_tile_calls=3135), dict(decode_float_tile_calls=1),
+                           dict(prefill_row_gemv_calls=1), dict(decode_row_gemv_calls=25087)]:
                 with self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, 'f32', 'strict', 2048, 128)
 

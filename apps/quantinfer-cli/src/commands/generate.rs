@@ -562,6 +562,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
+    let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -623,6 +624,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_float_tile_calls"] = calls.into();
         }
+        let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
+        if calls > 0 {
+            report["prefill_row_gemv_calls"] = calls.into();
+        }
         report_integer_calls(report, "integer_prefill", before_integer);
         report_q8_panels(report, "ggml_q8_prefill", before_q8_panels);
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
@@ -653,6 +658,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
+    let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -700,6 +706,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {
             report["decode_float_tile_calls"] = calls.into();
+        }
+        let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
+        if calls > 0 {
+            report["decode_row_gemv_calls"] = calls.into();
         }
         report_integer_calls(report, "integer_decode", before_integer);
         report_q8_panels(report, "ggml_q8_decode", before_q8_panels);

@@ -37,6 +37,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -47,6 +48,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Single-row F32 products using a four-row weight stream.
+    pub fn row_gemv_calls() -> u64 {
+        ROW_GEMV.get()
+    }
+
     /// Completed F32 or compact tiled projections on the calling thread.
     pub fn float_projection_calls() -> u64 {
         FLOAT_PROJECTIONS.get()
@@ -1022,6 +1028,35 @@ impl CpuScalar {
         inner: usize,
         columns: usize,
     ) -> Result<Vec<f32>> {
+        #[cfg(feature = "simd")]
+        if rows == 1
+            && inner >= 64
+            && inner.is_multiple_of(4)
+            && columns >= 512
+            && columns.is_multiple_of(32)
+        {
+            if let Some(kernel) = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::RowGemv::for_isa)
+            {
+                // Keep each output slice within 16 KiB. On Qwen3 this
+                // streams the whole row in one job per physical worker.
+                let threads = self.effective_threads();
+                let width = columns.div_ceil(threads).min(4096).next_multiple_of(32);
+                let mut y = vec![0.; columns];
+                let compute = |(i, out): (usize, &mut [f32])| {
+                    kernel.accumulate(lhs_values, rhs_values, out, columns, i * width);
+                };
+                if threads > 1 {
+                    Self::pool_for(threads)?
+                        .install(|| y.par_chunks_mut(width).enumerate().for_each(compute));
+                } else {
+                    y.chunks_mut(width).enumerate().for_each(compute);
+                }
+                ROW_GEMV.set(ROW_GEMV.get().wrapping_add(1));
+                return Ok(y);
+            }
+        }
         #[cfg(feature = "simd")]
         if rows >= 8 && inner >= 64 && columns >= 32 && columns.is_multiple_of(32) {
             if let Some(tile) = self
