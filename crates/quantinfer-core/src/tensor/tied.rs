@@ -73,11 +73,16 @@ impl Tensor {
             .chunks_exact(TIED_PANEL * hidden)
             .zip(packed.chunks_exact_mut(TIED_PANEL * hidden))
         {
-            for base in (0..hidden).step_by(32) {
-                for (lane, row) in table.chunks_exact(hidden).enumerate() {
-                    for k in base..(base + 32).min(hidden) {
-                        panel[k * TIED_PANEL + lane] = (row[k].to_bits() >> 16) as u16;
-                    }
+            // Eight source streams fit in the L1 working set, and each store
+            // writes 16 contiguous bytes instead of one strided element.
+            for (group, src) in table.chunks_exact(8 * hidden).enumerate() {
+                let mut rows = src.chunks_exact(hidden);
+                let rows: [&[f32]; 8] = std::array::from_fn(|_| rows.next().unwrap());
+                let lane = group * 8;
+                for (k, dst) in panel.as_chunks_mut::<TIED_PANEL>().0.iter_mut().enumerate() {
+                    let bits: [u16; 8] =
+                        std::array::from_fn(|i| (rows[i][k].to_bits() >> 16) as u16);
+                    dst[lane..lane + 8].copy_from_slice(&bits);
                 }
             }
         }

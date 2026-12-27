@@ -89,28 +89,59 @@ impl CpuScalar {
             .ok_or_else(|| KernelError::InvalidInput("tied head output overflow".into()))?;
         let mut output = vec![0.; len];
         let threads = self.effective_threads();
-        // Split only along complete vocabulary panels. One job per panel
-        // would repeat pool overhead on the single-token hot path.
+        // Full-logit scoring and batched requests can share one load of
+        // each panel between four rows. Leave enough jobs to fill the pool.
+        let tile = (rows >= 4 && rows.div_ceil(4) >= threads && hidden >= 64)
+            .then(|| {
+                self.float_isa().and_then(|isa| {
+                    quantinfer_backend_cpu_simd::FloatTile::compact(
+                        isa,
+                        quantinfer_core::DType::BF16,
+                    )
+                })
+            })
+            .flatten();
+        let group_rows = if tile.is_some() { 4 } else { 1 };
         let stride = vocab.div_ceil(threads).div_ceil(TIED_PANEL) * TIED_PANEL;
+        let parallel = threads > 1 && panels.len() >= 32768;
         let compute = |(i, dst): (usize, &mut [f32])| {
-            let left = &x[i * hidden..(i + 1) * hidden];
-            let run = |(j, out): (usize, &mut [f32])| {
-                let base = j * stride * hidden;
-                kernel.apply(left, &panels[base..base + out.len() * hidden], out);
-            };
-            if stride < vocab && rows < threads {
-                dst.par_chunks_mut(stride).enumerate().for_each(run);
+            let start = i * group_rows * hidden;
+            let count = dst.len() / vocab;
+            let left = &x[start..start + count * hidden];
+            if let Some(tile) = tile.filter(|_| count > 1) {
+                let mut block = [0.; 4 * TIED_PANEL];
+                let block = &mut block[..count * TIED_PANEL];
+                for (j, panel) in panels.chunks_exact(hidden * TIED_PANEL).enumerate() {
+                    tile.apply(left, panel, block, hidden, TIED_PANEL);
+                    let base = j * TIED_PANEL;
+                    for (row, lanes) in dst
+                        .chunks_exact_mut(vocab)
+                        .zip(block.as_chunks::<TIED_PANEL>().0)
+                    {
+                        row[base..base + TIED_PANEL].copy_from_slice(lanes);
+                    }
+                }
+            } else if parallel && stride < vocab && rows < threads {
+                dst.par_chunks_mut(stride).enumerate().for_each(|(j, out)| {
+                    let base = j * stride * hidden;
+                    kernel.apply(left, &panels[base..base + out.len() * hidden], out);
+                });
             } else {
                 kernel.apply(left, panels, dst);
             }
         };
-        if threads > 1 && panels.len() >= 32768 {
-            Self::pool_for(threads)?
-                .install(|| output.par_chunks_mut(vocab).enumerate().for_each(compute));
+        if parallel {
+            Self::pool_for(threads)?.install(|| {
+                output
+                    .par_chunks_mut(group_rows * vocab)
+                    .enumerate()
+                    .for_each(compute)
+            });
         } else {
-            for (left, dst) in x.chunks_exact(hidden).zip(output.chunks_exact_mut(vocab)) {
-                kernel.apply(left, panels, dst);
-            }
+            output
+                .chunks_mut(group_rows * vocab)
+                .enumerate()
+                .for_each(compute);
         }
         TIED_HEAD.set(TIED_HEAD.get().wrapping_add(1));
         Ok(Tensor::from_f32(vec![rows, vocab], output)?)

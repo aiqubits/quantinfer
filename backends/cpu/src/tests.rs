@@ -2052,7 +2052,7 @@ fn lossless_head_preserves_logits_and_gathers_without_expanding_the_vocabulary()
                 .zip(expected.as_f32().unwrap())
                 .all(|(a, b)| a.to_bits() == b.to_bits()));
             assert!(cpu.embedding(&table, &[v]).is_err());
-            for rows in [1, 2, 5] {
+            for rows in [1, 2, 5, 6, 7, 8, 9] {
                 let x = Tensor::from_f32(
                     vec![rows, k],
                     (0..rows * k).map(|i| (i % 113) as f32 / 13. - 5.).collect(),
@@ -2129,6 +2129,83 @@ fn tied_head_probe() {
             }
             eprintln!(
                 "head {isa:?} threads={threads} old={:.3} bf16={:.3} ms",
+                times[0][2], times[1][2]
+            );
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "paired multirow vocabulary throughput"]
+fn tied_batch_probe() {
+    let (v, k, m) = (16384, 1024, 16);
+    let mut table = Tensor::from_f32(
+        vec![v, k],
+        (0..v * k).map(|i| ((i % 191) as f32 - 90.) / 64.).collect(),
+    )
+    .unwrap();
+    let head = table.try_tied_bf16().unwrap();
+    let panels = head.tied_bf16_panels(true).unwrap();
+    let x = Tensor::from_f32(
+        vec![m, k],
+        (0..m * k).map(|i| (i % 33) as f32 / 13. - 1.).collect(),
+    )
+    .unwrap();
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        for threads in [1, 2] {
+            use rayon::prelude::*;
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            });
+            let Some(kernel) = cpu
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::TiedHead::for_isa)
+            else {
+                continue;
+            };
+            let run = |kind| {
+                if kind == 1 {
+                    return cpu.matmul(&x, &head).unwrap();
+                }
+                let mut y = vec![0.; m * v];
+                let compute = |(r, dst): (usize, &mut [f32])| {
+                    kernel.apply(&x.as_f32().unwrap()[r * k..(r + 1) * k], panels, dst)
+                };
+                if threads == 1 {
+                    y.chunks_exact_mut(v).enumerate().for_each(compute);
+                } else {
+                    CpuScalar::pool_for(threads)
+                        .unwrap()
+                        .install(|| y.par_chunks_mut(v).enumerate().for_each(compute));
+                }
+                Tensor::from_f32(vec![m, v], y).unwrap()
+            };
+            let reference = run(0);
+            let mut times = [[0.; 5]; 2];
+            for i in 0..6 {
+                for j in [i % 2, 1 - i % 2] {
+                    let now = std::time::Instant::now();
+                    let out = run(j);
+                    let elapsed = now.elapsed().as_secs_f64() * 1e3;
+                    assert!(out
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(reference.as_f32().unwrap())
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                    if i > 0 {
+                        times[j][i - 1] = elapsed;
+                    }
+                }
+            }
+            for t in &mut times {
+                t.sort_by(f64::total_cmp);
+            }
+            eprintln!(
+                "batch {isa:?} T{threads} old={:.3} new={:.3} ms",
                 times[0][2], times[1][2]
             );
         }
