@@ -2500,3 +2500,280 @@ fn paged_attention_rejects_misaligned_and_short_tables_before_writing() {
         assert!(dst.iter().all(|&v| v == 42.));
     }
 }
+
+#[cfg(feature = "simd")]
+mod w8_panels {
+    use super::*;
+    use quantinfer_core::Q8OutputPanels;
+
+    fn input(m: usize, k: usize) -> Tensor {
+        Tensor::from_f32(
+            vec![m, k],
+            (0..m * k)
+                .map(|i| match i / 32 % 7 {
+                    1 => 0.,
+                    2 => 127.,
+                    3 => -127.,
+                    _ => ((i * 151 % 307) as f32 - 150.) / 19.,
+                })
+                .collect(),
+        )
+        .unwrap()
+    }
+
+    fn assert_bits(actual: &Tensor, expected: &Tensor) {
+        assert_eq!(actual.shape(), expected.shape());
+        for (a, b) in actual
+            .as_f32()
+            .unwrap()
+            .iter()
+            .zip(expected.as_f32().unwrap())
+        {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+
+    fn backend(isa: CpuIsa, threads: usize) -> CpuScalar {
+        CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads,
+            workspace_reuse: true,
+        })
+    }
+
+    #[test]
+    fn grouped_signed_dot_matches_output_rows_and_checks_dispatch() {
+        let strict = CpuScalar::new();
+        assert!(!strict.supports_q8_panels());
+        let q = q8_weight_fixture(32, 16);
+        let p = Q8OutputPanels::pack(&q).unwrap();
+        let x = input(1, 32);
+        assert_bits(
+            &strict.matmul_q8_panels(&x, &p).unwrap(),
+            &strict.matmul_q8_0_output_rows(&x, &q).unwrap(),
+        );
+        let Ok(narrow) = backend(CpuIsa::Avx2, 1).with_integer_activations() else {
+            return;
+        };
+        assert!(!narrow.supports_q8_panels());
+        assert_bits(
+            &narrow.matmul_q8_panels(&x, &p).unwrap(),
+            &narrow.matmul_q8_0_output_rows(&x, &q).unwrap(),
+        );
+        for threads in [1, 2] {
+            let wide = backend(CpuIsa::Avx512, threads);
+            assert!(!wide.supports_q8_panels());
+            let Ok(cpu) = wide.with_integer_activations() else {
+                return;
+            };
+            if !cpu.supports_q8_panels() {
+                return;
+            }
+            for (k, n) in [(32, 16), (96, 48), (1024, 64)] {
+                let q = q8_weight_fixture(k, n);
+                let alt = QuantizedTensor::from_blocks(
+                    vec![k, 16],
+                    q.blocks()[..k / 2]
+                        .iter()
+                        .enumerate()
+                        .map(|(i, b)| Q8_0Block {
+                            scale: ((i % 13) as f32 - 6.) / 37.,
+                            values: b.values,
+                        })
+                        .collect(),
+                )
+                .unwrap();
+                let p = Q8OutputPanels::pack(&q).unwrap();
+                let r = Q8OutputPanels::pack(&alt).unwrap();
+                for m in [1, 2, 3, 4, 5, 8, 16, 26, 128] {
+                    let x = input(m, k);
+                    let a = cpu.matmul_q8_0_output_rows(&x, &q).unwrap();
+                    let b = cpu.matmul_q8_0_output_rows(&x, &alt).unwrap();
+                    let calls = CpuScalar::q8_panel_calls();
+                    let integer = CpuScalar::integer_projection_calls()[3];
+                    let results = cpu.matmul_q8_panel_group(&x, &[&p, &r, &p]).unwrap();
+                    assert_eq!(results.len(), 3);
+                    for (y, reference) in results.iter().zip([&a, &b, &a]) {
+                        assert_bits(y, reference);
+                    }
+                    assert_eq!(CpuScalar::q8_panel_calls(), calls + 3);
+                    assert_eq!(CpuScalar::integer_projection_calls()[3], integer + 3);
+                }
+            }
+            let calls = CpuScalar::q8_panel_calls();
+            let integer = CpuScalar::integer_projection_calls();
+            let bad = Tensor::from_f32(vec![1, 32], vec![f32::NAN; 32]).unwrap();
+            assert!(cpu.matmul_q8_panels(&bad, &p).is_err());
+            assert!(cpu.matmul_q8_panels(&input(1, 64), &p).is_err());
+            assert!(cpu.matmul_q8_panel_group(&x, &[]).unwrap().is_empty());
+            assert_eq!(CpuScalar::q8_panel_calls(), calls);
+            assert_eq!(CpuScalar::integer_projection_calls(), integer);
+        }
+    }
+
+    #[test]
+    #[ignore = "paired W8A8 output-row and VNNI panel measurements"]
+    fn w8_panel_probe() {
+        use std::time::Instant;
+        let q = q8_weight_fixture(1024, 1024);
+        let p = Q8OutputPanels::pack(&q).unwrap();
+        for threads in [1, 2] {
+            let Ok(cpu) = backend(CpuIsa::Avx512, threads).with_integer_activations() else {
+                return;
+            };
+            if !cpu.supports_q8_panels() {
+                return;
+            }
+            for m in [1, 26, 128] {
+                let x = input(m, 1024);
+                let run = |i| {
+                    if i == 0 {
+                        cpu.matmul_q8_0_output_rows(&x, &q).unwrap()
+                    } else {
+                        cpu.matmul_q8_panels(&x, &p).unwrap()
+                    }
+                };
+                let expected = run(0);
+                assert_bits(&run(1), &expected);
+                let mut ms = [Vec::with_capacity(7), Vec::with_capacity(7)];
+                for sample in 0..7 {
+                    for i in [sample % 2, 1 - sample % 2] {
+                        let start = Instant::now();
+                        let out = run(i);
+                        ms[i].push(start.elapsed().as_secs_f64() * 1000.);
+                        assert_bits(&out, &expected);
+                    }
+                }
+                ms.iter_mut().for_each(|v| v.sort_by(f64::total_cmp));
+                eprintln!(
+                    "threads={threads} m={m} row_ms={:.5} vnni_ms={:.5} ratio={:.4}",
+                    ms[0][3],
+                    ms[1][3],
+                    ms[1][3] / ms[0][3]
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+fn integer_tiles_are_bit_exact_with_decode_and_uneven_thread_splits() {
+    let k = 1024;
+    let n = 37;
+    let (q4, q5, q6) = k_weight_fixture(k, n);
+    let q8 = q8_weight_fixture(k, n);
+    for threads in [1, 2, 3] {
+        let Ok(cpu) = CpuScalar::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::Avx2,
+            threads,
+            workspace_reuse: true,
+        })
+        .with_integer_activations() else {
+            return;
+        };
+        let project = |x: &Tensor| {
+            [
+                cpu.matmul_q4_k_output_rows(x, &q4).unwrap(),
+                cpu.matmul_q5_k_output_rows(x, &q5).unwrap(),
+                cpu.matmul_q6_k_output_rows(x, &q6).unwrap(),
+                cpu.matmul_q8_0_output_rows(x, &q8).unwrap(),
+            ]
+        };
+        let input: Vec<_> = (0..27 * k)
+            .map(|i| match i / k {
+                0 => 0.,
+                6 => -127.,
+                11 => 127.,
+                _ => ((i * 443 % 307) as f32 - 157.) / 19.,
+            })
+            .collect();
+        let reference: Vec<_> = input
+            .chunks_exact(k)
+            .map(|x| project(&Tensor::from_f32(vec![1, k], x.to_vec()).unwrap()))
+            .collect();
+        for m in [1, 3, 4, 5, 7, 8, 9, 12, 15, 26, 27] {
+            let x = Tensor::from_f32(vec![m, k], input[..m * k].to_vec()).unwrap();
+            for (kind, y) in project(&x).iter().enumerate() {
+                assert_eq!(y.shape().dims(), &[m, n]);
+                for (r, out) in y.as_f32().unwrap().chunks_exact(n).enumerate() {
+                    let single = reference[r][kind].as_f32().unwrap();
+                    assert!(
+                        out.iter()
+                            .zip(single)
+                            .all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "threads={threads}, m={m}, row={r}, format={kind}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "paired single-row and four-row integer products on one core"]
+fn integer_tile_probe() {
+    use quantinfer_backend_cpu_simd::{ActivationQ8, ActivationQ8K, IntegerDot, SimdIsa};
+    use std::time::Instant;
+    let Some(dot) = IntegerDot::avx2() else {
+        return;
+    };
+    for k in [1024, 3072] {
+        let n = 1024;
+        let (q4, q5, q6) = k_weight_fixture(k, n);
+        let q8 = q8_weight_fixture(k, n);
+        let input: Vec<_> = (0..4 * k)
+            .map(|i| ((i * 433 % 271) as f32 - 123.) / 17.)
+            .collect();
+        let a = ActivationQ8K::quantize_blocks(SimdIsa::Avx2, input.as_chunks().0).unwrap();
+        let b = ActivationQ8::quantize_blocks(SimdIsa::Avx2, input.as_chunks().0).unwrap();
+        macro_rules! measure {
+            ($w:ident,$x:ident,$one:ident,$four:ident) => {{
+                let stride = $x.len() / 4;
+                let run = |tiled: bool| {
+                    let mut out = vec![0.; 4 * n];
+                    for (j, w) in $w.blocks().chunks_exact(stride).enumerate() {
+                        let cols = if tiled {
+                            dot.$four(&$x, w)
+                        } else {
+                            std::array::from_fn(|r| dot.$one(&$x[r * stride..(r + 1) * stride], w))
+                        };
+                        for (r, v) in cols.into_iter().enumerate() {
+                            out[r * n + j] = v;
+                        }
+                    }
+                    out
+                };
+                let expected = run(false);
+                assert_eq!(run(true), expected);
+                let mut times = [Vec::new(), Vec::new()];
+                for sample in 0..31 {
+                    for i in [sample % 2, 1 - sample % 2] {
+                        let start = Instant::now();
+                        let y = run(i == 1);
+                        times[i].push(start.elapsed().as_secs_f64() * 1e6);
+                        assert!(expected
+                            .iter()
+                            .zip(&y)
+                            .all(|(a, b)| a.to_bits() == b.to_bits()));
+                    }
+                }
+                times
+                    .iter_mut()
+                    .for_each(|v| v.sort_unstable_by(f64::total_cmp));
+                eprintln!(
+                    "{} k={k} single_us={:.2} tile_us={:.2} ratio={:.4}",
+                    stringify!($one),
+                    times[0][15],
+                    times[1][15],
+                    times[1][15] / times[0][15]
+                );
+            }};
+        }
+        measure!(q4, a, q4, q4_four);
+        measure!(q5, a, q5, q5_four);
+        measure!(q6, a, q6, q6_four);
+        measure!(q8, b, q8, q8_four);
+    }
+}

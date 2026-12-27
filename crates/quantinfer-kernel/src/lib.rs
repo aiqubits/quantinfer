@@ -242,6 +242,29 @@ pub trait KernelBackend {
             .collect()
     }
 
+    /// Persistent Q8_0 panels are independent of the GGML Q4_0 panel path.
+    fn supports_q8_panels(&self) -> bool {
+        false
+    }
+    fn matmul_q8_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q8OutputPanels,
+    ) -> Result<Tensor> {
+        self.matmul_q8_0_output_rows(lhs, &rhs.output_rows()?)
+    }
+
+    fn matmul_q8_panel_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&quantinfer_core::Q8OutputPanels],
+    ) -> Result<Vec<Tensor>> {
+        weights
+            .iter()
+            .map(|w| self.matmul_q8_panels(lhs, w))
+            .collect()
+    }
+
     /// Opt in to exact BF16 panels for shared embeddings and output heads.
     fn supports_tied_bf16(&self) -> bool {
         false

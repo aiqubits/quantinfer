@@ -5,5 +5,6 @@ mod loader;
 
 pub(crate) use layout::{
     load_compact_float, load_ggml_linear, load_ggml_matrix, load_ggml_packed_q4,
+    load_ggml_q8_panels,
 };
 pub(crate) use loader::load_ggml_as_float;

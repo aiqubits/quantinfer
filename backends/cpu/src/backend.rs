@@ -10,6 +10,7 @@ use super::config::CpuScalar;
 
 thread_local! {
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
+    static Q8_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static LORA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -31,6 +32,17 @@ impl CpuScalar {
         let mut counts = INTEGER_PROJECTIONS.get();
         counts[index] = counts[index].wrapping_add(1);
         INTEGER_PROJECTIONS.set(counts);
+    }
+
+    /// Number of completed W8A8 output projections using VNNI panels.
+    pub fn q8_panel_calls() -> u64 {
+        Q8_PANELS.get()
+    }
+
+    #[cfg(feature = "simd")]
+    fn q8_panel_kernel(&self) -> Option<quantinfer_backend_cpu_simd::PanelKernel<8>> {
+        self.integer_dot?;
+        quantinfer_backend_cpu_simd::PanelKernel::select_q8(self.float_isa()?)
     }
 
     /// Adapter rows completed without materializing a full output delta.
@@ -242,6 +254,43 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_q8_panels(&self) -> bool {
+        self.q8_panel_kernel().is_some()
+    }
+
+    #[cfg(feature = "simd")]
+    fn matmul_q8_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q8OutputPanels,
+    ) -> Result<Tensor> {
+        Ok(self
+            .matmul_q8_panel_group(lhs, &[rhs])?
+            .pop()
+            .expect("one panel projection"))
+    }
+
+    #[cfg(feature = "simd")]
+    fn matmul_q8_panel_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&quantinfer_core::Q8OutputPanels],
+    ) -> Result<Vec<Tensor>> {
+        let Some(kernel) = self.q8_panel_kernel() else {
+            return weights
+                .iter()
+                .map(|w| self.matmul_q8_0_output_rows(lhs, &w.output_rows()?))
+                .collect();
+        };
+        let out = self.project_panels(lhs, weights, kernel)?;
+        Q8_PANELS.set(Q8_PANELS.get().wrapping_add(out.len() as u64));
+        for _ in &out {
+            Self::record_integer(3);
+        }
+        Ok(out)
+    }
+
+    #[cfg(feature = "simd")]
     fn gqa_decode(
         &self,
         input: quantinfer_kernel::GqaPrefill<'_>,
@@ -392,6 +441,7 @@ impl KernelBackend for CpuScalar {
                     rhs.blocks(),
                     quantinfer_backend_cpu_simd::ActivationQ8::quantize_blocks,
                     |x, w| dot.q8(x, w),
+                    |x, w| dot.q8_four(x, w),
                 )
                 .inspect(|_| Self::record_integer(3));
         }
@@ -668,6 +718,7 @@ impl KernelBackend for CpuScalar {
                     rhs.blocks(),
                     quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
                     |x, w| dot.q4(x, w),
+                    |x, w| dot.q4_four(x, w),
                 )
                 .inspect(|_| Self::record_integer(0));
         }
@@ -690,6 +741,7 @@ impl KernelBackend for CpuScalar {
                     rhs.blocks(),
                     quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
                     |x, w| dot.q5(x, w),
+                    |x, w| dot.q5_four(x, w),
                 )
                 .inspect(|_| Self::record_integer(1));
         }
@@ -712,6 +764,7 @@ impl KernelBackend for CpuScalar {
                     rhs.blocks(),
                     quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
                     |x, w| dot.q6(x, w),
+                    |x, w| dot.q6_four(x, w),
                 )
                 .inspect(|_| Self::record_integer(2));
         }

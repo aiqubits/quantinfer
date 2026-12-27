@@ -23,6 +23,7 @@ pub enum LinearWeight {
     PackedQ4_0(PackedQuantizedTensor4),
     PackedQ4_0OutputRows(PackedQuantizedTensor4),
     PanelsQ4_0(quantinfer_core::Q4OutputPanels),
+    PanelsQ8_0(quantinfer_core::Q8OutputPanels),
     Lut4OutputRows(quantinfer_kernel::Lut4Weights),
     Q4_K(QuantizedTensorQ4K),
     Q5_K(QuantizedTensorQ5K),
@@ -43,6 +44,7 @@ impl LinearWeight {
         match self {
             Self::CompactFloat { shape, .. } => shape,
             Self::PanelsQ4_0(p) => p.shape(),
+            Self::PanelsQ8_0(p) => p.shape(),
             Self::Lut4OutputRows(p) => p.logical_shape(),
             Self::F32(tensor) => tensor.shape(),
             Self::Q8_0(tensor) | Self::Q8_0OutputRows(tensor) => tensor.shape(),
@@ -59,7 +61,7 @@ impl LinearWeight {
         match self {
             Self::CompactFloat { dtype, .. } => *dtype,
             Self::F32(_) => DType::F32,
-            Self::Q8_0(_) | Self::Q8_0OutputRows(_) => DType::Q8_0,
+            Self::Q8_0(_) | Self::Q8_0OutputRows(_) | Self::PanelsQ8_0(_) => DType::Q8_0,
             Self::Q4_0(_)
             | Self::Q4_0OutputRows(_)
             | Self::PackedQ4_0(_)
@@ -88,17 +90,29 @@ impl LinearWeight {
             Self::Lora { base, .. } => base.as_ref(),
             _ => w,
         });
-        if bases.iter().all(|w| matches!(w, Self::PanelsQ4_0(_))) {
+        let grouped = if bases.iter().all(|w| matches!(w, Self::PanelsQ4_0(_))) {
             let panels = bases.map(|w| match w {
                 Self::PanelsQ4_0(p) => p,
                 _ => unreachable!(),
             });
-            let mut outputs: [Tensor; N] =
-                timed(group, || backend.matmul_q4_panel_group(input, &panels))?
-                    .try_into()
-                    .map_err(|_| {
-                        RuntimeError::InvalidInput("incorrect projection group size".into())
-                    })?;
+            Some(timed(group, || {
+                backend.matmul_q4_panel_group(input, &panels)
+            })?)
+        } else if bases.iter().all(|w| matches!(w, Self::PanelsQ8_0(_))) {
+            let panels = bases.map(|w| match w {
+                Self::PanelsQ8_0(p) => p,
+                _ => unreachable!(),
+            });
+            Some(timed(group, || {
+                backend.matmul_q8_panel_group(input, &panels)
+            })?)
+        } else {
+            None
+        };
+        if let Some(grouped) = grouped {
+            let mut outputs: [Tensor; N] = grouped.try_into().map_err(|_| {
+                RuntimeError::InvalidInput("incorrect projection group size".into())
+            })?;
             for (w, output) in weights.into_iter().zip(&mut outputs) {
                 if let Self::Lora { projection, .. } = w {
                     timed("lora_delta", || {
@@ -144,6 +158,7 @@ impl LinearWeight {
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
             Self::PackedQ4_0(weight) => Ok(backend.matmul_q4_0_packed(input, weight)?),
             Self::PanelsQ4_0(p) => Ok(backend.matmul_q4_panels(input, p)?),
+            Self::PanelsQ8_0(p) => Ok(backend.matmul_q8_panels(input, p)?),
             Self::Lut4OutputRows(p) => Ok(backend.matmul_lut4(input, p)?),
             Self::PackedQ4_0OutputRows(weight) => {
                 Ok(backend.matmul_q4_0_packed_output_rows(input, weight)?)
@@ -199,8 +214,13 @@ pub(crate) fn load_linear_for_backend(
         };
     }
     if reader.uses_ggml_output_rows()? {
+        if info.dtype == GgmlType::Q8_0
+            && backend.supports_q8_panels()
+            && matches!(info.shape.as_slice(),[_,n] if n.is_multiple_of(16))
+        {
+            return crate::ggml::load_ggml_q8_panels(reader, name, rope_heads);
+        }
         let loaded = crate::ggml::load_ggml_linear(reader, name, rope_heads)?;
-        // GGML rotary row reordering must happen before transposing bit planes.
         if backend.supports_lut4() {
             if let LinearWeight::Q4_0OutputRows(w) = &loaded {
                 return Ok(LinearWeight::Lut4OutputRows(

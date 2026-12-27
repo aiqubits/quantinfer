@@ -398,6 +398,17 @@ TTFT and peak RSS (at most 105%). Profile fields `packed_q4_decode` and
 `shared_f32_decode` record actual calls during decode, overriding the general
 layout kernels in `matmul_dispatch` for those operations.
 
+For GGML Q8_0 with `--integer-activations`, `ggml_q8_prefill` and
+`ggml_q8_decode` report actual 16-channel AVX-512 VNNI projections. On
+Qwen3-0.6B the benchmark checks both phases against the corresponding Q8_0
+integer totals. Output tails, AVX2 and hosts without VNNI retain the output-row
+kernel. Run `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib w8_panel_probe -- --ignored --nocapture --test-threads=1`
+to compare both layouts with identical inputs and activation quantization.
+
+`cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib integer_tile_probe -- --ignored --nocapture --test-threads=1`
+compares four independent AVX2 dot products with a four-row tile on identical
+Q4_K, Q5_K, Q6_K and Q8_0 blocks. Both paths use the same quantized inputs.
+
 ### Measured Qwen3-0.6B native Q4_0 decode throughput
 
 Each column gives the ratio of candidate to baseline median tokens/s from

@@ -465,3 +465,47 @@ fn independent_head_probe() {
         measures.map(|m| m[4])
     );
 }
+
+#[test]
+fn w8_panels_follow_ggml_rotary_permutation_and_skip_tail_and_native() {
+    let strict = CpuScalar::with_config(quantinfer_backend_cpu::CpuRuntimeConfig::default());
+    let Ok(integer) = CpuScalar::with_config(quantinfer_backend_cpu::CpuRuntimeConfig::default())
+        .with_integer_activations()
+    else {
+        return;
+    };
+    for n in [16, 17, 48] {
+        let k = 64;
+        let values: Vec<_> = (0..k * n)
+            .map(|i| ((i * 17 % 71) as f32 - 30.) / 13.)
+            .collect();
+        let heads = if n % 16 == 0 { Some(2) } else { None };
+        let (reader, _) = fixture(DType::Q8_0, &[k, n], &values, true, true);
+        let raw = load_linear_for_backend(&reader, "weight", &strict, heads).unwrap();
+        assert!(matches!(raw, LinearWeight::Q8_0OutputRows(_)));
+        let prepared = load_linear_for_backend(&reader, "weight", &integer, heads).unwrap();
+        assert_eq!(
+            matches!(prepared, LinearWeight::PanelsQ8_0(_)),
+            integer.supports_q8_panels() && n % 16 == 0
+        );
+        assert_eq!(prepared.dtype(), DType::Q8_0);
+        assert_eq!(prepared.shape(), raw.shape());
+        let x = Tensor::from_f32(vec![5, k], values[..5 * k].to_vec()).unwrap();
+        let expected = raw.matmul(&integer, &x).unwrap();
+        assert_eq!(prepared.matmul(&integer, &x).unwrap(), expected);
+        let outputs = LinearWeight::project_group(
+            &integer,
+            &x,
+            [&prepared, &prepared],
+            "gate_up",
+            ["gate", "up"],
+        )
+        .unwrap();
+        assert_eq!(outputs, [expected.clone(), expected]);
+        let (native, _) = fixture(DType::Q8_0, &[k, n], &values, false, false);
+        assert!(matches!(
+            load_linear_for_backend(&native, "weight", &integer, None).unwrap(),
+            LinearWeight::Q8_0(_)
+        ));
+    }
+}

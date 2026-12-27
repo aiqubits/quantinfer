@@ -282,6 +282,30 @@ impl CpuScalar {
         lhs: &Tensor,
         weights: &[&quantinfer_core::Q4OutputPanels],
     ) -> Result<Vec<Tensor>> {
+        let Some(kernel) = self.panel_kernel() else {
+            return weights
+                .iter()
+                .map(|w| self.matmul_packed_q4(lhs, &w.output_rows()?, true))
+                .collect();
+        };
+        let outputs = self.project_panels(lhs, weights, kernel)?;
+        let (strict, vnni) = GGML_PANELS.get();
+        let n = outputs.len() as u64;
+        GGML_PANELS.set(if self.q8_dot.is_none() {
+            (strict.wrapping_add(n), vnni)
+        } else {
+            (strict, vnni.wrapping_add(n))
+        });
+        Ok(outputs)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn project_panels<const G: usize>(
+        &self,
+        lhs: &Tensor,
+        weights: &[&quantinfer_core::OutputPanels<G>],
+        kernel: quantinfer_backend_cpu_simd::PanelKernel<G>,
+    ) -> Result<Vec<Tensor>> {
         if weights.is_empty() {
             return Ok(vec![]);
         }
@@ -291,7 +315,7 @@ impl CpuScalar {
             let shape = weight.shape().dims();
             if shape[0] != inner {
                 return Err(KernelError::InvalidInput(
-                    "Q4 panel dimensions do not align".into(),
+                    "projection panel dimensions do not align".into(),
                 ));
             }
             let elements = rows.checked_mul(shape[1]).ok_or_else(|| {
@@ -299,14 +323,8 @@ impl CpuScalar {
             })?;
             work = work.saturating_add(elements.saturating_mul(inner));
         }
-        let Some(kernel) = self.panel_kernel() else {
-            return weights
-                .iter()
-                .map(|w| self.matmul_packed_q4(lhs, &w.output_rows()?, true))
-                .collect();
-        };
         let left = self.f32_values(lhs, "lhs")?;
-        let activations = if self.q8_dot.is_some() {
+        let activations = if kernel.quantizes_input() {
             self.quantize_q8(left)?
         } else {
             vec![]
@@ -317,7 +335,7 @@ impl CpuScalar {
         let tile = kernel.tile_rows(rows, threads);
         // The pool and quantized inputs are shared across all projections.
         // Group and output partitioning both run inside the bounded pool.
-        let project = |&weight: &&quantinfer_core::Q4OutputPanels| -> Result<Tensor> {
+        let project = |&weight: &&quantinfer_core::OutputPanels<G>| -> Result<Tensor> {
             let columns = weight.shape().dims()[1];
             let panels = weight.panels();
             let mut result = vec![0.; rows * columns];
@@ -368,13 +386,6 @@ impl CpuScalar {
         } else {
             weights.iter().map(project).collect::<Result<Vec<_>>>()?
         };
-        let (strict, vnni) = GGML_PANELS.get();
-        let n = outputs.len() as u64;
-        GGML_PANELS.set(if self.q8_dot.is_none() {
-            (strict.wrapping_add(n), vnni)
-        } else {
-            (strict, vnni.wrapping_add(n))
-        });
         Ok(outputs)
     }
 
@@ -865,6 +876,7 @@ impl CpuScalar {
         weights: &[W],
         quantize: impl FnOnce(quantinfer_backend_cpu_simd::SimdIsa, &[[f32; BLOCK]]) -> Option<Vec<A>>,
         dot: impl Fn(&[A], &[W]) -> f32 + Sync,
+        four: impl Fn(&[A], &[W]) -> [f32; 4] + Sync,
     ) -> Result<Tensor> {
         let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
         let invalid = || KernelError::InvalidInput("invalid integer projection dimensions".into());
@@ -887,6 +899,45 @@ impl CpuScalar {
             .ok_or_else(|| {
                 KernelError::InvalidInput("invalid or unrepresentable integer activation".into())
             })?;
+        // Keep the column-parallel path for decode and short requests.
+        // Otherwise share each packed weight block across four input rows.
+        let threads = self.effective_threads();
+        if rows / 4 >= threads {
+            let elements = rows.checked_mul(outputs).ok_or_else(invalid)?;
+            let mut result = vec![0.; elements];
+            let compute = |(tile, dst): (usize, &mut [f32])| {
+                let first = tile * 4 * stride;
+                let count = dst.len() / outputs;
+                let input = &x[first..first + count * stride];
+                if count == 4 {
+                    for (col, w) in weights.chunks_exact(stride).enumerate() {
+                        for (r, value) in four(input, w).into_iter().enumerate() {
+                            dst[r * outputs + col] = value;
+                        }
+                    }
+                } else {
+                    for (row, out) in input
+                        .chunks_exact(stride)
+                        .zip(dst.chunks_exact_mut(outputs))
+                    {
+                        for (value, w) in out.iter_mut().zip(weights.chunks_exact(stride)) {
+                            *value = dot(row, w);
+                        }
+                    }
+                }
+            };
+            if threads > 1 && elements.saturating_mul(inner) >= 32768 {
+                Self::pool_for(threads)?.install(|| {
+                    result
+                        .par_chunks_mut(4 * outputs)
+                        .enumerate()
+                        .for_each(compute);
+                });
+            } else {
+                result.chunks_mut(4 * outputs).enumerate().for_each(compute);
+            }
+            return Ok(Tensor::from_f32(vec![rows, outputs], result)?);
+        }
         self.map_outputs(rows, inner, outputs, |row, col| {
             Ok(dot(
                 &x[row * stride..(row + 1) * stride],

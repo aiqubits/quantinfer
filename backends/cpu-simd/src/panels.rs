@@ -2,12 +2,17 @@
 //! The strict kernel matches the 16,8,4,2,1 tree of QuantizedDot. VNNI only
 //! runs for explicitly quantized inputs and corrects unsigned Q4 zero points.
 use super::{ActivationQ8, SimdIsa};
+use quantinfer_core::OutputPanel;
+#[cfg(any(test, target_arch = "x86_64"))]
 use quantinfer_core::Q4Panel;
+#[cfg(target_arch = "x86_64")]
+use quantinfer_core::Q8Panel;
 
-type Kernel = unsafe fn(&[f32], &[ActivationQ8], &[Q4Panel], &mut [f32], usize);
+type Kernel<const GROUPS: usize> =
+    unsafe fn(&[f32], &[ActivationQ8], &[OutputPanel<GROUPS>], &mut [f32], usize);
 #[derive(Clone, Copy)]
-pub struct PanelKernel {
-    run: Kernel,
+pub struct PanelKernel<const GROUPS: usize = 4> {
+    run: Kernel<GROUPS>,
     quantized: bool,
     pub lanes: usize,
 }
@@ -17,7 +22,7 @@ impl PanelKernel {
         #[cfg(target_arch = "x86_64")]
         if isa != SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
             let wide = isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f");
-            let (run, lanes): (Kernel, _) = if quantized {
+            let (run, lanes): (Kernel<4>, _) = if quantized {
                 if wide && std::arch::is_x86_feature_detected!("avx512vnni") {
                     (x86::dot512, 16)
                 } else if std::arch::is_x86_feature_detected!("avxvnni") {
@@ -39,6 +44,30 @@ impl PanelKernel {
         let _ = (isa, quantized);
         None
     }
+}
+
+impl PanelKernel<8> {
+    pub fn select_q8(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512
+            && std::arch::is_x86_feature_detected!("avx512f")
+            && std::arch::is_x86_feature_detected!("avx512vnni")
+        {
+            return Some(Self {
+                run: x86::q8,
+                quantized: true,
+                lanes: 16,
+            });
+        }
+        let _ = isa;
+        None
+    }
+}
+
+impl<const GROUPS: usize> PanelKernel<GROUPS> {
+    pub fn quantizes_input(&self) -> bool {
+        self.quantized
+    }
 
     /// Number of input rows that can share one panel traversal without
     /// reducing the number of independent row tiles below the thread count.
@@ -55,7 +84,7 @@ impl PanelKernel {
         &self,
         x: &[f32],
         a: &[ActivationQ8],
-        panels: &[Q4Panel],
+        panels: &[OutputPanel<GROUPS>],
         dst: &mut [f32],
         rows: usize,
     ) {
@@ -83,6 +112,64 @@ impl PanelKernel {
 mod x86 {
     use super::*;
     use std::arch::x86_64::*;
+
+    #[target_feature(enable = "avx512f,avx512vnni")]
+    pub(super) fn q8(
+        _x: &[f32],
+        a: &[ActivationQ8],
+        panels: &[Q8Panel],
+        dst: &mut [f32],
+        rows: usize,
+    ) {
+        #[target_feature(enable = "avx512f,avx512vnni")]
+        fn tile<const M: usize>(a: &[ActivationQ8], panels: &[Q8Panel], dst: &mut [f32]) {
+            let columns = dst.len() / M;
+            let blocks = a.len() / M;
+            for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+                let mut sums = [_mm512_setzero_ps(); M];
+                for (k, w) in weights.iter().enumerate() {
+                    // The W8 panel stores w+128. Subtract 128 * sum(a)
+                    // using the existing 8 * sum(a) Q4 zero-point correction.
+                    // The integer chain stays within 32 * 127 * (255 + 128).
+                    let mut acc: [__m512i; M] = std::array::from_fn(|r| {
+                        _mm512_set1_epi32(-16 * a[r * blocks + k].correction)
+                    });
+                    for (g, bytes) in w.groups.iter().enumerate() {
+                        // SAFETY: a weight group is exactly sixteen dwords.
+                        let packed = unsafe { _mm512_loadu_si512(bytes.as_ptr().cast()) };
+                        for (r, value) in acc.iter_mut().enumerate() {
+                            let word = a[r * blocks + k].bytes.as_chunks::<4>().0[g];
+                            let x = _mm512_set1_epi32(i32::from_le_bytes(word.map(|v| v as u8)));
+                            *value = _mm512_dpbusd_epi32(*value, packed, x);
+                        }
+                    }
+                    // SAFETY: scales has one value per output lane.
+                    let scales = unsafe { _mm512_loadu_ps(w.scales.as_ptr()) };
+                    for r in 0..M {
+                        let factor = _mm512_mul_ps(_mm512_set1_ps(a[r * blocks + k].scale), scales);
+                        sums[r] = _mm512_add_ps(
+                            sums[r],
+                            _mm512_mul_ps(factor, _mm512_cvtepi32_ps(acc[r])),
+                        );
+                    }
+                }
+                for (r, &sum) in sums.iter().enumerate() {
+                    // SAFETY: apply checked M complete output rows and panel count.
+                    unsafe {
+                        _mm512_storeu_ps(dst.as_mut_ptr().add(r * columns + group * 16), sum)
+                    };
+                }
+            }
+        }
+        match rows {
+            1 => tile::<1>(a, panels, dst),
+            2 => tile::<2>(a, panels, dst),
+            3 => tile::<3>(a, panels, dst),
+            4 => tile::<4>(a, panels, dst),
+            8 => tile::<8>(a, panels, dst),
+            _ => unreachable!(),
+        }
+    }
 
     macro_rules! strict {
         ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$seti:ident,

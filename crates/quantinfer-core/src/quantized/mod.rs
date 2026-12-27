@@ -3,8 +3,8 @@
 mod descriptor;
 mod k;
 mod packed_q4;
-mod panel_q4;
-pub use panel_q4::{Q4OutputPanels, Q4Panel};
+mod panels;
+pub use panels::{OutputPanel, OutputPanels, Q4OutputPanels, Q4Panel, Q8OutputPanels, Q8Panel};
 mod q4;
 mod q8;
 

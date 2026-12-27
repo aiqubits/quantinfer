@@ -76,6 +76,12 @@ def verify_dispatch(cpu, dynamic, integer_dtype=None, *, online_rows=0):
                 raise ValueError(f'expected {integer_dtype} integer projections in {phase}')
         elif any(calls.values()):
             raise ValueError(f'unexpected integer projections in {phase}')
+        if any(f'ggml_q8_{key}' in cpu for key in ('prefill', 'decode')):
+            panels = cpu.get(f'ggml_q8_{phase}', {})
+            if (integer_dtype != 'q8_0' or cpu.get('effective_isa') != 'Avx512'
+                    or panels.get('isa') != 'Avx512' or panels.get('output_channels') != 16
+                    or panels.get('vnni_calls') != calls.get('q8_0')):
+                raise ValueError(f'incomplete W8A8 VNNI panel coverage in {phase}')
         counters = cpu.get(f'ggml_q4_{phase}', {})
         if dynamic and (counters.get('vnni_calls', 0) <= 0 or counters.get('strict_calls', 0)):
             raise ValueError(f'expected dynamic VNNI projections in {phase}')

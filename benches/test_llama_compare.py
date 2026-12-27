@@ -130,6 +130,26 @@ class IntegerEvidenceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         verify_dispatch({**cpu, f'integer_{phase}': counts}, False, dtype)
 
+    def test_w8_panel_counts_cover_both_phases_or_use_row_fallback(self):
+        from llama_compare import verify_dispatch
+
+        cpu = dict(effective_isa='Avx2', integer_prefill={'q8_0': 196}, integer_decode={'q8_0': 1568})
+        verify_dispatch(cpu, False, 'q8_0')
+        panel = dict(isa='Avx512', output_channels=16)
+        cpu.update(ggml_q8_prefill=dict(panel, vnni_calls=196), ggml_q8_decode=dict(panel, vnni_calls=1568))
+        with self.assertRaises(ValueError):
+            verify_dispatch(cpu, False, 'q8_0')
+        cpu['effective_isa'] = 'Avx512'
+        verify_dispatch(cpu, False, 'q8_0')
+        for phase in ('prefill', 'decode'):
+            key = f'ggml_q8_{phase}'
+            missing = cpu.copy()
+            del missing[key]
+            with self.assertRaises(ValueError):
+                verify_dispatch(missing, False, 'q8_0')
+            with self.assertRaises(ValueError):
+                verify_dispatch({**cpu, key: dict(panel, vnni_calls=1)}, False, 'q8_0')
+
     def test_no_reuse_across_files_commits_or_formats(self):
         import json
         import tempfile
