@@ -470,6 +470,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut first_token_at = None;
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_amx = cpu_execution
+        .as_ref()
+        .map(|_| quantinfer::cpu::CpuScalar::amx_panels());
     let before_tiles = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::packed_q4_tile_count());
@@ -494,6 +497,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
+    if let (Some(report), Some(before)) = (&mut cpu_execution, before_amx) {
+        let panels = quantinfer::cpu::CpuScalar::amx_panels().wrapping_sub(before);
+        if panels > 0 {
+            report["amx_prefill"] = serde_json::json!({
+                "kernel": "amx_int8_q4_0_q8_16x16x32", "panels": panels
+            });
+        }
+    }
     let prefill_tiles = before_tiles
         .map(|start| quantinfer::cpu::CpuScalar::packed_q4_tile_count().wrapping_sub(start));
     let gqa_rows =

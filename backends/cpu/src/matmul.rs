@@ -37,12 +37,18 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static F32_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_TILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl CpuScalar {
+    /// Number of complete 16-row AMX panels on this submitting thread.
+    pub fn amx_panels() -> u64 {
+        AMX_PANELS.get()
+    }
+
     /// Successful single-row SIMD calls (native Q4, shared F32).
     pub fn gemv_calls() -> (u64, u64) {
         (Q4_GEMV.get(), F32_GEMV.get())
@@ -182,6 +188,37 @@ impl CpuScalar {
                     .ok_or_else(|| {
                         KernelError::InvalidInput("invalid or unrepresentable Q8 activation".into())
                     })?;
+                #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+                if rows >= 16
+                    && rows.is_multiple_of(16)
+                    && columns > 0
+                    && columns.is_multiple_of(16)
+                {
+                    let elements = rows.checked_mul(columns).ok_or_else(|| {
+                        KernelError::InvalidInput("matmul output size overflows usize".into())
+                    })?;
+                    let mut result = vec![0.; elements];
+                    let panel = |(tile, dst): (usize, &mut [f32])| {
+                        let start = tile * 16 * row_blocks;
+                        quantinfer_backend_cpu_simd::amx_panel(
+                            &activations[start..start + 16 * row_blocks],
+                            blocks,
+                            dst,
+                        )
+                    };
+                    let complete = if rows > 16 && self.effective_threads() > 1 {
+                        self.worker_pool()?
+                            .install(|| result.par_chunks_mut(16 * columns).enumerate().all(panel))
+                    } else {
+                        result.chunks_mut(16 * columns).enumerate().all(panel)
+                    };
+                    if complete {
+                        AMX_PANELS.set(AMX_PANELS.get().wrapping_add((rows / 16) as u64));
+                        return Ok(Tensor::from_f32(vec![rows, columns], result)?);
+                    }
+                    // A worker lacked tile permission. Discard any partial output
+                    // and use the same quantized blocks for the full VNNI call.
+                }
                 return self.map_outputs(rows, inner, columns, |row, col| {
                     Ok(dot.apply(
                         &activations[row * row_blocks..(row + 1) * row_blocks],

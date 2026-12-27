@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+amx = ["simd", "quantinfer-backend-cpu-simd/amx"]
 simd = ["dep:quantinfer-backend-cpu-simd"]
 
 [dependencies]

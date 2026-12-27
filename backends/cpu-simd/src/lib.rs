@@ -2,6 +2,11 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+#[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+mod amx;
+#[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+pub use amx::amx_panel;
+
 mod decode;
 pub use decode::GqaDecode;
 

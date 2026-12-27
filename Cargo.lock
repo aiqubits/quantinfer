@@ -2083,6 +2083,7 @@ dependencies = [
 name = "quantinfer-backend-cpu-simd"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "half",
  "quantinfer-core",
 ]

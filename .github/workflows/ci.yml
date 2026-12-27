@@ -206,6 +206,12 @@ jobs:
           else
             grep -Fx 'verified Avx2' simd.log
           fi
+      - name: Verify AMX integer tiles and fallback on Linux x86-64
+        if: runner.os == 'Linux' && runner.arch == 'X64'
+        run: |
+          cargo test --release --locked -p quantinfer-backend-cpu-simd --features amx --lib amx::tests::
+          cargo test --release --locked -p quantinfer-backend-cpu --features amx --lib dynamic_q8
+          cargo check --locked -p quantinfer-cli --features cpu-amx
       - name: Compare causal prefill, scalar tails and F16 KV bit for bit
         run: |
           cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd \

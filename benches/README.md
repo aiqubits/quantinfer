@@ -454,3 +454,19 @@ activation sum. This changes logits. Run the separate public quality check
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_only=true` to
 measure perplexity and PIQA against the independent F32 reference. A runner
 without VNNI cannot satisfy this check.
+
+### Experimental Linux AMX prefill
+
+Build with `cargo build --release --locked -p quantinfer-cli --features cpu-amx`
+on Linux x86-64 using a C compiler with AMX intrinsics. The same explicit
+`--q4-activation-q8` flag and VNNI requirements apply. This feature adds an
+AMX-INT8 kernel for complete 16-row by 16-output panels of GGML Q4_0.
+Each 32-element dot product uses signed Q8 activations, unsigned weight
+codes and the same correction and per-block scales as VNNI.
+
+Workers check CPUID and request Linux XTILEDATA permission before using
+tiles. A missing capability or permission, an unaligned matrix or single-row
+decode uses VNNI. Only completed AMX prefill panels count toward
+`cpu_execution.amx_prefill.panels` in the profile report. The regular build
+has no AMX C dependency. Validate both output parity and throughput on the
+target server before enabling this experimental build for production.

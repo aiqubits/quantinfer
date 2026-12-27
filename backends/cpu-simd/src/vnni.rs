@@ -5,9 +5,9 @@ use quantinfer_core::PackedQ4_0Block;
 
 #[derive(Clone, Debug)]
 pub struct ActivationQ8 {
-    bytes: [i8; 32],
-    correction: i32,
-    scale: f32,
+    pub(crate) bytes: [i8; 32],
+    pub(crate) correction: i32,
+    pub(crate) scale: f32,
 }
 
 impl ActivationQ8 {
