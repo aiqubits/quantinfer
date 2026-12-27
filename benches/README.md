@@ -284,3 +284,35 @@ storage caches or remove system load. These measurements compare the supplied
 artifacts and current reader implementations; they do not establish an
 intrinsic format speed advantage. Without paths the command remains an
 in-memory synthetic smoke measurement, labelled `synthetic_memory`.
+
+### Q4 prefill candidate pair
+
+The **Qwen3 Q4 prefill pair** workflow measures the dedicated
+`codex/qwen3-q4-prefill` branch against the main commit present at checkout.
+Manual runs take an explicit ancestor SHA. Use the final candidate SHA and
+check that the paired base still matches main before merging. This comparison
+is separate from the 15-artifact matrix against the fixed historical baseline.
+
+For native row-major resident packed Q4_0, the x86 CPU backend shares decoded
+weights across four input rows. Each output accumulates in input-channel order.
+AVX2 processes two groups of eight packed bytes and AVX512 handles all sixteen.
+Single-row decode and incomplete groups keep the previous update. Output-row
+weights, non-aligned widths and other ISAs keep their original dispatch.
+CPU profiles include `cpu_execution.packed_q4_prefill` only when at least one
+4x32 tile ran. Its tile count covers all completed projection tiles during
+prefill, measured on the calling thread outside the worker loops.
+
+The pair uses two physical cores and the original sampler with
+`--only q4_0-single-none --long-context`. It requires all five workloads
+and all stability, token, resource and timing checks. The additional gate
+requires the ratio of candidate to base 2,048-token median TTFT to be at
+most 0.85. The same probe source built against each revision replays the
+three two-thread prompts on the verified QIF. Digests cover the returned
+prefill logits, eight decode outputs and both full KV arrays per layer.
+The profile advances the last token for the fixed workload.
+
+After downloading the unmodified check artifact, recompute at its candidate
+revision with `python3 benches/q4_prefill.py paired --reference BASE_SHA
+--current CANDIDATE_SHA`. Inspect `build.sha256` for binary identities.
+Review unsuccessful runs with their original samples. No speed is implied for
+other hosts, formats, thread counts or end-to-end HTTP requests.
