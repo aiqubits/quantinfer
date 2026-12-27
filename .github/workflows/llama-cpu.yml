@@ -1,0 +1,56 @@
+name: Qwen3 same-GGUF CPU comparison
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ggml-org/llama.cpp
+          ref: 0ec4027a2a0183de87c007069adddc06e665f7de
+          path: vendor/llama.cpp
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - name: Build both CPU executables
+        run: |
+          set -euo pipefail
+          src=vendor/llama.cpp
+          out="$RUNNER_TEMP/llama"
+          cmake -S "$src" -B "$out" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON \
+            -DGGML_CUDA=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_BUILD_TOOLS=OFF
+          cmake --build "$out" --target llama --parallel 2
+          c++ -O3 -std=c++17 -Wall -Wextra -Werror -I"$src/include" -I"$src/ggml/include" \
+            benches/llama_cpu_probe.cpp -L"$out/bin" -Wl,-rpath,"$out/bin" -lllama -o "$out/probe"
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
+      - name: Convert once and run interleaved CPU pairs
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > qwen3.sha256
+          while read -r _ file; do
+            curl --fail --location --retry 3 --output "$file" "$url/${file#qwen3/}"
+          done < qwen3.sha256
+          sha256sum --check qwen3.sha256
+          target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
+            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json \
+            --quantize q4_0 --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 --output model.gguf
+          python3 benches/llama_compare.py --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \
+            --cli target/release/quantinfer-cli --output results
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: qwen3-llama-cpu
+          path: |
+            qwen3.sha256
+            results/

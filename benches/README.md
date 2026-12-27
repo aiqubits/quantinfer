@@ -423,3 +423,16 @@ the linear projections, RMSNorm, Q/K rotation, KV append, attention,
 activation, residual and output head. They omit sampling, embedding, table
 construction and other overhead. Run this separately from acceptance pairs
 so timing instrumentation never affects the baseline.
+
+### Same-file CPU comparison with llama.cpp
+
+Dispatch `gh workflow run llama-cpu.yml --ref main`. This builds the pinned
+GGUF interop revision's C API, verifies the Qwen3-0.6B source hashes and
+converts one GGML-layout Q4_0 GGUF. The two executables receive identical
+integer prompts, CPU affinity, thread counts, F32 KV, chunk size 128,
+greedy sampling and fixed output lengths. A warmup pair precedes three
+alternating measurements per case. Loading and tokenization are excluded.
+The comparison artifact records per-process timings, IDs, the first different
+generated token, hashes, spread and CPU steal. Inspect the differing suffixes
+before comparing decode throughput. Native QIF has a different block layout.
+There is no cross-runtime quality or ranking gate.
