@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod packed_q4;
+pub use packed_q4::PackedQ4Rows;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SimdIsa {
     Avx2,

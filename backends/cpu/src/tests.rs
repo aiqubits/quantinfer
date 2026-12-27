@@ -1056,3 +1056,67 @@ fn threaded_q8_matmul_matches_scalar_reference() {
     .unwrap();
     assert_eq!(threaded.as_f32().unwrap(), scalar.as_f32().unwrap());
 }
+
+#[test]
+fn native_packed_q4_tiles_match_every_scalar_bit_and_report_only_full_tiles() {
+    use quantinfer_core::{PackedQ4_0Block, PackedQuantizedTensor4};
+
+    for (inner, columns) in [(32, 33), (65, 32), (128, 96), (32, 1024)] {
+        let blocks = (0..inner * columns / 32)
+            .map(|i| PackedQ4_0Block {
+                scale: [0.0, -0.0, 0.0625, -0.103, 1.0 / 65536.0, -12.0][i % 6],
+                values: std::array::from_fn(|j| ((i * 17 + j * 29) & 255) as u8),
+            })
+            .collect();
+        let weight = PackedQuantizedTensor4::from_blocks(vec![inner, columns], blocks).unwrap();
+        for rows in [1, 2, 3, 4, 5, 6, 7, 8, 17, 26, 128] {
+            let input = Tensor::from_f32(
+                vec![rows, inner],
+                (0..rows * inner)
+                    .map(|i| match i % 17 {
+                        0 => -0.0,
+                        1 => 1.0,
+                        2 => 2.0_f32.powi(-25),
+                        3 => -1.0,
+                        _ => ((i * 53 % 173) as f32 - 86.) / 19.,
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            let expected = CpuScalar::new()
+                .matmul_q4_0_packed(&input, &weight)
+                .unwrap();
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512, CpuIsa::Neon] {
+                for threads in [1, 2, 4] {
+                    let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                        isa,
+                        threads,
+                        workspace_reuse: true,
+                    });
+                    let before = CpuScalar::packed_q4_tile_count();
+                    let actual = backend.matmul_q4_0_packed(&input, &weight).unwrap();
+                    let count = CpuScalar::packed_q4_tile_count().wrapping_sub(before);
+                    let tiled = matches!(isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
+                        && columns % 32 == 0;
+                    assert_eq!(
+                        count,
+                        if tiled {
+                            (rows / 4 * (columns / 32)) as u64
+                        } else {
+                            0
+                        }
+                    );
+                    assert!(
+                        actual
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .map(|x| x.to_bits())
+                            .eq(expected.as_f32().unwrap().iter().map(|x| x.to_bits())),
+                        "{isa:?} t{threads} {rows}x{inner}x{columns}"
+                    );
+                }
+            }
+        }
+    }
+}
