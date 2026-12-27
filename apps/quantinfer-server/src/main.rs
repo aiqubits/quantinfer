@@ -47,6 +47,9 @@ fn main() {
 
 #[tokio::main]
 async fn run(settings: Settings) -> Result<(), String> {
+    if settings.kv_storage == quantinfer::runtime::KvStorage::Q8_0 {
+        eprintln!("warning: experimental Q8_0 KV failed Qwen3 logit and PIQA quality checks. Use the default F32 KV for validated accuracy.");
+    }
     let listener = TcpListener::bind(&settings.bind)
         .await
         .map_err(|error| format!("cannot bind {}: {error}", settings.bind))?;

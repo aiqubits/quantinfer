@@ -141,7 +141,10 @@ impl KvValues {
             Self::Paged(p) => p.extend(values),
             Self::Q8_0(v) => {
                 for chunk in values.as_chunks::<BLOCK>().0 {
-                    v.push(quantize_kv_block(chunk));
+                    v.push(
+                        quantinfer_quant::quantize_q8_0_block(chunk)
+                            .expect("both K and V validated before appending"),
+                    );
                 }
             }
             Self::F16(v) => {
@@ -222,81 +225,24 @@ fn decoded_blocks(blocks: &[Q8_0Block]) -> impl Iterator<Item = f32> + '_ {
         .flat_map(|block| block.values.map(|v| f32::from(v) * block.scale))
 }
 
-/// Compare the actual F32 reconstructions seen by attention. Accumulate in
-/// F64 to cover subnormals and values near f32::MAX without overflow.
-fn reconstruction_error(input: &[f32; BLOCK], block: &Q8_0Block) -> (f64, f64) {
-    let mut peak = 0.0f64;
-    let mut squared = 0.0;
-    for (&x, &q) in input.iter().zip(&block.values) {
-        let delta = f64::from(x) - f64::from(f32::from(q) * block.scale);
-        peak = peak.max(delta.abs());
-        squared += delta * delta;
-    }
-    (peak, squared)
-}
-
-// Reuse the native layout. Moving the peak down a few codes changes
-// rounding for the other entries without clipping the largest channel.
-// Only accept a strictly better worst error and a lower squared error
-// than the original block. Keep the lowest squared error among them.
-fn quantize_kv_block(input: &[f32; BLOCK]) -> Q8_0Block {
-    let mut best = quantinfer_quant::quantize_q8_0_block(input)
-        .expect("both K and V validated before appending");
-    let (bound, mut loss) = reconstruction_error(input, &best);
-    if loss == 0.0 {
-        return best;
-    }
-    let peak = input.iter().copied().map(f32::abs).fold(0.0, f32::max);
-    'trial: for limit in [126., 125., 124.] {
-        let scale = peak / limit;
-        if !scale.is_normal() || !(scale * limit).is_finite() {
-            continue;
-        }
-        // The largest magnitude maps to at most 126. A reciprocal plus
-        // signed half-step proposes codes, then actual rounded F32 products
-        // decide whether to keep them. Both error bounds are monotonic.
-        let inverse = scale.recip();
-        let mut values = [0; BLOCK];
-        let mut squared = 0.;
-        for (&v, q) in input.iter().zip(&mut values) {
-            *q = (v * inverse + 0.5f32.copysign(v)) as i8;
-            let delta = f64::from(v) - f64::from(f32::from(*q) * scale);
-            squared += delta * delta;
-            if delta.abs() >= bound || squared >= loss {
-                continue 'trial;
-            }
-        }
-        best = Q8_0Block { scale, values };
-        loss = squared;
-    }
-    best
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn kv_fitting_never_increases_peak_or_squared_reconstruction_error() {
-        let mut seed = 17u32;
-        let mut improved = 0;
-        for gain in [f32::from_bits(1), 1.0e-20, 1., 1.0e20, f32::MAX] {
-            for _ in 0..128 {
-                let input = std::array::from_fn(|_| {
-                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    (seed as i32 as f32 / 2147483648.0) * gain
-                });
-                let original = quantinfer_quant::quantize_q8_0_block(&input).unwrap();
-                let fitted = quantize_kv_block(&input);
-                let (a, b) = reconstruction_error(&input, &original);
-                let (x, y) = reconstruction_error(&input, &fitted);
-                assert!(x.is_finite() && y.is_finite() && x <= a && y <= b);
-                if original != fitted {
-                    assert!(x < a && y < b);
-                    improved += 1;
-                }
-            }
+    fn q8_cache_writes_the_native_blocks_even_at_extreme_scales() {
+        let mut cache = KvValues::new(KvStorage::Q8_0);
+        let mut expected = Vec::new();
+        for peak in [0., f32::from_bits(1), 1., 1000., f32::MAX] {
+            let values = std::array::from_fn(|i| (i as f32 / 16. - 1.) * peak);
+            cache.validate_append(&values).unwrap();
+            cache.extend_from_slice(&values);
+            expected.push(quantinfer_quant::quantize_q8_0_block(&values).unwrap());
         }
-        assert!(improved > 0);
+        assert!(cache.decoded().iter().all(|x| x.is_finite()));
+        let KvValues::Q8_0(blocks) = cache else {
+            unreachable!()
+        };
+        assert_eq!(blocks, expected);
     }
 }
