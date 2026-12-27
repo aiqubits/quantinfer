@@ -59,6 +59,14 @@ impl PanelKernel<8> {
                 lanes: 16,
             });
         }
+        #[cfg(target_arch = "x86_64")]
+        if isa != SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
+            return Some(Self {
+                run: x86::q8_avx2,
+                quantized: true,
+                lanes: 8,
+            });
+        }
         let _ = isa;
         None
     }
@@ -167,6 +175,77 @@ mod x86 {
             3 => tile::<3>(a, panels, dst),
             4 => tile::<4>(a, panels, dst),
             8 => tile::<8>(a, panels, dst),
+            _ => unreachable!(),
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn q8_avx2(
+        _x: &[f32],
+        a: &[ActivationQ8],
+        panels: &[Q8Panel],
+        dst: &mut [f32],
+        rows: usize,
+    ) {
+        #[target_feature(enable = "avx2")]
+        fn tile<const M: usize>(a: &[ActivationQ8], panels: &[Q8Panel], dst: &mut [f32]) {
+            let columns = dst.len() / M;
+            let blocks = a.len() / M;
+            for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+                let mut sums = [[_mm256_setzero_ps(); M]; 2];
+                for (k, w) in weights.iter().enumerate() {
+                    for (half, sums) in sums.iter_mut().enumerate() {
+                        let mut acc = [_mm256_setzero_si256(); M];
+                        for (g, bytes) in w.groups.iter().enumerate() {
+                            let chunk = &bytes.as_chunks::<32>().0[half];
+                            // SAFETY: this half contains eight complete four-byte groups.
+                            let biased = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
+                            // Undo the unsigned VNNI layout before transferring
+                            // signs. The worst pair is 2*128*127, within i16.
+                            let signed = _mm256_xor_si256(biased, _mm256_set1_epi8(-128));
+                            let mag = _mm256_abs_epi8(signed);
+                            for (r, value) in acc.iter_mut().enumerate() {
+                                let word = a[r * blocks + k].bytes.as_chunks::<4>().0[g];
+                                let x =
+                                    _mm256_set1_epi32(i32::from_le_bytes(word.map(|v| v as u8)));
+                                let pairs = _mm256_maddubs_epi16(mag, _mm256_sign_epi8(x, signed));
+                                *value = _mm256_add_epi32(
+                                    *value,
+                                    _mm256_madd_epi16(pairs, _mm256_set1_epi16(1)),
+                                );
+                            }
+                        }
+                        // SAFETY: the selected half contains eight output scales.
+                        let scales =
+                            unsafe { _mm256_loadu_ps(w.scales.as_chunks::<8>().0[half].as_ptr()) };
+                        for r in 0..M {
+                            let factor =
+                                _mm256_mul_ps(_mm256_set1_ps(a[r * blocks + k].scale), scales);
+                            sums[r] = _mm256_add_ps(
+                                sums[r],
+                                _mm256_mul_ps(factor, _mm256_cvtepi32_ps(acc[r])),
+                            );
+                        }
+                    }
+                }
+                for (half, sums) in sums.iter().enumerate() {
+                    for (r, &sum) in sums.iter().enumerate() {
+                        // SAFETY: apply checked M complete rows of sixteen-lane panels.
+                        unsafe {
+                            _mm256_storeu_ps(
+                                dst.as_mut_ptr().add(r * columns + group * 16 + half * 8),
+                                sum,
+                            )
+                        };
+                    }
+                }
+            }
+        }
+        match rows {
+            1 => tile::<1>(a, panels, dst),
+            2 => tile::<2>(a, panels, dst),
+            3 => tile::<3>(a, panels, dst),
+            4 => tile::<4>(a, panels, dst),
             _ => unreachable!(),
         }
     }

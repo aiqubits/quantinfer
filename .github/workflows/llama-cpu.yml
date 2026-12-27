@@ -83,6 +83,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check isolated HTTP benchmark cores before building
+        if: inputs.service_only
+        run: |
+          PYTHONPATH=benches python3 - <<'PY'
+          import os
+          from llama_service import placement
+          from workload import physical_cpus
+
+          cores = physical_cpus()
+          try:
+              service, driver = placement(os.environ["SERVICE_PROFILE"], cores)
+          except ValueError as error:
+              raise SystemExit(f"::error::{error}. Found {cores}. No HTTP pair was measured.")
+          print(f"Service CPUs {service}, load generator CPU {driver}")
+          PY
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ggml-org/llama.cpp

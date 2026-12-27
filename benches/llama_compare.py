@@ -89,7 +89,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
 
     # The pinned model has 28 layers with seven projections each. Profiled
     # CLI generation runs the last emitted token through the model as well.
-    w8_panels = any(f'ggml_q8_{phase}' in cpu for phase in ('prefill', 'decode'))
+    w8_panels = integer and dtype == 'q8_0'
+    w8_isa = cpu.get('ggml_q8_prefill', {}).get('isa')
     for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
         expected_calls = steps * 28 * 7
         if dtype == 'f32':
@@ -102,11 +103,17 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         if active != ({dtype: expected_calls} if integer else {}):
             raise ValueError(f'unexpected integer projection counts in {phase}: {calls}')
         if w8_panels:
+            # All Qwen3-0.6B projections have complete groups of 16 outputs.
+            # A CPU advertising AVX-512 can still lack VNNI and select AVX2.
             panels = cpu.get(f'ggml_q8_{phase}', {})
-            if (not integer or dtype != 'q8_0' or isa != 'Avx512'
-                    or panels.get('isa') != isa or panels.get('output_channels') != 16
-                    or panels.get('vnni_calls') != expected_calls):
-                raise ValueError(f'incomplete W8A8 VNNI panel coverage in {phase}')
+            expected_avx2 = expected_calls if w8_isa == 'Avx2' else 0
+            if (isa not in ('Avx2', 'Avx512') or w8_isa not in ('Avx2', isa)
+                    or panels.get('isa') != w8_isa or panels.get('output_channels') != 16
+                    or panels.get('avx2_calls', 0) != expected_avx2
+                    or panels.get('vnni_calls') != expected_calls - expected_avx2):
+                raise ValueError(f'incomplete W8A8 panel coverage in {phase}')
+        elif f'ggml_q8_{phase}' in cpu:
+            raise ValueError(f'unexpected W8A8 panels in {phase}')
         counters = cpu.get(f'ggml_q4_{phase}', {})
         if dtype == 'q4_0':
             if (isa not in ('Avx2', 'Avx512') or counters.get('isa') != isa

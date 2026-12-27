@@ -422,10 +422,11 @@ for the actual product kernel. The benchmark checks `k_q8_k_avx2` or
 for both phases. AVX-512 without BW or VNNI uses the AVX2 kernel.
 
 For GGML Q8_0 with `--integer-activations`, `ggml_q8_prefill` and
-`ggml_q8_decode` report actual 16-channel AVX-512 VNNI projections. On
-Qwen3-0.6B the benchmark checks both phases against the corresponding Q8_0
-integer totals. Output tails, AVX2 and hosts without VNNI retain the output-row
-kernel. Run `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib w8_panel_probe -- --ignored --nocapture --test-threads=1`
+`ggml_q8_decode` report actual 16-channel projections split into `avx2_calls`
+and AVX-512 `vnni_calls`. AVX2 handles the panel in two halves. Matrices with
+output tails retain the output-row kernel. For Qwen3-0.6B every projection is
+aligned, so the benchmark requires complete panel coverage on the same kernel
+in both phases. Run `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib w8_panel_probe -- --ignored --nocapture --test-threads=1`
 to compare both layouts with identical inputs and activation quantization.
 
 `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib integer_tile_probe -- --ignored --nocapture --test-threads=1`

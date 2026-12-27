@@ -565,7 +565,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
-    let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_calls();
+    let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_amx = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::amx_panels());
@@ -624,12 +624,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             report["prefill_float_tile_calls"] = calls.into();
         }
         report_integer_calls(report, "integer_prefill", before_integer);
-        let calls = quantinfer::cpu::CpuScalar::q8_panel_calls().wrapping_sub(before_q8_panels);
-        if calls != 0 {
-            report["ggml_q8_prefill"] = serde_json::json!({
-                "output_channels":16,"vnni_calls":calls,"isa":report["effective_isa"]
-            });
-        }
+        report_q8_panels(report, "ggml_q8_prefill", before_q8_panels);
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let (strict, vnni) = (
             strict.wrapping_sub(before_panels.0),
@@ -661,7 +656,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
-    let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_calls();
+    let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_gemv = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gemv_calls());
@@ -707,12 +702,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             report["decode_float_tile_calls"] = calls.into();
         }
         report_integer_calls(report, "integer_decode", before_integer);
-        let calls = quantinfer::cpu::CpuScalar::q8_panel_calls().wrapping_sub(before_q8_panels);
-        if calls != 0 {
-            report["ggml_q8_decode"] = serde_json::json!({
-                "output_channels":16,"vnni_calls":calls,"isa":report["effective_isa"]
-            });
-        }
+        report_q8_panels(report, "ggml_q8_decode", before_q8_panels);
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let (strict, vnni) = (
             strict.wrapping_sub(before_panels.0),
@@ -991,6 +981,21 @@ fn check_memory_plan(
         storage,
     )
     .map_err(|error| format!("memory budget check failed: {error}"))
+}
+
+fn report_q8_panels(report: &mut serde_json::Value, key: &str, before: (u64, u64)) {
+    let (avx2, vnni) = quantinfer::cpu::CpuScalar::q8_panel_counts();
+    let (avx2, vnni) = (avx2.wrapping_sub(before.0), vnni.wrapping_sub(before.1));
+    if avx2 != 0 || vnni != 0 {
+        let isa = match (avx2, vnni) {
+            (0, _) => "Avx512",
+            (_, 0) => "Avx2",
+            _ => "mixed",
+        };
+        report[key] = serde_json::json!({
+            "output_channels":16, "avx2_calls":avx2, "vnni_calls":vnni, "isa":isa
+        });
+    }
 }
 
 fn report_integer_calls(report: &mut serde_json::Value, key: &str, before: [u64; 4]) {

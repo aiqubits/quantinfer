@@ -2643,19 +2643,24 @@ mod w8_panels {
         let Ok(narrow) = backend(CpuIsa::Avx2, 1).with_integer_activations() else {
             return;
         };
-        assert!(!narrow.supports_q8_panels());
+        assert!(narrow.supports_q8_panels());
         assert_bits(
             &narrow.matmul_q8_panels(&x, &p).unwrap(),
             &narrow.matmul_q8_0_output_rows(&x, &q).unwrap(),
         );
-        for threads in [1, 2] {
-            let wide = backend(CpuIsa::Avx512, threads);
-            assert!(!wide.supports_q8_panels());
-            let Ok(cpu) = wide.with_integer_activations() else {
-                return;
+        for (isa, threads) in [
+            (CpuIsa::Avx2, 1),
+            (CpuIsa::Avx2, 2),
+            (CpuIsa::Avx512, 1),
+            (CpuIsa::Avx512, 2),
+        ] {
+            let strict = backend(isa, threads);
+            assert!(!strict.supports_q8_panels());
+            let Ok(cpu) = strict.with_integer_activations() else {
+                continue;
             };
             if !cpu.supports_q8_panels() {
-                return;
+                continue;
             }
             for (k, n) in [(32, 16), (96, 48), (1024, 64)] {
                 let q = q8_weight_fixture(k, n);
@@ -2678,6 +2683,7 @@ mod w8_panels {
                     let a = cpu.matmul_q8_0_output_rows(&x, &q).unwrap();
                     let b = cpu.matmul_q8_0_output_rows(&x, &alt).unwrap();
                     let calls = CpuScalar::q8_panel_calls();
+                    let (avx2, vnni) = CpuScalar::q8_panel_counts();
                     let integer = CpuScalar::integer_projection_calls()[3];
                     let results = cpu.matmul_q8_panel_group(&x, &[&p, &r, &p]).unwrap();
                     assert_eq!(results.len(), 3);
@@ -2685,6 +2691,9 @@ mod w8_panels {
                         assert_bits(y, reference);
                     }
                     assert_eq!(CpuScalar::q8_panel_calls(), calls + 3);
+                    let (a2, v) = CpuScalar::q8_panel_counts();
+                    let delta = (a2 - avx2, v - vnni);
+                    assert!(delta == (3, 0) || (isa == CpuIsa::Avx512 && delta == (0, 3)));
                     assert_eq!(CpuScalar::integer_projection_calls()[3], integer + 3);
                 }
             }
@@ -2700,17 +2709,55 @@ mod w8_panels {
     }
 
     #[test]
-    #[ignore = "paired W8A8 output-row and VNNI panel measurements"]
+    fn avx2_panels_do_not_saturate_on_full_range_weights() {
+        let Ok(cpu) = backend(CpuIsa::Avx2, 1).with_integer_activations() else {
+            return;
+        };
+        let weights = QuantizedTensor::from_blocks(
+            vec![32, 16],
+            (0..16)
+                .map(|j| Q8_0Block {
+                    scale: 1.,
+                    values: [if j % 2 == 0 { -128 } else { 127 }; 32],
+                })
+                .collect(),
+        )
+        .unwrap();
+        let panels = Q8OutputPanels::pack(&weights).unwrap();
+        let values = [-127., 127., 0., -127.];
+        let input = Tensor::from_f32(
+            vec![4, 32],
+            values.into_iter().flat_map(|x| [x; 32]).collect(),
+        )
+        .unwrap();
+        let out = cpu.matmul_q8_panels(&input, &panels).unwrap();
+        for (r, row) in out.as_f32().unwrap().as_chunks::<16>().0.iter().enumerate() {
+            for (j, &value) in row.iter().enumerate() {
+                assert_eq!(
+                    value,
+                    values[r] * 32. * if j % 2 == 0 { -128. } else { 127. }
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "paired W8A8 output-row and SIMD panel measurements"]
     fn w8_panel_probe() {
         use std::time::Instant;
         let q = q8_weight_fixture(1024, 1024);
         let p = Q8OutputPanels::pack(&q).unwrap();
-        for threads in [1, 2] {
-            let Ok(cpu) = backend(CpuIsa::Avx512, threads).with_integer_activations() else {
-                return;
+        for (isa, threads) in [
+            (CpuIsa::Avx2, 1),
+            (CpuIsa::Avx2, 2),
+            (CpuIsa::Avx512, 1),
+            (CpuIsa::Avx512, 2),
+        ] {
+            let Ok(cpu) = backend(isa, threads).with_integer_activations() else {
+                continue;
             };
             if !cpu.supports_q8_panels() {
-                return;
+                continue;
             }
             for m in [1, 26, 128] {
                 let x = input(m, 1024);
@@ -2734,7 +2781,7 @@ mod w8_panels {
                 }
                 ms.iter_mut().for_each(|v| v.sort_by(f64::total_cmp));
                 eprintln!(
-                    "threads={threads} m={m} row_ms={:.5} vnni_ms={:.5} ratio={:.4}",
+                    "isa={isa:?} threads={threads} m={m} row_ms={:.5} panel_ms={:.5} ratio={:.4}",
                     ms[0][3],
                     ms[1][3],
                     ms[1][3] / ms[0][3]

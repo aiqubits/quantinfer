@@ -10,7 +10,7 @@ use super::config::CpuScalar;
 
 thread_local! {
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
-    static Q8_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static Q8_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static LORA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -34,8 +34,14 @@ impl CpuScalar {
         INTEGER_PROJECTIONS.set(counts);
     }
 
-    /// Number of completed W8A8 output projections using VNNI panels.
+    /// Number of completed W8A8 output projections using panels.
     pub fn q8_panel_calls() -> u64 {
+        let (avx2, vnni) = Self::q8_panel_counts();
+        avx2.wrapping_add(vnni)
+    }
+
+    /// Completed W8A8 panels on this caller, in AVX2 and AVX-512 VNNI order.
+    pub fn q8_panel_counts() -> (u64, u64) {
         Q8_PANELS.get()
     }
 
@@ -283,7 +289,13 @@ impl KernelBackend for CpuScalar {
                 .collect();
         };
         let out = self.project_panels(lhs, weights, kernel)?;
-        Q8_PANELS.set(Q8_PANELS.get().wrapping_add(out.len() as u64));
+        let (avx2, vnni) = Self::q8_panel_counts();
+        let calls = out.len() as u64;
+        Q8_PANELS.set(if kernel.lanes == 16 {
+            (avx2, vnni.wrapping_add(calls))
+        } else {
+            (avx2.wrapping_add(calls), vnni)
+        });
         for _ in &out {
             Self::record_integer(3);
         }

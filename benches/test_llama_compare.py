@@ -170,6 +170,9 @@ class IntegerEvidenceTests(unittest.TestCase):
             if dtype.endswith('_k'):
                 cpu.update(effective_isa='Avx2', matmul_dispatch=[
                     dict(dtype=dtype.upper(), layout='output_rows', isa='Avx2', kernel='k_q8_k_avx2')])
+            else:
+                panel = dict(isa='Avx2', output_channels=16, avx2_calls=196, vnni_calls=0)
+                cpu.update(effective_isa='Avx2', ggml_q8_prefill=panel, ggml_q8_decode=panel)
             verify_dispatch(cpu, dtype, 'integer', 26, 1)
             with self.assertRaises(ValueError):
                 verify_dispatch(cpu, dtype, 'strict', 26, 1)
@@ -196,25 +199,29 @@ class IntegerEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_dispatch(dict(cpu, effective_isa='Avx2', matmul_dispatch=[wide]), dtype, 'integer', 26, 1)
 
-    def test_w8_panel_counts_cover_both_phases_or_use_row_fallback(self):
+    def test_w8_panel_counts_cover_both_phases_on_the_selected_kernel(self):
         from llama_compare import verify_dispatch
 
-        cpu = dict(effective_isa='Avx2', integer_prefill={'q8_0': 196}, integer_decode={'q8_0': 1568})
-        verify_dispatch(cpu, 'q8_0', 'integer', 26, 8)
-        panel = dict(isa='Avx512', output_channels=16)
-        cpu.update(ggml_q8_prefill=dict(panel, vnni_calls=196), ggml_q8_decode=dict(panel, vnni_calls=1568))
+        base = dict(effective_isa='Avx2', integer_prefill={'q8_0': 196}, integer_decode={'q8_0': 1568})
         with self.assertRaises(ValueError):
+            verify_dispatch(base, 'q8_0', 'integer', 26, 8)
+        for isa, active in (('Avx2', 'Avx2'), ('Avx512', 'Avx2'), ('Avx512', 'Avx512')):
+            def panel(n):
+                return dict(isa=active, output_channels=16, avx2_calls=n if active == 'Avx2' else 0,
+                            vnni_calls=n if active == 'Avx512' else 0)
+            cpu = dict(base, effective_isa=isa, ggml_q8_prefill=panel(196), ggml_q8_decode=panel(1568))
             verify_dispatch(cpu, 'q8_0', 'integer', 26, 8)
-        cpu['effective_isa'] = 'Avx512'
-        verify_dispatch(cpu, 'q8_0', 'integer', 26, 8)
-        for phase in ('prefill', 'decode'):
-            key = f'ggml_q8_{phase}'
-            missing = cpu.copy()
-            del missing[key]
-            with self.assertRaises(ValueError):
-                verify_dispatch(missing, 'q8_0', 'integer', 26, 8)
-            with self.assertRaises(ValueError):
-                verify_dispatch({**cpu, key: dict(panel, vnni_calls=1)}, 'q8_0', 'integer', 26, 8)
+            if active == 'Avx512':
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(cpu, effective_isa='Avx2'), 'q8_0', 'integer', 26, 8)
+            for key in ('ggml_q8_prefill', 'ggml_q8_decode'):
+                missing = cpu.copy()
+                del missing[key]
+                with self.assertRaises(ValueError):
+                    verify_dispatch(missing, 'q8_0', 'integer', 26, 8)
+                for change in (dict(avx2_calls=1), dict(vnni_calls=1), dict(isa='mixed'), dict(output_channels=8)):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, key: dict(cpu[key], **change)}, 'q8_0', 'integer', 26, 8)
 
     def test_no_reuse_across_files_commits_or_formats(self):
         import json
