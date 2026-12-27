@@ -43,7 +43,11 @@ def main():
         parser.add_argument(f"--{name}", required=True)
     parser.add_argument("--long-context", action="store_true")
     parser.add_argument("--only", help="comma-separated artifact labels for an explicitly partial run")
+    parser.add_argument("--retain-q4-for-replay", action="store_true",
+                        help="keep the measured native Q4 single file for a separate state comparison")
     args = parser.parse_args()
+    if args.retain_q4_for_replay and args.only != "q4_0-single-none":
+        parser.error("--retain-q4-for-replay requires --only q4_0-single-none")
     for name in ("current_commit", "reference_commit"):
         if not re.fullmatch(r"[a-f0-9]{40}", getattr(args, name)):
             parser.error("code commits must be full SHAs")
@@ -121,6 +125,8 @@ def main():
                 print(f"result={result['status']} failures={result['failures']}", flush=True)
             if inventory(artifact) != original:
                 raise ValueError(f"artifact changed during sampling: {label}")
+            if args.retain_q4_for_replay:
+                continue
             if artifact.is_dir():
                 shutil.rmtree(artifact)
             else:

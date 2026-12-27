@@ -81,12 +81,16 @@ def check_case(directory, entry, case, expected):
 
 
 def check_summary(path, shard, current, reference):
+    return check_selection(path, shard, SHARDS[shard], current, reference)
+
+
+def check_selection(path, shard, labels, current, reference):
     report = read(path)
     manifest_path = ROOT / 'model-zoo/manifests/qwen3-0.6b.json'
     manifest = read(manifest_path)
     require(report['status'] == 'passed' and report['long_context'] is True,
             'incomplete/failed workload shard')
-    require(report['partial_labels'] == ','.join(SHARDS[shard]), 'shard selection differs')
+    require(report['partial_labels'] == ','.join(labels), 'shard selection differs')
     require(report['code_commits'] == {'current': current, 'reference': reference}, 'source commit differs')
     require(report['limits'] == LIMITS, 'fixed gates differ')
     require(report['model_id'] == manifest['model_id']
@@ -104,8 +108,8 @@ def check_summary(path, shard, current, reference):
     expected = { '-'.join(c[k] for k in ('dtype', 'profile', 'codec')): c
                 for c in FIXTURE['configurations'](threads, True) }
     entries = report['artifacts']
-    require(len(entries) == len(SHARDS[shard])
-            and {e['label'] for e in entries} == set(SHARDS[shard]), 'artifact coverage differs')
+    require(len(entries) == len(labels)
+            and {e['label'] for e in entries} == set(labels), 'artifact coverage differs')
     results = []
     for entry in entries:
         config = expected[entry['label']]

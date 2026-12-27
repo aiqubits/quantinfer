@@ -45,6 +45,16 @@ impl CpuIsa {
     }
 
     #[cfg(feature = "simd")]
+    pub(crate) fn packed_q4_rows(self) -> Option<quantinfer_backend_cpu_simd::PackedQ4Rows> {
+        use quantinfer_backend_cpu_simd::{PackedQ4Rows, SimdIsa};
+        PackedQ4Rows::for_isa(match self {
+            Self::Avx2 => SimdIsa::Avx2,
+            Self::Avx512 => SimdIsa::Avx512,
+            _ => return None,
+        })
+    }
+
+    #[cfg(feature = "simd")]
     pub(crate) fn quantized_add(self) -> Option<quantinfer_backend_cpu_simd::QuantizedAdd> {
         use quantinfer_backend_cpu_simd::{QuantizedAdd, SimdIsa};
         QuantizedAdd::for_isa(match self {
