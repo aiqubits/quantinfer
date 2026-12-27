@@ -69,24 +69,73 @@ mod x86 {
             .iter_mut()
             .zip(panels.chunks_exact(x.len() * TIED_PANEL))
         {
-            // Eight independent chains leave enough registers for conversions.
-            for (half, dst) in dst.as_chunks_mut::<64>().0.iter_mut().enumerate() {
-                let mut sum = [_mm256_setzero_ps(); 8];
-                for (&a, row) in x.iter().zip(panel.as_chunks::<TIED_PANEL>().0) {
-                    let a = _mm256_set1_ps(a);
-                    for (i, s) in sum.iter_mut().enumerate() {
-                        // SAFETY: each half has exactly eight 8-lane vectors.
-                        let v =
-                            unsafe { _mm_loadu_si128(row.as_ptr().add(64 * half + 8 * i).cast()) };
-                        let b =
-                            _mm256_castsi256_ps(_mm256_slli_epi32::<16>(_mm256_cvtepu16_epi32(v)));
-                        *s = _mm256_add_ps(*s, _mm256_mul_ps(a, b));
+            // Keep both 64-column halves of a 32-channel block in L1.
+            // Store and resume partial sums without changing the K order.
+            const BLOCK: usize = 32;
+            dst.fill(0.);
+            for (xs, rows) in x
+                .chunks(BLOCK)
+                .zip(panel.as_chunks::<TIED_PANEL>().0.chunks(BLOCK))
+            {
+                for (half, dst) in dst.as_chunks_mut::<64>().0.iter_mut().enumerate() {
+                    let mut sum = [_mm256_setzero_ps(); 8];
+                    for (s, old) in sum.iter_mut().zip(dst.as_chunks::<8>().0) {
+                        // SAFETY: old holds exactly one initialized vector.
+                        *s = unsafe { _mm256_loadu_ps(old.as_ptr()) };
+                    }
+                    for (&a, row) in xs.iter().zip(rows) {
+                        let a = _mm256_set1_ps(a);
+                        for (i, s) in sum.iter_mut().enumerate() {
+                            // SAFETY: each half has exactly eight 8-lane vectors.
+                            let v = unsafe {
+                                _mm_loadu_si128(row.as_ptr().add(64 * half + 8 * i).cast())
+                            };
+                            let b = _mm256_castsi256_ps(_mm256_slli_epi32::<16>(
+                                _mm256_cvtepu16_epi32(v),
+                            ));
+                            *s = _mm256_add_ps(*s, _mm256_mul_ps(a, b));
+                        }
+                    }
+                    for (d, v) in dst.as_chunks_mut::<8>().0.iter_mut().zip(sum) {
+                        // SAFETY: destination is one complete 8-lane vector.
+                        unsafe { _mm256_storeu_ps(d.as_mut_ptr(), v) };
                     }
                 }
-                for (d, v) in dst.as_chunks_mut::<8>().0.iter_mut().zip(sum) {
-                    // SAFETY: destination is one complete 8-lane vector.
-                    unsafe { _mm256_storeu_ps(d.as_mut_ptr(), v) };
+            }
+        }
+    }
+}
+#[test]
+fn tied_head_resumes_ordered_sums_on_block_edges_and_multiple_panels() {
+    for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+        let Some(kernel) = TiedHead::for_isa(isa) else {
+            continue;
+        };
+        for k in [1, 31, 32, 33, 64, 97, 1024] {
+            let x: Vec<_> = (0..k)
+                .map(|i| ((i * 47 % 109) as f32 - 54.) / 51.)
+                .collect();
+            let n = 3 * TIED_PANEL;
+            let packed: Vec<_> = (0..n * k)
+                .map(|i| {
+                    let v = ((i * 113 % 151) as f32 - 72.) / 121.;
+                    (v.to_bits() >> 16) as u16
+                })
+                .collect();
+            let mut out = vec![f32::NAN; n];
+            kernel.apply(&x, &packed, &mut out);
+            for (index, value) in out.into_iter().enumerate() {
+                let mut expected = 0.;
+                let base = index / TIED_PANEL * k * TIED_PANEL + index % TIED_PANEL;
+                for (d, &v) in x.iter().enumerate() {
+                    let bits = packed[base + d * TIED_PANEL];
+                    expected += v * f32::from_bits(u32::from(bits) << 16);
                 }
+                assert_eq!(
+                    value.to_bits(),
+                    expected.to_bits(),
+                    "{isa:?} k={k} output={index}"
+                );
             }
         }
     }
