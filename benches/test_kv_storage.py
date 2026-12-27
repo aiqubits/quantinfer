@@ -25,12 +25,30 @@ class KvStorageGateTests(unittest.TestCase):
     def test_only_expected_attention_coverage_may_differ(self):
         for kind, group in self.rows.items():
             for row in group:
-                count = (24*28 + 32*24) if kind == 'f32' else 2048
+                count = 2048
                 row['metrics']['cpu_execution'].update(effective_isa='Avx512',
                     gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=count*28),
                     gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
         self.assertTrue(compare(self.rows, self.protocol)['passed'])
         self.rows['f16'][1]['metrics']['cpu_execution']['gqa_prefill']['query_rows'] -= 4
+        with self.assertRaises(ValueError):
+            compare(self.rows, self.protocol)
+
+    def test_avx512_uses_wide_f32_only_for_complete_128_token_chunks(self):
+        self.protocol['prefill_chunk_tokens'] = 128
+        self.protocol['long_prompt_tokens'] = 159
+        for kind, samples in self.rows.items():
+            for sample in samples:
+                sample['metrics'].update(max_sequence_length=163, prefill_chunk_size=128)
+                cpu = sample['metrics']['cpu_execution']
+                cpu.update(effective_isa='Avx512',
+                           gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112),
+                           gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2',
+                                            query_rows=(28 if kind == 'f32' else 156) * 28))
+                if kind == 'f32':
+                    cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=128 * 28)
+        self.assertTrue(compare(self.rows, self.protocol)['passed'])
+        self.rows['f32'][0]['metrics']['cpu_execution']['gqa_prefill_wide']['query_rows'] -= 28
         with self.assertRaises(ValueError):
             compare(self.rows, self.protocol)
 

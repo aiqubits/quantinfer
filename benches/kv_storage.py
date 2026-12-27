@@ -17,24 +17,29 @@ def compare(rows, protocol):
     if (not isinstance(execution, dict) or execution.get('requested_threads') != paired['threads']
             or execution.get('effective_threads') != paired['threads'] or not execution.get('matmul_dispatch')):
         raise ValueError('missing actual CPU execution information')
-    # The F16 kernel streams half tiles and uses separate score storage.
-    # Keep all other dispatch metadata identical, including decode and ISA.
-    expected = {kind: dict(execution) for kind in rows}
+    # Dedicated score buffers leave all complete query tiles available.
+    # Derive both sides from the workload, never trust the observed counts.
+    common = {k: v for k, v in execution.items() if k not in
+              ('gqa_prefill', 'gqa_prefill_wide', 'gqa_decode')}
+    expected = {kind: dict(common) for kind in rows}
     if execution.get('effective_isa') in ('Avx2', 'Avx512'):
         chunk = protocol['prefill_chunk_tokens']
         length = protocol['long_prompt_tokens']
-        counts = {'f32': 0, 'f16': 0}
-        for start in range(0, length, chunk):
-            end = min(start + chunk, length)
-            counts['f16'] += (end - start) // 4 * 4
-            if end > 256:
-                spare = math.ceil(end / 256) if end <= 2048 else 0
-                counts['f32'] += max(0, end - start - spare) // 4 * 4
-        for kind, count in counts.items():
-            expected[kind]['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=count * 28)
+        for kind, dispatch in expected.items():
+            narrow = wide = 0
+            for start in range(0, length, chunk):
+                n = min(chunk, length - start)
+                if kind == 'f32' and execution['effective_isa'] == 'Avx512' and n == 128:
+                    wide += n
+                else:
+                    narrow += n // 4 * 4
+            if narrow:
+                dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow * 28)
+            if wide:
+                dispatch['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=wide * 28)
             calls = paired['decode_tokens'] * 28
-            expected[kind]['gqa_decode'] = dict(kernel='gqa_1x2', isa=execution['effective_isa'],
-                                                 calls=calls, query_rows=calls)
+            dispatch['gqa_decode'] = dict(kernel='gqa_1x2', isa=execution['effective_isa'],
+                                          calls=calls, query_rows=calls)
     for dtype, samples in rows.items():
         tokens = samples[0]['tokens']
         for sample in samples:
