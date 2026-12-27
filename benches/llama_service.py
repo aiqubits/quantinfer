@@ -40,7 +40,7 @@ def workload(profile):
     return 512, (FIXTURE["SHORT"], FIXTURE["LONG_PATTERN"] * 32)
 
 
-def command(name, binary, model, port, vnni=False, threads=1, context=512):
+def command(name, binary, model, port, vnni=False, threads=1, context=512, online=False):
     if name == "llama":
         return [binary, "--model", model, "--host", "127.0.0.1", "--port", str(port),
                 "--threads", str(threads), "--threads-batch", str(threads), "--n-gpu-layers", "0",
@@ -49,6 +49,10 @@ def command(name, binary, model, port, vnni=False, threads=1, context=512):
                 "--batch-size", "128", "--ubatch-size", "128", "--cont-batching",
                 "--no-cache-prompt", "--cache-ram", "0", "--no-webui"]
     activation = ["--q4-activation-q8", "qwen3"] if vnni else []
+    if online:
+        if not vnni:
+            raise ValueError("online service comparison requires paired VNNI quality")
+        activation += ["--online-attention", "qwen3"]
     # Four 2304-token F32 slots alone consume 2016 MiB in Qwen3-0.6B.
     budget = ["--kv-budget-bytes", str(3 << 30)] if context > 512 else []
     return [binary, "--model", f"qwen3={model}", *activation, "--bind", f"127.0.0.1:{port}",
@@ -80,11 +84,11 @@ def check_affinity(process, cpus, verify_pool=False):
 
 
 @contextmanager
-def launch(args, name, cpus, context):
+def launch(args, name, cpus, context, online=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    cmd = command(name, getattr(args, name), args.model, port, bool(args.vnni_quality), len(cpus), context)
+    cmd = command(name, getattr(args, name), args.model, port, bool(args.vnni_quality), len(cpus), context, online)
     path = "/health" if name == "llama" else "/healthz"
     with (args.output / f"{name}.log").open("w") as log:
         process = subprocess.Popen(["taskset", "-c", ",".join(map(str, cpus)), *cmd], stdout=log, stderr=log)
@@ -218,8 +222,10 @@ def counters(port):
         client.close()
 
 
-def check_counts(before, after, concurrency, vnni=False):
+def check_counts(before, after, concurrency, vnni=False, *, online_rows=0):
     delta = {k: after[k] - v for k, v in before.items()}
+    if (online_rows and not vnni) or delta.get("online_gqa_rows_total") != online_rows:
+        raise ValueError(f"unexpected online attention coverage (expected {online_rows} rows) {delta}")
     strict_calls = delta["q4_strict_calls_total"]
     vnni_calls = delta["q4_vnni_calls_total"]
     expected, other = (vnni_calls, strict_calls) if vnni else (strict_calls, vnni_calls)
@@ -233,7 +239,7 @@ def check_counts(before, after, concurrency, vnni=False):
     return delta
 
 
-def measure(pool, name, service, prompt, concurrency, cpus, vnni, suppressed):
+def measure(pool, name, service, prompt, concurrency, cpus, vnni, suppressed, online=False):
     port, process = service
     workers = check_affinity(process, cpus)
     initial = counters(port) if name == "quantinfer" else None
@@ -246,7 +252,11 @@ def measure(pool, name, service, prompt, concurrency, cpus, vnni, suppressed):
         streams.extend(task.result() for task in tasks)
     seconds = time.perf_counter() - start
     steal = steal_fraction(before, cpu_counters(cpus))
-    metrics = check_counts(initial, counters(port), concurrency, vnni) if initial is not None else None
+    # All 128-token chunks contain complete eight-row tiles. The tail
+    # and single-token decode steps use ordered attention for each stream.
+    rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
+    metrics = (check_counts(initial, counters(port), concurrency, vnni, online_rows=rows)
+               if initial is not None else None)
     return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
                 workers_after=check_affinity(process, cpus, name == "quantinfer" and len(cpus) > 1))
 
@@ -316,10 +326,9 @@ def main():
         report["activation"] = (verified_vnni(args.vnni_quality, report["source_commit"],
                                               report["gguf_sha256"], "q4_0")
                                 if args.vnni_quality else {"mode": "strict"})
-        if report["activation"].get("online_attention"):
-            raise ValueError("online attention evidence cannot qualify a service using ordered attention")
+        online = report["activation"].get("online_attention", False)
         with ExitStack() as stack:
-            services = {key: stack.enter_context(launch(args, key, cpus, context)) for key in NAMES}
+            services = {key: stack.enter_context(launch(args, key, cpus, context, online)) for key in NAMES}
             os.sched_setaffinity(0, [driver])
             pool = stack.enter_context(ThreadPoolExecutor(max_workers=REQUESTS))
             suppressed = None
@@ -329,7 +338,7 @@ def main():
                     for pair in range(PAIRS + 1):
                         for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
                             samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpus,
-                                                         bool(args.vnni_quality), suppressed))
+                                                         bool(args.vnni_quality), suppressed, online))
                             if suppressed is None:
                                 # First batch is the reference warm-up, before any timed pairs.
                                 suppressed = samples["llama"][0]["streams"][0]["suppress_token_ids"]

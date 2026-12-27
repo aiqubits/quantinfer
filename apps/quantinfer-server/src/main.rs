@@ -29,7 +29,7 @@ use state::AppState;
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME] [--model-registry FILE] [--context-length N] [--threads N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME [--online-attention NAME]] [--model-registry FILE] [--context-length N] [--threads N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
@@ -62,6 +62,7 @@ async fn run(settings: Settings) -> Result<(), String> {
     let models = Arc::new(ModelRegistry::new(
         settings.models,
         settings.q8_activation_model,
+        settings.online_attention_model,
         settings.threads,
         settings.model_registry,
         jobs.as_deref().map(studio::Jobs::registry_path),
@@ -153,6 +154,39 @@ mod tests {
         assert!(parse(&args).is_err());
         assert!(parse(&["--model-registry", "models.json", "--q4-activation-q8", "a"]).is_err());
         assert!(parse(&["--q4-activation-q8", "missing", "--model", "b=x"]).is_err());
+    }
+
+    #[test]
+    fn online_attention_is_bound_to_one_dense_f32_q8_model() {
+        let base = [
+            "--model",
+            "a=a.gguf",
+            "--model",
+            "b=b.gguf",
+            "--online-attention",
+            "a",
+        ];
+        let parse =
+            |extra: &[&str]| Settings::parse(base.iter().chain(extra).map(|x| x.to_string()));
+        assert!(parse(&[]).is_err());
+        assert!(parse(&["--q4-activation-q8", "b"]).is_err());
+        let mut args = vec!["--q4-activation-q8", "a"];
+        assert_eq!(
+            parse(&args).unwrap().online_attention_model.as_deref(),
+            Some("a")
+        );
+        for pair in [
+            ["--online-attention", "a"],
+            ["--kv-page-tokens", "16"],
+            ["--kv-cache-dtype", "f16"],
+            ["--kv-cache-dtype", "q8_0"],
+            ["--max-batch-tokens", "7"],
+            ["--context-length", "7"],
+        ] {
+            args.extend(pair);
+            assert!(parse(&args).is_err());
+            args.truncate(2);
+        }
     }
 
     #[test]

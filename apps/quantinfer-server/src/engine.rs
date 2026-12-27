@@ -17,6 +17,7 @@ pub struct Metrics {
     pub finished: AtomicU64,
     pub batched_steps: AtomicU64,
     pub paged_gqa_rows: AtomicU64,
+    pub online_gqa_rows: AtomicU64,
     pub strict_panels: AtomicU64,
     pub vnni_panels: AtomicU64,
 }
@@ -81,6 +82,7 @@ fn run(
             metrics.finished.fetch_add(1, Ordering::Relaxed);
         }
         let paged = quantinfer::cpu::CpuScalar::gqa_paged_rows();
+        let online = quantinfer::cpu::CpuScalar::gqa_online_rows();
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let events = scheduler.poll_chunked(batch.sequences, batch.tokens);
         let (after_strict, after_vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
@@ -97,6 +99,10 @@ fn run(
         let rows = quantinfer::cpu::CpuScalar::gqa_paged_rows().wrapping_sub(paged);
         if rows != 0 {
             metrics.paged_gqa_rows.fetch_add(rows, Ordering::Relaxed);
+        }
+        let rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(online);
+        if rows != 0 {
+            metrics.online_gqa_rows.fetch_add(rows, Ordering::Relaxed);
         }
         if events.len() > 1 {
             metrics.batched_steps.fetch_add(1, Ordering::Relaxed);

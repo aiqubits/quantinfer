@@ -8,7 +8,8 @@ def sample(page, rounds=10, seconds=1., latency=100.):
     return {
         "rounds": rounds, "kv_page_tokens": page,
         "samples": [{"elapsed_seconds": seconds,
-                     "metrics": {"quantinfer_paged_gqa_rows_total": (i + 1) * 28 if page else 0}}
+                     "metrics": {"quantinfer_paged_gqa_rows_total": (i + 1) * 28 if page else 0,
+                                 "quantinfer_online_gqa_rows_total": 0}}
                     for i in range(rounds)],
         "complete_streams": [{"case": str(i), "ttft_ms": latency, "tpot_ms": latency}
                              for i in range(2 * rounds)],
@@ -16,6 +17,18 @@ def sample(page, rounds=10, seconds=1., latency=100.):
 
 
 class ServicePair(unittest.TestCase):
+    def test_both_controls_require_ordered_attention(self):
+        for side in (0, 1):
+            for rows in (None, 8):
+                pair = [sample(0), sample(16)]
+                metrics = pair[side]["samples"][-1]["metrics"]
+                if rows is None:
+                    del metrics["quantinfer_online_gqa_rows_total"]
+                else:
+                    metrics["quantinfer_online_gqa_rows_total"] = rows
+                with self.assertRaisesRegex(ValueError, "online attention"):
+                    compare_paged(*pair)
+
     def test_common_work_and_boundaries(self):
         self.assertFalse(page_options(0))
         self.assertEqual(page_options(16), ("--kv-page-tokens", "16"))

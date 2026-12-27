@@ -518,6 +518,22 @@ Only a passing calibration and public quality pair enables HTTP timing.
 The driver checks the exact source commit, model hash and actual VNNI
 dispatch. Both servers consume the same calibrated GGUF and use F32 KV.
 
+For online AVX-512F attention add `--online-attention qwen3` to the
+server command with `--q4-activation-q8 qwen3`. Both flags must name the same
+fixed model. Every layer needs 16 query heads, 8 KV heads and width 128.
+Use contiguous F32 KV and at least eight context and batch tokens. This
+option changes rounding during prefill. Incomplete eight-row tiles and
+single-token decode retain ordered attention. Other models are unaffected.
+
+To test 2048-token HTTP prompts run
+`gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f online_attention=true -f compare_service=true -f service_profile=long`.
+The measured server follows the validated quality report. For each batch of
+four requests the driver checks the change in
+`quantinfer_online_gqa_rows_total` against the number of complete eight-row
+tiles in each prompt, multiplied by eight rows, 28 layers and four requests.
+The ordered service must report zero online rows. The same checks cover
+warm-up and timed pairs, sequential and concurrent requests.
+
 ### Experimental Linux AMX prefill
 
 Build with `cargo build --release --locked -p quantinfer-cli --features cpu-amx`

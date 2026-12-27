@@ -85,6 +85,7 @@ impl ServedModel {
         entry: ModelEntry,
         managed: bool,
         q8: bool,
+        online: bool,
         threads: NonZeroUsize,
     ) -> Result<Self, String> {
         if let Some(expected) = &entry.profile_artifact_sha256 {
@@ -146,6 +147,24 @@ impl ServedModel {
                         .map_err(Into::into)
                 })
                 .map_err(|e| e.to_string())?;
+            let cpu = if online {
+                let spec =
+                    CpuModel::spec_from_gguf(&reader, manifest).map_err(|e| e.to_string())?;
+                if !spec.layers.iter().all(|layer| {
+                    let a = &layer.attention;
+                    (a.num_heads, a.num_key_value_heads, a.head_dim) == (16, 8, 128)
+                }) {
+                    return Err(
+                        "--online-attention requires 16/8/128 attention in every layer".into(),
+                    );
+                }
+                eprintln!(
+                    "warning: experimental online attention changes rounding and may change logits"
+                );
+                cpu.with_online_attention().map_err(|e| e.to_string())?
+            } else {
+                cpu
+            };
             let model =
                 CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?;
             verify_q4_panels(&model)?;
@@ -247,6 +266,7 @@ pub(crate) fn validated_profile(
 pub struct ModelRegistry {
     fixed: BTreeMap<String, PathBuf>,
     q8_activation_model: Option<String>,
+    online_attention_model: Option<String>,
     threads: NonZeroUsize,
     config: Option<PathBuf>,
     managed: Option<PathBuf>,
@@ -258,6 +278,7 @@ impl ModelRegistry {
     pub fn new(
         fixed: BTreeMap<String, PathBuf>,
         q8_activation_model: Option<String>,
+        online_attention_model: Option<String>,
         threads: NonZeroUsize,
         config: Option<PathBuf>,
         managed: Option<PathBuf>,
@@ -265,6 +286,7 @@ impl ModelRegistry {
         let registry = Self {
             fixed,
             q8_activation_model,
+            online_attention_model,
             threads,
             config,
             managed,
@@ -437,6 +459,7 @@ impl ModelRegistry {
                         entry,
                         is_managed,
                         self.q8_activation_model.as_ref() == Some(&name),
+                        self.online_attention_model.as_ref() == Some(&name),
                         self.threads,
                     )
                     .map_err(|error| format!("cannot load {name}: {error}"))?,

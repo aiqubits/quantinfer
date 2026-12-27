@@ -145,7 +145,7 @@ class ServiceComparison(unittest.TestCase):
     def test_counters_require_real_batches_and_exact_completions(self):
         before = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                       generated_tokens_total=32, batched_forward_steps_total=1,
-                      q4_strict_calls_total=1, q4_vnni_calls_total=0)
+                      q4_strict_calls_total=1, q4_vnni_calls_total=0, online_gqa_rows_total=0)
         after = {k: v * 2 for k, v in before.items()}
         self.assertEqual(check_counts(before, after, 4), before)
         for key in after:
@@ -163,7 +163,7 @@ class ServiceComparison(unittest.TestCase):
         self.assertNotIn("--q4-activation-q8", command("llama", *args[1:], vnni=True))
         after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                      generated_tokens_total=32, batched_forward_steps_total=0,
-                     q4_strict_calls_total=0, q4_vnni_calls_total=28)
+                     q4_strict_calls_total=0, q4_vnni_calls_total=28, online_gqa_rows_total=0)
         before = dict.fromkeys(after, 0)
         self.assertEqual(check_counts(before, after, 1, True), after)
         with self.assertRaises(ValueError):
@@ -172,6 +172,27 @@ class ServiceComparison(unittest.TestCase):
                        dict(q4_vnni_calls_total=0, q4_strict_calls_total=28)]:
             with self.assertRaises(ValueError):
                 check_counts(before, {**after, **change}, 1, True)
+
+    def test_online_service_needs_paired_vnni_and_exact_row_counts(self):
+        args = ("server", "weights", 1234)
+        self.assertNotIn("--online-attention", command("llama", *args, vnni=True, online=True))
+        self.assertNotIn("--online-attention", command("quantinfer", *args, vnni=True))
+        with self.assertRaises(ValueError):
+            command("quantinfer", *args, online=True)
+        cmd = command("quantinfer", *args, vnni=True, online=True)
+        self.assertEqual(cmd[cmd.index("--online-attention") + 1], "qwen3")
+        rows = 24 * 28 * REQUESTS
+        after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
+                     generated_tokens_total=32, batched_forward_steps_total=7,
+                     q4_strict_calls_total=0, q4_vnni_calls_total=28, online_gqa_rows_total=rows)
+        before = dict.fromkeys(after, 0)
+        self.assertEqual(check_counts(before, after, 4, True, online_rows=rows), after)
+        for count in [0, rows - 8, rows + 8]:
+            with self.assertRaises(ValueError):
+                check_counts(before, after, 4, True, online_rows=count)
+        del before["online_gqa_rows_total"]
+        with self.assertRaises(ValueError):
+            check_counts(before, after, 4, True)
 
     def test_enforces_p95_throughput_and_noise(self):
         rows = samples()

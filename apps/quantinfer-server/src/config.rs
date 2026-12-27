@@ -11,6 +11,7 @@ pub(crate) struct Settings {
     pub(crate) bind: String,
     pub(crate) models: BTreeMap<String, PathBuf>,
     pub(crate) q8_activation_model: Option<String>,
+    pub(crate) online_attention_model: Option<String>,
     pub(crate) model_registry: Option<PathBuf>,
     pub(crate) studio: Option<StudioSettings>,
     pub(crate) context_length: usize,
@@ -38,6 +39,7 @@ impl Settings {
             models: BTreeMap::new(),
             model_registry: None,
             q8_activation_model: None,
+            online_attention_model: None,
             studio: None,
             context_length: 512,
             threads: NonZeroUsize::MIN,
@@ -86,6 +88,7 @@ impl Settings {
                     }
                 }
                 "--q4-activation-q8" => settings.q8_activation_model = Some(value),
+                "--online-attention" => settings.online_attention_model = Some(value),
                 "--numa-node" => settings.numa_node = Some(number()?),
                 "--kv-page-tokens" => settings.kv_page_tokens = Some(number()?),
                 "--kv-cache-dtype" => {
@@ -129,6 +132,16 @@ impl Settings {
         if let Some(ref name) = settings.q8_activation_model {
             if !settings.models.contains_key(name) {
                 return Err("--q4-activation-q8 must name a fixed --model".into());
+            }
+        }
+        if let Some(ref name) = settings.online_attention_model {
+            if settings.q8_activation_model.as_ref() != Some(name)
+                || settings.kv_page_tokens.is_some()
+                || settings.kv_storage != quantinfer::runtime::KvStorage::F32
+                || settings.batch.tokens.get() < 8
+                || settings.context_length < 8
+            {
+                return Err("--online-attention must name the --q4-activation-q8 model and requires contiguous F32 KV and at least eight context and batch tokens".into());
             }
         }
         if settings.context_length == 0

@@ -103,6 +103,9 @@ def page_options(tokens):
 
 
 def check_dispatch(state, page_tokens):
+    # The default dense and paged controls must both retain ordered attention.
+    if state.get("quantinfer_online_gqa_rows_total") != 0:
+        raise ValueError("missing or unexpected online attention coverage in ordered service")
     rows = state["quantinfer_paged_gqa_rows_total"]
     if (rows <= 0 if page_tokens else rows != 0):
         raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")

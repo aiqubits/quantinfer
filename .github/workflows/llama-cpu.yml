@@ -128,7 +128,6 @@ jobs:
           test "$(sha256sum reference/reference.json | cut -d' ' -f1)" = "$(jq -r .reference_sha256 quality/control.json)"
           if [[ "$DTYPE" == q4_0 ]]; then
             online=$(jq -r '.online_attention // false' quality/task-quality.json)
-            [[ "$SERVICE" != true || "$online" == false ]]
             QUANTINFER_QWEN3_ONLINE_ATTENTION="$online" python3 benches/paired_quality.py --check-host
           fi
           if [[ "$DTYPE" == q4_0 || "$K_IMATRIX" == true ]]; then

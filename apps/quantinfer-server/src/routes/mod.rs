@@ -34,13 +34,14 @@ pub(crate) async fn list_models(State(state): State<Arc<AppState>>) -> Json<serd
 pub(crate) async fn metrics_response(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let metrics = &state.metrics;
     let body = format!(
-        "quantinfer_requests_total {}\nquantinfer_requests_rejected_total {}\nquantinfer_requests_finished_total {}\nquantinfer_generated_tokens_total {}\nquantinfer_batched_forward_steps_total {}\nquantinfer_paged_gqa_rows_total {}\nquantinfer_q4_strict_calls_total {}\nquantinfer_q4_vnni_calls_total {}\n",
+        "quantinfer_requests_total {}\nquantinfer_requests_rejected_total {}\nquantinfer_requests_finished_total {}\nquantinfer_generated_tokens_total {}\nquantinfer_batched_forward_steps_total {}\nquantinfer_paged_gqa_rows_total {}\nquantinfer_online_gqa_rows_total {}\nquantinfer_q4_strict_calls_total {}\nquantinfer_q4_vnni_calls_total {}\n",
         metrics.requests.load(Ordering::Relaxed),
         metrics.rejected.load(Ordering::Relaxed),
         metrics.finished.load(Ordering::Relaxed),
         metrics.generated_tokens.load(Ordering::Relaxed),
         metrics.batched_steps.load(Ordering::Relaxed),
         metrics.paged_gqa_rows.load(Ordering::Relaxed),
+        metrics.online_gqa_rows.load(Ordering::Relaxed),
         metrics.strict_panels.load(Ordering::Relaxed),
         metrics.vnni_panels.load(Ordering::Relaxed),
     );

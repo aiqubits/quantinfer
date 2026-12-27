@@ -23,7 +23,7 @@ on:
         options: ['2048', '4096', '8192']
         default: '2048'
       online_attention:
-        description: Pair online AVX-512F prefill with calibrated VNNI on main (optional CPU comparison)
+        description: Pair online AVX-512F prefill with calibrated VNNI on main (optional CPU and HTTP comparisons)
         type: boolean
         default: false
       compare_service:
@@ -101,10 +101,8 @@ jobs:
           inputs.service_profile && inputs.service_profile != 'short' && !inputs.compare_service ||
           inputs.k_imatrix && inputs.integer_only != 'q4_k' && inputs.integer_only != 'q5_k' ||
           (inputs.max_prompt == '4096' || inputs.max_prompt == '8192') && !inputs.compare_cpu ||
-          inputs.online_attention && (github.ref != 'refs/heads/main' || !inputs.vnni_imatrix ||
-          inputs.compare_service || inputs.integer_only != 'none' || inputs.kv_q8 || inputs.vnni_only) ||
-          inputs.compare_service && (github.ref != 'refs/heads/main' || !inputs.vnni_imatrix ||
-          inputs.integer_only != 'none' || inputs.kv_q8 || inputs.vnni_only) ||
+          (inputs.online_attention || inputs.compare_service) && (github.ref != 'refs/heads/main' ||
+          !inputs.vnni_imatrix || inputs.integer_only != 'none' || inputs.kv_q8 || inputs.vnni_only) ||
           inputs.compare_cpu && (github.ref != 'refs/heads/main' || inputs.kv_q8 || inputs.vnni_only ||
           ((inputs.integer_only == 'none') != inputs.vnni_imatrix))
         run: exit 1
