@@ -249,13 +249,10 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
-    fn quantize_q8(left: &[f32]) -> Result<Vec<quantinfer_backend_cpu_simd::ActivationQ8>> {
+    fn quantize_q8(&self, left: &[f32]) -> Result<Vec<quantinfer_backend_cpu_simd::ActivationQ8>> {
         use quantinfer_backend_cpu_simd::ActivationQ8;
-        left.as_chunks::<32>()
-            .0
-            .iter()
-            .map(ActivationQ8::quantize)
-            .collect::<Option<Vec<_>>>()
+        self.float_isa()
+            .and_then(|isa| ActivationQ8::quantize_blocks(isa, left.as_chunks::<32>().0))
             .ok_or_else(|| {
                 KernelError::InvalidInput("invalid or unrepresentable Q8 activation".into())
             })
@@ -310,7 +307,7 @@ impl CpuScalar {
         };
         let left = self.f32_values(lhs, "lhs")?;
         let activations = if self.q8_dot.is_some() {
-            Self::quantize_q8(left)?
+            self.quantize_q8(left)?
         } else {
             vec![]
         };
@@ -404,7 +401,7 @@ impl CpuScalar {
             let row_blocks = inner / 32;
             #[cfg(feature = "simd")]
             if let Some(dot) = self.q8_dot {
-                let activations = Self::quantize_q8(left)?;
+                let activations = self.quantize_q8(left)?;
                 #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
                 if rows >= 16
                     && rows.is_multiple_of(16)
@@ -866,7 +863,7 @@ impl CpuScalar {
         lhs: &Tensor,
         shape: &Shape,
         weights: &[W],
-        quantize: impl Fn(&[f32; BLOCK]) -> Option<A>,
+        quantize: impl FnOnce(quantinfer_backend_cpu_simd::SimdIsa, &[[f32; BLOCK]]) -> Option<Vec<A>>,
         dot: impl Fn(&[A], &[W]) -> f32 + Sync,
     ) -> Result<Tensor> {
         let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
@@ -883,13 +880,10 @@ impl CpuScalar {
         {
             return Err(invalid());
         }
+        let blocks = self.f32_values(lhs, "lhs")?.as_chunks::<BLOCK>().0;
         let x = self
-            .f32_values(lhs, "lhs")?
-            .as_chunks::<BLOCK>()
-            .0
-            .iter()
-            .map(quantize)
-            .collect::<Option<Vec<_>>>()
+            .float_isa()
+            .and_then(|isa| quantize(isa, blocks))
             .ok_or_else(|| {
                 KernelError::InvalidInput("invalid or unrepresentable integer activation".into())
             })?;

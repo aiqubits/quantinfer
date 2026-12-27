@@ -13,12 +13,21 @@ pub struct ActivationQ8 {
 impl ActivationQ8 {
     pub fn quantize(row: &[f32; 32]) -> Option<Self> {
         let (bytes, scale) = crate::activation::quantize(row)?;
+        Some(Self::pack(bytes, scale))
+    }
+
+    /// Quantize a projection input once before reusing it over output rows.
+    pub fn quantize_blocks(isa: crate::SimdIsa, rows: &[[f32; 32]]) -> Option<Vec<Self>> {
+        crate::activation::batch(isa, rows, Self::pack)
+    }
+
+    fn pack(bytes: [i8; 32], scale: f32) -> Self {
         let correction = 8 * bytes.iter().map(|&x| i32::from(x)).sum::<i32>();
-        Some(Self {
+        Self {
             bytes,
             correction,
             scale,
-        })
+        }
     }
 }
 

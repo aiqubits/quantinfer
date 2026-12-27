@@ -87,6 +87,79 @@ fn avx2<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
     }
     Some((output, scale))
 }
+/// Dispatch once per projection, retaining the caller's requested ISA ceiling.
+/// Preallocate exactly one activation record per complete input block.
+pub(crate) fn batch<const N: usize, A>(
+    isa: crate::SimdIsa,
+    rows: &[[f32; N]],
+    pack: impl Fn([i8; N], f32) -> A,
+) -> Option<Vec<A>> {
+    const { assert!(N == 32 || N == 256) };
+    #[cfg(target_arch = "x86_64")]
+    if isa == crate::SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
+        // SAFETY: AVX-512F is available and both lengths consist of full vectors.
+        return unsafe { wide_batch(rows, pack) };
+    }
+    let _ = isa;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (bytes, scale) = quantize(row)?;
+        result.push(pack(bytes, scale));
+    }
+    Some(result)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+fn wide_batch<const N: usize, A>(
+    rows: &[[f32; N]],
+    pack: impl Fn([i8; N], f32) -> A,
+) -> Option<Vec<A>> {
+    use std::arch::x86_64::*;
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut peak = _mm512_setzero_si512();
+        let chunks = row.as_chunks::<16>().0;
+        for chunk in chunks {
+            // SAFETY: a chunk contains exactly sixteen f32 values.
+            let x = unsafe { _mm512_loadu_si512(chunk.as_ptr().cast()) };
+            // Finite positive float bits are ordered like integers. Inf and
+            // every NaN payload sort above them, even in the first lane.
+            peak = _mm512_max_epi32(peak, _mm512_and_epi32(x, _mm512_set1_epi32(i32::MAX)));
+        }
+        let peak = f32::from_bits(_mm512_reduce_max_epi32(peak) as u32);
+        if !peak.is_finite() {
+            return None;
+        }
+        let scale = peak / 127.;
+        if scale < f32::MIN_POSITIVE {
+            // An underflowed scale can round the quotient above 127. Retain
+            // the scalar clamp, zero-block handling and rejection semantics.
+            let (bytes, scale) = scalar(row)?;
+            result.push(pack(bytes, scale));
+            continue;
+        }
+        let mut bytes = [0; N];
+        for (chunk, out) in chunks.iter().zip(bytes.as_chunks_mut::<16>().0) {
+            // SAFETY: complete, possibly unaligned vectors on both sides.
+            let x = unsafe { _mm512_loadu_ps(chunk.as_ptr()) };
+            let sign = _mm512_and_epi32(_mm512_castps_si512(x), _mm512_set1_epi32(i32::MIN));
+            let bias = _mm512_castsi512_ps(_mm512_or_epi32(sign, _mm512_set1_epi32(0x3f00_0000)));
+            let quotient = _mm512_div_ps(x, _mm512_set1_ps(scale));
+            // Add a signed half with directed rounding, then truncate. This
+            // matches round() at ties and cannot cross the next integer for
+            // a value just below a tie, even for 0.5f32.next_down().
+            let shifted =
+                _mm512_add_round_ps::<{ _MM_FROUND_TO_ZERO | _MM_FROUND_NO_EXC }>(quotient, bias);
+            let codes = _mm512_cvtepi32_epi8(_mm512_cvttps_epi32(shifted));
+            // SAFETY: narrowing produces exactly sixteen signed bytes.
+            unsafe { _mm_storeu_si128(out.as_mut_ptr().cast(), codes) };
+        }
+        result.push(pack(bytes, scale));
+    }
+    Some(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +167,15 @@ mod tests {
     fn activation_bytes_preserve_rounding_order_and_validation() {
         fn check<const N: usize>(row: [f32; N]) {
             let expected = scalar(&row);
+            for isa in [crate::SimdIsa::Avx2, crate::SimdIsa::Avx512] {
+                let rows = [[0.; N], row, [1.; N]];
+                let actual = batch(isa, &rows, |bytes, scale| (bytes, scale.to_bits()));
+                let reference = rows
+                    .iter()
+                    .map(|x| scalar(x).map(|(q, s)| (q, s.to_bits())))
+                    .collect::<Option<Vec<_>>>();
+                assert_eq!(actual, reference, "{isa:?} block size {N}");
+            }
             let actual = quantize(&row);
             assert_eq!(actual.is_some(), expected.is_some());
             if let (Some((a, x)), Some((b, y))) = (actual, expected) {
@@ -122,7 +204,14 @@ mod tests {
             ]
             .repeat(4);
             row[31] = 127.;
-            check::<32>(row.try_into().unwrap());
+            let short: [f32; 32] = row.try_into().unwrap();
+            check(short);
+            check::<256>(std::array::from_fn(|j| short[j % 32]));
+        }
+        for i in 0..256 {
+            let mut mixed = [f32::MAX; 256];
+            mixed[i] = f32::from_bits(0xff80_0001);
+            check(mixed);
         }
         let mut seed = 12345u32;
         for gain in [

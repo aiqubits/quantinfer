@@ -14,13 +14,22 @@ pub struct ActivationQ8K {
 impl ActivationQ8K {
     pub fn quantize(x: &[f32; 256]) -> Option<Self> {
         let (bytes, scale) = crate::activation::quantize(x)?;
+        Some(Self::pack(bytes, scale))
+    }
+
+    /// Quantize a projection input once before reusing it over output rows.
+    pub fn quantize_blocks(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        crate::activation::batch(isa, rows, Self::pack)
+    }
+
+    fn pack(bytes: [i8; 256], scale: f32) -> Self {
         let sums = std::array::from_fn(|i| {
             bytes[i * 16..i * 16 + 16]
                 .iter()
                 .map(|&q| i16::from(q))
                 .sum()
         });
-        Some(Self { bytes, sums, scale })
+        Self { bytes, sums, scale }
     }
 }
 
@@ -198,5 +207,93 @@ mod x86 {
             result += (a.scale * b.scale) * sum(acc) as f32;
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod activation_tests {
+    use super::*;
+    use crate::SimdIsa;
+
+    #[test]
+    fn batched_activation_corrections_match_per_block_quantization() {
+        let mut seed = 4621u32;
+        let input: Vec<[f32; 256]> = (0..133)
+            .map(|i| {
+                std::array::from_fn(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    if i % 19 == 0 {
+                        0.
+                    } else {
+                        seed as i32 as f32 * 1e-8
+                    }
+                })
+            })
+            .collect();
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let wide = ActivationQ8K::quantize_blocks(isa, &input).unwrap();
+            assert_eq!(wide.len(), input.len());
+            for (block, row) in wide.iter().zip(&input) {
+                let expected = ActivationQ8K::quantize(row).unwrap();
+                assert_eq!(block.bytes, expected.bytes);
+                assert_eq!(block.sums, expected.sums);
+                assert_eq!(block.scale.to_bits(), expected.scale.to_bits());
+            }
+            let rows = input.as_flattened().as_chunks::<32>().0;
+            let short = ActivationQ8::quantize_blocks(isa, rows).unwrap();
+            assert_eq!(short.len(), rows.len());
+            for (block, row) in short.iter().zip(rows) {
+                let expected = ActivationQ8::quantize(row).unwrap();
+                assert_eq!(block.bytes, expected.bytes);
+                assert_eq!(block.correction, expected.correction);
+                assert_eq!(block.scale.to_bits(), expected.scale.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "single-core paired projection input quantization probe"]
+    fn activation_quantize_probe() {
+        fn measure<const N: usize, A>(
+            single: fn(&[f32; N]) -> Option<A>,
+            batch: impl Fn(SimdIsa, &[[f32; N]]) -> Option<Vec<A>>,
+        ) {
+            for floats in [1024, 26 * 1024, 128 * 1024, 128 * 3072] {
+                let rows: Vec<[f32; N]> = (0..floats / N)
+                    .map(|r| std::array::from_fn(|i| ((r * 59 + i * 7) % 193) as f32 / 11. - 7.))
+                    .collect();
+                let mut times = [[0.; 15]; 2];
+                let repeat = (262144 / floats).max(1);
+                for pair in 0..=15 {
+                    for i in [pair % 2, 1 - pair % 2] {
+                        let start = std::time::Instant::now();
+                        for _ in 0..repeat {
+                            let x = std::hint::black_box(&rows);
+                            let output = if i == 0 {
+                                x.iter().map(single).collect::<Option<Vec<_>>>()
+                            } else {
+                                batch(SimdIsa::Avx512, x)
+                            };
+                            std::hint::black_box(output.unwrap());
+                        }
+                        if pair > 0 {
+                            times[i][pair - 1] =
+                                start.elapsed().as_secs_f64() * 1e6 / repeat as f64;
+                        }
+                    }
+                }
+                let mut ratios: [f64; 15] = std::array::from_fn(|i| times[1][i] / times[0][i]);
+                ratios.sort_by(f64::total_cmp);
+                for t in &mut times {
+                    t.sort_by(f64::total_cmp);
+                }
+                eprintln!(
+                    "activation block={N} floats={floats} single={:.2} batch={:.2} us paired={:.3}",
+                    times[0][7], times[1][7], ratios[7]
+                );
+            }
+        }
+        measure(ActivationQ8::quantize, ActivationQ8::quantize_blocks);
+        measure(ActivationQ8K::quantize, ActivationQ8K::quantize_blocks);
     }
 }

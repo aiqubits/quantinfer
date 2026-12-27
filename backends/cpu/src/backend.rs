@@ -390,7 +390,7 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::ActivationQ8::quantize,
+                    quantinfer_backend_cpu_simd::ActivationQ8::quantize_blocks,
                     |x, w| dot.q8(x, w),
                 )
                 .inspect(|_| Self::record_integer(3));
@@ -666,7 +666,7 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
                     |x, w| dot.q4(x, w),
                 )
                 .inspect(|_| Self::record_integer(0));
@@ -688,7 +688,7 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
                     |x, w| dot.q5(x, w),
                 )
                 .inspect(|_| Self::record_integer(1));
@@ -710,7 +710,7 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
                     |x, w| dot.q6(x, w),
                 )
                 .inspect(|_| Self::record_integer(2));
