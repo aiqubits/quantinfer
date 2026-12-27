@@ -92,7 +92,19 @@ impl KernelBackend for CpuScalar {
         lhs: &Tensor,
         rhs: &quantinfer_core::Q4OutputPanels,
     ) -> Result<Tensor> {
-        self.matmul_panels(lhs, rhs)
+        Ok(self
+            .matmul_panels(lhs, &[rhs])?
+            .pop()
+            .expect("one panel projection"))
+    }
+
+    #[cfg(feature = "simd")]
+    fn matmul_q4_panel_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&quantinfer_core::Q4OutputPanels],
+    ) -> Result<Vec<Tensor>> {
+        self.matmul_panels(lhs, weights)
     }
 
     #[cfg(feature = "simd")]
@@ -562,12 +574,13 @@ impl KernelBackend for CpuScalar {
             let start = row * last_dim;
             let values = &input_values[start..start + last_dim];
             let maximum = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let sum = values
-                .iter()
-                .map(|value| (*value - maximum).exp())
-                .sum::<f32>();
-            for column in 0..last_dim {
-                output[start + column] = (values[column] - maximum).exp() / sum;
+            let dst = &mut output[start..start + last_dim];
+            for (out, value) in dst.iter_mut().zip(values) {
+                *out = (*value - maximum).exp();
+            }
+            let sum = dst.iter().copied().sum::<f32>();
+            for out in dst {
+                *out /= sum;
             }
         }
         Ok(Tensor::from_f32(input.shape().clone(), output)?)
@@ -587,6 +600,19 @@ impl KernelBackend for CpuScalar {
             .map(|(gate_value, up_value)| gate_value / (1.0 + (-gate_value).exp()) * up_value)
             .collect();
         Ok(Tensor::from_f32(gate.shape().clone(), output)?)
+    }
+
+    fn silu_mul_owned(&self, mut gate: Tensor, up: &Tensor) -> Result<Tensor> {
+        if gate.shape() != up.shape() {
+            return Err(KernelError::InvalidInput(
+                "SwiGLU inputs must have identical shapes".into(),
+            ));
+        }
+        let up = self.f32_values(up, "up")?;
+        for (g, u) in gate.as_f32_mut()?.iter_mut().zip(up) {
+            *g = *g / (1.0 + (-*g).exp()) * u;
+        }
+        Ok(gate)
     }
 
     fn apply_rope(&self, input: &Tensor, cos: &[f32], sin: &[f32]) -> Result<Tensor> {

@@ -163,6 +163,18 @@ pub trait KernelBackend {
         self.matmul_q4_0_packed_output_rows(lhs, &rhs.output_rows()?)
     }
 
+    /// Projections share one input. Return one matrix per weight, in order.
+    fn matmul_q4_panel_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&quantinfer_core::Q4OutputPanels],
+    ) -> Result<Vec<Tensor>> {
+        weights
+            .iter()
+            .map(|w| self.matmul_q4_panels(lhs, w))
+            .collect()
+    }
+
     fn supports_shared_transposed_f32(&self) -> bool {
         false
     }
@@ -260,6 +272,11 @@ pub trait KernelBackend {
     fn softmax(&self, input: &Tensor) -> Result<Tensor>;
 
     fn silu_mul(&self, gate: &Tensor, up: &Tensor) -> Result<Tensor>;
+
+    /// Permit backends to reuse a consumed gate projection's allocation.
+    fn silu_mul_owned(&self, gate: Tensor, up: &Tensor) -> Result<Tensor> {
+        self.silu_mul(&gate, up)
+    }
 
     /// Apply RoPE. Tables may contain one head-dimension row or one row per token.
     fn apply_rope(&self, input: &Tensor, cos: &[f32], sin: &[f32]) -> Result<Tensor>;

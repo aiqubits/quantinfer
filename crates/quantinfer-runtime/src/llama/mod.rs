@@ -141,30 +141,28 @@ impl LlamaLayerWeights {
             ],
             normalized,
         )?;
-        let query = self
-            .q_proj
-            .matmul(backend, normalized)?
-            .into_shape(Shape::from(vec![
-                sequence_length,
-                config.num_attention_heads,
-                config.effective_head_dim(),
-            ]))?;
-        let key = self
-            .k_proj
-            .matmul(backend, normalized)?
-            .into_shape(Shape::from(vec![
-                sequence_length,
-                config.num_key_value_heads(),
-                config.effective_head_dim(),
-            ]))?;
-        let value = self
-            .v_proj
-            .matmul(backend, normalized)?
-            .into_shape(Shape::from(vec![
-                sequence_length,
-                config.num_key_value_heads(),
-                config.effective_head_dim(),
-            ]))?;
+        let [query, key, value] = LinearWeight::project_group(
+            backend,
+            normalized,
+            [&self.q_proj, &self.k_proj, &self.v_proj],
+            "qkv_proj",
+            ["q_proj", "k_proj", "v_proj"],
+        )?;
+        let query = query.into_shape(Shape::from(vec![
+            sequence_length,
+            config.num_attention_heads,
+            config.effective_head_dim(),
+        ]))?;
+        let key = key.into_shape(Shape::from(vec![
+            sequence_length,
+            config.num_key_value_heads(),
+            config.effective_head_dim(),
+        ]))?;
+        let value = value.into_shape(Shape::from(vec![
+            sequence_length,
+            config.num_key_value_heads(),
+            config.effective_head_dim(),
+        ]))?;
         let attended = attention
             .apply(backend, (query, key), None, &value, trace.layer, batch)?
             .into_shape(Shape::from(vec![
@@ -185,9 +183,14 @@ impl LlamaLayerWeights {
             &[TensorRole::GateProjection, TensorRole::UpProjection],
             normalized,
         )?;
-        let gate = self.gate_proj.matmul(backend, normalized)?;
-        let up = self.up_proj.matmul(backend, normalized)?;
-        let feed_forward = backend.silu_mul(&gate, &up)?;
+        let [gate, up] = LinearWeight::project_group(
+            backend,
+            normalized,
+            [&self.gate_proj, &self.up_proj],
+            "gate_up_proj",
+            ["gate_proj", "up_proj"],
+        )?;
+        let feed_forward = backend.silu_mul_owned(gate, &up)?;
         trace.record(&[TensorRole::DownProjection], &feed_forward)?;
         self.down_proj.matmul(backend, &feed_forward)
     }

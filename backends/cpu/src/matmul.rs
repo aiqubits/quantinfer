@@ -85,7 +85,8 @@ impl CpuScalar {
             )
             && super::CpuIsa::Avx2.effective() == super::CpuIsa::Avx2
         {
-            let chunk = outputs.div_ceil(self.effective_threads()).div_ceil(8) * 8;
+            let threads = self.effective_threads();
+            let chunk = outputs.div_ceil(threads).div_ceil(8) * 8;
             let compute = |(group, dst): (usize, &mut [f32])| {
                 let start = group * chunk * inner;
                 assert!(quantinfer_backend_cpu_simd::shared_f32_gemv(
@@ -95,7 +96,7 @@ impl CpuScalar {
                 ));
             };
             if chunk < outputs && rhs.len() >= 32768 {
-                self.worker_pool()?
+                Self::pool_for(threads)?
                     .install(|| result.par_chunks_mut(chunk).enumerate().for_each(compute));
             } else {
                 compute((0, &mut result));
@@ -146,7 +147,7 @@ impl CpuScalar {
             compute(0, &mut result);
         } else {
             let chunk = elements.div_ceil(threads);
-            self.worker_pool()?.install(|| {
+            Self::pool_for(threads)?.install(|| {
                 result
                     .par_chunks_mut(chunk)
                     .enumerate()
@@ -195,21 +196,30 @@ impl CpuScalar {
     pub(crate) fn matmul_panels(
         &self,
         lhs: &Tensor,
-        rhs: &quantinfer_core::Q4OutputPanels,
-    ) -> Result<Tensor> {
+        weights: &[&quantinfer_core::Q4OutputPanels],
+    ) -> Result<Vec<Tensor>> {
+        if weights.is_empty() {
+            return Ok(vec![]);
+        }
         let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
-        let [input, columns] = rhs
-            .shape()
-            .dims()
-            .try_into()
-            .expect("validated Q4 panel shape");
-        if inner != input {
-            return Err(KernelError::InvalidInput(
-                "Q4 panel dimensions do not align".into(),
-            ));
+        let mut work = 0usize;
+        for weight in weights {
+            let shape = weight.shape().dims();
+            if shape[0] != inner {
+                return Err(KernelError::InvalidInput(
+                    "Q4 panel dimensions do not align".into(),
+                ));
+            }
+            let elements = rows.checked_mul(shape[1]).ok_or_else(|| {
+                KernelError::InvalidInput("matmul output size overflows usize".into())
+            })?;
+            work = work.saturating_add(elements.saturating_mul(inner));
         }
         let Some(kernel) = self.panel_kernel() else {
-            return self.matmul_packed_q4(lhs, &rhs.output_rows()?, true);
+            return weights
+                .iter()
+                .map(|w| self.matmul_packed_q4(lhs, &w.output_rows()?, true))
+                .collect();
         };
         let left = self.f32_values(lhs, "lhs")?;
         let activations = if self.q8_dot.is_some() {
@@ -217,16 +227,17 @@ impl CpuScalar {
         } else {
             vec![]
         };
-        let elements = rows.checked_mul(columns).ok_or_else(|| {
-            KernelError::InvalidInput("matmul output size overflows usize".into())
-        })?;
-        let mut result = vec![0.; elements];
         let blocks = inner / 32;
-        let panels = rhs.panels();
         let threads = self.effective_threads();
-        if rows == 1 && threads > 1 && columns >= 32 && blocks * columns >= 1024 {
-            let chunk = columns.div_ceil(threads).div_ceil(16) * 16;
-            self.worker_pool()?.install(|| {
+        let parallel = threads > 1 && work >= 32768;
+        // The pool and quantized inputs are shared across all projections.
+        // Group and output partitioning both run inside the bounded pool.
+        let project = |&weight: &&quantinfer_core::Q4OutputPanels| -> Result<Tensor> {
+            let columns = weight.shape().dims()[1];
+            let panels = weight.panels();
+            let mut result = vec![0.; rows * columns];
+            if parallel && rows == 1 && columns >= 32 {
+                let chunk = columns.div_ceil(threads).div_ceil(16) * 16;
                 result
                     .par_chunks_mut(chunk)
                     .enumerate()
@@ -234,39 +245,49 @@ impl CpuScalar {
                         let first = i * (chunk / 16) * blocks;
                         let end = first + dst.len() / 16 * blocks;
                         kernel.apply(left, &activations, &panels[first..end], dst, 1)
-                    })
-            });
-        } else {
-            let compute = |(i, dst): (usize, &mut [f32])| {
-                let r = dst.len() / columns;
-                let first = i * 4;
-                let x = &left[first * inner..(first + r) * inner];
-                let a = if activations.is_empty() {
-                    &[][..]
-                } else {
-                    &activations[first * blocks..(first + r) * blocks]
+                    });
+            } else {
+                let compute = |(i, dst): (usize, &mut [f32])| {
+                    let r = dst.len() / columns;
+                    let first = i * 4;
+                    let x = &left[first * inner..(first + r) * inner];
+                    let a = if activations.is_empty() {
+                        &[][..]
+                    } else {
+                        &activations[first * blocks..(first + r) * blocks]
+                    };
+                    kernel.apply(x, a, panels, dst, r);
                 };
-                kernel.apply(x, a, panels, dst, r);
-            };
-            if threads > 1 && rows > 4 && elements.saturating_mul(inner) >= 32768 {
-                self.worker_pool()?.install(|| {
+                if parallel && rows > 4 {
                     result
                         .par_chunks_mut(4 * columns)
                         .enumerate()
-                        .for_each(compute)
-                });
-            } else {
-                result.chunks_mut(4 * columns).enumerate().for_each(compute);
+                        .for_each(compute);
+                } else {
+                    result.chunks_mut(4 * columns).enumerate().for_each(compute);
+                }
             }
-        }
-        let output = Tensor::from_f32(vec![rows, columns], result)?;
-        let (strict, vnni) = GGML_PANELS.get();
-        GGML_PANELS.set(if activations.is_empty() {
-            (strict.wrapping_add(1), vnni)
+            Ok(Tensor::from_f32(vec![rows, columns], result)?)
+        };
+        let outputs = if parallel && (rows == 1 || rows > 4 || weights.len() > 1) {
+            Self::pool_for(threads)?.install(|| {
+                if let [one] = weights {
+                    Ok(vec![project(one)?])
+                } else {
+                    weights.par_iter().map(project).collect::<Result<Vec<_>>>()
+                }
+            })?
         } else {
-            (strict, vnni.wrapping_add(1))
+            weights.iter().map(project).collect::<Result<Vec<_>>>()?
+        };
+        let (strict, vnni) = GGML_PANELS.get();
+        let n = outputs.len() as u64;
+        GGML_PANELS.set(if self.q8_dot.is_none() {
+            (strict.wrapping_add(n), vnni)
+        } else {
+            (strict, vnni.wrapping_add(n))
         });
-        Ok(output)
+        Ok(outputs)
     }
 
     pub(crate) fn matmul_packed_q4(
@@ -311,8 +332,9 @@ impl CpuScalar {
                             dst,
                         )
                     };
-                    let complete = if rows > 16 && self.effective_threads() > 1 {
-                        self.worker_pool()?
+                    let threads = self.effective_threads();
+                    let complete = if rows > 16 && threads > 1 {
+                        Self::pool_for(threads)?
                             .install(|| result.par_chunks_mut(16 * columns).enumerate().all(panel))
                     } else {
                         result.chunks_mut(16 * columns).enumerate().all(panel)
@@ -373,7 +395,7 @@ impl CpuScalar {
                         gemv.apply(left, blocks, columns / 32, group * (tile / 32), dst)
                     };
                     if threads > 1 && tile < columns && blocks.len() >= 1024 {
-                        self.worker_pool()?
+                        Self::pool_for(threads)?
                             .install(|| result.par_chunks_mut(tile).enumerate().for_each(compute));
                     } else {
                         compute((0, &mut result));
@@ -451,8 +473,9 @@ impl CpuScalar {
                 }
             }
         };
-        if self.effective_threads() > 1 && rows > 4 && elements.saturating_mul(inner) >= 32_768 {
-            self.worker_pool()?.install(|| {
+        let threads = self.effective_threads();
+        if threads > 1 && rows > 4 && elements.saturating_mul(inner) >= 32_768 {
+            Self::pool_for(threads)?.install(|| {
                 output
                     .par_chunks_mut(4 * columns)
                     .enumerate()
@@ -601,7 +624,7 @@ impl CpuScalar {
                 }
             };
             if threads > 1 && len.saturating_mul(inner) >= 32768 {
-                self.worker_pool()?.install(|| {
+                Self::pool_for(threads)?.install(|| {
                     out.par_chunks_mut(tile * columns)
                         .enumerate()
                         .for_each(compute)
@@ -695,7 +718,7 @@ impl CpuScalar {
         if threads == 1 || output_elements.saturating_mul(inner) < 32_768 {
             compute_group(0, &mut output)?;
         } else {
-            self.worker_pool()?.install(|| -> Result<()> {
+            Self::pool_for(threads)?.install(|| -> Result<()> {
                 if rows >= threads {
                     let group_rows = rows.div_ceil(threads);
                     output
@@ -766,7 +789,7 @@ impl CpuScalar {
             compute(0, &mut result)?;
         } else {
             let chunk = elements.div_ceil(threads);
-            self.worker_pool()?.install(|| {
+            Self::pool_for(threads)?.install(|| {
                 result
                     .par_chunks_mut(chunk)
                     .enumerate()
@@ -1086,7 +1109,7 @@ impl CpuScalar {
                 compute(0, &mut result);
             } else {
                 let chunk_rows = rows.div_ceil(4).div_ceil(threads) * 4;
-                self.worker_pool()?.install(|| {
+                Self::pool_for(threads)?.install(|| {
                     result
                         .par_chunks_mut(chunk_rows * outputs)
                         .enumerate()

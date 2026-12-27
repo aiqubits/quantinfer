@@ -1544,6 +1544,91 @@ mod output_panels {
         }
     }
     #[test]
+    fn grouped_projections_preserve_width_order_and_validate_before_dispatch() {
+        for m in [1, 3, 9] {
+            let (x, _, q) = fixture(m, 256, 128);
+            let (_, _, k) = fixture(m, 256, 64);
+            let (_, _, v) = fixture(m, 256, 48);
+            let (_, _, bad) = fixture(m, 32, 48);
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                threads: 2,
+                ..Default::default()
+            });
+            for backend in [Some(cpu), cpu.with_q8_activations().ok()]
+                .into_iter()
+                .flatten()
+            {
+                let before = CpuScalar::ggml_panel_calls();
+                assert!(backend.matmul_q4_panel_group(&x, &[&q, &bad, &v]).is_err());
+                assert_eq!(before, CpuScalar::ggml_panel_calls());
+                let grouped = backend.matmul_q4_panel_group(&x, &[&q, &k, &v]).unwrap();
+                assert_eq!(grouped.len(), 3);
+                for (w, y) in [&q, &k, &v].into_iter().zip(grouped) {
+                    let expected = backend
+                        .matmul_q4_0_packed_output_rows(&x, &w.output_rows().unwrap())
+                        .unwrap();
+                    assert_eq!(y, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "measure separate and grouped Qwen QKV projections"]
+    fn ggml_group_probe() {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            threads: 2,
+            ..Default::default()
+        });
+        for backend in [Some(cpu), cpu.with_q8_activations().ok()]
+            .into_iter()
+            .flatten()
+        {
+            if !backend.supports_q4_panels() {
+                continue;
+            }
+            for m in [1, 128] {
+                let (x, _, q) = fixture(m, 1024, 2048);
+                let (_, _, k) = fixture(m, 1024, 1024);
+                let (_, _, v) = fixture(m, 1024, 1024);
+                let run = |grouped: bool| -> Vec<_> {
+                    if grouped {
+                        backend.matmul_q4_panel_group(&x, &[&q, &k, &v]).unwrap()
+                    } else {
+                        [&q, &k, &v]
+                            .iter()
+                            .map(|w| backend.matmul_q4_panels(&x, w).unwrap())
+                            .collect()
+                    }
+                };
+                assert_eq!(run(true), run(false));
+                let mut times = [[0.; 7]; 2];
+                let [a, b] = &mut times;
+                for (i, (x, y)) in a.iter_mut().zip(b).enumerate() {
+                    let pair = [x, y];
+                    for j in [i % 2, 1 - i % 2] {
+                        let count = if m == 1 { 16 } else { 1 };
+                        let start = std::time::Instant::now();
+                        for _ in 0..count {
+                            std::hint::black_box(run(j == 1));
+                        }
+                        *pair[j] = start.elapsed().as_secs_f64() * 1000. / count as f64;
+                    }
+                }
+                for samples in &mut times {
+                    samples.sort_by(f64::total_cmp);
+                }
+                eprintln!(
+                    "group vnni={} m={m} separate={:.4} grouped={:.4} ms",
+                    backend.q8_dot.is_some(),
+                    times[0][3],
+                    times[1][3]
+                );
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "paired release microbenchmark on the local host"]
     fn ggml_panel_probe() {
         for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
@@ -1593,4 +1678,31 @@ mod output_panels {
             }
         }
     }
+}
+
+#[test]
+fn softmax_preserves_reduction_and_owned_swiglu_reuses_storage() {
+    let cpu = CpuScalar::new();
+    let values = vec![0., -0., -100., 100., -2., -0.1, 0., 1., 5., 4.75];
+    let gate = Tensor::from_f32(vec![2, 5], values.clone()).unwrap();
+    let up = Tensor::from_f32(vec![2, 5], values.iter().rev().copied().collect()).unwrap();
+    let actual = cpu.softmax(&gate).unwrap();
+    for (row, output) in values
+        .as_chunks::<5>()
+        .0
+        .iter()
+        .zip(actual.as_f32().unwrap().as_chunks::<5>().0)
+    {
+        let maximum = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let sum = row.iter().map(|v| (*v - maximum).exp()).sum::<f32>();
+        for (v, o) in row.iter().zip(output) {
+            assert_eq!(((*v - maximum).exp() / sum).to_bits(), o.to_bits());
+        }
+    }
+    let expected = cpu.silu_mul(&gate, &up).unwrap();
+    let ptr = gate.as_f32().unwrap().as_ptr();
+    let actual = cpu.silu_mul_owned(gate, &up).unwrap();
+    assert_eq!(ptr, actual.as_f32().unwrap().as_ptr());
+    assert_eq!(actual, expected);
+    assert!(cpu.silu_mul_owned(actual, &Tensor::scalar(1.)).is_err());
 }

@@ -14,7 +14,10 @@ static POOLS: OnceLock<Mutex<Pools>> = OnceLock::new();
 impl CpuScalar {
     /// Requested parallelism, limited to the CPUs available to this process.
     pub fn effective_threads(&self) -> usize {
-        self.config.threads.max(1).min(
+        if self.config.threads <= 1 {
+            return 1;
+        }
+        self.config.threads.min(
             std::thread::available_parallelism()
                 .map(usize::from)
                 .unwrap_or(1),
@@ -22,7 +25,12 @@ impl CpuScalar {
     }
 
     pub(crate) fn worker_pool(&self) -> Result<Arc<ThreadPool>> {
-        let threads = self.effective_threads();
+        Self::pool_for(self.effective_threads())
+    }
+
+    /// Pass the bounded thread count already used to partition the call.
+    /// Avoid a second OS affinity/cgroup query inside the same operator.
+    pub(crate) fn pool_for(threads: usize) -> Result<Arc<ThreadPool>> {
         let mut pools = POOLS
             .get_or_init(Mutex::default)
             .lock()

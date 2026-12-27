@@ -63,6 +63,32 @@ impl LinearWeight {
         }
     }
 
+    /// A homogeneous panel group shares input conversion and worker dispatch.
+    /// Mixed dtypes and LoRA retain their individual projection semantics.
+    pub(crate) fn project_group<const N: usize>(
+        backend: &impl KernelBackend,
+        input: &Tensor,
+        weights: [&Self; N],
+        group: &'static str,
+        names: [&'static str; N],
+    ) -> Result<[Tensor; N]> {
+        use crate::operators::timed;
+        if weights.iter().all(|w| matches!(w, Self::PanelsQ4_0(_))) {
+            let panels = weights.map(|w| match w {
+                Self::PanelsQ4_0(p) => p,
+                _ => unreachable!(),
+            });
+            return timed(group, || backend.matmul_q4_panel_group(input, &panels))?
+                .try_into()
+                .map_err(|_| RuntimeError::InvalidInput("incorrect projection group size".into()));
+        }
+        let mut out: [Option<Tensor>; N] = std::array::from_fn(|_| None);
+        for ((slot, w), name) in out.iter_mut().zip(weights).zip(names) {
+            *slot = Some(timed(name, || w.matmul(backend, input))?);
+        }
+        Ok(out.map(Option::unwrap))
+    }
+
     pub(crate) fn matmul<B: KernelBackend>(&self, backend: &B, input: &Tensor) -> Result<Tensor> {
         match self {
             Self::F32(weight) => Ok(backend.matmul(input, weight)?),
