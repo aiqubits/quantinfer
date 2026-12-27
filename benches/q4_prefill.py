@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import re
 
+from llama_compare import verify_dispatch
 from workload import digest, execution_identity, sample_pair
 from workload_matrix import ROOT, check_case, check_selection, read, require
 
@@ -11,13 +12,17 @@ MAX_TTFT_RATIO = 0.85
 HEAD_REFERENCE = 'c72526ac0942e4b6d9f1ab4872830ed4ad485c67'
 GEMV_REFERENCE = '5765666ac8f94bbd074995e09778b8ca312b4eec'
 DECODE_REFERENCE = 'a121420058a7597aea5c0227adb3ad761f3b6bd8'
+GGML_REFERENCE = '968f70f9edbbf11764a4f5ef9ad5dcb216e6e032'
+GGML_LABEL = 'q4_0-gguf-none'
 LABEL = 'q4_0-single-none'
 LONG = LABEL + '-2048-t2'
 GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
 
 
 def check_mode(mode, reference):
-    require(mode in ('q4', 'gqa', 'decode', 'gemv', 'head'), 'unknown prefill comparison')
+    require(mode in ('q4', 'ggml', 'gqa', 'decode', 'gemv', 'head'), 'unknown prefill comparison')
+    if mode == 'ggml':
+        require(reference == GGML_REFERENCE, f'GGML requires the pre-lookup baseline {GGML_REFERENCE}')
     if mode == 'head':
         require(reference == HEAD_REFERENCE, f'Head requires the pre-panel baseline {HEAD_REFERENCE}')
     if mode == 'gemv':
@@ -67,6 +72,14 @@ def check_dispatch(case, mode, decode_tokens=8):
     for row in case['raw']:
         cpu = row['cpu_execution']
         require(cpu['effective_isa'] in ('Avx2', 'Avx512'), 'expected x86 SIMD')
+        if mode == 'ggml':
+            require(execution_identity(cpu) == execution_identity(first)
+                    and cpu['matmul_dispatch'] == first['matmul_dispatch'],
+                    'GGML comparison changed CPU or matrix dispatch')
+            require('packed_q4_prefill' not in cpu and 'packed_q4_decode' not in cpu,
+                    'unexpected native Q4 dispatch on GGUF')
+            verify_dispatch(cpu, 'q4_0', 'strict', len(case['case']['tokens']), decode_tokens)
+            continue
         current = row['label'].startswith('current-')
         if current or mode in ('gqa', 'decode', 'gemv', 'head'):
             require(cpu.get('packed_q4_prefill') == expected, 'missing or wrong SIMD tile count')
@@ -123,7 +136,7 @@ def check_dispatch(case, mode, decode_tokens=8):
 
 def check_states(entry, reference, current):
     require(reference == current, 'Q4 model state differs')
-    require(current['artifact_sha256'] == entry['files'][0]['sha256'], 'QIF digest differs')
+    require(current['artifact_sha256'] == entry['files'][0]['sha256'], 'Q4 artifact digest differs')
     expected = [c for c in entry['cases'] if c['case']['threads'] == 2]
     require(len(expected) == len(current['cases']) == 3, 'missing state snapshots')
     for sample, state in zip(expected, current['cases']):
@@ -162,7 +175,8 @@ def verify(directory, current, reference, mode='q4'):
     path = directory / 'summary.json'
     require(current != reference and all(re.fullmatch('[0-9a-f]{40}', sha)
                                          for sha in (current, reference)), 'invalid commit pair')
-    report = check_selection(path, 'q4-prefill', [LABEL], current, reference)
+    label = GGML_LABEL if mode == 'ggml' else LABEL
+    report = check_selection(path, 'q4-prefill', [label], current, reference)
     require(len(report['host']['affinity']) == 2, 'expected two physical cores')
     summary = read(path)
     check_build(directory, summary)
@@ -171,7 +185,7 @@ def verify(directory, current, reference, mode='q4'):
         check_dispatch(case, mode)
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))
-    ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == LONG)
+    ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == label + '-2048-t2')
     if mode in ('decode', 'gemv', 'head'):
         long = next(c for c in entry['cases'] if c['case']['name'] == LONG)
         steady = read(directory / 'steady.json')
@@ -194,7 +208,7 @@ def verify(directory, current, reference, mode='q4'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--mode', choices=('q4', 'gqa', 'decode', 'gemv', 'head'), default='q4')
+    parser.add_argument('--mode', choices=('q4', 'ggml', 'gqa', 'decode', 'gemv', 'head'), default='q4')
     parser.add_argument('--current', required=True)
     parser.add_argument('--reference', required=True)
     parser.add_argument('--steady-clis', nargs=2, type=Path)

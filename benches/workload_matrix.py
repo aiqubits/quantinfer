@@ -105,8 +105,9 @@ def check_selection(path, shard, labels, current, reference):
     require(host['architecture'] == 'x86_64', 'unsupported host architecture')
     threads = len(host['affinity'])
     require(2 <= threads <= 4 and len(set(host['affinity'])) == threads, 'invalid physical-core selection')
-    expected = { '-'.join(c[k] for k in ('dtype', 'profile', 'codec')): c
-                for c in FIXTURE['configurations'](threads, True) }
+    ggml_pair = shard == 'q4-prefill' and labels == ['q4_0-gguf-none']
+    expected = {'-'.join(c[k] for k in ('dtype', 'profile', 'codec')): c
+                for c in FIXTURE['configurations'](threads, True, ggml_pair=ggml_pair)}
     entries = report['artifacts']
     require(len(entries) == len(labels)
             and {e['label'] for e in entries} == set(labels), 'artifact coverage differs')

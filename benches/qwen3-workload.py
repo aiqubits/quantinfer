@@ -16,22 +16,24 @@ SHORT = [151644, 872, 198, 3838, 374, 220, 17, 488, 220, 17, 30, 17841, 448,
 LONG_PATTERN = [785, 14796, 27455, 3267, 279, 11340, 14126, 624]
 
 
-def configurations(threads, long_context):
+def configurations(threads, long_context, *, ggml_pair=False):
     # A representative matrix, rather than an unbounded Cartesian product.
     cases = [dict(dtype="f32", profile="single", codec="none", workloads=[(26, threads)]),
              dict(dtype="q8_0", profile="single", codec="none", workloads=[(256, threads)])]
+    paired = [(26, 1), (26, threads), (256, 1), (256, threads)]
+    if long_context:
+        paired.append((2048, threads))
     for profile in ("single", "package"):
         for codec in ("none", "lz4", "zstd"):
             workloads = [(26, threads)]
             if (profile, codec) == ("single", "none"):
-                workloads = [(26, 1), (26, threads), (256, 1), (256, threads)]
-                if long_context:
-                    workloads.append((2048, threads))
+                workloads = paired
             cases.append(dict(dtype="q4_0", profile=profile, codec=codec, workloads=workloads))
     for dtype in ("q4_k", "q5_k", "q6_k"):
         cases.append(dict(dtype=dtype, profile="single", codec="none", workloads=[(256, threads)]))
         cases.append(dict(dtype=dtype, profile="gguf", codec="none", workloads=[(256, threads)]))
-    cases.append(dict(dtype="q4_0", profile="gguf", codec="none", workloads=[(256, threads)]))
+    cases.append(dict(dtype="q4_0", profile="gguf", codec="none",
+                      workloads=paired.copy() if ggml_pair else [(256, threads)]))
     return cases
 
 
@@ -44,10 +46,13 @@ def main():
     parser.add_argument("--long-context", action="store_true")
     parser.add_argument("--only", help="comma-separated artifact labels for an explicitly partial run")
     parser.add_argument("--retain-q4-for-replay", action="store_true",
-                        help="keep the measured native Q4 single file for a separate state comparison")
+                        help="keep the measured Q4 QIF or GGUF file for a separate state comparison")
     args = parser.parse_args()
-    if args.retain_q4_for_replay and args.only != "q4_0-single-none":
-        parser.error("--retain-q4-for-replay requires --only q4_0-single-none")
+    ggml_pair = args.retain_q4_for_replay and args.only == "q4_0-gguf-none"
+    if args.retain_q4_for_replay and not ggml_pair and args.only != "q4_0-single-none":
+        parser.error("--retain-q4-for-replay requires a single uncompressed Q4_0 QIF or GGUF")
+    if ggml_pair and not args.long_context:
+        parser.error("GGUF replay requires --long-context")
     for name in ("current_commit", "reference_commit"):
         if not re.fullmatch(r"[a-f0-9]{40}", getattr(args, name)):
             parser.error("code commits must be full SHAs")
@@ -88,7 +93,7 @@ def main():
     try:
         seen = set()
         selected = set(args.only.split(",")) if args.only else None
-        for config in configurations(len(cpus), args.long_context):
+        for config in configurations(len(cpus), args.long_context, ggml_pair=ggml_pair):
             label = "-".join(config[key] for key in ("dtype", "profile", "codec"))
             if selected and label not in selected:
                 continue

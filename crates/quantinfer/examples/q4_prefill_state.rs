@@ -17,7 +17,10 @@ fn main() {
     let destination = args.next().expect("output JSON");
     let hash = sha256_reader(&mut fs::File::open(&model_path).unwrap()).unwrap();
     let artifact = &summary["artifacts"][0];
-    assert_eq!(artifact["label"], "q4_0-single-none");
+    assert!(matches!(
+        artifact["label"].as_str(),
+        Some("q4_0-single-none" | "q4_0-gguf-none")
+    ));
     assert_eq!(artifact["files"][0]["sha256"], hash);
     let reader = ModelSource::open(&model_path)
         .unwrap()

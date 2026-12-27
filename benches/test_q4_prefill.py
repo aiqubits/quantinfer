@@ -3,7 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from q4_prefill import DECODE_REFERENCE, GQA_REFERENCE, LABEL, LONG, verify
+from q4_prefill import (DECODE_REFERENCE, GGML_LABEL, GGML_REFERENCE, GQA_REFERENCE,
+                        LABEL, LONG, verify)
 from test_workload_matrix import CURRENT, REFERENCE, fixture, write
 from workload import digest
 from workload_matrix import ROOT, read
@@ -62,6 +63,51 @@ class PrefillTests(unittest.TestCase):
         write(self.path, doc)
         with self.assertRaisesRegex(ValueError, 'TTFT ratio'):
             verify(self.root, CURRENT, REFERENCE)
+
+    def test_strict_ggml_pair_requires_matching_panels_and_baseline(self):
+        doc = read(self.path)
+        doc['code_commits']['reference'] = GGML_REFERENCE
+        doc['partial_labels'] = GGML_LABEL
+        entry = doc['artifacts'][0]
+        entry['label'] = GGML_LABEL
+        entry['configuration']['profile'] = 'gguf'
+        for item in entry['cases']:
+            case = item['case']
+            old = self.root / case['name']
+            case['name'] = case['name'].replace(LABEL, GGML_LABEL)
+            old.rename(self.root / case['name'])
+            for raw in item['raw']:
+                cpu = raw['cpu_execution']
+                cpu.pop('packed_q4_prefill', None)
+                chunks = (len(case['tokens']) + 127) // 128
+                for phase, steps in [('prefill', chunks), ('decode', 8)]:
+                    cpu['ggml_q4_' + phase] = dict(isa='Avx2', output_channels=16,
+                                                   strict_calls=196 * steps, vnni_calls=0)
+                path = self.root / case['name'] / raw['report']
+                sample = read(path)
+                sample['metrics']['cpu_execution'] = cpu
+                write(path, sample)
+                raw['sha256'] = digest(path)
+        write(self.path, doc)
+        with self.assertRaisesRegex(ValueError, 'pre-lookup baseline'):
+            verify(self.root, CURRENT, REFERENCE, 'ggml')
+        with self.assertRaisesRegex(ValueError, 'shard selection'):
+            verify(self.root, CURRENT, GGML_REFERENCE, 'q4')
+        result = verify(self.root, CURRENT, GGML_REFERENCE, 'ggml')
+        self.assertEqual(result['ttft_ratio'], 0.85)
+        self.assertEqual(len(result['cases']), 5)
+        # A consistent fallback must fail even when all samples agree.
+        long = entry['cases'][-1]
+        for raw in long['raw']:
+            raw['cpu_execution']['ggml_q4_prefill']['strict_calls'] -= 1
+            path = self.root / long['case']['name'] / raw['report']
+            sample = read(path)
+            sample['metrics']['cpu_execution'] = raw['cpu_execution']
+            write(path, sample)
+            raw['sha256'] = digest(path)
+        write(self.path, doc)
+        with self.assertRaisesRegex(ValueError, 'strict Q4 panel'):
+            verify(self.root, CURRENT, GGML_REFERENCE, 'ggml')
 
     def test_reject_wrong_or_ambiguous_build_inventory(self):
         original = self.inventory.read_text()

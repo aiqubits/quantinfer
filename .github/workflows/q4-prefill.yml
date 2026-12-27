@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare Q4 prefill, GQA prefill or single-token GQA / GEMV / tied head'
+        description: 'Compare native or GGML Q4 prefill, GQA prefill or single-token GQA / GEMV / tied head'
         type: choice
-        options: [q4, gqa, decode, gemv, head]
+        options: [q4, ggml, gqa, decode, gemv, head]
         default: q4
         required: true
       baseline:
@@ -71,11 +71,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          label=q4_0-single-none
+          if [[ "$PAIR_MODE" == ggml ]]; then label=q4_0-gguf-none; fi
           taskset -c "$CORES" python3 benches/qwen3-workload.py --source qwen3 --output paired \
-            --only q4_0-single-none --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
+            --only "$label" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
             --reference-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli" --reference-commit "$BASE" | tee paired.log
-      - name: Replay all logits and KV on the same QIF and enforce the selected gate
+      - name: Replay all logits and KV on the same Q4 artifact and enforce the selected gate
         shell: bash
         run: |
           set -euo pipefail

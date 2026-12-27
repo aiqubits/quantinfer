@@ -324,6 +324,24 @@ digest and the replay probe source against the build inventory.
 Review unsuccessful runs with their original samples. No speed is implied for
 other hosts, formats, thread counts or end-to-end HTTP requests.
 
+#### Strict GGML Q4_0 prefill
+
+Use `mode=ggml` for the same five cases, eight generated tokens, three measured
+pairs and 0.85 long-prompt TTFT ceiling on one Q4_0 GGUF. The reference is
+the last commit before the strict 16-channel kernel change. The same converter
+produces a single GGML output-row file for both binaries. The verifier checks
+every profiled process for all 196 strict projections per 128-token chunk and
+per decode step on both sides. It rejects native or dynamic Q4 dispatch and
+compares all logits and retained K/V digests on the two-thread prompts.
+The default GGUF matrix shard still measures only 256 tokens for Q4_0.
+
+```sh
+base=968f70f9edbbf11764a4f5ef9ad5dcb216e6e032
+gh workflow run q4-prefill.yml --ref main -f mode=ggml -f baseline="$base"
+# From the measured revision after extracting the artifact
+python3 benches/q4_prefill.py paired --mode ggml --reference "$base" --current "$(git rev-parse HEAD)"
+```
+
 #### Incremental GQA prefill
 
 Use `mode=gqa` to isolate the change after the packed Q4 optimization. The
