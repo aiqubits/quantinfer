@@ -96,6 +96,18 @@ def check(binary, model, golden, adapter=None):
         assert counters["quantinfer_requests_total"] == 4
         assert counters["quantinfer_generated_tokens_total"] == 4 * len(expected)
         assert counters["quantinfer_batched_forward_steps_total"] > 0
+        first = expected[0]
+        args = {"model": "primary", "prompt": prompt, "max_new_tokens": 1, "ignore_eos": True}
+        excluded = json.loads(request(base, "/v1/generate",
+                                      {**args, "suppress_token_ids": [first, first]}))
+        assert len(excluded["tokens"]) == 1 and excluded["tokens"][0] != first
+        assert json.loads(request(base, "/v1/generate", args))["tokens"] == [first]
+        try:
+            request(base, "/v1/generate", {**args, "suppress_token_ids": [2**31]})
+        except urllib.error.HTTPError as error:
+            assert error.code == 400
+        else:
+            raise AssertionError("server accepted an out-of-range suppression ID")
 
     with server(binary, "--model", f"primary={model}", "--kv-budget-bytes", "1") as (base, _, _):
         try:

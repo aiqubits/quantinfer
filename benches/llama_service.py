@@ -91,15 +91,29 @@ def launch(args, name, cpu):
             raise
 
 
-def payload(name, prompt):
+def suppression_ids(settings):
+    # At the pinned revision ignore_eos inserts -INFINITY for every EOG ID.
+    # nlohmann/json serializes those non-finite biases as null. No other
+    # logit biases are requested by this benchmark.
+    biases = settings.get("logit_bias")
+    if (settings.get("ignore_eos") is not True or not isinstance(biases, list) or not biases
+            or any(not isinstance(b, dict) or b.get("bias", 0) is not None
+                   or type(b.get("token")) is not int or b["token"] < 0 for b in biases)):
+        raise ValueError("missing or invalid reference EOG suppression")
+    return sorted({entry["token"] for entry in biases})
+
+
+def payload(name, prompt, suppressed=None):
     if name == "llama":
         return "/completion", dict(prompt=prompt, stream=True, temperature=0, n_predict=COUNT,
                                     cache_prompt=False, return_tokens=True, ignore_eos=True)
-    return "/v1/generate", dict(model="qwen3", tokens=prompt, max_new_tokens=COUNT,
+    if not suppressed:
+        raise ValueError("run the reference warm-up before QuantInfer")
+    return "/v1/generate", dict(suppress_token_ids=suppressed, model="qwen3", tokens=prompt, max_new_tokens=COUNT,
                                 temperature=0, stream=True, ignore_eos=True)
 
 
-def consume(name, lines, prompt_length):
+def consume(name, lines, prompt_length, suppressed=None):
     tokens, arrivals = [], []
     done = False
     request_id = None
@@ -113,6 +127,10 @@ def consume(name, lines, prompt_length):
             ids = event["tokens"]
             done = event["stop"]
             if done:
+                actual = suppression_ids(event.get("generation_settings", {}))
+                if suppressed is not None and actual != suppressed:
+                    raise ValueError("reference EOG suppression changed")
+                suppressed = actual
                 # tokens_cached also counts newly decoded tokens in this revision.
                 timing = event["timings"]
                 if (event["tokens_evaluated"] != prompt_length or event["tokens_predicted"] != COUNT
@@ -137,12 +155,15 @@ def consume(name, lines, prompt_length):
     if (not done or len(tokens) != COUNT or arrivals != sorted(arrivals)
             or arrivals[-1] <= arrivals[0]):
         raise ValueError(f"incomplete or untimed {name} stream")
-    return {"tokens": tokens, "arrival_ms": arrivals, "ttft_ms": arrivals[0],
+    if not suppressed or set(tokens).intersection(suppressed):
+        raise ValueError("missing suppression evidence or forbidden token emitted")
+    return {"tokens": tokens, "suppress_token_ids": suppressed,
+            "arrival_ms": arrivals, "ttft_ms": arrivals[0],
             "tpot_ms": (arrivals[-1] - arrivals[0]) / (COUNT - 1)}
 
 
-def stream(name, port, prompt, ready):
-    url, fields = payload(name, prompt)
+def stream(name, port, prompt, ready, suppressed):
+    url, fields = payload(name, prompt, suppressed)
     body = json.dumps(fields).encode()
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=240)
     try:
@@ -153,7 +174,7 @@ def stream(name, port, prompt, ready):
         if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
             raise ValueError(f"{name} failed to stream: {response.status} {response.read(512)!r}")
         lines = (((time.perf_counter() - started) * 1000, line) for line in response)
-        return consume(name, lines, len(prompt))
+        return consume(name, lines, len(prompt), suppressed)
     finally:
         client.close()
 
@@ -186,7 +207,7 @@ def check_counts(before, after, concurrency, vnni=False):
     return delta
 
 
-def measure(pool, name, service, prompt, concurrency, cpu, vnni):
+def measure(pool, name, service, prompt, concurrency, cpu, vnni, suppressed):
     port, process = service
     workers = check_affinity(process, cpu)
     initial = counters(port) if name == "quantinfer" else None
@@ -195,7 +216,7 @@ def measure(pool, name, service, prompt, concurrency, cpu, vnni):
     start = time.perf_counter()
     for _ in range(REQUESTS // concurrency):
         ready = threading.Barrier(concurrency)
-        tasks = [pool.submit(stream, name, port, prompt, ready) for _ in range(concurrency)]
+        tasks = [pool.submit(stream, name, port, prompt, ready, suppressed) for _ in range(concurrency)]
         streams.extend(task.result() for task in tasks)
     seconds = time.perf_counter() - start
     steal = steal_fraction(before, cpu_counters([cpu]))
@@ -208,9 +229,17 @@ def assess(samples):
     if set(samples) != set(NAMES):
         raise ValueError("both services are required")
     summary, failures = {}, []
+    suppressed = None
     for name, rows in samples.items():
         if len(rows) != PAIRS + 1 or any(len(r["streams"]) != REQUESTS for r in rows):
             raise ValueError("expected one warm-up and five complete measured batches")
+        for row in rows:
+            for sample in row["streams"]:
+                ids = sample.get("suppress_token_ids")
+                if (not ids or (suppressed is not None and ids != suppressed)
+                        or set(ids).intersection(sample["tokens"])):
+                    raise ValueError("inconsistent EOG suppression across service samples")
+                suppressed = ids
         first = rows[0]["streams"][0]["tokens"]
         if len(first) != COUNT or any(s["tokens"] != first for r in rows for s in r["streams"]):
             raise ValueError(f"{name} produced incomplete or non-deterministic tokens")
@@ -267,13 +296,18 @@ def main():
             services = {key: stack.enter_context(launch(args, key, cpu)) for key in NAMES}
             os.sched_setaffinity(0, [driver])
             pool = stack.enter_context(ThreadPoolExecutor(max_workers=REQUESTS))
+            suppressed = None
             for prompt in (FIXTURE["SHORT"], FIXTURE["LONG_PATTERN"] * 32):
                 for concurrency in (1, 4):
                     samples = {key: [] for key in NAMES}
                     for pair in range(PAIRS + 1):
                         for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
                             samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpu,
-                                                         bool(args.vnni_quality)))
+                                                         bool(args.vnni_quality), suppressed))
+                            if suppressed is None:
+                                # First batch is the reference warm-up, before any timed pairs.
+                                suppressed = samples["llama"][0]["streams"][0]["suppress_token_ids"]
+                                report["suppress_token_ids"] = suppressed
                     gate = assess(samples)
                     print(len(prompt), concurrency, gate, flush=True)
                     report["cases"].append(dict(prompt=prompt, concurrency=concurrency,

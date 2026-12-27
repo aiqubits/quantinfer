@@ -60,6 +60,14 @@ not consume another stream's randomness. Rust callers using exhaustive
 change. The terminal token is returned without an extra KV update. The frozen
 CLI `--profile` benchmark still processes the last non-EOS token.
 
+HTTP `ignore_eos` disables early termination while leaving all token IDs
+eligible for selection. To exclude specific IDs, send `suppress_token_ids`
+as an array of vocabulary IDs to `/v1/generate`. Exclusions are request-local,
+apply before greedy selection, top-k and top-p, and work with streaming.
+Duplicate entries are ignored. Out-of-vocabulary entries and suppression of
+every candidate return HTTP 400. The default is an empty list. Rust sessions
+can use `DecodeSession::with_suppressed_tokens`.
+
 Strict detokenization rejects invalid UTF-8. Generated text uses replacement
 characters for incomplete or invalid sequences. SSE clients should concatenate
 token IDs before decoding. Stream and non-stream responses preserve the ID and

@@ -5,8 +5,7 @@ use std::sync::Arc;
 use quantinfer_core::Tensor;
 
 use crate::{
-    last_logits, select_token_at, DecodeBatchItem, DecoderModel, GenerationConfig, KvCache, Result,
-    RuntimeError,
+    last_logits, DecodeBatchItem, DecoderModel, GenerationConfig, KvCache, Result, RuntimeError,
 };
 
 impl<M: DecoderModel + ?Sized> DecoderModel for &M {
@@ -91,6 +90,7 @@ pub struct DecodeSession<M> {
     model: M,
     cache: KvCache,
     config: GenerationConfig,
+    suppressed: Vec<usize>,
     next_input: DecodeInput,
     emitted: usize,
 }
@@ -126,9 +126,19 @@ impl<M: DecoderModel> DecodeSession<M> {
             model,
             cache,
             config,
+            suppressed: Vec::new(),
             next_input: DecodeInput::Prompt(prompt_tokens, 0),
             emitted: 0,
         })
+    }
+
+    /// Exclude these IDs before greedy selection or top-k/top-p sampling.
+    /// This does not change the EOS termination policy of other IDs.
+    pub fn with_suppressed_tokens(mut self, mut ids: Vec<usize>) -> Self {
+        ids.sort_unstable();
+        ids.dedup();
+        self.suppressed = ids;
+        self
     }
 
     pub fn cache(&self) -> &KvCache {
@@ -194,7 +204,12 @@ impl<M: DecoderModel> DecodeSession<M> {
     }
 
     fn accept_logits(&mut self, logits: &Tensor) -> Result<usize> {
-        let token = select_token_at(logits, &self.config, self.emitted)?;
+        let token = crate::generation::select_excluding_at(
+            logits,
+            &self.config,
+            self.emitted,
+            &self.suppressed,
+        )?;
         self.emitted += 1;
         self.next_input = if self.config.is_eos(token) {
             DecodeInput::Finished(DecodeStopReason::Eos)
@@ -277,6 +292,35 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn suppression_is_request_local_and_precedes_sampling() {
+        let logits = Tensor::from_f32(vec![1, 5], vec![1., 4., 9., 4., 8.]).unwrap();
+        for temperature in [0., 0.8] {
+            let mut a = session(vec![1], Some(1)).with_suppressed_tokens(vec![4, 2, 2]);
+            a.config.temperature = temperature;
+            a.config.top_k = Some(1);
+            a.config.top_p = Some(0.5);
+            assert_eq!(a.accept_logits(&logits).unwrap(), 1);
+            assert!(matches!(
+                a.next_input,
+                DecodeInput::Finished(DecodeStopReason::Eos)
+            ));
+            let mut b = session(vec![1], None);
+            assert_eq!(b.accept_logits(&logits).unwrap(), 2);
+        }
+        for ids in [vec![5], (0..5).collect()] {
+            assert!(session(vec![1], None)
+                .with_suppressed_tokens(ids)
+                .accept_logits(&logits)
+                .is_err());
+        }
+        let invalid = Tensor::from_f32(vec![2], vec![1., f32::NAN]).unwrap();
+        assert!(session(vec![1], None)
+            .with_suppressed_tokens(vec![1])
+            .accept_logits(&invalid)
+            .is_err());
     }
 
     #[test]

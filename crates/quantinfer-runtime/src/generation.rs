@@ -107,8 +107,18 @@ fn rank_candidates(candidates: &mut Vec<(usize, f64)>, top_k: Option<usize>) {
 
 /// Counter-based sampling. Only this request's emitted count advances its stream.
 pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) -> Result<usize> {
+    select_excluding_at(logits, config, step, &[])
+}
+
+/// Session suppression lists are sorted and deduplicated once per request.
+pub(crate) fn select_excluding_at(
+    logits: &Tensor,
+    config: &GenerationConfig,
+    step: usize,
+    suppressed: &[usize],
+) -> Result<usize> {
     config.validate()?;
-    if config.temperature == 0.0 {
+    if config.temperature == 0.0 && suppressed.is_empty() {
         return argmax(logits);
     }
     let values = logits.as_f32()?;
@@ -122,6 +132,23 @@ pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) 
             "logits must contain only finite values".to_owned(),
         ));
     }
+    if suppressed.last().is_some_and(|&id| id >= values.len()) || suppressed.len() >= values.len() {
+        return Err(RuntimeError::InvalidInput(
+            "invalid suppression list or no tokens left".into(),
+        ));
+    }
+    let mut excluded = suppressed.iter().copied().peekable();
+    if config.temperature == 0. {
+        let mut best = f32::NEG_INFINITY;
+        let mut token = 0;
+        for (id, &value) in values.iter().enumerate() {
+            if excluded.next_if_eq(&id).is_none() && value > best {
+                token = id;
+                best = value;
+            }
+        }
+        return Ok(token);
+    }
     // Keep the sampling calculation in f64. A positive f32 temperature can be
     // subnormal, and dividing an ordinary f32 logit by it would otherwise
     // produce infinities even though both inputs passed validation.
@@ -132,6 +159,9 @@ pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) 
         .enumerate()
         .map(|(index, value)| (index, f64::from(value) / temperature))
         .collect();
+    if !suppressed.is_empty() {
+        candidates.retain(|(id, _)| excluded.next_if_eq(id).is_none());
+    }
     rank_candidates(&mut candidates, config.top_k);
     let maximum = candidates[0].1;
     for (_, weight) in &mut candidates {

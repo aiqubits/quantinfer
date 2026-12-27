@@ -35,6 +35,8 @@ pub(crate) struct GenerateRequest {
     eos_token_id: Option<usize>,
     #[serde(default)]
     ignore_eos: bool,
+    #[serde(default)]
+    suppress_token_ids: Vec<usize>,
     temperature: Option<f32>,
     top_k: Option<usize>,
     top_p: Option<f32>,
@@ -174,9 +176,18 @@ async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Res
                 "prompt processing failed".into(),
             )
         })??;
+    let mut suppressed = request.suppress_token_ids;
+    suppressed.sort_unstable();
+    suppressed.dedup();
+    if suppressed.len() >= model.decoder.vocab_size() {
+        return Err(bad(
+            "token suppression must leave at least one candidate".into()
+        ));
+    }
     if tokens
         .iter()
         .chain(eos_ids.iter())
+        .chain(suppressed.iter())
         .any(|&token| token >= model.decoder.vocab_size())
     {
         return Err(bad("token ID is outside the model vocabulary".to_owned()));
@@ -207,7 +218,8 @@ async fn start_request(state: &AppState, request: GenerateRequest) -> Result<Res
         }
         .with_eos_ids(&eos_ids),
     )
-    .map_err(|error| bad(error.to_string()))?;
+    .map_err(|error| bad(error.to_string()))?
+    .with_suppressed_tokens(suppressed);
     let (accepted, acceptance) = oneshot::channel();
     let (output, mut events) = mpsc::channel(max_new_tokens + 1);
     state
