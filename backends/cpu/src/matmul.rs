@@ -317,6 +317,7 @@ impl CpuScalar {
         let blocks = inner / 32;
         let threads = self.effective_threads();
         let parallel = threads > 1 && work >= 32768;
+        let tile = kernel.tile_rows(rows, threads);
         // The pool and quantized inputs are shared across all projections.
         // Group and output partitioning both run inside the bounded pool.
         let project = |&weight: &&quantinfer_core::Q4OutputPanels| -> Result<Tensor> {
@@ -336,7 +337,7 @@ impl CpuScalar {
             } else {
                 let compute = |(i, dst): (usize, &mut [f32])| {
                     let r = dst.len() / columns;
-                    let first = i * 4;
+                    let first = i * tile;
                     let x = &left[first * inner..(first + r) * inner];
                     let a = if activations.is_empty() {
                         &[][..]
@@ -345,18 +346,21 @@ impl CpuScalar {
                     };
                     kernel.apply(x, a, panels, dst, r);
                 };
-                if parallel && rows > 4 {
+                if parallel && rows > tile {
                     result
-                        .par_chunks_mut(4 * columns)
+                        .par_chunks_mut(tile * columns)
                         .enumerate()
                         .for_each(compute);
                 } else {
-                    result.chunks_mut(4 * columns).enumerate().for_each(compute);
+                    result
+                        .chunks_mut(tile * columns)
+                        .enumerate()
+                        .for_each(compute);
                 }
             }
             Ok(Tensor::from_f32(vec![rows, columns], result)?)
         };
-        let outputs = if parallel && (rows == 1 || rows > 4 || weights.len() > 1) {
+        let outputs = if parallel && (rows == 1 || rows > tile || weights.len() > 1) {
             Self::pool_for(threads)?.install(|| {
                 if let [one] = weights {
                     Ok(vec![project(one)?])

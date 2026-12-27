@@ -40,6 +40,16 @@ impl PanelKernel {
         None
     }
 
+    /// Number of input rows that can share one panel traversal without
+    /// reducing the number of independent row tiles below the thread count.
+    pub fn tile_rows(&self, rows: usize, threads: usize) -> usize {
+        if self.quantized && self.lanes == 16 && rows.is_multiple_of(8) && rows / 8 >= threads {
+            8
+        } else {
+            4
+        }
+    }
+
     /// A caller can split a single row over disjoint output panel ranges.
     pub fn apply(
         &self,
@@ -49,7 +59,11 @@ impl PanelKernel {
         dst: &mut [f32],
         rows: usize,
     ) {
-        assert!((1..=4).contains(&rows) && !dst.is_empty() && dst.len().is_multiple_of(16 * rows));
+        assert!(
+            ((1..=4).contains(&rows) || (rows == 8 && self.quantized && self.lanes == 16))
+                && !dst.is_empty()
+                && dst.len().is_multiple_of(16 * rows)
+        );
         let cols = dst.len() / rows;
         let n = cols / 16;
         assert!(!panels.is_empty() && panels.len().is_multiple_of(n));
@@ -209,6 +223,30 @@ mod x86 {
                                     let word = unsafe { $load(g.as_ptr().add(lane * 4).cast()) };
                                     ($and(word, mask), $and($shr::<4>(word), mask))
                                 });
+                                if M == 8 {
+                                    // Interleave eight independent integer chains. Reuse each
+                                    // unpacked nibble vector across all rows before the next
+                                    // pair. Float accumulation still follows block order.
+                                    let mut acc = [$seti(0); M];
+                                    for (r, v) in acc.iter_mut().enumerate() {
+                                        *v = $seti(-a[r * blocks + k].correction);
+                                    }
+                                    for (g, &(low, high)) in codes.iter().enumerate() {
+                                        for (r, v) in acc.iter_mut().enumerate() {
+                                            let words = a[r * blocks + k].bytes.as_chunks::<4>().0;
+                                            let broadcast = |i: usize| {
+                                                $seti(i32::from_le_bytes(words[i].map(|v| v as u8)))
+                                            };
+                                            *v = $dot(*v, low, broadcast(g));
+                                            *v = $dot(*v, high, broadcast(g + 4));
+                                        }
+                                    }
+                                    for (r, sum) in sums.iter_mut().enumerate() {
+                                        let factor = $mul(scale, $set(a[r * blocks + k].scale));
+                                        *sum = $add(*sum, $mul($cvt(acc[r]), factor));
+                                    }
+                                    continue;
+                                }
                                 for (r, sum) in sums.iter_mut().enumerate() {
                                     let x = &a[r * blocks + k];
                                     let words = x.bytes.as_chunks::<4>().0;
@@ -251,6 +289,7 @@ mod x86 {
                     2 => tile::<2>(a, panels, dst),
                     3 => tile::<3>(a, panels, dst),
                     4 => tile::<4>(a, panels, dst),
+                    8 if $width == 16 => tile::<8>(a, panels, dst),
                     _ => unreachable!(),
                 }
             }

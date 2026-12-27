@@ -1553,6 +1553,9 @@ mod output_panels {
             (3, 1024, 64),
             (4, 96, 16),
             (5, 96, 48),
+            (8, 32, 16),
+            (16, 96, 48),
+            (24, 256, 64),
             (17, 256, 64),
             (26, 1024, 64),
             (128, 1024, 64),
@@ -1610,6 +1613,68 @@ mod output_panels {
                     assert_eq!(y, expected);
                 }
             }
+        }
+    }
+
+    #[test]
+    #[ignore = "release paired AVX-512 VNNI four-row versus eight-row microbenchmark"]
+    fn vnni_tile_probe() {
+        use quantinfer_backend_cpu_simd::{ActivationQ8, PanelKernel, SimdIsa};
+        let Some(kernel) = PanelKernel::select(SimdIsa::Avx512, true) else {
+            return;
+        };
+        if kernel.tile_rows(8, 1) != 8 {
+            return;
+        }
+        for (k, n) in [(1024, 1024), (1024, 3072), (2048, 1024), (3072, 1024)] {
+            let (x, _, panels) = fixture(8, k, n);
+            let x = x.as_f32().unwrap();
+            let a: Vec<_> = x
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|v| ActivationQ8::quantize(v).unwrap())
+                .collect();
+            let run = |tile: usize, out: &mut [f32]| {
+                for (r, dst) in out.chunks_mut(tile * n).enumerate() {
+                    let first = r * tile * k;
+                    let end = first + tile * k;
+                    kernel.apply(
+                        &x[first..end],
+                        &a[first / 32..end / 32],
+                        panels.panels(),
+                        dst,
+                        tile,
+                    );
+                }
+            };
+            let mut dst = [vec![0.; 8 * n], vec![0.; 8 * n]];
+            let mut times = [[0.; 15]; 2];
+            for pair in 0..=15 {
+                for i in [pair % 2, 1 - pair % 2] {
+                    let start = std::time::Instant::now();
+                    for _ in 0..8 {
+                        run(4 + 4 * i, &mut dst[i]);
+                        std::hint::black_box(&dst[i]);
+                    }
+                    if pair > 0 {
+                        times[i][pair - 1] = start.elapsed().as_secs_f64() * 1e6 / 8.;
+                    }
+                }
+                assert!(dst[0]
+                    .iter()
+                    .zip(&dst[1])
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+            let mut ratios: [f64; 15] = std::array::from_fn(|i| times[1][i] / times[0][i]);
+            ratios.sort_by(f64::total_cmp);
+            for samples in &mut times {
+                samples.sort_by(f64::total_cmp);
+            }
+            eprintln!(
+                "vnni k={k} n={n} four={:.2} eight={:.2} us paired={:.3}",
+                times[0][7], times[1][7], ratios[7]
+            );
         }
     }
 
