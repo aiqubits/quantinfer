@@ -9,6 +9,7 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use super::config::CpuScalar;
 
 thread_local! {
+    static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
@@ -16,6 +17,19 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Completed integer projection calls on this thread, in Q4_K, Q5_K,
+    /// Q6_K, Q8_0 order. Excludes strict, failed and native QIF operations.
+    pub fn integer_projection_calls() -> [u64; 4] {
+        INTEGER_PROJECTIONS.get()
+    }
+
+    #[cfg(feature = "simd")]
+    fn record_integer(index: usize) {
+        let mut counts = INTEGER_PROJECTIONS.get();
+        counts[index] = counts[index].wrapping_add(1);
+        INTEGER_PROJECTIONS.set(counts);
+    }
+
     /// Causal query rows evaluated directly on paged F32 storage.
     pub fn gqa_paged_rows() -> u64 {
         PAGED_ROWS.get()
@@ -313,13 +327,15 @@ impl KernelBackend for CpuScalar {
     fn matmul_q8_0_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
-            return self.integer_rows(
-                lhs,
-                rhs.shape(),
-                rhs.blocks(),
-                quantinfer_backend_cpu_simd::ActivationQ8::quantize,
-                |x, w| dot.q8(x, w),
-            );
+            return self
+                .integer_rows(
+                    lhs,
+                    rhs.shape(),
+                    rhs.blocks(),
+                    quantinfer_backend_cpu_simd::ActivationQ8::quantize,
+                    |x, w| dot.q8(x, w),
+                )
+                .inspect(|_| Self::record_integer(3));
         }
         #[cfg(feature = "simd")]
         if let Some(dot) = self.config.isa.quantized_dot() {
@@ -537,13 +553,15 @@ impl KernelBackend for CpuScalar {
     fn matmul_q4_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
-            return self.integer_rows(
-                lhs,
-                rhs.shape(),
-                rhs.blocks(),
-                quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
-                |x, w| dot.q4(x, w),
-            );
+            return self
+                .integer_rows(
+                    lhs,
+                    rhs.shape(),
+                    rhs.blocks(),
+                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                    |x, w| dot.q4(x, w),
+                )
+                .inspect(|_| Self::record_integer(0));
         }
         self.matmul_output_rows_k(
             lhs,
@@ -557,13 +575,15 @@ impl KernelBackend for CpuScalar {
     fn matmul_q5_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ5K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
-            return self.integer_rows(
-                lhs,
-                rhs.shape(),
-                rhs.blocks(),
-                quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
-                |x, w| dot.q5(x, w),
-            );
+            return self
+                .integer_rows(
+                    lhs,
+                    rhs.shape(),
+                    rhs.blocks(),
+                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                    |x, w| dot.q5(x, w),
+                )
+                .inspect(|_| Self::record_integer(1));
         }
         self.matmul_output_rows_k(
             lhs,
@@ -577,13 +597,15 @@ impl KernelBackend for CpuScalar {
     fn matmul_q6_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ6K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
-            return self.integer_rows(
-                lhs,
-                rhs.shape(),
-                rhs.blocks(),
-                quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
-                |x, w| dot.q6(x, w),
-            );
+            return self
+                .integer_rows(
+                    lhs,
+                    rhs.shape(),
+                    rhs.blocks(),
+                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                    |x, w| dot.q6(x, w),
+                )
+                .inspect(|_| Self::record_integer(2));
         }
         self.matmul_output_rows_k(
             lhs,

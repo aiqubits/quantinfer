@@ -13,6 +13,10 @@ on:
         type: choice
         options: [none, all, q4_k, q5_k, q6_k, q8_0]
         default: none
+      compare_cpu:
+        description: Run five same-GGUF CPU pairs after integer or calibrated VNNI quality passes on main
+        type: boolean
+        default: false
       kv_q8:
         description: 'Pair native Q8_0 and F32 KV on the same calibrated GGML Q4_0 weights'
         type: boolean
@@ -70,6 +74,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Require a manual main activation pair for performance comparisons
+        if: >-
+          inputs.compare_cpu && (github.ref != 'refs/heads/main' || inputs.kv_q8 || inputs.vnni_only ||
+          ((inputs.integer_only == 'none') != inputs.vnni_imatrix))
+        run: exit 1
       - name: Check standard and extended token windows
         run: python3 -m unittest discover -s tests/conformance -p test_qwen3_task_reference.py
       - name: Fetch and verify Qwen3-0.6B
@@ -268,3 +277,18 @@ jobs:
             rejected-*.log
             imatrix.sha256
             source.sha256
+
+  cpu-comparison:
+    if: github.event_name == 'workflow_dispatch' && inputs.compare_cpu
+    needs: quality
+    strategy:
+      fail-fast: false
+      matrix:
+        dtype: >-
+          ${{ fromJSON(inputs.vnni_imatrix && '["q4_0"]' || inputs.integer_only == 'all' && '["q4_k","q5_k","q6_k","q8_0"]' || format('["{0}"]', inputs.integer_only)) }}
+    uses: ./.github/workflows/llama-cpu.yml
+    with:
+      dtype: ${{ matrix.dtype }}
+      paired_quality: true
+      accept: true
+      trace: true

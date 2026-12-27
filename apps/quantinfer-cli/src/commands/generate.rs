@@ -523,6 +523,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_amx = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::amx_panels());
@@ -563,6 +564,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_float_tile_calls"] = calls.into();
         }
+        report_integer_calls(report, "integer_prefill", before_integer);
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let (strict, vnni) = (
             strict.wrapping_sub(before_panels.0),
@@ -593,6 +595,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_gemv = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gemv_calls());
@@ -633,6 +636,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["decode_float_tile_calls"] = calls.into();
         }
+        report_integer_calls(report, "integer_decode", before_integer);
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let (strict, vnni) = (
             strict.wrapping_sub(before_panels.0),
@@ -901,4 +905,17 @@ fn check_memory_plan(
         storage,
     )
     .map_err(|error| format!("memory budget check failed: {error}"))
+}
+
+fn report_integer_calls(report: &mut serde_json::Value, key: &str, before: [u64; 4]) {
+    let mut calls = quantinfer::cpu::CpuScalar::integer_projection_calls();
+    for (count, start) in calls.iter_mut().zip(before) {
+        *count = count.wrapping_sub(start);
+    }
+    if calls != [0; 4] {
+        let [q4_k, q5_k, q6_k, q8_0] = calls;
+        report[key] = serde_json::json!({
+            "q4_k": q4_k, "q5_k": q5_k, "q6_k": q6_k, "q8_0": q8_0
+        });
+    }
 }

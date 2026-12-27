@@ -1786,6 +1786,7 @@ fn integer_dot_matches_independent_block_decode() {
     )
     .unwrap();
     let mut x = orig.as_f32().unwrap().to_vec();
+    let before = CpuScalar::integer_projection_calls();
     for (kind, tensor) in [
         dot.matmul_q4_k_output_rows(&orig, &q4).unwrap(),
         dot.matmul_q5_k_output_rows(&orig, &q5).unwrap(),
@@ -1837,6 +1838,10 @@ fn integer_dot_matches_independent_block_decode() {
     assert_eq!(
         cpu.matmul_q4_k(&orig, &q4).unwrap(),
         dot.matmul_q4_k(&orig, &q4).unwrap()
+    );
+    assert_eq!(
+        CpuScalar::integer_projection_calls(),
+        before.map(|n| n.wrapping_add(1))
     );
 }
 

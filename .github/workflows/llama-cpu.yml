@@ -1,5 +1,20 @@
 name: Qwen3 same-GGUF CPU comparison
 on:
+  # Only the manually selected public-task job calls this for paired activation modes.
+  workflow_call:
+    inputs:
+      dtype:
+        type: string
+        required: true
+      paired_quality:
+        type: boolean
+        required: true
+      accept:
+        type: boolean
+        required: true
+      trace:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       dtype:
@@ -27,7 +42,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     env:
-      QUALITY_RUN: ${{ inputs.vnni_quality_run }}
+      QUALITY_RUN: ${{ inputs.paired_quality && github.run_id || inputs.vnni_quality_run }}
+      INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' || false }}
       DTYPE: ${{ inputs.dtype }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -42,22 +58,44 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.99.1
-      - name: Verify calibrated quality source and runner before compilation
+      - name: Fetch the matching activation pair from this run
+        if: inputs.paired_quality
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ inputs.dtype == 'q4_0' && 'qwen3-public-quality-q4_vnni-imatrix' || format('qwen3-public-quality-{0}_integer', inputs.dtype) }}
+          path: quality
+          digest-mismatch: error
+      - name: Fetch the same independent reference
+        if: inputs.paired_quality
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: qwen3-public-reference
+          path: reference
+          digest-mismatch: error
+      - name: Verify and download a separate calibrated quality run
         if: inputs.vnni_quality_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$QUALITY_RUN" =~ ^[1-9][0-9]*$ && "$DTYPE" == q4_0 ]]
-          python3 benches/paired_quality.py --check-host
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALITY_RUN" |
             jq -e --arg sha "$GITHUB_SHA" '.event == "workflow_dispatch" and .head_sha == $sha and
               .head_branch == "main" and .conclusion == "success" and .path == ".github/workflows/qwen3-task-quality.yml"'
           gh run download "$QUALITY_RUN" -R "$GITHUB_REPOSITORY" -n qwen3-public-quality-q4_vnni-imatrix -D quality
           gh run download "$QUALITY_RUN" -R "$GITHUB_REPOSITORY" -n qwen3-public-reference -D reference
+      - name: Check activation quality on the same reference before compilation
+        if: inputs.paired_quality || inputs.vnni_quality_run != ''
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+          [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|q8_0)$ ]]
           python3 benches/paired_quality.py quality/control.json quality/task-quality.json
           test "$(sha256sum reference/reference.json | cut -d' ' -f1)" = "$(jq -r .reference_sha256 quality/control.json)"
-          test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
+          if [[ "$DTYPE" == q4_0 ]]; then
+            python3 benches/paired_quality.py --check-host
+            test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
+          fi
       - name: Build both CPU executables
         run: |
           set -euo pipefail
@@ -88,7 +126,9 @@ jobs:
             --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json)
           options=(--dtype "$DTYPE")
           extra=()
-          if [[ -n "$QUALITY_RUN" ]]; then
+          if [[ "$INTEGER" == true ]]; then
+            options+=(--integer-quality quality)
+          elif [[ -n "$QUALITY_RUN" ]]; then
             "${convert[@]}" --output calibration-f32.qif
             target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
               --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
@@ -106,7 +146,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: qwen3-llama-cpu
+          name: ${{ inputs.paired_quality && format('qwen3-llama-cpu-{0}-paired', inputs.dtype) || 'qwen3-llama-cpu' }}
           path: |
             qwen3.sha256
             results/

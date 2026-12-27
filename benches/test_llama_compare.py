@@ -85,3 +85,47 @@ class VnniEvidenceTests(unittest.TestCase):
             for args in [('xyz', 'sha', 'q4_0'), ('abc', 'wrong', 'q4_0'), ('abc', 'sha', 'q4_k')]:
                 with self.assertRaises(ValueError):
                     verified_vnni(root, *args)
+
+
+class IntegerEvidenceTests(unittest.TestCase):
+    def test_integer_counts_are_per_phase_and_per_format(self):
+        from llama_compare import INTEGER_DTYPES, verify_dispatch
+
+        for dtype in INTEGER_DTYPES:
+            cpu = {f'integer_{phase}': {dtype: 196} for phase in ('prefill', 'decode')}
+            verify_dispatch(cpu, False, dtype)
+            with self.assertRaises(ValueError):
+                verify_dispatch(cpu, False)
+            with self.assertRaises(ValueError):
+                verify_dispatch(cpu, True, dtype)
+            for phase in ('prefill', 'decode'):
+                for counts in ({}, {dtype: 0}, {'q8_0' if dtype != 'q8_0' else 'q6_k': 1}):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, f'integer_{phase}': counts}, False, dtype)
+
+    def test_no_reuse_across_files_commits_or_formats(self):
+        import json
+        import tempfile
+        from llama_compare import INTEGER_DTYPES, verified_integer
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            common = dict(status='passed', quality_status='passed', failures=[],
+                          source_commit='abc', artifact_sha256='sha', artifact_verification_complete=True,
+                          reference_sha256='ref', test_executable_sha256='exe', inventory={'w': 196},
+                          baseline={'correct': 22}, protocol={'version': 1}, effective_isa='Avx2',
+                          effective_threads=1, perplexity_ratio=1.14,
+                          actual={'correct': 23, 'token_normalized_correct': 22})
+            for dtype in INTEGER_DTYPES:
+                for mode, name in [('ggml', 'control.json'), ('integer', 'task-quality.json')]:
+                    (root / name).write_text(json.dumps(dict(common, variant=f'{dtype}_{mode}')))
+                self.assertEqual(verified_integer(root, 'abc', 'sha', dtype)['mode'], 'integer')
+                wrong = 'q5_k' if dtype != 'q5_k' else 'q8_0'
+                for args in [('xyz', 'sha', dtype), ('abc', 'other', dtype), ('abc', 'sha', wrong),
+                             ('abc', 'sha', 'q4_0'), ('abc', 'sha', 'f32')]:
+                    with self.assertRaises(ValueError):
+                        verified_integer(root, *args)
+                (root / 'control.json').write_text(json.dumps(dict(common, variant=f'{dtype}_ggml',
+                                                                    status='failed')))
+                with self.assertRaises(ValueError):
+                    verified_integer(root, 'abc', 'sha', dtype)
