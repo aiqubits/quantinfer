@@ -171,9 +171,28 @@ mod x86 {
         }
     }
 
+    // At 2^23 the F32 spacing is one. The low four mantissa bits
+    // add a code in [0, 15], so subtracting 2^23 + 8 is exact.
+    #[target_feature(enable = "avx2")]
+    fn decode256(word: __m256i) -> __m256 {
+        let bits = _mm256_and_si256(word, _mm256_set1_epi32(15));
+        let float = _mm256_or_si256(bits, _mm256_set1_epi32(0x4b00_0000));
+        _mm256_sub_ps(_mm256_castsi256_ps(float), _mm256_set1_ps(8_388_616.0))
+    }
+
+    // VPERMPS selects by the low four bits of each 32-bit index.
+    // Adjacent nibbles do not need a separate mask.
+    #[target_feature(enable = "avx512f")]
+    fn decode512(word: __m512i) -> __m512 {
+        let table = _mm512_setr_ps(
+            -8., -7., -6., -5., -4., -3., -2., -1., 0., 1., 2., 3., 4., 5., 6., 7.,
+        );
+        _mm512_permutexvar_ps(word, table)
+    }
+
     macro_rules! strict {
-        ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$seti:ident,
-         $shr:ident,$and:ident,$or:ident,$cast:ident,$sub:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
+        ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$decode:ident,
+         $shr:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name(x:&[f32], _a:&[ActivationQ8], panels:&[Q4Panel], dst:&mut[f32], rows:usize) {
                 // Fix the number of live accumulators and eliminate dynamic
@@ -183,11 +202,6 @@ mod x86 {
                     let columns = dst.len() / M;
                     let x = x.as_chunks::<32>().0;
                     let blocks = x.len() / M;
-                    let mask = $seti(15);
-                    // F32 has unit spacing at 2^23. Insert a 4-bit integer into
-                    // the low mantissa, then subtract 2^23 + 8 exactly.
-                    let exponent = $seti(0x4b00_0000);
-                    let bias = $set(8_388_616.0);
                     for (group, weights) in panels.chunks_exact(blocks).enumerate() {
                         for lane in (0..16).step_by($width) {
                             let mut sums = [$set(0.); M];
@@ -202,23 +216,26 @@ mod x86 {
                                 // the same reduction tree as QuantizedDot.
                                 macro_rules! step {
                                     ($i:literal) => {{
-                                        let values = packed.map(|word| {
-                                            let lo = $and($shr::<{ $i * 8 }>(word), mask);
-                                            let hi = $and($shr::<{ $i * 8 + 4 }>(word), mask);
-                                            (
-                                                $sub($cast($or(lo, exponent)), bias),
-                                                $sub($cast($or(hi, exponent)), bias),
-                                            )
-                                        });
-                                        inputs.map(|input| {
-                                            let term = |g: usize| {
-                                                $add(
-                                                    $mul($set(input[$i + g * 4]), values[g].0),
-                                                    $mul($set(input[$i + g * 4 + 16]), values[g].1),
-                                                )
-                                            };
-                                            $add($add(term(0), term(2)), $add(term(1), term(3)))
-                                        })
+                                        let values = packed.map(|word| (
+                                            $decode($shr::<{ $i * 8 }>(word)),
+                                            $decode($shr::<{ $i * 8 + 4 }>(word)),
+                                        ));
+                                        // Keep the row loop here. Array::map can outline each
+                                        // reduction and spill all eight weight vectors per row.
+                                        let mut terms = [$set(0.); M];
+                                        for r in 0..M {
+                                            let input = inputs[r];
+                                            macro_rules! term {
+                                                ($g:literal) => {
+                                                    $add(
+                                                        $mul($set(input[$i + $g * 4]), values[$g].0),
+                                                        $mul($set(input[$i + $g * 4 + 16]), values[$g].1),
+                                                    )
+                                                };
+                                            }
+                                            terms[r] = $add($add(term!(0), term!(2)), $add(term!(1), term!(3)));
+                                        }
+                                        terms
                                     }}
                                 }
                                 let mut even = step!(0);
@@ -255,12 +272,8 @@ mod x86 {
         8,
         _mm256_loadu_si256,
         _mm256_set1_ps,
-        _mm256_set1_epi32,
+        decode256,
         _mm256_srli_epi32,
-        _mm256_and_si256,
-        _mm256_or_si256,
-        _mm256_castsi256_ps,
-        _mm256_sub_ps,
         _mm256_mul_ps,
         _mm256_add_ps,
         _mm256_loadu_ps,
@@ -272,12 +285,8 @@ mod x86 {
         16,
         _mm512_loadu_si512,
         _mm512_set1_ps,
-        _mm512_set1_epi32,
+        decode512,
         _mm512_srli_epi32,
-        _mm512_and_si512,
-        _mm512_or_si512,
-        _mm512_castsi512_ps,
-        _mm512_sub_ps,
         _mm512_mul_ps,
         _mm512_add_ps,
         _mm512_loadu_ps,
@@ -473,6 +482,58 @@ mod tests {
                         value.to_bits(),
                         "{isa:?} row count {rows}, index {i}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn strict_panels_keep_the_ordered_tree_with_cancellation_across_blocks() {
+        const BLOCKS: usize = 5;
+        let mut seed = 571u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed
+        };
+        let panels = (0..3 * BLOCKS)
+            .map(|_| Q4Panel {
+                groups: std::array::from_fn(|_| std::array::from_fn(|_| (next() >> 24) as u8)),
+                scales: std::array::from_fn(|_| next() as i32 as f32 / 1.7e10),
+            })
+            .collect::<Vec<_>>();
+        let input: [f32; 4 * 32 * BLOCKS] =
+            std::array::from_fn(|i| next() as i32 as f32 * [1e-10, 1e-14, 1e-6, 1e-11][i % 4]);
+        let mut expected = Vec::new();
+        for row in input.as_chunks::<{ 32 * BLOCKS }>().0 {
+            for weights in panels.as_chunks::<BLOCKS>().0 {
+                for lane in 0..16 {
+                    let mut sum = 0.;
+                    for (x, w) in row.as_chunks::<32>().0.iter().zip(weights) {
+                        let mut products: [f32; 32] = std::array::from_fn(|i| {
+                            let byte = w.groups[i % 16 / 4][4 * lane + i % 4];
+                            let code = if i < 16 { byte & 15 } else { byte >> 4 };
+                            x[i] * (f32::from(code) - 8.)
+                        });
+                        for width in [16, 8, 4, 2, 1] {
+                            for i in 0..width {
+                                products[i] += products[i + width];
+                            }
+                        }
+                        sum += products[0] * w.scales[lane];
+                    }
+                    expected.push(sum.to_bits());
+                }
+            }
+        }
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = PanelKernel::select(isa, false) else {
+                continue;
+            };
+            for rows in 1..=4 {
+                let mut out = vec![f32::NAN; rows * 48];
+                kernel.apply(&input[..rows * BLOCKS * 32], &[], &panels, &mut out, rows);
+                for (i, v) in out.into_iter().enumerate() {
+                    assert_eq!(v.to_bits(), expected[i], "{isa:?} {rows} {i}");
                 }
             }
         }

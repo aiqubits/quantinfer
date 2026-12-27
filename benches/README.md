@@ -472,6 +472,14 @@ The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
 Use `-f accept=true` for five pairs with enforced speed and token gates.
+
+For the pinned Qwen3-0.6B GGUF, every measured process and trace must
+report all seven projections in all 28 layers for every prefill chunk and
+every profiled decode step. Profiling includes the last output token's
+forward pass. Both strict and dynamic Q4_0 must use the selected 16-column
+panels. Integer runs must account for the selected format alone. A partial
+fallback or a missing counter invalidates the run.
+
 For a strict HTTP comparison, select `-f service_only=true` instead. This
 measures 26 and 256 input tokens with one or four simultaneous streams on
 a single server core. The driver runs on another core. Every case has 20

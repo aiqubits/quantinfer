@@ -62,34 +62,53 @@ class ComparisonTests(unittest.TestCase):
 
 
 class VnniEvidenceTests(unittest.TestCase):
-    def test_requires_both_phases(self):
+    @staticmethod
+    def panels(isa, mode, prefill, decode):
+        cpu = dict(effective_isa=isa)
+        for phase, count in [('prefill', prefill), ('decode', decode)]:
+            cpu[f'ggml_q4_{phase}'] = dict(isa=isa, output_channels=16,
+                                           strict_calls=count if mode == 'strict' else 0,
+                                           vnni_calls=count if mode == 'q8_vnni' else 0)
+        return cpu
+
+    def test_requires_complete_panel_coverage_in_both_phases(self):
         from llama_compare import verify_dispatch
-        cpu = {f'ggml_q4_{phase}': dict(vnni_calls=196, strict_calls=0)
-               for phase in ('prefill', 'decode')}
-        verify_dispatch(cpu, True)
-        verify_dispatch({}, False)
-        with self.assertRaises(ValueError):
-            verify_dispatch(cpu, False)
-        for phase in ('prefill', 'decode'):
-            missing = cpu.copy()
-            del missing[f'ggml_q4_{phase}']
-            with self.assertRaises(ValueError):
-                verify_dispatch(missing, True)
+        verify_dispatch({}, 'f32', 'strict', 26, 8)
+        for mode in ('strict', 'q8_vnni'):
+            for isa in ('Avx512', 'Avx2'):
+                cpu = self.panels(isa, mode, 3136, 25088)
+                verify_dispatch(cpu, 'q4_0', mode, 2048, 128)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, 'q4_0', mode, 2049, 128)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, 'q4_0', mode, 2048, 127)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, 'f32', mode, 2048, 128)
+                for phase in ('prefill', 'decode'):
+                    key = f'ggml_q4_{phase}'
+                    missing = cpu.copy()
+                    del missing[key]
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(missing, 'q4_0', mode, 2048, 128)
+                    for change in [dict(isa='Scalar'), dict(output_channels=8),
+                                   dict(vnni_calls=1), dict(strict_calls=1)]:
+                        altered = {**cpu, key: {**cpu[key], **change}}
+                        with self.assertRaises(ValueError):
+                            verify_dispatch(altered, 'q4_0', mode, 2048, 128)
 
     def test_online_must_match_completed_tiles_and_quality_mode(self):
         from llama_compare import verify_dispatch
-        cpu = {f'ggml_q4_{phase}': dict(vnni_calls=196, strict_calls=0)
-               for phase in ('prefill', 'decode')}
+        cpu = self.panels('Avx512', 'q8_vnni', 196, 1568)
         rows = 24 * 28
         hit = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=rows)
-        verify_dispatch(dict(cpu, gqa_online=hit), True, online_rows=rows)
+        verify_dispatch(dict(cpu, gqa_online=hit), 'q4_0', 'q8_vnni', 26, 8, online=True)
         for counters in [{}, dict(gqa_online=dict(hit, query_rows=rows-8)),
                          dict(gqa_online=dict(hit, isa='Avx2')),
                          dict(gqa_online=hit, gqa_prefill={'query_rows': 4})]:
             with self.assertRaises(ValueError):
-                verify_dispatch({**cpu, **counters}, True, online_rows=rows)
+                verify_dispatch({**cpu, **counters}, 'q4_0', 'q8_vnni', 26, 8, online=True)
         with self.assertRaises(ValueError):
-            verify_dispatch(dict(cpu, gqa_online=hit), True)
+            verify_dispatch(dict(cpu, gqa_online=hit), 'q4_0', 'q8_vnni', 26, 8)
 
     def test_requires_same_revision_model_and_calibration(self):
         import json
@@ -120,35 +139,35 @@ class IntegerEvidenceTests(unittest.TestCase):
 
         for dtype in INTEGER_DTYPES:
             cpu = {f'integer_{phase}': {dtype: 196} for phase in ('prefill', 'decode')}
-            verify_dispatch(cpu, False, dtype)
+            verify_dispatch(cpu, dtype, 'integer', 26, 1)
             with self.assertRaises(ValueError):
-                verify_dispatch(cpu, False)
+                verify_dispatch(cpu, dtype, 'strict', 26, 1)
             with self.assertRaises(ValueError):
-                verify_dispatch(cpu, True, dtype)
+                verify_dispatch(cpu, dtype, 'q8_vnni', 26, 1)
             for phase in ('prefill', 'decode'):
-                for counts in ({}, {dtype: 0}, {'q8_0' if dtype != 'q8_0' else 'q6_k': 1}):
+                for counts in ({}, {dtype: 0}, {dtype: 195}, {dtype: 197}, {dtype: 196, 'other': 1}, {'q8_0' if dtype != 'q8_0' else 'q6_k': 1}):
                     with self.assertRaises(ValueError):
-                        verify_dispatch({**cpu, f'integer_{phase}': counts}, False, dtype)
+                        verify_dispatch({**cpu, f'integer_{phase}': counts}, dtype, 'integer', 26, 1)
 
     def test_w8_panel_counts_cover_both_phases_or_use_row_fallback(self):
         from llama_compare import verify_dispatch
 
         cpu = dict(effective_isa='Avx2', integer_prefill={'q8_0': 196}, integer_decode={'q8_0': 1568})
-        verify_dispatch(cpu, False, 'q8_0')
+        verify_dispatch(cpu, 'q8_0', 'integer', 26, 8)
         panel = dict(isa='Avx512', output_channels=16)
         cpu.update(ggml_q8_prefill=dict(panel, vnni_calls=196), ggml_q8_decode=dict(panel, vnni_calls=1568))
         with self.assertRaises(ValueError):
-            verify_dispatch(cpu, False, 'q8_0')
+            verify_dispatch(cpu, 'q8_0', 'integer', 26, 8)
         cpu['effective_isa'] = 'Avx512'
-        verify_dispatch(cpu, False, 'q8_0')
+        verify_dispatch(cpu, 'q8_0', 'integer', 26, 8)
         for phase in ('prefill', 'decode'):
             key = f'ggml_q8_{phase}'
             missing = cpu.copy()
             del missing[key]
             with self.assertRaises(ValueError):
-                verify_dispatch(missing, False, 'q8_0')
+                verify_dispatch(missing, 'q8_0', 'integer', 26, 8)
             with self.assertRaises(ValueError):
-                verify_dispatch({**cpu, key: dict(panel, vnni_calls=1)}, False, 'q8_0')
+                verify_dispatch({**cpu, key: dict(panel, vnni_calls=1)}, 'q8_0', 'integer', 26, 8)
 
     def test_no_reuse_across_files_commits_or_formats(self):
         import json

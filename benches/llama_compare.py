@@ -59,34 +59,46 @@ def verified_vnni(directory, revision, model_sha, dtype):
                 imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
 
 
-def verify_dispatch(cpu, dynamic, integer_dtype=None, *, online_rows=0):
-    if online_rows:
-        expected = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=online_rows)
-        if (not dynamic or cpu.get('gqa_online') != expected
+def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False):
+    dynamic = mode == 'q8_vnni'
+    integer = mode == 'integer'
+    if (mode not in ('strict', 'q8_vnni', 'integer') or (dynamic and dtype != 'q4_0')
+            or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
+        raise ValueError('invalid CPU comparison mode or workload')
+    isa = cpu.get('effective_isa')
+    if online:
+        rows = prompt_length // 8 * 8 * 28
+        expected = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=rows)
+        if (not dynamic or not rows or isa != 'Avx512' or cpu.get('gqa_online') != expected
                 or cpu.get('gqa_prefill') or cpu.get('gqa_prefill_wide')):
             raise ValueError('online prefill did not cover the expected Qwen3 query rows')
     elif 'gqa_online' in cpu:
         raise ValueError('unexpected online attention')
-    if integer_dtype is not None and (dynamic or integer_dtype not in INTEGER_DTYPES):
-        raise ValueError('invalid integer dispatch mode')
-    for phase in ('prefill', 'decode'):
+
+    # The pinned model has 28 layers with seven projections each. Profiled
+    # CLI generation runs the last emitted token through the model as well.
+    w8_panels = any(f'ggml_q8_{phase}' in cpu for phase in ('prefill', 'decode'))
+    for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
+        expected_calls = steps * 28 * 7
         calls = cpu.get(f'integer_{phase}', {})
-        if integer_dtype is not None:
-            if calls.get(integer_dtype, 0) <= 0:
-                raise ValueError(f'expected {integer_dtype} integer projections in {phase}')
-        elif any(calls.values()):
-            raise ValueError(f'unexpected integer projections in {phase}')
-        if any(f'ggml_q8_{key}' in cpu for key in ('prefill', 'decode')):
+        active = {key: count for key, count in calls.items() if count != 0}
+        if active != ({dtype: expected_calls} if integer else {}):
+            raise ValueError(f'unexpected integer projection counts in {phase}: {calls}')
+        if w8_panels:
             panels = cpu.get(f'ggml_q8_{phase}', {})
-            if (integer_dtype != 'q8_0' or cpu.get('effective_isa') != 'Avx512'
-                    or panels.get('isa') != 'Avx512' or panels.get('output_channels') != 16
-                    or panels.get('vnni_calls') != calls.get('q8_0')):
+            if (not integer or dtype != 'q8_0' or isa != 'Avx512'
+                    or panels.get('isa') != isa or panels.get('output_channels') != 16
+                    or panels.get('vnni_calls') != expected_calls):
                 raise ValueError(f'incomplete W8A8 VNNI panel coverage in {phase}')
         counters = cpu.get(f'ggml_q4_{phase}', {})
-        if dynamic and (counters.get('vnni_calls', 0) <= 0 or counters.get('strict_calls', 0)):
-            raise ValueError(f'expected dynamic VNNI projections in {phase}')
-        if not dynamic and counters.get('vnni_calls', 0):
-            raise ValueError(f'unexpected dynamic VNNI projections in {phase}')
+        if dtype == 'q4_0':
+            if (isa not in ('Avx2', 'Avx512') or counters.get('isa') != isa
+                    or counters.get('output_channels') != 16
+                    or counters.get('vnni_calls') != (expected_calls if dynamic else 0)
+                    or counters.get('strict_calls') != (0 if dynamic else expected_calls)):
+                raise ValueError(f'incomplete {mode} Q4 panel coverage in {phase}: {counters}')
+        elif counters:
+            raise ValueError(f'unexpected Q4 projections in {phase}')
 
 
 def measure(args, name, prompt, threads, count, label, *, trace=False):
@@ -119,9 +131,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             report = json.loads(dest.with_suffix('.json').read_text())
             row = report['metrics']
             row['tokens'] = generated_tokens(result.stdout)
-            verify_dispatch(row['cpu_execution'], args.vnni_quality is not None,
-                            args.dtype if args.integer_quality else None,
-                            online_rows=len(prompt) // 8 * 8 * 28 if args.online_attention else 0)
+            verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
+                            len(prompt), count, online=args.online_attention)
             if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
                     or row['prefill_chunk_size'] != min(128, len(prompt)) or report['cli_sha256'] != args.cli_hash
                     or report['artifact_sha256'] != args.hash):
@@ -216,6 +227,7 @@ def main():
         report['activation'] = verify(args.vnni_quality or args.integer_quality,
                                       report['source_commit'], args.hash, args.dtype)
         report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
+    args.activation_mode = report['activation']['mode']
     args.online_attention = report['activation'].get('online_attention', False)
     for n, threads, count in workloads(args.max_prompt):
         selected = cpus[:threads]
