@@ -6,7 +6,7 @@ on:
       baseline:
         description: 'Full commit SHA to compare with this revision'
         required: true
-        default: e66076e8c08dcc5211f53375f40b98d536d5426d
+        default: 3c447510e679be87392c3755daf7885c839de301
 
 permissions:
   contents: read

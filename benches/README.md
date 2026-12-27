@@ -294,7 +294,7 @@ full SHA as `baseline`. The 15% improvement gate is specific to this comparison
 and is separate from the 15-artifact matrix against the historical reference.
 
 ```sh
-gh workflow run q4-prefill.yml --ref main -f baseline=e66076e8c08dcc5211f53375f40b98d536d5426d
+gh workflow run q4-prefill.yml --ref main -f baseline=3c447510e679be87392c3755daf7885c839de301
 ```
 
 For native row-major resident packed Q4_0, the x86 CPU backend shares decoded
