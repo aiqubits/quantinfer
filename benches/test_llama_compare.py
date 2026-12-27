@@ -27,3 +27,23 @@ class ComparisonTests(unittest.TestCase):
         noisy['quantinfer'][1]['tokens'][0] = 42
         with self.assertRaises(ValueError):
             summarize(noisy, 0)
+
+    def test_total_latency_and_per_case_targets(self):
+        from llama_compare import assess
+        # Times are paired within each observation before taking the median.
+        samples = {name: [dict(tokens=[1, 2], prefill_ms=t, ttft_ms=t,
+                               profile_decode_tokens_per_sec=rate)
+                          for t, rate in [(1, 1), (100, 10), (110, 12), (120, 11)]]
+                   for name in ('llama', 'quantinfer')}
+        result = summarize(samples, 0)
+        self.assertEqual(result['llama']['request_ms'], 200)
+        self.assertTrue(assess(result, 256, 'q4_0')['passed'])
+        self.assertFalse(assess(result, 2048, 'q4_0')['passed'])
+        self.assertTrue(assess(result, 2048, 'q4_k')['passed'])
+        self.assertFalse(assess(dict(result, stable=False), 26, 'q4_0')['passed'])
+        self.assertFalse(assess(dict(result, first_different_token=0), 26, 'q4_0')['passed'])
+        with self.assertRaises(ValueError):
+            summarize(samples, 0, pairs=5)
+        samples['llama'][1]['ttft_ms'] = float('nan')
+        with self.assertRaises(ValueError):
+            summarize(samples, 0)

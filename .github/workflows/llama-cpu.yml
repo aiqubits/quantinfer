@@ -1,11 +1,26 @@
 name: Qwen3 same-GGUF CPU comparison
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      dtype:
+        description: Matching GGUF projection format
+        type: choice
+        options: [q4_0, q8_0, q4_k, q5_k, q6_k, f32]
+        default: q4_0
+      accept:
+        description: Require five measured pairs and enforce all performance targets
+        type: boolean
+        default: false
+      trace:
+        description: Collect a separate operator trace after each pair set
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 340
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,6 +47,10 @@ jobs:
             benches/llama_cpu_probe.cpp -L"$out/bin" -Wl,-rpath,"$out/bin" -lllama -o "$out/probe"
           cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
       - name: Convert once and run interleaved CPU pairs
+        env:
+          DTYPE: ${{ inputs.dtype }}
+          ACCEPT: ${{ inputs.accept }}
+          TRACE: ${{ inputs.trace }}
         run: |
           set -euo pipefail
           manifest=model-zoo/manifests/qwen3-0.6b.json
@@ -44,8 +63,11 @@ jobs:
           sha256sum --check qwen3.sha256
           target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
             --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json \
-            --quantize q4_0 --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 --output model.gguf
-          python3 benches/llama_compare.py --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \
+            --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 --output model.gguf
+          options=(--dtype "$DTYPE")
+          if [[ "$ACCEPT" == true ]]; then options+=(--accept); fi
+          if [[ "$TRACE" == true ]]; then options+=(--trace); fi
+          python3 benches/llama_compare.py "${options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \
             --cli target/release/quantinfer-cli --output results
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

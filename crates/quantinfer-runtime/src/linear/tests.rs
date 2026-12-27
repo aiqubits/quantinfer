@@ -36,7 +36,7 @@ fn tied_head_sharing_checks_both_physical_orientations_and_preserves_explicit_mi
             }
             let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
             let mut embedding = Tensor::from_f32(vec![3, 2], vec![1., 2., 3., 4., 5., 6.]).unwrap();
-            let head = try_shared_lm_head(&reader, "output.weight", &mut embedding)
+            let head = try_shared_lm_head(&reader, "output.weight", &mut embedding, false)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -52,9 +52,11 @@ fn tied_head_sharing_checks_both_physical_orientations_and_preserves_explicit_mi
         .unwrap();
     let reader = GgufReader::open(writer.finish().unwrap()).unwrap();
     let mut embedding = Tensor::from_f32(vec![3, 2], vec![1., 2., 3., 4., 5., 6.]).unwrap();
-    assert!(try_shared_lm_head(&reader, "output.weight", &mut embedding)
-        .unwrap()
-        .is_none());
+    assert!(
+        try_shared_lm_head(&reader, "output.weight", &mut embedding, false)
+            .unwrap()
+            .is_none()
+    );
     assert_eq!(embedding.as_f32().unwrap(), &[1., 2., 3., 4., 5., 6.]);
     assert_eq!(
         load_native_float(&reader, "output.weight")
@@ -63,8 +65,9 @@ fn tied_head_sharing_checks_both_physical_orientations_and_preserves_explicit_mi
             .unwrap()[0],
         9.
     );
+    assert!(try_shared_lm_head(&reader, "missing.weight", &mut embedding, false).is_err());
     assert!(
-        try_shared_lm_head(&reader, "missing.weight", &mut embedding)
+        try_shared_lm_head(&reader, "missing.weight", &mut embedding, true)
             .unwrap()
             .unwrap()
             .shared_transpose_source_f32()

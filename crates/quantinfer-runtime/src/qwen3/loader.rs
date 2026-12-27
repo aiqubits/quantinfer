@@ -83,15 +83,22 @@ impl<B: quantinfer_kernel::KernelBackend> Qwen3Model<B> {
                 &[config.hidden_size, config.vocab_size],
                 "GGML embedding",
             )?;
-            embedding.reshape(spec.embedding.shape.clone())?
+            embedding.into_shape(spec.embedding.shape.clone())?
         } else {
             load_native_float(reader, &embedding_name)?
         };
         let final_norm_name = crate::tensor_source(&spec, TensorRole::FinalNormalization, None)?;
         let final_norm = reader.tensor_f32(&final_norm_name)?;
         let head_name = crate::lm_head_source(&spec)?;
-        let shared = if spec.embedding.tied_lm_head && backend.supports_shared_transposed_f32() {
-            try_shared_lm_head(reader, &head_name, &mut embedding)?
+        let shared = if (spec.embedding.tied_lm_head || ggml_layout)
+            && backend.supports_shared_transposed_f32()
+        {
+            try_shared_lm_head(
+                reader,
+                &head_name,
+                &mut embedding,
+                spec.embedding.tied_lm_head,
+            )?
         } else {
             None
         };

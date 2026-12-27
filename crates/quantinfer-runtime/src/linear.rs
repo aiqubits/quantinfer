@@ -104,19 +104,22 @@ pub(crate) fn load_linear_for_backend(
     }
 }
 
-/// Share only a missing tied head or an explicitly verified floating transpose.
+/// GGML exporters can store an explicit identical output without a tying flag.
+/// A missing head can only be synthesized when the model declares tying.
 /// A different explicit head keeps its existing independent weight semantics.
 pub(crate) fn try_shared_lm_head(
     reader: &GgufReader,
     name: &str,
     embedding: &mut Tensor,
+    tied: bool,
 ) -> Result<Option<Tensor>> {
     let &[vocabulary, hidden] = embedding.shape().dims() else {
         return Ok(None);
     };
     let info = match reader.tensor_info(name) {
         Ok(info) => info,
-        Err(_) => return Ok(Some(embedding.shared_transpose_f32()?)),
+        Err(_) if tied => return Ok(Some(embedding.shared_transpose_f32()?)),
+        Err(error) => return Err(error.into()),
     };
     if info.shape != [hidden, vocabulary]
         || !matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16)
