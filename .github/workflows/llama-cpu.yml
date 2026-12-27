@@ -7,6 +7,10 @@ on:
         type: choice
         options: [q4_0, q8_0, q4_k, q5_k, q6_k, f32]
         default: q4_0
+      vnni_quality_run:
+        description: Optional passing calibrated Q4 VNNI quality run on this exact main commit
+        type: string
+        required: false
       accept:
         description: Require five measured pairs and enforce all performance targets
         type: boolean
@@ -17,10 +21,14 @@ on:
         default: true
 permissions:
   contents: read
+  actions: read
 jobs:
   compare:
     runs-on: ubuntu-latest
     timeout-minutes: 340
+    env:
+      QUALITY_RUN: ${{ inputs.vnni_quality_run }}
+      DTYPE: ${{ inputs.dtype }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,6 +42,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.99.1
+      - name: Verify calibrated quality source and runner before compilation
+        if: inputs.vnni_quality_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$QUALITY_RUN" =~ ^[1-9][0-9]*$ && "$DTYPE" == q4_0 ]]
+          python3 benches/paired_quality.py --check-host
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$QUALITY_RUN" |
+            jq -e --arg sha "$GITHUB_SHA" '.event == "workflow_dispatch" and .head_sha == $sha and
+              .head_branch == "main" and .conclusion == "success" and .path == ".github/workflows/qwen3-task-quality.yml"'
+          gh run download "$QUALITY_RUN" -R "$GITHUB_REPOSITORY" -n qwen3-public-quality-q4_vnni-imatrix -D quality
+          gh run download "$QUALITY_RUN" -R "$GITHUB_REPOSITORY" -n qwen3-public-reference -D reference
+          python3 benches/paired_quality.py quality/control.json quality/task-quality.json
+          test "$(sha256sum reference/reference.json | cut -d' ' -f1)" = "$(jq -r .reference_sha256 quality/control.json)"
+          test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
       - name: Build both CPU executables
         run: |
           set -euo pipefail
@@ -48,7 +72,6 @@ jobs:
           cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
       - name: Convert once and run interleaved CPU pairs
         env:
-          DTYPE: ${{ inputs.dtype }}
           ACCEPT: ${{ inputs.accept }}
           TRACE: ${{ inputs.trace }}
         run: |
@@ -61,10 +84,21 @@ jobs:
             curl --fail --location --retry 3 --output "$file" "$url/${file#qwen3/}"
           done < qwen3.sha256
           sha256sum --check qwen3.sha256
-          target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
-            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json \
-            --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 --output model.gguf
+          convert=(target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors
+            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json)
           options=(--dtype "$DTYPE")
+          extra=()
+          if [[ -n "$QUALITY_RUN" ]]; then
+            "${convert[@]}" --output calibration-f32.qif
+            target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
+              --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512
+            rm -- calibration-f32.qif
+            test "$(sha256sum imatrix.json)" = "$(cat quality/imatrix.sha256)"
+            extra=(--imatrix imatrix.json)
+            options+=(--vnni-quality quality)
+          fi
+          "${convert[@]}" --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
+            "${extra[@]}" --output model.gguf
           if [[ "$ACCEPT" == true ]]; then options+=(--accept); fi
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           python3 benches/llama_compare.py "${options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \

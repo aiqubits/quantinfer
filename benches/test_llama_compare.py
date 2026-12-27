@@ -47,3 +47,41 @@ class ComparisonTests(unittest.TestCase):
         samples['llama'][1]['ttft_ms'] = float('nan')
         with self.assertRaises(ValueError):
             summarize(samples, 0)
+
+
+class VnniEvidenceTests(unittest.TestCase):
+    def test_requires_both_phases(self):
+        from llama_compare import verify_dispatch
+        cpu = {f'ggml_q4_{phase}': dict(vnni_calls=196, strict_calls=0)
+               for phase in ('prefill', 'decode')}
+        verify_dispatch(cpu, True)
+        verify_dispatch({}, False)
+        with self.assertRaises(ValueError):
+            verify_dispatch(cpu, False)
+        for phase in ('prefill', 'decode'):
+            missing = cpu.copy()
+            del missing[f'ggml_q4_{phase}']
+            with self.assertRaises(ValueError):
+                verify_dispatch(missing, True)
+
+    def test_requires_same_revision_model_and_calibration(self):
+        import json
+        import tempfile
+        from llama_compare import verified_vnni
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for variant, name in [('q4_ggml', 'control.json'), ('q4_vnni', 'task-quality.json')]:
+                (root / name).write_text(json.dumps(dict(
+                    variant=variant, status='passed', quality_status='passed', failures=[],
+                    source_commit='abc', artifact_sha256='sha', artifact_verification_complete=True,
+                    reference_sha256='ref', test_executable_sha256='exe', inventory={'w': 'q4'},
+                    baseline={'correct': 22}, protocol={'version': 1}, effective_isa='Avx512',
+                    effective_threads=1, perplexity_ratio=1.14,
+                    actual={'correct': 23, 'token_normalized_correct': 22})))
+            with self.assertRaises(ValueError):
+                verified_vnni(root, 'abc', 'sha', 'q4_0')
+            (root / 'imatrix.sha256').write_text('d' * 64 + '  imatrix.json\n')
+            self.assertEqual(verified_vnni(root, 'abc', 'sha', 'q4_0')['mode'], 'q8_vnni')
+            for args in [('xyz', 'sha', 'q4_0'), ('abc', 'wrong', 'q4_0'), ('abc', 'sha', 'q4_k')]:
+                with self.assertRaises(ValueError):
+                    verified_vnni(root, *args)

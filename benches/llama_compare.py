@@ -8,12 +8,39 @@ import runpy
 import statistics
 import subprocess
 
+from paired_quality import compare
 from workload import (cpu_counters, digest, generated_tokens, host_report, physical_cpus,
                       steal_fraction)
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("qwen3-workload.py")))
 METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
+
+
+def verified_vnni(directory, revision, model_sha, dtype):
+    """Admit a calibrated candidate only on the exact evaluated bytes."""
+    if dtype != 'q4_0' or not revision:
+        raise ValueError('VNNI comparison requires Q4_0 and the source commit')
+    control, candidate = (json.loads((directory / name).read_text())
+                          for name in ('control.json', 'task-quality.json'))
+    compare(control, candidate)
+    if candidate['source_commit'] != revision or candidate['artifact_sha256'] != model_sha:
+        raise ValueError('quality evidence does not cover this source and GGUF')
+    if not (directory / 'imatrix.sha256').is_file():
+        raise ValueError('calibrated imatrix identity is missing')
+    return dict(mode='q8_vnni', control_sha256=digest(directory / 'control.json'),
+                candidate_sha256=digest(directory / 'task-quality.json'),
+                reference_sha256=candidate['reference_sha256'],
+                imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
+
+
+def verify_dispatch(cpu, dynamic):
+    for phase in ('prefill', 'decode'):
+        counters = cpu.get(f'ggml_q4_{phase}', {})
+        if dynamic and (counters.get('vnni_calls', 0) <= 0 or counters.get('strict_calls', 0)):
+            raise ValueError(f'expected dynamic VNNI projections in {phase}')
+        if not dynamic and counters.get('vnni_calls', 0):
+            raise ValueError(f'unexpected dynamic VNNI projections in {phase}')
 
 
 def measure(args, name, prompt, threads, count, label, *, trace=False):
@@ -32,6 +59,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
                        '--max-new-tokens', str(count), '--max-sequence-length', str(len(prompt)+count+8),
                        '--kv-cache-dtype', 'f32', '--temperature', '0', '--ignore-eos',
                        '--prefill-chunk-size', '128', '--profile-report', dest.with_suffix('.json')]
+            if args.vnni_quality:
+                command.append('--q4-activation-q8')
             if trace:
                 command.append('--trace-cpu-operators')
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=log, text=True, timeout=3600)
@@ -40,6 +69,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             report = json.loads(dest.with_suffix('.json').read_text())
             row = report['metrics']
             row['tokens'] = generated_tokens(result.stdout)
+            verify_dispatch(row['cpu_execution'], args.vnni_quality is not None)
             if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
                     or row['prefill_chunk_size'] != min(128, len(prompt)) or report['cli_sha256'] != args.cli_hash
                     or report['artifact_sha256'] != args.hash):
@@ -102,6 +132,7 @@ def main():
     for key in ('cli', 'llama', 'model', 'output'):
         parser.add_argument('--' + key, type=Path, required=True)
     parser.add_argument('--dtype', choices=('q4_0','q8_0','q4_k','q5_k','q6_k','f32'), default='q4_0')
+    parser.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
     parser.add_argument('--trace', action='store_true', help='extra untimed QuantInfer operator profile')
     args = parser.parse_args()
@@ -116,6 +147,10 @@ def main():
                   mode='accept' if args.accept else 'diagnostic', measured_pairs=pairs,
                   host=host_report(cpus), gguf_sha256=args.hash, llama_revision=LLAMA,
                   binary_sha256={k: digest(getattr(args, k)) for k in ('cli', 'llama')}, cases=[])
+    report['activation'] = (verified_vnni(args.vnni_quality, report['source_commit'], args.hash, args.dtype)
+                            if args.vnni_quality else dict(mode='strict'))
+    if args.vnni_quality:
+        report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
     for n, threads, count in [(26, 1, 8), (26, 2, 8), (256, 1, 8), (256, 2, 8),
                               (2048, 2, 8), (2048, 2, 128)]:
         selected = cpus[:threads]

@@ -104,6 +104,9 @@ jobs:
           name: qwen3-public-reference
           path: reference
           digest-mismatch: error
+      - name: Check VNNI availability before building either half of a pair
+        if: matrix.variant == 'q4_vnni'
+        run: python3 benches/paired_quality.py --check-host
       - name: Fetch and verify source, then build matching CPU tools
         shell: bash
         run: |
@@ -174,9 +177,9 @@ jobs:
           if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
             # Complete both evaluations even if one fails the frozen thresholds.
             QUANTINFER_QWEN3_TASK_VARIANT=q4_ggml QUANTINFER_QWEN3_TASK_REPORT="$CONTROL_REPORT" \
-              "${score[@]}" | tee control.log || failed=1
+              "${score[@]}" 2>&1 | tee control.log || failed=1
           fi
-          "${score[@]}" | tee public-quality.log || failed=1
+          "${score[@]}" 2>&1 | tee public-quality.log || failed=1
           if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
             python3 benches/paired_quality.py "$CONTROL_REPORT" "$QUANTINFER_QWEN3_TASK_REPORT" || failed=1
           fi

@@ -22,5 +22,29 @@ def compare(control, candidate):
         raise ValueError(f'quality or verification failed for {failed}')
 
 
+def host_has_vnni(cpuinfo):
+    # Linux spellings for the two runtime-dispatched dot-product paths.
+    # Require a supported ISA on every CPU available to the runner.
+    flags = [set(line.split(':', 1)[1].split()) for line in cpuinfo.splitlines()
+             if line.partition(':')[0].strip() == 'flags' and ':' in line]
+    return bool(flags) and all('avx2' in f and ('avx_vnni' in f or
+                               {'avx512f', 'avx512vl', 'avx512_vnni'} <= f) for f in flags)
+
+
+def main(args):
+    if args == ['--check-host']:
+        if not host_has_vnni(Path('/proc/cpuinfo').read_text()):
+            raise SystemExit('::error title=Unsupported CPU::VNNI unavailable. No quality pair was measured.')
+        return
+    if len(args) != 2:
+        raise SystemExit('expected control and candidate report paths')
+    rows = []
+    for label, name in zip(('F32 control', 'VNNI candidate'), args):
+        if not Path(name).is_file():
+            raise SystemExit(f'::error title=Incomplete evaluation::{label} report is missing. Check the scorer log.')
+        rows.append(json.loads(Path(name).read_text()))
+    compare(*rows)
+
+
 if __name__ == '__main__':
-    compare(*(json.loads(Path(p).read_text()) for p in sys.argv[1:]))
+    main(sys.argv[1:])

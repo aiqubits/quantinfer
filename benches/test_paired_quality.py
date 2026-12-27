@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from paired_quality import compare
+from paired_quality import compare, host_has_vnni, main
 
 
 class QualityPair(unittest.TestCase):
@@ -37,3 +37,15 @@ class QualityPair(unittest.TestCase):
                        dict(failures=['correct']), dict(artifact_verification_complete=False)):
             with self.assertRaises(ValueError):
                 compare(self.control, dict(self.test, **change))
+
+    def test_runner_capabilities_and_missing_report(self):
+        wide = 'flags : avx2 avx512f avx512vl avx512_vnni'
+        narrow = 'flags : avx2 avx_vnni'
+        self.assertTrue(host_has_vnni(wide + '\n' + narrow))
+        for host in ('', 'flags : avx2', 'flags : avx512_vnni avx2', wide + '\nflags : avx2'):
+            self.assertFalse(host_has_vnni(host))
+        with tempfile.TemporaryDirectory() as work:
+            first = Path(work) / 'control.json'
+            first.write_text(json.dumps(self.control))
+            with self.assertRaisesRegex(SystemExit, 'VNNI candidate report is missing'):
+                main([first, Path(work) / 'missing.json'])
