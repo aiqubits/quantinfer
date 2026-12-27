@@ -238,6 +238,13 @@ impl KernelBackend for CpuScalar {
         true
     }
 
+    #[cfg(feature = "simd")]
+    fn supports_tied_bf16(&self) -> bool {
+        self.float_isa()
+            .and_then(quantinfer_backend_cpu_simd::TiedHead::for_isa)
+            .is_some()
+    }
+
     fn supports_shared_transposed_f32(&self) -> bool {
         true
     }
@@ -339,6 +346,15 @@ impl KernelBackend for CpuScalar {
             )));
         }
         let lhs_values = self.f32_values(lhs, "lhs")?;
+        #[cfg(feature = "simd")]
+        if let Some(panels) = rhs.tied_bf16_panels(true) {
+            if let Some(kernel) = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::TiedHead::for_isa)
+            {
+                return self.matmul_tied_head(lhs_values, panels, m, k, n, kernel);
+            }
+        }
         if let Some(values) = rhs.shared_transpose_source_f32() {
             return self.matmul_shared_transpose(lhs_values, values, m, k, n);
         }
@@ -738,15 +754,37 @@ impl KernelBackend for CpuScalar {
 
     fn embedding(&self, table: &Tensor, token_ids: &[usize]) -> Result<Tensor> {
         let (vocabulary, hidden) = self.expect_matrix(table, "embedding table")?;
-        let table_values = self.f32_values(table, "embedding table")?;
-        let mut output = Vec::with_capacity(token_ids.len() * hidden);
+        let capacity = token_ids
+            .len()
+            .checked_mul(hidden)
+            .ok_or_else(|| KernelError::InvalidInput("embedding output overflow".into()))?;
+        let mut output = Vec::with_capacity(capacity);
+        let panels = table.tied_bf16_panels(false);
+        let table_values = if panels.is_none() {
+            self.f32_values(table, "embedding table")?
+        } else {
+            &[]
+        };
         for token_id in token_ids {
             if *token_id >= vocabulary {
                 return Err(KernelError::InvalidInput(format!(
                     "token id {token_id} is outside vocabulary size {vocabulary}"
                 )));
             }
-            output.extend_from_slice(&table_values[token_id * hidden..(token_id + 1) * hidden]);
+            if let Some(panels) = panels {
+                use quantinfer_core::TIED_PANEL;
+                let start = (token_id / TIED_PANEL) * TIED_PANEL * hidden;
+                let lane = token_id % TIED_PANEL;
+                output.extend(
+                    panels[start..start + TIED_PANEL * hidden]
+                        .as_chunks::<TIED_PANEL>()
+                        .0
+                        .iter()
+                        .map(|row| f32::from_bits(u32::from(row[lane]) << 16)),
+                );
+            } else {
+                output.extend_from_slice(&table_values[token_id * hidden..(token_id + 1) * hidden]);
+            }
         }
         Ok(Tensor::from_f32(
             Shape::from(vec![token_ids.len().max(1), hidden]),

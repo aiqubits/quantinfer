@@ -8,6 +8,7 @@ from workload import digest, execution_identity, sample_pair
 from workload_matrix import ROOT, check_case, check_selection, read, require
 
 MAX_TTFT_RATIO = 0.85
+HEAD_REFERENCE = 'c72526ac0942e4b6d9f1ab4872830ed4ad485c67'
 GEMV_REFERENCE = '5765666ac8f94bbd074995e09778b8ca312b4eec'
 DECODE_REFERENCE = 'a121420058a7597aea5c0227adb3ad761f3b6bd8'
 LABEL = 'q4_0-single-none'
@@ -16,7 +17,9 @@ GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
 
 
 def check_mode(mode, reference):
-    require(mode in ('q4', 'gqa', 'decode', 'gemv'), 'unknown prefill comparison')
+    require(mode in ('q4', 'gqa', 'decode', 'gemv', 'head'), 'unknown prefill comparison')
+    if mode == 'head':
+        require(reference == HEAD_REFERENCE, f'Head requires the pre-panel baseline {HEAD_REFERENCE}')
     if mode == 'gemv':
         require(reference == GEMV_REFERENCE, f'GEMV requires the decode baseline {GEMV_REFERENCE}')
     if mode == 'decode':
@@ -65,33 +68,42 @@ def check_dispatch(case, mode, decode_tokens=8):
         cpu = row['cpu_execution']
         require(cpu['effective_isa'] in ('Avx2', 'Avx512'), 'expected x86 SIMD')
         current = row['label'].startswith('current-')
-        if current or mode in ('gqa', 'decode', 'gemv'):
+        if current or mode in ('gqa', 'decode', 'gemv', 'head'):
             require(cpu.get('packed_q4_prefill') == expected, 'missing or wrong SIMD tile count')
-        if mode == 'gemv':
-            if current:
+        if mode in ('gemv', 'head'):
+            if current or mode == 'head':
                 require(cpu.get('packed_q4_decode') == dict(kernel='q4_0_gemv', isa=cpu['effective_isa'],
                                                            calls=28 * 7 * decode_tokens),
                         'missing or wrong Q4 GEMV dispatch')
-                require(cpu.get('shared_f32_decode') == dict(kernel='shared_f32_gemv', isa='Avx2',
-                                                            calls=decode_tokens),
-                        'missing or wrong shared GEMV dispatch')
+                if current and (mode == 'head' or 'tied_bf16_bytes' in cpu):
+                    require(cpu.get('tied_bf16_bytes') == 151936 * 1024 * 2
+                            and 'shared_f32_decode' not in cpu, 'wrong tied BF16 storage or fallback')
+                    for phase, calls in [('prefill', 1), ('decode', decode_tokens)]:
+                        require(cpu.get('tied_bf16_' + phase) == dict(kernel='tied_bf16_128',
+                                isa=cpu['effective_isa'], calls=calls), 'wrong tied head dispatch')
+                else:
+                    require(cpu.get('shared_f32_decode') == dict(kernel='shared_f32_gemv', isa='Avx2',
+                                                                calls=decode_tokens)
+                            and not any(key.startswith('tied_bf16_') for key in cpu),
+                            'missing or wrong shared GEMV dispatch')
             else:
-                require('packed_q4_decode' not in cpu and 'shared_f32_decode' not in cpu,
+                require('packed_q4_decode' not in cpu and 'shared_f32_decode' not in cpu
+                        and not any(key.startswith('tied_bf16_') for key in cpu),
                         'unexpected GEMV dispatch on reference')
-        if mode in ('decode', 'gemv'):
-            if current or mode == 'gemv':
+        if mode in ('decode', 'gemv', 'head'):
+            if current or mode in ('gemv', 'head'):
                 require(cpu.get('gqa_decode') == {'kernel': 'gqa_1x2', 'isa': cpu['effective_isa'],
                                                   'query_rows': 28 * decode_tokens, 'calls': 28 * decode_tokens},
                         'missing or wrong decode dispatch')
             else:
                 require('gqa_decode' not in cpu, 'unexpected decode dispatch on reference')
-        if mode in ('gqa', 'decode', 'gemv'):
+        if mode in ('gqa', 'decode', 'gemv', 'head'):
             require(execution_identity(cpu) == execution_identity(first)
                     and cpu['matmul_dispatch'] == first['matmul_dispatch'],
                     'GQA comparison changed CPU or matrix dispatch')
             n = len(case['case']['tokens'])
             narrow = wide = 0
-            if current:
+            if current or mode == 'head':
                 # Current full 128-token F32 chunks use 8x2 on AVX-512.
                 # Short queries use 4x2 and leave only the scalar tail.
                 if cpu['effective_isa'] == 'Avx512':
@@ -160,7 +172,7 @@ def verify(directory, current, reference, mode='q4'):
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))
     ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == LONG)
-    if mode in ('decode', 'gemv'):
+    if mode in ('decode', 'gemv', 'head'):
         long = next(c for c in entry['cases'] if c['case']['name'] == LONG)
         steady = read(directory / 'steady.json')
         require(steady['cli_sha256'] == long['cli_sha256'], 'steady pair changed CLI')
@@ -182,13 +194,13 @@ def verify(directory, current, reference, mode='q4'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--mode', choices=('q4', 'gqa', 'decode', 'gemv'), default='q4')
+    parser.add_argument('--mode', choices=('q4', 'gqa', 'decode', 'gemv', 'head'), default='q4')
     parser.add_argument('--current', required=True)
     parser.add_argument('--reference', required=True)
     parser.add_argument('--steady-clis', nargs=2, type=Path)
     args = parser.parse_args()
     if args.steady_clis:
         check_mode(args.mode, args.reference)
-        require(args.mode in ('decode', 'gemv'), 'expected a decode workload')
+        require(args.mode in ('decode', 'gemv', 'head'), 'expected a decode workload')
         steady_pair(args.directory, *args.steady_clis)
     print(json.dumps(verify(args.directory, args.current, args.reference, args.mode), indent=2, allow_nan=False))

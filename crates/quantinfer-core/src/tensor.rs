@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod shared;
+mod tied;
 pub use shared::SharedF32Transpose;
+pub use tied::{TiedBf16, TIED_PANEL};
 
 use crate::{CoreError, Result};
 
@@ -140,6 +142,7 @@ pub enum Storage {
     F32(Vec<f32>),
     SharedF32(Arc<Vec<f32>>),
     TransposedF32(SharedF32Transpose),
+    TiedBf16(TiedBf16),
     U16(Vec<u16>),
     U8(Vec<u8>),
 }
@@ -163,6 +166,7 @@ impl Storage {
             Self::F32(values) => values.len(),
             Self::SharedF32(values) => values.len(),
             Self::TransposedF32(values) => values.values.len(),
+            Self::TiedBf16(values) => values.len(),
             Self::U16(values) => values.len(),
             Self::U8(values) => values.len(),
         }
@@ -177,6 +181,7 @@ impl Storage {
             Self::F32(values) => Some(values),
             Self::SharedF32(values) => Some(values),
             Self::TransposedF32(values) => Some(values.row_major()),
+            Self::TiedBf16(values) => Some(values.logical()),
             _ => None,
         }
     }
@@ -186,6 +191,7 @@ impl Storage {
             Self::F32(values) => Some(values),
             Self::SharedF32(values) => Some(Arc::make_mut(values).as_mut_slice()),
             Self::TransposedF32(values) => Some(values.row_major_mut()),
+            Self::TiedBf16(values) => Some(values.logical_mut()),
             _ => None,
         }
     }
@@ -211,7 +217,9 @@ impl Tensor {
                 "shared transpose requires a matrix".into(),
             ));
         };
-        if self.dtype != DType::F32 || matches!(self.storage, Storage::TransposedF32(_)) {
+        if self.dtype != DType::F32
+            || !matches!(self.storage, Storage::F32(_) | Storage::SharedF32(_))
+        {
             return Err(CoreError::InvalidData(
                 "shared transpose requires direct F32 storage".into(),
             ));

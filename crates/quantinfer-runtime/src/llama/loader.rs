@@ -106,7 +106,11 @@ impl<B: quantinfer_kernel::KernelBackend> LlamaModel<B> {
             None
         };
         let lm_head = if let Some(head) = shared {
-            head
+            if backend.supports_tied_bf16() {
+                embedding.try_tied_bf16().unwrap_or(head)
+            } else {
+                head
+            }
         } else {
             match reader.tensor_info(&head_name) {
                 Ok(_) if ggml_layout => load_ggml_matrix(reader, &head_name, None)?,

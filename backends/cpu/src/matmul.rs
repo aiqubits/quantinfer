@@ -41,6 +41,7 @@ thread_local! {
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static TIED_HEAD: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static F32_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_TILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -65,6 +66,54 @@ impl CpuScalar {
     /// thread, including work delegated to the pool. Use deltas for profiling.
     pub fn packed_q4_tile_count() -> u64 {
         Q4_TILES.get()
+    }
+
+    /// Successful calls using the lossless shared embedding layout.
+    pub fn tied_head_calls() -> u64 {
+        TIED_HEAD.get()
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn matmul_tied_head(
+        &self,
+        x: &[f32],
+        panels: &[u16],
+        rows: usize,
+        hidden: usize,
+        vocab: usize,
+        kernel: quantinfer_backend_cpu_simd::TiedHead,
+    ) -> Result<Tensor> {
+        use quantinfer_core::TIED_PANEL;
+        let len = rows
+            .checked_mul(vocab)
+            .ok_or_else(|| KernelError::InvalidInput("tied head output overflow".into()))?;
+        let mut output = vec![0.; len];
+        let threads = self.effective_threads();
+        // Split only along complete vocabulary panels. One job per panel
+        // would repeat pool overhead on the single-token hot path.
+        let stride = vocab.div_ceil(threads).div_ceil(TIED_PANEL) * TIED_PANEL;
+        let compute = |(i, dst): (usize, &mut [f32])| {
+            let left = &x[i * hidden..(i + 1) * hidden];
+            let run = |(j, out): (usize, &mut [f32])| {
+                let base = j * stride * hidden;
+                kernel.apply(left, &panels[base..base + out.len() * hidden], out);
+            };
+            if stride < vocab && rows < threads {
+                dst.par_chunks_mut(stride).enumerate().for_each(run);
+            } else {
+                kernel.apply(left, panels, dst);
+            }
+        };
+        if threads > 1 && panels.len() >= 32768 {
+            Self::pool_for(threads)?
+                .install(|| output.par_chunks_mut(vocab).enumerate().for_each(compute));
+        } else {
+            for (left, dst) in x.chunks_exact(hidden).zip(output.chunks_exact_mut(vocab)) {
+                kernel.apply(left, panels, dst);
+            }
+        }
+        TIED_HEAD.set(TIED_HEAD.get().wrapping_add(1));
+        Ok(Tensor::from_f32(vec![rows, vocab], output)?)
     }
 
     pub(crate) fn matmul_shared_transpose(

@@ -252,8 +252,8 @@ pub fn cpu_execution_report(
             "isa":format!("{:?}",kernel.isa),"kernel":kernel.name,
         }));
     }
-    // Dense heads are F32; a verified tied head can retain output-row storage
-    // shared with the embedding instead of a separate row-major allocation.
+    // Report the logical F32 head and fallback. Shape-specific physical
+    // kernels, including tied panels, are measured separately in each phase.
     let head = backend.kernel_info(DType::F32, shared_head);
     kernels.insert(
         format!("F32:{shared_head}"),
@@ -321,7 +321,7 @@ pub trait Generator: DecoderModel {
     fn max_position_embeddings(&self) -> usize;
     fn new_cache(&self, context_length: usize) -> RuntimeResult<KvCache>;
     fn attach_lora(&mut self, adapter: LoraAdapter) -> RuntimeResult<()>;
-    fn shared_lm_head_bytes(&self) -> usize;
+    fn shared_lm_head_bytes(&self) -> (usize, usize);
     fn compact_projection_bytes(&self) -> usize;
 }
 
@@ -361,13 +361,23 @@ impl<B: KernelBackend> Generator for DenseModel<B> {
         }
     }
 
-    fn shared_lm_head_bytes(&self) -> usize {
+    fn shared_lm_head_bytes(&self) -> (usize, usize) {
         let head = match self {
             DenseModel::Qwen3(model) => &model.lm_head,
             DenseModel::Llama(model) => &model.lm_head,
         };
-        head.shared_transpose_source_f32()
-            .map_or(0, std::mem::size_of_val)
+        // Logical F32 head allocation avoided, plus actual resident panel bytes.
+        if let Some(panels) = head.tied_bf16_panels(true) {
+            return (
+                panels.len() * size_of::<f32>(),
+                std::mem::size_of_val(panels),
+            );
+        }
+        (
+            head.shared_transpose_source_f32()
+                .map_or(0, std::mem::size_of_val),
+            0,
+        )
     }
     fn vocab_size(&self) -> usize {
         self.vocab_size()

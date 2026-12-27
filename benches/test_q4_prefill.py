@@ -171,6 +171,32 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'decode ratio'):
             decode_gate(dict(name='short', ratios=ratios), 'gemv')
 
+    def test_tied_head_requires_exact_reference_calls_and_storage(self):
+        from q4_prefill import HEAD_REFERENCE, check_dispatch, check_mode
+        check_mode('head', HEAD_REFERENCE)
+        with self.assertRaisesRegex(ValueError, 'pre-panel baseline'):
+            check_mode('head', REFERENCE)
+        for isa in ('Avx2', 'Avx512'):
+            cpu = dict(requested_threads=2, effective_threads=2, requested_isa=isa, effective_isa=isa,
+                       matmul_dispatch=[dict(isa=isa)],
+                       gqa_prefill=dict(isa='Avx2', kernel='gqa_4x2', query_rows=24*28),
+                       gqa_decode=dict(isa=isa, kernel='gqa_1x2', calls=224, query_rows=224),
+                       packed_q4_decode=dict(isa=isa, kernel='q4_0_gemv', calls=1568),
+                       packed_q4_prefill=dict(kernel='q4_0_native_packed_4x32', rows=4, columns=32, tiles=6*10752))
+            old = dict(cpu, shared_f32_decode=dict(isa='Avx2', kernel='shared_f32_gemv', calls=8))
+            new = dict(cpu, tied_bf16_bytes=151936*1024*2,
+                       tied_bf16_prefill=dict(isa=isa, kernel='tied_bf16_128', calls=1),
+                       tied_bf16_decode=dict(isa=isa, kernel='tied_bf16_128', calls=8))
+            case = dict(case=dict(tokens=[1]*26), raw=[dict(label='reference-1', cpu_execution=old),
+                                                       dict(label='current-1', cpu_execution=new)])
+            check_dispatch(case, 'head')
+            for wrong in [dict(tied_bf16_bytes=0), dict(tied_bf16_prefill=None),
+                          dict(tied_bf16_decode=dict(new['tied_bf16_decode'], calls=7)),
+                          dict(shared_f32_decode=old['shared_f32_decode'])]:
+                case['raw'][1]['cpu_execution'] = dict(new, **wrong)
+                with self.assertRaisesRegex(ValueError, 'tied'):
+                    check_dispatch(case, 'head')
+
     def test_incremental_gqa_requires_post_q4_baseline_and_actual_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'post-Q4 baseline'):
             verify(self.root, CURRENT, REFERENCE, 'gqa')

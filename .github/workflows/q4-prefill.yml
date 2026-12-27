@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare Q4 prefill, GQA prefill or single-token GQA / GEMV'
+        description: 'Compare Q4 prefill, GQA prefill or single-token GQA / GEMV / tied head'
         type: choice
-        options: [q4, gqa, decode, gemv]
+        options: [q4, gqa, decode, gemv, head]
         default: q4
         required: true
       baseline:
@@ -86,7 +86,7 @@ jobs:
           taskset -c "$CORES" target/release/examples/q4_prefill_state \
             paired/temporary-model paired/summary.json paired/current-state.json
           extra=()
-          if [[ "$PAIR_MODE" == decode || "$PAIR_MODE" == gemv ]]; then
+          if [[ "$PAIR_MODE" == decode || "$PAIR_MODE" == gemv || "$PAIR_MODE" == head ]]; then
             extra=(--steady-clis target/release/quantinfer-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli")
           fi
           taskset -c "$CORES" python3 benches/q4_prefill.py paired --mode "$PAIR_MODE" --reference "$BASE" --current "$GITHUB_SHA" "${extra[@]}" | tee q4-result.json

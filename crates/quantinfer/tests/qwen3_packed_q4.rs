@@ -138,15 +138,29 @@ fn resident_packed_q4_preserves_every_projection_and_causal_state() {
     let CpuModel::Qwen3(shared_model) = &packed else {
         unreachable!()
     };
-    let shared_head = shared_model
-        .lm_head
-        .shared_transpose_source_f32()
-        .expect("pinned tied head should share embedding storage");
-    assert_eq!(
-        shared_head.as_ptr(),
-        shared_model.embedding.as_f32().unwrap().as_ptr()
-    );
-    let shared_head_bytes = std::mem::size_of_val(shared_head);
+    let (shared_head_bytes, tied_bf16_bytes) = if backend.supports_tied_bf16() {
+        let panels = shared_model
+            .lm_head
+            .tied_bf16_panels(true)
+            .expect("pinned BF16 values must use tied panels");
+        let table = shared_model.embedding.tied_bf16_panels(false).unwrap();
+        assert_eq!(panels.as_ptr(), table.as_ptr());
+        assert_eq!(panels.len(), 151936 * 1024);
+        (
+            panels.len() * size_of::<f32>(),
+            std::mem::size_of_val(panels),
+        )
+    } else {
+        let shared_head = shared_model
+            .lm_head
+            .shared_transpose_source_f32()
+            .expect("pinned tied head should share embedding storage");
+        assert_eq!(
+            shared_head.as_ptr(),
+            shared_model.embedding.as_f32().unwrap().as_ptr()
+        );
+        (std::mem::size_of_val(shared_head), 0)
+    };
     assert_eq!(logical_bytes / 36 * 20, packed_bytes);
     for (prompt, expected) in prompts.iter().zip(&expected) {
         let actual = run(&packed, prompt);
@@ -164,7 +178,7 @@ fn resident_packed_q4_preserves_every_projection_and_causal_state() {
     }
     assert_eq!(reader.cached_tensor_bytes(), 0);
     let report = json!({"source_revision":reference["source_revision"],"artifact_sha256":sha256_reader(&mut fs::File::open(path).unwrap()).unwrap(),
-        "shared_lm_head_bytes":shared_head_bytes,"projections":196,"logical_projection_bytes":logical_bytes,"packed_projection_bytes":packed_bytes,"saved_projection_bytes":logical_bytes-packed_bytes,
+        "shared_lm_head_bytes":shared_head_bytes,"tied_bf16_bytes":tied_bf16_bytes,"projections":196,"logical_projection_bytes":logical_bytes,"packed_projection_bytes":packed_bytes,"saved_projection_bytes":logical_bytes-packed_bytes,
         "prompts":2,"decode_steps":4,"logits_bit_exact":true,"kv_bit_exact":true,"isa":format!("{:?}",backend.config().isa.effective())});
     if let Some(output) = env::var_os("QUANTINFER_QWEN3_PACKED_Q4_REPORT") {
         fs::write(output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();

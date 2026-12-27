@@ -2019,3 +2019,118 @@ fn float_tile_probe() {
         }
     }
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn lossless_head_preserves_logits_and_gathers_without_expanding_the_vocabulary() {
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        });
+        if !cpu.supports_tied_bf16() {
+            continue;
+        }
+        for (v, k) in [(128, 1), (384, 129), (512, 1024)] {
+            let mut values: Vec<_> = (0..v * k)
+                .map(|i| ((i * 71 % 191) as f32 - 100.) / 128.)
+                .collect();
+            values[1] = -0.;
+            values[v * k - 1] = f32::from_bits(0x8001_0000);
+            let mut table = Tensor::from_f32(vec![v, k], values).unwrap();
+            let reference = table.shared_transpose_f32().unwrap();
+            let original = table.clone();
+            let head = table.try_tied_bf16().unwrap();
+            let ids = [v - 1, 0, 127, v / 2, 127];
+            let tokens = cpu.embedding(&table, &ids).unwrap();
+            let expected = cpu.embedding(&original, &ids).unwrap();
+            assert!(tokens
+                .as_f32()
+                .unwrap()
+                .iter()
+                .zip(expected.as_f32().unwrap())
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
+            assert!(cpu.embedding(&table, &[v]).is_err());
+            for rows in [1, 2, 5] {
+                let x = Tensor::from_f32(
+                    vec![rows, k],
+                    (0..rows * k).map(|i| (i % 113) as f32 / 13. - 5.).collect(),
+                )
+                .unwrap();
+                let expected = CpuScalar::new().matmul(&x, &reference).unwrap();
+                let before = CpuScalar::tied_head_calls();
+                let out = cpu.matmul(&x, &head).unwrap();
+                assert_eq!(CpuScalar::tied_head_calls(), before + 1);
+                assert!(out
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .zip(expected.as_f32().unwrap())
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+            assert!(table.tied_bf16_panels(false).is_some());
+            assert!(head.tied_bf16_panels(true).is_some());
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "five paired measurements on full Qwen3-0.6B vocabulary"]
+fn tied_head_probe() {
+    let (v, k) = (151936, 1024);
+    let mut table = Tensor::from_f32(
+        vec![v, k],
+        (0..v * k)
+            .map(|i| ((i * 13 % 251) as f32 - 125.) / 128.)
+            .collect(),
+    )
+    .unwrap();
+    let reference = table.shared_transpose_f32().unwrap();
+    let now = std::time::Instant::now();
+    let head = table.try_tied_bf16().unwrap();
+    eprintln!("tied head pack {:.2} ms", now.elapsed().as_secs_f64() * 1e3);
+    let x = Tensor::from_f32(
+        vec![1, k],
+        (0..k).map(|i| (i % 79) as f32 / 53. - 0.5).collect(),
+    )
+    .unwrap();
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        for threads in [1, 2] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            });
+            if !cpu.supports_tied_bf16() {
+                continue;
+            }
+            let expected = cpu.matmul(&x, &reference).unwrap();
+            let mut times = [[0.; 5]; 2];
+            for i in 0..6 {
+                for j in [i % 2, 1 - i % 2] {
+                    let now = std::time::Instant::now();
+                    let out = cpu.matmul(&x, [&reference, &head][j]).unwrap();
+                    let elapsed = now.elapsed().as_secs_f64() * 1e3;
+                    assert!(out
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(expected.as_f32().unwrap())
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                    if i > 0 {
+                        times[j][i - 1] = elapsed;
+                    }
+                }
+            }
+            for t in &mut times {
+                t.sort_by(f64::total_cmp);
+            }
+            eprintln!(
+                "head {isa:?} threads={threads} old={:.3} bf16={:.3} ms",
+                times[0][2], times[1][2]
+            );
+        }
+    }
+}

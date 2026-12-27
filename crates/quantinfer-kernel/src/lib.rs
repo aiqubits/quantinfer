@@ -193,6 +193,11 @@ pub trait KernelBackend {
             .collect()
     }
 
+    /// Opt in to exact BF16 panels for shared embeddings and output heads.
+    fn supports_tied_bf16(&self) -> bool {
+        false
+    }
+
     fn supports_shared_transposed_f32(&self) -> bool {
         false
     }

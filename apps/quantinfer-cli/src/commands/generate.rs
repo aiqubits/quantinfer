@@ -425,7 +425,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .attach_lora(adapter)
             .map_err(|error| error.to_string())?;
     }
-    let shared_lm_head_bytes = model.shared_lm_head_bytes();
+    let (shared_lm_head_bytes, tied_panel_bytes) = model.shared_lm_head_bytes();
     let mut cpu_execution = if profile && backend == Backend::Cpu {
         Some(crate::backend::cpu_execution_report(
             &reader,
@@ -449,7 +449,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let compact = model.compact_projection_bytes();
         *bytes = bytes
             .saturating_sub(shared_lm_head_bytes)
+            .saturating_sub(tied_panel_bytes)
             .saturating_sub(compact);
+        if tied_panel_bytes > 0 {
+            report["tied_bf16_bytes"] = tied_panel_bytes.into();
+        }
         if compact > 0 {
             report["compact_projection_bytes"] = compact.into();
         }
@@ -515,6 +519,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut first_token_at = None;
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_amx = cpu_execution
@@ -546,6 +551,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
     if let Some(report) = &mut cpu_execution {
+        let heads = quantinfer::cpu::CpuScalar::tied_head_calls().wrapping_sub(before_tied);
+        if heads > 0 {
+            report["tied_bf16_prefill"] = serde_json::json!({
+                "kernel":"tied_bf16_128", "isa":report["effective_isa"], "calls":heads
+            });
+        }
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {
             report["prefill_float_tile_calls"] = calls.into();
@@ -577,6 +588,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         trace.end("prefill", span);
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_gemv = cpu_execution
@@ -609,6 +621,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         cpu["operator_timings"] = serde_json::json!({"prefill":prefill_ops,"decode":trace.take()});
     }
     if let Some(report) = &mut cpu_execution {
+        let heads = quantinfer::cpu::CpuScalar::tied_head_calls().wrapping_sub(before_tied);
+        if heads > 0 {
+            report["tied_bf16_decode"] = serde_json::json!({
+                "kernel":"tied_bf16_128", "isa":report["effective_isa"], "calls":heads
+            });
+        }
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {
             report["decode_float_tile_calls"] = calls.into();

@@ -22,6 +22,9 @@ pub use integer::{ActivationQ8K, IntegerDot};
 mod vnni;
 pub use vnni::{ActivationQ8, VnniDot};
 
+mod tied;
+pub use tied::TiedHead;
+
 mod gemv;
 pub use gemv::{shared_f32_gemv, PackedQ4Gemv};
 

@@ -58,8 +58,15 @@ ISA, requested/effective threads, and dispatch by projection dtype/layout.
 These are dispatch decisions, not hardware performance counters. Profiles
 also include `resident_weight_estimate_bytes` and, on Linux,
 `resident_rss_kib_after_load` measured after releasing the source reader.
-`shared_lm_head_bytes` records the avoided independent head allocation; the
-post-load weight estimate deducts it. Preflight budget checks remain conservative
+`shared_lm_head_bytes` records the avoided independent F32 head allocation.
+The post-load weight estimate deducts this and the additional savings of
+`cpu_execution.tied_bf16_bytes` and `cpu_execution.compact_projection_bytes`.
+On AVX2 and AVX-512, tied vocabularies divisible by 128 use shared panels
+when all values have an exact BF16 representation. Embedding lookup reads
+just the requested lanes. The output head widens the same bytes and keeps
+the original F32 multiplication and addition order. The profile records
+`tied_bf16_prefill` and `tied_bf16_decode` calls. Packing costs model setup
+time. Flat F32 access materializes an independent compatibility buffer. Preflight budget checks remain conservative
 and include an independent head because explicit equality is verified at load.
 `peak_rss_kib` includes loading buffers and can remain unchanged even when
 resident projection storage decreases.

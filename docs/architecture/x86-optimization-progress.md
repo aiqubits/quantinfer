@@ -21,7 +21,7 @@ Q4 仅重排完整 16 输出通道，每组 32 个输入。带符号的缩放、
 
 ```sh
 cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib
-for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe float_tile_probe gqa_thread_probe long_context_dispatch_4k_to_32k
+for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe float_tile_probe tied_head_probe gqa_thread_probe long_context_dispatch_4k_to_32k
 do
   cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib "$probe" -- --ignored --nocapture --test-threads=1
 done
@@ -99,13 +99,19 @@ AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K
 | AVX‑512 / 26 | 12.8123 | 6.1750 | 5.0638 |
 | AVX‑512 / 128 | 67.0945 | 24.0243 | 18.0146 |
 
+## 无损共享输出头
+
+仅在所有 F32 权重都可以用 BF16 逐位还原，且嵌入和输出头已确认共享时启用。151936×1024 的合成词表由 593.5 MiB 缩至 296.75 MiB，减少 296.75 MiB。AVX‑512 双线程、每轮各五对，原共享 F32 与新布局的单次投影中位耗时第一轮为 133.500 和 94.086 ms，第二轮为 166.809 和 102.353 ms。两轮都逐位相同。重排分别耗时 3.570 和 4.168 秒，需单独考虑冷启动。以上是共享云主机数据。
+
+手动 `q4-prefill.yml` 的 `head` 模式固定对照为 `c72526ac0942e4b6d9f1ab4872830ed4ad485c67`。预填充只应执行一次输出头，每次解码也只执行一次。必须保留 26、256、2048 token 配对和 128 token 长解码，以及 logits、KV、峰值内存与实际算子计数检查。
+
 ## 分阶段进度
 
 | 优先级与轮次 | 已有实现与剩余证据 |
 | --- | --- |
 | P0 01 | 性能门槛、算子追踪、配对质量控制已落地。扩大到 256 题、8192 个预测位置仍待完成。 |
 | P0 02–04 | Q4 GGML 重排、严格 SIMD、动态 VNNI 分组均已接入。待最新提交的校准质量及五对端到端验收。 |
-| P0 05 | 显式相同浮点输出头与嵌入共享，保留不同权重。低精度驻留和独立头仍需优化。 |
+| P0 05 | 显式相同浮点输出头与嵌入共享，保留不同权重。共享 BF16 精确驻留已接入。独立头、冷启动和端到端收益仍需验证。 |
 | P0 06–07 | Q4_K、Q5_K、Q6_K 与 Q8_K 的直接整数点积已通过小样本质量配对，待整模型对标。 |
 | P0 08–09 | 16/8/128 的因果 GQA 分块、双线程与 4K～32K 合成检查已覆盖。在线 softmax、更多头型及长上下文端到端验收待完成。 |
 | P0 10 | QKV、Gate/Up 共用输入量化和一次线程池调度。待整模型对照。 |
