@@ -289,7 +289,13 @@ fn long_context_dispatch_4k_to_32k() {
                 .unwrap();
             assert_eq!(done, rows);
             assert!(output.iter().all(|&x| x == 0.));
-            assert_eq!(scores.len(), end * 8);
+            let lanes = if rows == 128 && cpu.config().isa == CpuIsa::Avx512 {
+                16
+            } else {
+                8
+            };
+            assert!(scores.len() >= end * lanes);
+            assert!(scores.len() <= end * 16);
             println!(
                 "end={end} completed={done}/{rows} score_bytes={}",
                 scores.len() * 4
@@ -355,8 +361,15 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
         for (start, n) in [(0, 26), (0, 128), (115, 19), (2040, 17)] {
             let q = tensor(n, 16, 101);
             let mut kv = cache(start + n + 3, storage);
+            let before = CpuScalar::gqa_wide_rows();
             let actual = run(&q, &mut kv, start, &cpu);
-            assert!(kv.workspace_allocated_bytes() <= (start + n) * 16 * 4);
+            let wide = storage == KvStorage::F32 && n == 128 && cpu.config().isa == CpuIsa::Avx512;
+            assert_eq!(
+                CpuScalar::gqa_wide_rows() - before,
+                if wide { 128 } else { 0 }
+            );
+            let lanes = if wide { 32 } else { 16 };
+            assert!(kv.workspace_allocated_bytes() <= (start + n) * lanes * 4);
             let expected = run(&q, &mut kv, start, &CpuScalar::new());
             equal_bits(&expected, &actual);
         }
@@ -372,18 +385,33 @@ fn gqa_thread_probe() {
         ..single.config()
     });
     assert_eq!(multi.effective_threads(), 2);
+    compare_tiled_prefill(single, multi);
+}
+
+#[test]
+#[ignore = "measure AVX2 and AVX-512 on the same two cores"]
+fn gqa_dual_width_probe() {
+    assert_eq!(CpuIsa::Avx512.effective(), CpuIsa::Avx512);
+    let avx2 = backend(CpuIsa::Avx2, true).with_threads(2);
+    let avx512 = backend(CpuIsa::Avx512, true).with_threads(2);
+    assert_eq!(avx2.effective_threads(), 2);
+    compare_tiled_prefill(avx2, avx512);
+}
+
+fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {
+    eprintln!("comparing {:?} to {:?}", first.config(), second.config());
     let mut kv = cache(2048, KvStorage::F32);
     let query = tensor(128, 16, 67);
     for start in [0, 1920] {
         let mut times = [[0.; 5]; 2];
         let [a, b] = &mut times;
-        let expected = run(&query, &mut kv, start, &single);
-        equal_bits(&expected, &run(&query, &mut kv, start, &multi));
+        let expected = run(&query, &mut kv, start, &first);
+        equal_bits(&expected, &run(&query, &mut kv, start, &second));
         for (i, (x, y)) in a.iter_mut().zip(b).enumerate() {
             let pair = [x, y];
             for j in [i % 2, 1 - i % 2] {
                 let begin = std::time::Instant::now();
-                let result = run(&query, &mut kv, start, [&single, &multi][j]);
+                let result = run(&query, &mut kv, start, [&first, &second][j]);
                 *pair[j] = begin.elapsed().as_secs_f64() * 1000.;
                 equal_bits(&expected, &result);
             }
@@ -392,7 +420,7 @@ fn gqa_thread_probe() {
             t.sort_by(f64::total_cmp)
         }
         eprintln!(
-            "GQA start={start} rows=128 single={:.4} dual={:.4} ms",
+            "GQA start={start} rows=128 first={:.4} second={:.4} ms",
             times[0][2], times[1][2]
         );
     }

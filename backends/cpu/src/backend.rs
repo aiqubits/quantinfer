@@ -10,6 +10,7 @@ use super::config::CpuScalar;
 
 thread_local! {
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
     static GQA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -19,7 +20,12 @@ impl CpuScalar {
         DECODE_ROWS.get()
     }
 
-    /// Completed AVX2 GQA query-token rows, summed across layers on this caller.
+    /// Completed AVX-512 8x2 rows, a subset of gqa_prefill_rows.
+    pub fn gqa_wide_rows() -> u64 {
+        GQA_WIDE.get()
+    }
+
+    /// Completed SIMD GQA query-token rows, summed across layers on this caller.
     pub fn gqa_prefill_rows() -> u64 {
         GQA_ROWS.get()
     }
@@ -146,7 +152,7 @@ impl KernelBackend for CpuScalar {
             }
             return Ok(hit);
         }
-        let rows = self.tiled_prefill(input, output, scores)?;
+        let rows = self.tiled_prefill(input, output, scores, false)?;
         for (i, dst) in output.chunks_mut(2048).enumerate().skip(rows) {
             let single = quantinfer_kernel::GqaPrefill {
                 queries: &input.queries[i * 2048..(i + 1) * 2048],
@@ -184,7 +190,12 @@ impl KernelBackend for CpuScalar {
         {
             return Ok(0);
         }
-        let rows = self.tiled_prefill(input, output, scores)?;
+        let wide =
+            self.config.isa.effective() == CpuIsa::Avx512 && input.queries.len() == 128 * 2048;
+        let rows = self.tiled_prefill(input, output, scores, wide)?;
+        if wide {
+            GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));
+        }
         GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
         Ok(rows)
     }

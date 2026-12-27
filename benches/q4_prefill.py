@@ -89,14 +89,24 @@ def check_dispatch(case, mode, decode_tokens=8):
             require(execution_identity(cpu) == execution_identity(first)
                     and cpu['matmul_dispatch'] == first['matmul_dispatch'],
                     'GQA comparison changed CPU or matrix dispatch')
-            if (current or mode in ('decode', 'gemv')) and len(case['case']['tokens']) == 2048:
-                # Per layer: two scalar chunks, then six 124-row and eight
-                # 120-row prefixes. Count complete tokens, not query heads.
-                require(cpu.get('gqa_prefill') == {'kernel': 'gqa_4x2', 'isa': 'Avx2',
-                                                   'query_rows': 28 * (6 * 124 + 8 * 120)},
-                        'missing or wrong GQA dispatch')
-            else:
-                require('gqa_prefill' not in cpu, 'unexpected GQA dispatch on reference or short input')
+            n = len(case['case']['tokens'])
+            narrow = wide = 0
+            if current:
+                # Current full 128-token F32 chunks use 8x2 on AVX-512.
+                # Short queries use 4x2 and leave only the scalar tail.
+                if cpu['effective_isa'] == 'Avx512':
+                    wide = n // 128 * 128
+                narrow = (n - wide) // 4 * 4
+            elif mode in ('decode', 'gemv') and n == 2048:
+                # Frozen references borrowed output space for scores.
+                narrow = 6 * 124 + 8 * 120
+            for key, kernel, isa, rows in [('gqa_prefill', 'gqa_4x2', 'Avx2', narrow),
+                                           ('gqa_prefill_wide', 'gqa_8x2', 'Avx512', wide)]:
+                if rows:
+                    require(cpu.get(key) == dict(kernel=kernel, isa=isa, query_rows=28 * rows),
+                            'missing or wrong GQA dispatch')
+                else:
+                    require(key not in cpu, 'unexpected GQA dispatch on reference or short input')
 
 
 def check_states(entry, reference, current):

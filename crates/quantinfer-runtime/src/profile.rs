@@ -162,7 +162,11 @@ impl MemoryPlan {
             && (maximum_context_length > 2048 || generation == Some(crate::KvStorage::F16));
         // Larger queries can use separate, disjoint score slices for two
         // workers. The scorer and cache retain no token-by-token square.
-        let retained = if gqa && prefill_tokens >= 16 {
+        let retained = if gqa && prefill_tokens >= 128 && generation != Some(crate::KvStorage::F16)
+        {
+            // F32 AVX-512 processes 8 queries x 2 heads on each worker.
+            32
+        } else if gqa && prefill_tokens >= 16 {
             if maximum_context_length >= 128 {
                 16
             } else {
@@ -493,7 +497,8 @@ mod tests {
             (4097, 4, 24),
             (127, 16, 8),
             (128, 16, 16),
-            (2048, 128, 16),
+            (2048, 128, 32),
+            (32768, 128, 48),
             (32768, 32, 32),
             (32768, 1, 17),
         ] {
@@ -513,7 +518,9 @@ mod tests {
             )
             .unwrap();
             let fallback = plan.kv_cache_bytes / model.layers.len();
-            let half_lanes = if context <= 2048 && rows < 16 {
+            let half_lanes = if rows >= 128 {
+                lanes - 16
+            } else if context <= 2048 && rows < 16 {
                 8
             } else {
                 lanes

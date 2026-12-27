@@ -1,6 +1,9 @@
 //! Four causal query positions share a KV head. Two query heads per position
 //! occupy adjacent AVX2 lanes. Neither dot products nor softmax are reassociated.
 
+mod wide;
+pub use wide::gqa_wide;
+
 const DIM: usize = 128;
 const KV: usize = 8 * DIM;
 const Q: usize = 2 * KV;

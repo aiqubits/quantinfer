@@ -1,0 +1,288 @@
+//! AVX-512 GQA. Eight causal query rows share one pair of query heads.
+//! Keep the order of both reductions, including the masked triangular tail.
+use super::{KvElement, DIM, KV, Q};
+const ROWS: usize = 8;
+const WIDTH: usize = 16;
+
+pub fn gqa_wide<T: KvElement>(
+    queries: &[f32],
+    keys: &[T],
+    values: &[T],
+    start: usize,
+    output: &mut [f32],
+    scores: &mut [f32],
+) -> Option<usize> {
+    let rows = queries.len() / Q;
+    let end = start.checked_add(rows)?;
+    if !queries.len().is_multiple_of(ROWS * Q)
+        || !keys.len().is_multiple_of(KV)
+        || keys.len() != values.len()
+        || keys.len() / KV < end
+        || queries.len() != output.len()
+        || scores.len() < end.checked_mul(WIDTH)?
+    {
+        return None;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx512f") {
+        // SAFETY: the runtime ISA check covers all AVX-512 operations. Full
+        // query tiles, KV visibility, and scratch extents are verified above.
+        unsafe {
+            x86::run(
+                queries.as_chunks::<Q>().0,
+                keys.as_chunks::<KV>().0,
+                values.as_chunks::<KV>().0,
+                start,
+                output.as_chunks_mut::<Q>().0,
+                scores.as_chunks_mut::<WIDTH>().0,
+            )
+        };
+        return Some(rows);
+    }
+    Some(0)
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    #[target_feature(enable = "avx512f")]
+    fn load(x: &[f32; WIDTH]) -> __m512 {
+        // SAFETY: a whole vector is readable, without an alignment requirement.
+        unsafe { _mm512_loadu_ps(x.as_ptr()) }
+    }
+    #[target_feature(enable = "avx512f")]
+    fn store(y: &mut [f32; WIDTH], v: __m512) {
+        // SAFETY: a whole vector is exclusively writable.
+        unsafe { _mm512_storeu_ps(y.as_mut_ptr(), v) }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn run<T: KvElement>(
+        queries: &[[f32; Q]],
+        keys: &[[T; KV]],
+        values: &[[T; KV]],
+        start: usize,
+        output: &mut [[f32; Q]],
+        scores: &mut [[f32; WIDTH]],
+    ) {
+        for (tile, (query, out)) in queries
+            .as_chunks::<ROWS>()
+            .0
+            .iter()
+            .zip(output.as_chunks_mut::<ROWS>().0)
+            .enumerate()
+        {
+            let end = start + (tile + 1) * ROWS;
+            for head in 0..8 {
+                let offset = head * DIM;
+                let mut q = [_mm512_setzero_ps(); DIM];
+                for (d, col) in q.iter_mut().enumerate() {
+                    *col = load(&std::array::from_fn(|i| {
+                        query[i / 2][offset * 2 + i % 2 * DIM + d]
+                    }));
+                }
+                let scores = &mut scores[..end];
+                let full = end / 4 * 4;
+                for k in (0..full).step_by(4) {
+                    dot::<4, _>(&q, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
+                }
+                for k in full..end {
+                    dot::<1, _>(&q, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
+                }
+                normalize(scores);
+                reduce_values(&values[..end], offset, scores, out);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    fn dot<const N: usize, T: KvElement>(
+        q: &[__m512; DIM],
+        keys: &[[T; KV]],
+        offset: usize,
+        scores: &mut [[f32; WIDTH]],
+    ) {
+        let mut decoded = [[0.; DIM]; N];
+        let mut it = keys.iter();
+        let k = decoded
+            .each_mut()
+            .map(|dst| T::head(it.next().unwrap(), offset, dst));
+        let mut sums = [_mm512_set1_ps(-0.); N];
+        for (d, &v) in q.iter().enumerate() {
+            for i in 0..N {
+                sums[i] = _mm512_add_ps(sums[i], _mm512_mul_ps(v, _mm512_set1_ps(k[i][d])));
+            }
+        }
+        let scale = _mm512_set1_ps((DIM as f32).sqrt().recip());
+        for (out, v) in scores.iter_mut().zip(sums) {
+            store(out, _mm512_mul_ps(v, scale));
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    fn normalize(scores: &mut [[f32; WIDTH]]) {
+        // Scan contiguous cache lines while preserving key order per lane.
+        let mut maximum = [f32::NEG_INFINITY; WIDTH];
+        let first_partial = scores.len() - (ROWS - 1);
+        for (i, row) in scores.iter().enumerate() {
+            let first = (i + 1).saturating_sub(first_partial) * 2;
+            for (m, &x) in maximum[first..].iter_mut().zip(&row[first..]) {
+                *m = m.max(x);
+            }
+        }
+        let mut denominator = [0.; WIDTH];
+        for (i, row) in scores.iter_mut().enumerate() {
+            let first = (i + 1).saturating_sub(first_partial) * 2;
+            for j in first..WIDTH {
+                row[j] = (row[j] - maximum[j]).exp();
+                denominator[j] += row[j];
+            }
+        }
+        let denom = load(&denominator);
+        for score in scores {
+            store(score, _mm512_div_ps(load(score), denom));
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    fn reduce_values<T: KvElement>(
+        values: &[[T; KV]],
+        offset: usize,
+        scores: &[[f32; WIDTH]],
+        out: &mut [[f32; Q]; ROWS],
+    ) {
+        let mut totals = [[_mm512_setzero_ps(); DIM / WIDTH]; WIDTH];
+        // Every row is visible to all lanes except the last seven. Reuse
+        // a panel of eight values and keep sixteen accumulators in registers.
+        let full = (values.len() - (ROWS - 1)) / 8 * 8;
+        for k in (0..full).step_by(8) {
+            let mut decoded = [0.; 1024];
+            let (data, stride, base) =
+                T::panel(values[k..k + 8].as_flattened(), offset, &mut decoded);
+            for d in 0..DIM / WIDTH {
+                let mut acc = std::array::from_fn::<_, WIDTH, _>(|i| totals[i][d]);
+                for (i, weights) in scores[k..k + 8].iter().enumerate() {
+                    let p = base + i * stride + d * WIDTH;
+                    let col = load(data[p..p + WIDTH].try_into().unwrap());
+                    for (a, &w) in acc.iter_mut().zip(weights) {
+                        *a = _mm512_add_ps(*a, _mm512_mul_ps(col, _mm512_set1_ps(w)));
+                    }
+                }
+                for (row, a) in totals.iter_mut().zip(acc) {
+                    row[d] = a;
+                }
+            }
+        }
+        for k in full..values.len() {
+            let mut decoded = [0.; DIM];
+            let cols = T::head(&values[k], offset, &mut decoded)
+                .as_chunks::<WIDTH>()
+                .0;
+            let first = (k + ROWS).saturating_sub(values.len()) * 2;
+            // Omit masked lanes entirely, including for nonfinite future KV.
+            for (row, &w) in totals[first..].iter_mut().zip(&scores[k][first..]) {
+                let w = _mm512_set1_ps(w);
+                for (a, col) in row.iter_mut().zip(cols) {
+                    *a = _mm512_add_ps(*a, _mm512_mul_ps(w, load(col)));
+                }
+            }
+        }
+        for (lane, row) in totals.iter().enumerate() {
+            let start = offset * 2 + lane % 2 * DIM;
+            let cols = out[lane / 2][start..start + DIM].as_chunks_mut::<WIDTH>().0;
+            for (dst, &v) in cols.iter_mut().zip(row) {
+                store(dst, v);
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+    use crate::gqa_with_buffer;
+    fn data(n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| ((i * 73 % 257) as f32 - 120.) / 71.)
+            .collect()
+    }
+    #[test]
+    fn matches_ordered_avx2_and_ignores_invisible_values() {
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        let q = data(16 * Q);
+        let keys = data(274 * KV);
+        let mut scores = vec![0.; 274 * 16];
+        let mut reference = vec![0.; q.len()];
+        let mut output = vec![0.; q.len()];
+        for start in [0, 1, 6, 127, 257] {
+            let mut values = keys.clone();
+            values[(start + 15) * KV..].fill(f32::NAN);
+            assert_eq!(
+                gqa_with_buffer(&q, &keys, &values, start, &mut reference, &mut scores),
+                Some(16)
+            );
+            assert_eq!(
+                gqa_wide(&q, &keys, &values, start, &mut output, &mut scores),
+                Some(16)
+            );
+            assert!(output[15 * Q..].iter().all(|v| v.is_nan()));
+            for (&a, &b) in output[..15 * Q].iter().zip(&reference) {
+                assert!(a.is_finite());
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
+        assert!(gqa_wide(&q, &keys, &keys, 0, &mut output, &mut scores[..255]).is_none());
+        assert!(gqa_wide(&q, &keys, &keys, usize::MAX, &mut output, &mut scores).is_none());
+        assert!(gqa_wide(
+            &q[..12 * Q],
+            &keys,
+            &keys,
+            0,
+            &mut output[..12 * Q],
+            &mut scores
+        )
+        .is_none());
+    }
+    #[test]
+    #[ignore = "compare ordered AVX2 and AVX512 GQA on matching causal tiles"]
+    fn gqa_width_probe() {
+        assert!(std::arch::is_x86_feature_detected!("avx512f"));
+        let q = data(128 * Q);
+        let kv = data(2048 * KV);
+        let mut output = vec![0.; q.len()];
+        let mut scores = vec![0.; 2048 * 16];
+        for start in [0, 128, 384, 896, 1920] {
+            let mut run = |wide| {
+                let op = if wide {
+                    gqa_wide::<f32>
+                } else {
+                    gqa_with_buffer::<f32>
+                };
+                let begin = std::time::Instant::now();
+                assert_eq!(op(&q, &kv, &kv, start, &mut output, &mut scores), Some(128));
+                begin.elapsed().as_secs_f64() * 1000.
+            };
+            run(false);
+            run(true);
+            let mut times = [[0.; 5]; 2];
+            let [old, new] = &mut times;
+            for (i, (t0, t1)) in old.iter_mut().zip(new).enumerate() {
+                let pair = [t0, t1];
+                for j in [i % 2, 1 - i % 2] {
+                    *pair[j] = run(j == 1);
+                }
+            }
+            for t in &mut times {
+                t.sort_by(f64::total_cmp)
+            }
+            eprintln!(
+                "GQA start={start} AVX2={:.3} AVX512={:.3} ms",
+                times[0][2], times[1][2]
+            );
+        }
+    }
+}

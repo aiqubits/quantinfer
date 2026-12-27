@@ -11,7 +11,7 @@ mod decode;
 pub use decode::GqaDecode;
 
 mod gqa;
-pub use gqa::{gqa_prefill_16x8x128, gqa_with_buffer, gqa_with_scores, KvElement};
+pub use gqa::{gqa_prefill_16x8x128, gqa_wide, gqa_with_buffer, gqa_with_scores, KvElement};
 
 mod integer;
 pub use integer::{ActivationQ8K, IntegerDot};

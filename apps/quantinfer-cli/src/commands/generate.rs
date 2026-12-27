@@ -514,6 +514,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tiles = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::packed_q4_tile_count());
+    let before_wide = quantinfer::cpu::CpuScalar::gqa_wide_rows();
     let before_gqa = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gqa_prefill_rows());
@@ -639,6 +640,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
     }
     if let (Some(report), Some(rows)) = (&mut cpu_execution, gqa_rows) {
+        let wide = quantinfer::cpu::CpuScalar::gqa_wide_rows().wrapping_sub(before_wide);
+        if wide > 0 {
+            report["gqa_prefill_wide"] =
+                serde_json::json!({"kernel":"gqa_8x2","isa":"Avx512","query_rows":wide});
+        }
+        let rows = rows.wrapping_sub(wide);
         if rows > 0 {
             report["gqa_prefill"] = serde_json::json!({
                 "kernel": "gqa_4x2", "isa": "Avx2", "query_rows": rows

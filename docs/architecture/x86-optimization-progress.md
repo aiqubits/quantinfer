@@ -17,7 +17,7 @@ Intel Xeon Platinum 8370C，2 核配额，8 GiB 内存。支持 AVX2、AVX‑512
 | 7570f76 | GQA 128 行，起点 0，同一版单线程与双线程，5 对 | 11.0124 | 6.3355 |
 | 7570f76 | GQA 128 行，起点 1920，同一版单线程与双线程，5 对 | 570.5044 | 270.1483 |
 
-Q4 仅重排完整 16 输出通道，每组 32 个输入。带符号的缩放、半字节及总权重字节数均保留。Q/K 置换先于重排。尾部尺寸、标量、非 x86 和已有 AMX 专用路径保留原实现。逐位比较分别对照原严格路径和原动态 Q8 路径。分组 QKV 和 Gate/Up 共享输入及线程池，LoRA 和混合精度保留独立投影。RoPE 表按本次请求各自的绝对位置生成，跨层复用。F16、F32 注意力均限制在两个独立查询范围，每个范围最多保留 8 行分数。32K 单线程合成测试使用 1 MiB 分数缓冲，双线程的规划上界为 2 MiB，另计解码及其他工作区。
+Q4 仅重排完整 16 输出通道，每组 32 个输入。带符号的缩放、半字节及总权重字节数均保留。Q/K 置换先于重排。尾部尺寸、标量、非 x86 和已有 AMX 专用路径保留原实现。逐位比较分别对照原严格路径和原动态 Q8 路径。分组 QKV 和 Gate/Up 共享输入及线程池，LoRA 和混合精度保留独立投影。RoPE 表按本次请求各自的绝对位置生成，跨层复用。F16、F32 注意力均限制在两个独立查询范围，7570f76 每个范围最多保留 8 行分数。后续 AVX‑512 内核将正好 128 行的 F32 查询块扩展至每个范围 16 行分数，32K 双线程分数缓冲上界随之从 2 MiB 变为 4 MiB，另计解码及其他工作区。F16 仍使用 8 行分数。
 
 ```sh
 cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib
@@ -26,6 +26,18 @@ do
   cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib "$probe" -- --ignored --nocapture --test-threads=1
 done
 ```
+
+AVX‑512 版按每个 KV 头对应的 8 个位置和 2 个查询头划分向量，沿连续的 16 个通道处理 softmax，按原顺序归约。因果边界逐行剔除不可见值，专测未来位置含 NaN 的情况。
+
+`cargo test --release --locked -p quantinfer-backend-cpu-simd --lib gqa_width_probe -- --ignored --nocapture` 使用同一进程、单线程和 128 行 F32 查询，分别测量 5 对。下表只比较内核，跨运行绝对耗时会随共享主机负载波动。
+
+| 可见上下文末端 | AVX2 4×2 ms | AVX‑512 8×2 ms |
+| ---: | ---: | ---: |
+| 128 | 4.790 | 3.243 |
+| 256 | 11.372 | 9.202 |
+| 512 | 28.480 | 22.040 |
+| 1024 | 86.741 | 68.498 |
+| 2048 | 140.598 | 109.800 |
 
 ## 质量与性能门槛
 

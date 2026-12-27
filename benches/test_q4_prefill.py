@@ -122,7 +122,9 @@ class PrefillTests(unittest.TestCase):
                 cpu = raw['cpu_execution']
                 cpu['packed_q4_prefill'] = {'kernel': 'q4_0_native_packed_4x32', 'rows': 4,
                                             'columns': 32, 'tiles': n // 4 * 10752}
-                if n == 2048:
+                if raw['label'].startswith('current-'):
+                    cpu['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=n // 4 * 4 * 28)
+                elif n == 2048:
                     cpu['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=47712)
                 if raw['label'].startswith('current-'):
                     cpu['gqa_decode'] = dict(kernel='gqa_1x2', isa='Avx2', calls=28*size, query_rows=28*size)
@@ -154,7 +156,8 @@ class PrefillTests(unittest.TestCase):
                    matmul_dispatch=[dict(isa='Avx512')],
                    gqa_decode=dict(isa='Avx512', kernel='gqa_1x2', calls=224, query_rows=224),
                    packed_q4_prefill=dict(kernel='q4_0_native_packed_4x32', rows=4, columns=32, tiles=6*10752))
-        current = dict(cpu, packed_q4_decode=dict(isa='Avx512', kernel='q4_0_gemv', calls=1568),
+        current = dict(cpu, gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=24*28),
+                       packed_q4_decode=dict(isa='Avx512', kernel='q4_0_gemv', calls=1568),
                        shared_f32_decode=dict(isa='Avx2', kernel='shared_f32_gemv', calls=8))
         case = dict(case=dict(tokens=[1]*26), raw=[dict(label='reference-1', cpu_execution=cpu),
                                                    dict(label='current-1', cpu_execution=current)])
@@ -174,7 +177,7 @@ class PrefillTests(unittest.TestCase):
         doc = read(self.path)
         doc['code_commits']['reference'] = GQA_REFERENCE
         cases = doc['artifacts'][0]['cases']
-        expected = {'kernel': 'gqa_4x2', 'isa': 'Avx2', 'query_rows': 47712}
+        expected = {'kernel': 'gqa_4x2', 'isa': 'Avx2', 'query_rows': 2048 * 28}
 
         def update(case, raw):
             path = self.root / case['case']['name'] / raw['report']
@@ -189,8 +192,9 @@ class PrefillTests(unittest.TestCase):
                 if raw['label'].startswith('reference-'):
                     cpu['packed_q4_prefill'] = {'kernel': 'q4_0_native_packed_4x32',
                         'rows': 4, 'columns': 32, 'tiles': (len(case['case']['tokens']) // 4) * 10752}
-                elif case['case']['name'] == LONG:
-                    cpu['gqa_prefill'] = expected.copy()
+                else:
+                    n = len(case['case']['tokens'])
+                    cpu['gqa_prefill'] = dict(expected, query_rows=n // 4 * 4 * 28)
                 update(case, raw)
         write(self.path, doc)
         self.assertEqual(verify(self.root, CURRENT, GQA_REFERENCE, 'gqa')['mode'], 'gqa')
@@ -204,7 +208,7 @@ class PrefillTests(unittest.TestCase):
             (cases[-1], 'reference-warmup', 'packed_q4_prefill', None, 'tile count'),
             (cases[0], 'reference-warmup', 'requested_isa', 'Avx512', 'changed CPU'),
             (cases[0], 'current-warmup', 'matmul_dispatch', [{'isa': 'Scalar'}], 'matrix dispatch'),
-            (cases[0], 'current-warmup', 'gqa_prefill', expected, 'unexpected GQA'),
+            (cases[0], 'current-warmup', 'gqa_prefill', expected, 'wrong GQA'),
         ]:
             with self.subTest(label=label, value=value, key=key):
                 raw = next(row for row in case['raw'] if row['label'] == label)
@@ -219,3 +223,15 @@ class PrefillTests(unittest.TestCase):
                     verify(self.root, CURRENT, GQA_REFERENCE, 'gqa')
                 raw['cpu_execution'] = original
                 update(case, raw)
+
+    def test_wide_prefill_counts_every_row_and_rejects_double_counting(self):
+        from q4_prefill import check_dispatch
+        cpu = dict(requested_threads=2, effective_threads=2, requested_isa='Avx512', effective_isa='Avx512',
+                   matmul_dispatch=[dict(isa='Avx512')],
+                   packed_q4_prefill=dict(kernel='q4_0_native_packed_4x32', rows=4, columns=32, tiles=512*10752),
+                   gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=2048*28))
+        case = dict(case=dict(tokens=[1]*2048), raw=[dict(label='current-1', cpu_execution=cpu)])
+        check_dispatch(case, 'gqa')
+        cpu['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=128*28)
+        with self.assertRaisesRegex(ValueError, 'unexpected GQA'):
+            check_dispatch(case, 'gqa')
