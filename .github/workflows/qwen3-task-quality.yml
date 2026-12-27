@@ -161,6 +161,7 @@ jobs:
         env:
           QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ matrix.variant == 'q4_vnni' && 'model.gguf' || 'model.qif' }}
           QUANTINFER_QWEN3_TASK_REFERENCE: ${{ github.workspace }}/reference/reference.json
+          CONTROL_REPORT: ${{ github.workspace }}/control.json
           QUANTINFER_QWEN3_TASK_REPORT: ${{ github.workspace }}/task-quality.json
           QUANTINFER_QWEN3_TASK_VARIANT: ${{ matrix.variant }}
           QUANTINFER_QWEN3_MIXED_REPORT: ${{ github.workspace }}/mixed-selection.json
@@ -172,23 +173,12 @@ jobs:
           failed=0
           if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
             # Complete both evaluations even if one fails the frozen thresholds.
-            QUANTINFER_QWEN3_TASK_VARIANT=q4_ggml QUANTINFER_QWEN3_TASK_REPORT=control.json \
+            QUANTINFER_QWEN3_TASK_VARIANT=q4_ggml QUANTINFER_QWEN3_TASK_REPORT="$CONTROL_REPORT" \
               "${score[@]}" | tee control.log || failed=1
           fi
           "${score[@]}" | tee public-quality.log || failed=1
           if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
-            python3 - <<'PY'
-          import json
-          from pathlib import Path
-          control, test = (json.loads(Path(p).read_text()) for p in ('control.json', 'task-quality.json'))
-          assert control['variant'] == 'q4_ggml' and test['variant'] == 'q4_vnni'
-          for key in ('artifact_sha256', 'reference_sha256', 'inventory', 'test_executable_sha256',
-                      'effective_isa', 'effective_threads', 'baseline', 'protocol'):
-              assert control[key] == test[key], key
-          for row in (control, test):
-              print(row['variant'], 'PIQA', row['actual']['correct'], row['actual']['token_normalized_correct'],
-                    'perplexity ratio', row['perplexity_ratio'], row['status'])
-          PY
+            python3 benches/paired_quality.py "$CONTROL_REPORT" "$QUANTINFER_QWEN3_TASK_REPORT" || failed=1
           fi
           exit "$failed"
       - name: Reject impossible and exhausted mixed policies without publishing
