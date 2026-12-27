@@ -1,4 +1,4 @@
-"""Compare fixed, complete F32/F16 KV process samples without dropping outliers."""
+"""Compare fixed, complete F32 and compact KV process samples without dropping outliers."""
 import math
 import statistics
 
@@ -7,12 +7,19 @@ THROUGHPUT = 'profile_decode_tokens_per_sec'
 
 
 def compare(rows, protocol):
+    kinds = protocol['kv_storage']
+    if kinds not in (['f32', 'f16'], ['f32', 'q8_0']):
+        raise ValueError('expected a supported F32/compact storage pair')
+    compact = kinds[1]
+    numerator, denominator = (9, 32) if compact == 'q8_0' else (1, 2)
     paired = protocol['paired_measurements']
     memory = protocol['memory']
+    if memory[f'{compact}_kv_capacity_fraction'] != numerator / denominator:
+        raise ValueError('wrong physical KV ratio for this storage type')
     failures, ratios = [], {}
     expected_count = paired['measured_alternating_pairs']
-    if set(rows) != {'f32', 'f16'} or any(len(rows[k]) != expected_count for k in rows):
-        raise ValueError('complete F32/F16 measured pairs are required')
+    if set(rows) != set(kinds) or any(len(rows[k]) != expected_count for k in rows):
+        raise ValueError(f'complete F32/{compact} measured pairs are required')
     execution = rows['f32'][0]['metrics']['cpu_execution']
     if (not isinstance(execution, dict) or execution.get('requested_threads') != paired['threads']
             or execution.get('effective_threads') != paired['threads'] or not execution.get('matmul_dispatch')):
@@ -57,22 +64,22 @@ def compare(rows, protocol):
                 raise ValueError(f'invalid {dtype}/{metric}')
             if metric in (*TIMINGS, THROUGHPUT) and max(values) / min(values) > paired['maximum_timing_spread']:
                 failures.append(f'{dtype}: unstable {metric}')
-    for a, b in zip(rows['f32'], rows['f16']):
+    for a, b in zip(rows['f32'], rows[compact]):
         a, b = a['metrics'], b['metrics']
         for metric in ('kv_cache_bytes', 'kv_cache_allocated_bytes', 'kv_cache_capacity_bytes'):
-            if a[metric] <= 0 or b[metric] * 2 != a[metric]:
-                failures.append(f'physical KV size is not half: {metric}')
+            if a[metric] <= 0 or b[metric] * denominator != a[metric] * numerator:
+                failures.append(f'wrong physical {compact} size for {metric}')
         fraction = ((b['kv_cache_allocated_bytes'] + b['workspace_allocated_bytes'])
                     / (a['kv_cache_allocated_bytes'] + a['workspace_allocated_bytes']))
-        if fraction > memory['maximum_f16_kv_and_workspace_fraction_of_f32']:
+        if fraction > memory[f'maximum_{compact}_kv_and_workspace_fraction_of_f32']:
             failures.append('KV plus decode workspace exceeds the frozen fraction')
     for metric in (*TIMINGS, THROUGHPUT, 'peak_rss_kib', 'resident_rss_kib'):
         med = {kind: statistics.median(s['metrics'][metric] for s in samples) for kind, samples in rows.items()}
-        ratio = med['f16'] / med['f32']
+        ratio = med[compact] / med['f32']
         ratios[metric] = ratio
         limit = (paired['minimum_throughput_ratio'] if metric == THROUGHPUT else
-                 memory['maximum_f16_peak_rss_ratio'] if metric == 'peak_rss_kib' else
-                 memory['maximum_f16_resident_rss_ratio'] if metric == 'resident_rss_kib' else
+                 memory[f'maximum_{compact}_peak_rss_ratio'] if metric == 'peak_rss_kib' else
+                 memory[f'maximum_{compact}_resident_rss_ratio'] if metric == 'resident_rss_kib' else
                  paired['maximum_latency_ratio'])
         if (ratio < limit if metric == THROUGHPUT else ratio > limit):
             failures.append(f'{metric}: ratio {ratio} violates {limit}')

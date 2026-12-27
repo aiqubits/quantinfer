@@ -39,6 +39,43 @@ impl CpuScalar {
 
 #[cfg(feature = "simd")]
 impl CpuScalar {
+    fn compact_gqa<T: quantinfer_backend_cpu_simd::KvElement>(
+        &self,
+        input: quantinfer_kernel::GqaPrefill<'_, T>,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+    ) -> Result<bool> {
+        use super::CpuIsa;
+        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128)
+            || !matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
+            || CpuIsa::Avx2.effective() != CpuIsa::Avx2
+        {
+            return Ok(false);
+        }
+        if input.queries.len() == 2048 {
+            let hit = self.decode_group(input, output)?;
+            if hit {
+                DECODE_ROWS.set(DECODE_ROWS.get().wrapping_add(1));
+            }
+            return Ok(hit);
+        }
+        let rows = self.tiled_prefill(input, output, scores, false)?;
+        for (i, dst) in output.chunks_mut(2048).enumerate().skip(rows) {
+            let single = quantinfer_kernel::GqaPrefill {
+                queries: &input.queries[i * 2048..(i + 1) * 2048],
+                start_position: input.start_position + i,
+                ..input
+            };
+            if !self.decode_group(single, dst)? {
+                return Err(KernelError::InvalidInput(
+                    "unavailable compact GQA tail".into(),
+                ));
+            }
+        }
+        GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
+        Ok(true)
+    }
+
     fn decode_group<T: quantinfer_backend_cpu_simd::KvElement>(
         &self,
         input: quantinfer_kernel::GqaPrefill<'_, T>,
@@ -62,12 +99,12 @@ impl CpuScalar {
         let end = input
             .start_position
             .checked_add(1)
-            .and_then(|n| n.checked_mul(1024))
+            .and_then(|n| n.checked_mul(T::ROW))
             .ok_or_else(invalid)?;
         if input.queries.len() != 2048
             || output.len() != 2048
             || input.keys.len() != input.values.len()
-            || !input.keys.len().is_multiple_of(1024)
+            || !input.keys.len().is_multiple_of(T::ROW)
             || input.keys.len() < end
         {
             return Err(invalid());
@@ -166,33 +203,17 @@ impl KernelBackend for CpuScalar {
         output: &mut [f32],
         scores: &mut Vec<f32>,
     ) -> Result<bool> {
-        use super::CpuIsa;
-        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128)
-            || !matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
-            || CpuIsa::Avx2.effective() != CpuIsa::Avx2
-        {
-            return Ok(false);
-        }
-        if input.queries.len() == 2048 {
-            let hit = self.decode_group(input, output)?;
-            if hit {
-                DECODE_ROWS.set(DECODE_ROWS.get().wrapping_add(1));
-            }
-            return Ok(hit);
-        }
-        let rows = self.tiled_prefill(input, output, scores, false)?;
-        for (i, dst) in output.chunks_mut(2048).enumerate().skip(rows) {
-            let single = quantinfer_kernel::GqaPrefill {
-                queries: &input.queries[i * 2048..(i + 1) * 2048],
-                start_position: input.start_position + i,
-                ..input
-            };
-            if !self.decode_group(single, dst)? {
-                return Err(KernelError::InvalidInput("unavailable F16 GQA tail".into()));
-            }
-        }
-        GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
-        Ok(true)
+        self.compact_gqa(input, output, scores)
+    }
+
+    #[cfg(feature = "simd")]
+    fn gqa_q8_0(
+        &self,
+        input: quantinfer_kernel::GqaPrefill<'_, quantinfer_core::Q8_0Block>,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+    ) -> Result<bool> {
+        self.compact_gqa(input, output, scores)
     }
 
     #[cfg(feature = "simd")]

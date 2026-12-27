@@ -82,7 +82,6 @@ impl BackendId {
 /// Borrowed causal grouped-query attention inputs, in token/head/dimension order.
 /// Query row i sees keys and values through start_position + i inclusive.
 /// The decoded KV slices can include additional, invisible rows.
-#[derive(Clone, Copy)]
 pub struct GqaPrefill<'a, T = f32> {
     pub queries: &'a [f32],
     pub keys: &'a [T],
@@ -91,6 +90,14 @@ pub struct GqaPrefill<'a, T = f32> {
     pub key_value_heads: usize,
     pub head_dim: usize,
     pub start_position: usize,
+}
+
+// Only the references are copied, including for non-Copy block types.
+impl<T> Copy for GqaPrefill<'_, T> {}
+impl<T> Clone for GqaPrefill<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// F32 KV pages in logical token order. Each page contains complete
@@ -126,6 +133,17 @@ pub trait KernelBackend {
     fn gqa_f16(
         &self,
         _input: GqaPrefill<'_, half::f16>,
+        _output: &mut [f32],
+        _scores: &mut Vec<f32>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Optional direct attention over native 32-code KV blocks.
+    /// Returning false leaves output untouched for the decoded F32 fallback.
+    fn gqa_q8_0(
+        &self,
+        _input: GqaPrefill<'_, quantinfer_core::Q8_0Block>,
         _output: &mut [f32],
         _scores: &mut Vec<f32>,
     ) -> Result<bool> {

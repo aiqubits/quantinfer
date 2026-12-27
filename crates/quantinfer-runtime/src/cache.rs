@@ -73,6 +73,7 @@ impl KvCache {
 
     /// Change physical storage only while empty, releasing any previous capacity.
     pub fn set_storage(&mut self, storage: KvStorage) -> Result<()> {
+        storage.storage_bytes(self.head_dim)?;
         if self.storage == storage {
             return Ok(());
         }
@@ -277,12 +278,14 @@ impl KvCache {
 
     /// Configured logical key/value limit, rather than current Vec allocations.
     pub fn capacity_bytes(&self) -> usize {
-        self.layers.len()
+        let elements = self.layers.len()
             * self.max_sequence_length
             * self.num_key_value_heads
             * self.head_dim
-            * 2
-            * self.storage.element_bytes()
+            * 2;
+        self.storage
+            .storage_bytes(elements)
+            .expect("validated head dimension and F32 capacity")
     }
 }
 
@@ -347,6 +350,65 @@ mod tests {
         cache.set_storage(super::KvStorage::F32).unwrap();
         assert_eq!(cache.allocated_bytes(), 0);
         assert_eq!(cache.capacity_bytes(), float_capacity);
+    }
+
+    #[test]
+    fn q8_capacity_includes_scales_and_preserves_atomic_append() {
+        use super::KvStorage;
+        let mut small = KvCache::new(1, 13, 2, 16).unwrap();
+        assert!(small.set_storage(KvStorage::Q8_0).is_err());
+        assert_eq!(small.storage(), KvStorage::F32);
+        assert!(KvStorage::Q8_0.storage_bytes(usize::MAX - 31).is_err());
+        let mut cache = KvCache::new(1, 13, 1, 64).unwrap();
+        let f32_limit = cache.capacity_bytes();
+        cache.set_storage(KvStorage::Q8_0).unwrap();
+        assert!(cache.set_page_tokens(4).is_err());
+        assert_eq!(cache.capacity_bytes() * 32, f32_limit * 9);
+        let mut data = vec![0.; 64];
+        data[..4].copy_from_slice(&[-127., -1.5, 0.5, 127.]);
+        data[32] = f32::from_bits(1);
+        let row = Tensor::from_f32(vec![1, 1, 64], data.clone()).unwrap();
+        for pos in 1..=13 {
+            cache.append(0, &row, &row).unwrap();
+            assert_eq!(cache.memory_bytes(), pos * 2 * 2 * 36);
+            assert!(cache.allocated_bytes() <= cache.capacity_bytes());
+            if pos == 13 {
+                break;
+            }
+            for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+                data[63] = value;
+                let invalid = Tensor::from_f32(vec![1, 1, 64], data.clone()).unwrap();
+                assert!(cache.append(0, &row, &invalid).is_err());
+                assert!(cache.append(0, &invalid, &row).is_err());
+                assert_eq!(cache.sequence_length(0).unwrap(), pos);
+                assert_eq!(cache.memory_bytes(), pos * 2 * 2 * 36);
+            }
+        }
+        assert!(cache.append(0, &row, &row).is_err());
+        assert!(cache.key_values(0).is_err());
+        assert!(cache.set_storage(KvStorage::F16).is_err());
+        let keys = cache.keys(0).unwrap();
+        assert_eq!(&keys.as_f32().unwrap()[..4], &[-127., -2., 1., 127.]);
+        assert_eq!(keys.as_f32().unwrap()[32], f32::from_bits(1));
+        let clone = cache.clone();
+        cache.clear();
+        assert_eq!(clone.values(0).unwrap(), keys);
+        assert_eq!(cache.memory_bytes(), 0);
+        let mut data = vec![0.; 64];
+        data[0] = -f32::MAX;
+        data[1] = f32::MAX;
+        let extreme = Tensor::from_f32(vec![1, 1, 64], data).unwrap();
+        cache.append(0, &extreme, &extreme).unwrap();
+        assert!(cache
+            .values(0)
+            .unwrap()
+            .as_f32()
+            .unwrap()
+            .iter()
+            .all(|x| x.is_finite()));
+        cache.clear();
+        cache.set_storage(KvStorage::F32).unwrap();
+        assert_eq!(cache.allocated_bytes(), 0);
     }
 
     #[test]

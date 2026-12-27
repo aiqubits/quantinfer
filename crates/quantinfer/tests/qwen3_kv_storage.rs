@@ -1,5 +1,5 @@
 #![cfg(feature = "cpu")]
-//! Frozen Qwen3 F16 KV quality, chunking and physical allocation acceptance.
+//! Frozen Qwen3 compact KV quality, chunking and physical allocation acceptance.
 use quantinfer::{
     cpu::{resolve_backend, CpuModel, ModelSource},
     format::{sha256_hex, sha256_reader, GgmlType},
@@ -99,7 +99,7 @@ fn top10(values: &[f32]) -> Vec<usize> {
 
 #[test]
 #[ignore = "requires pinned F32 QIF and the independent 2K sequence reference"]
-fn qwen3_f16_kv_storage_quality_chunking_and_allocation() {
+fn qwen3_compact_kv_storage_quality_chunking_and_allocation() {
     assert_eq!(
         std::env::consts::ARCH,
         "x86_64",
@@ -110,10 +110,28 @@ fn qwen3_f16_kv_storage_quality_chunking_and_allocation() {
     let output = PathBuf::from(env::var_os("QUANTINFER_QWEN3_KV_REPORT").unwrap());
     assert!(!output.exists(), "retain earlier evidence");
     let reference: Value = serde_json::from_slice(&fs::read(&reference_path).unwrap()).unwrap();
-    let protocol: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/qwen3-kv/protocol.json"
-    ))
-    .unwrap();
+    let dtype = env::var("QUANTINFER_QWEN3_KV_STORAGE").unwrap_or_else(|_| "f16".into());
+    let (storage, protocol_json, numerator, denominator) = match dtype.as_str() {
+        "f16" => (
+            KvStorage::F16,
+            include_str!("../../../tests/fixtures/qwen3-kv/protocol.json"),
+            1,
+            2,
+        ),
+        "q8_0" => (
+            KvStorage::Q8_0,
+            include_str!("../../../tests/fixtures/qwen3-kv/q8_0.json"),
+            9,
+            32,
+        ),
+        _ => panic!("unknown compact KV protocol {dtype}"),
+    };
+    let protocol: Value = serde_json::from_str(protocol_json).unwrap();
+    assert_eq!(protocol["kv_storage"], json!(["f32", dtype]));
+    assert_eq!(
+        protocol["memory"][format!("{dtype}_kv_capacity_fraction")],
+        numerator as f64 / denominator as f64
+    );
     assert_eq!(reference["source_revision"], protocol["source_revision"]);
     assert_eq!(reference["reference"]["dtype"], "float32");
     assert_eq!(reference["reference"]["attention"], "eager");
@@ -149,6 +167,7 @@ fn qwen3_f16_kv_storage_quality_chunking_and_allocation() {
         "requested_isa":format!("{:?}",backend.config().isa),"effective_threads":backend.effective_threads(),
         "f32_output_row_isa":format!("{:?}",backend.kernel_info(quantinfer::core::DType::F32,true).isa),"records":[]});
     fs::write(&output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    let mut all_passed = true;
     for case in cases {
         let prompt_len = case["prompt_tokens"].as_array().unwrap().len();
         if case["name"] == "long_prefill" {
@@ -158,23 +177,29 @@ fn qwen3_f16_kv_storage_quality_chunking_and_allocation() {
             );
         }
         let float = run(&model, case, KvStorage::F32, prompt_len);
-        let half = run(&model, case, KvStorage::F16, prompt_len);
+        let candidate = run(&model, case, storage, prompt_len);
         let chunked = run(
             &model,
             case,
-            KvStorage::F16,
+            storage,
             protocol["prefill_chunk_tokens"].as_u64().unwrap() as usize,
         );
         // Allocation growth can depend on chunk boundaries. All logical state
         // must be bit-exact; each allocation remains bounded separately below.
-        assert_eq!(half.logits, chunked.logits);
-        assert_eq!(half.argmax, chunked.argmax);
-        assert_eq!(half.kv, chunked.kv);
+        assert_eq!(candidate.logits, chunked.logits);
+        assert_eq!(candidate.argmax, chunked.argmax);
+        assert_eq!(candidate.kv, chunked.kv);
         let (mut independent, mut difference, mut divergence) = (0.0_f64, 0.0_f64, 0.0_f64);
         let mut overlap = 10;
         let steps = case["steps"].as_array().unwrap();
         assert_eq!(float.logits.len(), steps.len());
-        for (i, ((a, b), step)) in float.logits.iter().zip(&half.logits).zip(steps).enumerate() {
+        for (i, ((a, b), step)) in float
+            .logits
+            .iter()
+            .zip(&candidate.logits)
+            .zip(steps)
+            .enumerate()
+        {
             let expected: Vec<f32> = serde_json::from_value(step["logits"].clone()).unwrap();
             independent = independent.max(max_error(a, &expected));
             assert_eq!(float.argmax[i] as u64, step["next_token"].as_u64().unwrap());
@@ -185,24 +210,24 @@ fn qwen3_f16_kv_storage_quality_chunking_and_allocation() {
             let b_top = top10(b);
             overlap = overlap.min(top10(a).iter().filter(|i| b_top.contains(i)).count());
         }
-        assert_eq!(half.used * 2, float.used);
-        assert_eq!(half.capacity * 2, float.capacity);
-        for snapshot in [&half, &chunked] {
+        assert_eq!(candidate.used * denominator, float.used * numerator);
+        assert_eq!(candidate.capacity * denominator, float.capacity * numerator);
+        for snapshot in [&candidate, &chunked] {
             assert!(snapshot.allocated <= snapshot.capacity);
             assert!(snapshot.workspace <= float.capacity / 28 + (prompt_len + steps.len()) * 4);
         }
-        let fraction =
-            (half.allocated + half.workspace) as f64 / (float.allocated + float.workspace) as f64;
+        let fraction = (candidate.allocated + candidate.workspace) as f64
+            / (float.allocated + float.workspace) as f64;
         let passed = independent
             <= protocol["quality"]["maximum_f32_independent_logit_error"]
                 .as_f64()
                 .unwrap()
             && difference
-                <= protocol["quality"]["maximum_f16_vs_f32_logit_error"]
+                <= protocol["quality"][format!("maximum_{dtype}_vs_f32_logit_error")]
                     .as_f64()
                     .unwrap()
             && divergence
-                <= protocol["quality"]["maximum_f32_to_f16_probability_kl"]
+                <= protocol["quality"][format!("maximum_f32_to_{dtype}_probability_kl")]
                     .as_f64()
                     .unwrap()
             && overlap
@@ -210,23 +235,28 @@ fn qwen3_f16_kv_storage_quality_chunking_and_allocation() {
                     .as_u64()
                     .unwrap() as usize
             && fraction
-                <= protocol["memory"]["maximum_f16_kv_and_workspace_fraction_of_f32"]
+                <= protocol["memory"][format!("maximum_{dtype}_kv_and_workspace_fraction_of_f32")]
                     .as_f64()
                     .unwrap()
-            && (case["name"] != "english" || half.argmax == float.argmax);
+            && (case["name"] != "english" || candidate.argmax == float.argmax);
         report["records"].as_array_mut().unwrap().push(json!({"case":case["name"],"prompt_tokens":prompt_len,
-            "positions":steps.len(),"independent_f32_error":independent,"f16_vs_f32_error":difference,
+            "positions":steps.len(),"independent_f32_error":independent,(format!("{dtype}_vs_f32_error")):difference,
             "probability_kl":divergence,"minimum_top10_overlap":overlap,"f32_teacher_forced_argmax":float.argmax,
-            "f16_teacher_forced_argmax":half.argmax,"f16_chunk_parity":true,"full_f16_kv_sha256":half.kv,
-            "f32_kv_allocated_bytes":float.allocated,"f16_kv_allocated_bytes":half.allocated,
-            "f16_workspace_allocated_bytes":half.workspace,"kv_and_workspace_fraction":fraction,"passed":passed}));
+            (format!("{dtype}_teacher_forced_argmax")):candidate.argmax,(format!("{dtype}_chunk_parity")):true,(format!("full_{dtype}_kv_sha256")):candidate.kv,
+            "f32_kv_allocated_bytes":float.allocated,(format!("{dtype}_kv_allocated_bytes")):candidate.allocated,
+            (format!("{dtype}_workspace_allocated_bytes")):candidate.workspace,"kv_and_workspace_fraction":fraction,"passed":passed}));
         fs::write(&output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
-        assert!(passed, "F16 KV profile failed; see {}", output.display());
+        all_passed &= passed;
         println!(
-            "qwen3_f16_kv_ok case={} error={difference} kl={divergence} memory_fraction={fraction}",
+            "qwen3_{dtype}_kv case={} passed={passed} error={difference} kl={divergence} memory_fraction={fraction}",
             case["name"]
         );
     }
+    assert!(
+        all_passed,
+        "{dtype} KV profile failed, see {}",
+        output.display()
+    );
     report["passed"] = json!(true);
     fs::write(output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
 }

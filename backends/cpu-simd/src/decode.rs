@@ -33,8 +33,13 @@ impl GqaDecode {
         out: &mut [f32],
     ) {
         assert!(head < 8 && q.len() == 2 * D && out.len() == 2 * D);
-        assert!(!k.is_empty() && k.len().is_multiple_of(KV) && k.len() == v.len());
-        let n = k.len() / KV;
+        assert!(
+            !k.is_empty()
+                && matches!(T::ROW, 32 | KV)
+                && k.len().is_multiple_of(T::ROW)
+                && k.len() == v.len()
+        );
+        let n = k.len() / T::ROW;
         let mut stack;
         let mut heap;
         let scores = if n <= STACK_ROWS {
@@ -148,7 +153,7 @@ impl GqaDecode {
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod x86 {
-    use super::{D, KV};
+    use super::D;
     use std::arch::x86_64::*;
 
     /// Transpose an in-bounds 8x8 patch without gathering strided scalars.
@@ -197,8 +202,9 @@ pub(crate) mod x86 {
         scores: &mut [&mut [f32]; 2],
     ) {
         let scale = (D as f32).sqrt().recip();
-        let (chunks, tail) = k.as_chunks::<{ 8 * KV }>();
-        for (i, rows) in chunks.iter().enumerate() {
+        let chunks = k.chunks_exact(8 * T::ROW);
+        let tail = chunks.remainder();
+        for (i, rows) in chunks.enumerate() {
             let mut tile = [0.; 8 * D];
             let (rows, stride, base) = T::panel(rows, offset, &mut tile);
             let mut sums = [_mm256_set1_ps(-0.0); 2];
@@ -221,8 +227,8 @@ pub(crate) mod x86 {
                 };
             }
         }
-        let start = (k.len() - tail.len()) / KV;
-        for (i, key) in tail.as_chunks::<KV>().0.iter().enumerate() {
+        let start = (k.len() - tail.len()) / T::ROW;
+        for (i, key) in tail.chunks_exact(T::ROW).enumerate() {
             let mut tile = [0.; D];
             let key = T::head(key, offset, &mut tile);
             for h in 0..2 {
@@ -253,7 +259,7 @@ pub(crate) mod x86 {
                         *dst = unsafe { $load(src.as_ptr()) };
                     }
                 }
-                for (i, row) in v.chunks_exact(KV).enumerate() {
+                for (i, row) in v.chunks_exact(T::ROW).enumerate() {
                     let weights = [$set(scores[0][i]), $set(scores[1][i])];
                     let mut tile = [0.; D];
                     for (j, col) in T::head(row, offset, &mut tile)

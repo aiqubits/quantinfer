@@ -59,10 +59,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let kv_storage = match options.value("--kv-cache-dtype") {
         None | Some("f32") => KvStorage::F32,
         Some("f16") => KvStorage::F16,
-        _ => return Err("--kv-cache-dtype must be f32 or f16".into()),
+        Some("q8_0") => KvStorage::Q8_0,
+        _ => return Err("--kv-cache-dtype must be f32, f16 or q8_0".into()),
     };
-    if kv_storage == KvStorage::F16 && backend != Backend::Cpu {
-        return Err("F16 KV storage currently requires the CPU backend".into());
+    if kv_storage != KvStorage::F32 && backend != Backend::Cpu {
+        return Err("Compact KV storage currently requires the CPU backend".into());
     }
     let path = options
         .value("--input")

@@ -430,3 +430,18 @@ HTTP、stream、registry 热重载、queue/rate/metrics/health/shutdown 已有�
 报告，见[交付核验](../architecture/qwen3-x86-delivery-audit.md)。当前服务实测为 native
 Q4、并发 4、约 300 秒及 512-token 活跃流重载；不将其扩大为任意 profile、时长或并发的
 生产 SLA。能耗仍标为未测量。
+
+
+## 可选的 Q8_0 KV 缓存
+
+在 CPU 上给 `quantinfer-cli generate` 或 `quantinfer-server` 添加
+`--kv-cache-dtype q8_0` 可试用有损 KV 压缩。默认缓存仍为 F32。
+每个头独立分块，头维度必须为 32 的倍数，暂不支持与
+`--kv-page-tokens` 同用。权重量化与 KV 存储可独立选择。
+
+每 32 个元素使用 32 个有符号字节和一个 F32 缩放系数。物理容量为 F32
+的 28.125%，与 GGML 文件里的 Q8_0 权重布局不同。服务的 KV 配额包含缩放系数。
+对于 16 个查询头、8 个 KV 头、128 维的 Qwen3，在启用 CPU SIMD
+且有 AVX2 的主机上直接读取小块。其他路径按层解码为 F32，预检会为此保留工作区。
+压缩可能改变生成结果，物理 KV 容量比例也不能直接用来估算进程 RSS。
+整模型质量与性能结果见[逐项验收记录](../architecture/x86-optimization-progress.md)。

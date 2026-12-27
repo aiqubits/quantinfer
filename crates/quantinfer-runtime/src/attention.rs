@@ -112,30 +112,47 @@ pub(crate) fn gqa_attention(
     } else {
         &mut local_scores
     };
-    if let (crate::cache::KvValues::F16(keys), crate::cache::KvValues::F16(values)) =
-        (&layer.keys, &layer.values)
-    {
-        let half = GqaPrefill {
-            queries: query_values,
-            keys,
-            values,
-            query_heads,
-            key_value_heads,
-            head_dim,
-            start_position,
-        };
-        if backend.gqa_f16(half, &mut output, scores)? {
-            scores.clear();
-            if query_tokens == 1 {
-                // The native decoder owns its pair-local scratch. Release
-                // the much larger prefill buffer once, on the first layer.
-                *scores = Vec::new();
-            }
-            return Ok(Tensor::from_f32(
-                Shape::from(vec![query_tokens, query_heads, head_dim]),
-                output,
-            )?);
+    use crate::cache::KvValues;
+    let compact = match (&layer.keys, &layer.values) {
+        (KvValues::F16(keys), KvValues::F16(values)) => backend.gqa_f16(
+            GqaPrefill {
+                queries: query_values,
+                keys,
+                values,
+                query_heads,
+                key_value_heads,
+                head_dim,
+                start_position,
+            },
+            &mut output,
+            scores,
+        )?,
+        (KvValues::Q8_0(keys), KvValues::Q8_0(values)) => backend.gqa_q8_0(
+            GqaPrefill {
+                queries: query_values,
+                keys,
+                values,
+                query_heads,
+                key_value_heads,
+                head_dim,
+                start_position,
+            },
+            &mut output,
+            scores,
+        )?,
+        _ => false,
+    };
+    if compact {
+        scores.clear();
+        if query_tokens == 1 {
+            // The native decoder owns its pair-local scratch. Release
+            // the much larger prefill buffer once, on the first layer.
+            *scores = Vec::new();
         }
+        return Ok(Tensor::from_f32(
+            Shape::from(vec![query_tokens, query_heads, head_dim]),
+            output,
+        )?);
     }
     let (key_values, value_values, completed) =
         if let (crate::cache::KvValues::Paged(k), crate::cache::KvValues::Paged(v)) =

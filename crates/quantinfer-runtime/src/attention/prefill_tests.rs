@@ -54,6 +54,8 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
         (248, 9, true, KvStorage::F32, 4),
         (257, 13, false, KvStorage::F16, 12),
         (257, 17, true, KvStorage::F16, 16),
+        (257, 13, false, KvStorage::Q8_0, 12),
+        (257, 17, true, KvStorage::Q8_0, 16),
         (511, 4, true, KvStorage::F32, 0),
         (511, 1, true, KvStorage::F32, 0),
     ] {
@@ -521,7 +523,7 @@ fn native_decode_releases_dense_prefill_scratch_without_reallocating() {
         if isa.effective() != isa || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
             continue;
         }
-        for storage in [KvStorage::F32, KvStorage::F16] {
+        for storage in [KvStorage::F32, KvStorage::F16, KvStorage::Q8_0] {
             let cpu = backend(isa, true).with_threads(2);
             let mut kv = cache(259, storage);
             let query = tensor(128, 16, 424);
@@ -539,6 +541,87 @@ fn native_decode_releases_dense_prefill_scratch_without_reallocating() {
                 let mut control = cache(259, storage);
                 equal_bits(&run(&query, &mut control, step, &CpuScalar::new()), &actual);
             }
+        }
+    }
+}
+
+#[test]
+fn q8_kv_matches_explicit_decoded_prefix_for_tiles_tails_and_decode() {
+    let mut quantized = cache(271, KvStorage::Q8_0);
+    let mut control = KvCache::new(1, 271, 8, 128).unwrap();
+    control
+        .append(
+            0,
+            &quantized.keys(0).unwrap(),
+            &quantized.values(0).unwrap(),
+        )
+        .unwrap();
+    for (start, count) in [
+        (0, 1),
+        (6, 1),
+        (7, 1),
+        (8, 1),
+        (17, 3),
+        (143, 26),
+        (131, 128),
+    ] {
+        let query = tensor(count, 16, start as u32 + 100);
+        let reference = run(&query, &mut control, start, &backend(CpuIsa::Scalar, true));
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let out = run(
+                &query,
+                &mut quantized,
+                start,
+                &backend(isa, true).with_threads(2),
+            );
+            equal_bits(&reference, &out);
+            if isa.effective() == isa && CpuIsa::Avx2.effective() == CpuIsa::Avx2 {
+                assert!(quantized.decoded_keys.is_empty() && quantized.decoded_values.is_empty());
+                assert!(quantized.workspace_allocated_bytes() <= (start + count) * 16 * 4);
+            }
+            quantized = cache(271, KvStorage::Q8_0);
+        }
+    }
+}
+
+#[test]
+#[ignore = "release-only compact versus already expanded KV, excluding append"]
+fn q8_direct_gqa_probe() {
+    use std::{hint::black_box, time::Instant};
+    let mut compact = cache(8192, KvStorage::Q8_0);
+    let mut expanded = KvCache::new(1, 8192, 8, 128).unwrap();
+    expanded
+        .append(0, &compact.keys(0).unwrap(), &compact.values(0).unwrap())
+        .unwrap();
+    assert_eq!(compact.memory_bytes() * 32, expanded.memory_bytes() * 9);
+    assert_eq!(CpuIsa::Avx2.effective(), CpuIsa::Avx2);
+    for threads in [1, 2] {
+        let cpu = backend(CpuIsa::detect(), true).with_threads(threads);
+        for (end, rows) in [(2048, 32), (2048, 1), (8192, 1)] {
+            let q = tensor(rows, 16, 71);
+            let reference = run(&q, &mut expanded, end - rows, &CpuScalar::new());
+            let mut measurements = [vec![], vec![]];
+            for round in 0..6 {
+                for i in [round % 2, 1 - round % 2] {
+                    let kv = if i == 0 { &mut expanded } else { &mut compact };
+                    let start = Instant::now();
+                    let out = black_box(run(&q, kv, end - rows, &cpu));
+                    let elapsed = start.elapsed().as_secs_f64() * 1e6;
+                    equal_bits(&reference, &out);
+                    if round > 0 {
+                        measurements[i].push(elapsed);
+                    }
+                }
+            }
+            assert_eq!(
+                compact.decoded_keys.capacity() + compact.decoded_values.capacity(),
+                0
+            );
+            for samples in &mut measurements {
+                samples.sort_by(f64::total_cmp);
+            }
+            println!("q8_direct threads={threads} end={end} rows={rows} expanded_us={:.2} compact_us={:.2}",
+                     measurements[0][2], measurements[1][2]);
         }
     }
 }

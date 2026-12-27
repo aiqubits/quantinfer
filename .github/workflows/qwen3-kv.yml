@@ -2,6 +2,12 @@ name: Qwen3 F16 KV Acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      storage:
+        description: 'Compact KV candidate compared with F32 using the matching frozen protocol'
+        type: choice
+        options: [f16, q8_0]
+        default: f16
   schedule:
     - cron: '30 8 * * 5'
   pull_request:
@@ -40,6 +46,8 @@ jobs:
   qwen3-f16-kv:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      QUANTINFER_QWEN3_KV_STORAGE: ${{ inputs.storage || 'f16' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -61,6 +69,7 @@ jobs:
           done < source.sha256
           sha256sum --check source.sha256
       - name: Prepare independent 2K reference and matching F32 QIF
+        id: prepare
         shell: bash
         run: |
           set -euo pipefail
@@ -70,7 +79,7 @@ jobs:
           cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
           target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
             --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json --output model.qif
-      - name: Gate F16 full/chunked quality, complete KV and physical allocations
+      - name: Gate compact KV full/chunked quality, complete KV and physical allocations
         shell: bash
         env:
           QUANTINFER_QWEN3_KV_MODEL: ${{ github.workspace }}/model.qif
@@ -81,15 +90,16 @@ jobs:
           cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_kv_storage \
             -- --ignored --nocapture | tee kv-quality.log
       - name: Gate matched-process RSS, timings, storage accounting and EOS
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           python3 benches/qwen3-kv.py --cli target/release/quantinfer-cli --model model.qif \
-            --reference sequence-reference.json --output kv-paired | tee kv-paired.log
+            --reference sequence-reference.json --storage "$QUANTINFER_QWEN3_KV_STORAGE" --output kv-paired | tee kv-paired.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: qwen3-f16-kv-acceptance
+          name: qwen3-${{ inputs.storage || 'f16' }}-kv-acceptance
           path: |
             source.sha256
             sequence-reference.json

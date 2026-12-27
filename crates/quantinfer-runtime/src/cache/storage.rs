@@ -1,5 +1,6 @@
 //! Physical KV values and explicit F32 views.
 use half::{f16, slice::HalfFloatSliceExt};
+use quantinfer_core::{Q8_0Block, Q8_0_BLOCK_SIZE as BLOCK};
 use serde::{Deserialize, Serialize};
 
 use crate::{Result, RuntimeError};
@@ -10,13 +11,34 @@ pub enum KvStorage {
     #[default]
     F32,
     F16,
+    /// A native F32 scale and 32 signed codes per block, distinct from GGML wire bytes.
+    Q8_0,
 }
 
 impl KvStorage {
+    /// Per-code payload only. Use storage_bytes to include block metadata.
     pub fn element_bytes(self) -> usize {
         match self {
             Self::F32 => 4,
             Self::F16 => 2,
+            Self::Q8_0 => 1,
+        }
+    }
+
+    pub fn storage_bytes(self, elements: usize) -> Result<usize> {
+        if self == Self::Q8_0 {
+            if !elements.is_multiple_of(BLOCK) {
+                return Err(RuntimeError::InvalidInput(
+                    "Q8_0 KV requires a head dimension divisible by 32".into(),
+                ));
+            }
+            (elements / BLOCK)
+                .checked_mul(size_of::<Q8_0Block>())
+                .ok_or_else(allocation_error)
+        } else {
+            elements
+                .checked_mul(self.element_bytes())
+                .ok_or_else(allocation_error)
         }
     }
 }
@@ -25,6 +47,7 @@ impl KvStorage {
 pub(crate) enum KvValues {
     F32(Vec<f32>),
     F16(Vec<f16>),
+    Q8_0(Vec<Q8_0Block>),
     Paged(super::pages::Pages),
 }
 
@@ -52,6 +75,7 @@ impl KvValues {
         match storage {
             KvStorage::F32 => Self::F32(Vec::new()),
             KvStorage::F16 => Self::F16(Vec::new()),
+            KvStorage::Q8_0 => Self::Q8_0(Vec::new()),
         }
     }
 
@@ -60,6 +84,7 @@ impl KvValues {
             Self::F32(v) => v.len(),
             Self::Paged(p) => p.len(),
             Self::F16(v) => v.len(),
+            Self::Q8_0(v) => v.len() * BLOCK,
         }
     }
 
@@ -68,6 +93,7 @@ impl KvValues {
             Self::F32(v) => v.len() * 4,
             Self::Paged(p) => p.len() * 4,
             Self::F16(v) => v.len() * 2,
+            Self::Q8_0(v) => v.len() * size_of::<Q8_0Block>(),
         }
     }
 
@@ -76,10 +102,18 @@ impl KvValues {
             Self::F32(v) => v.capacity() * 4,
             Self::Paged(p) => p.allocated() * 4,
             Self::F16(v) => v.capacity() * 2,
+            Self::Q8_0(v) => v.capacity() * size_of::<Q8_0Block>(),
         }
     }
 
     pub fn validate_append(&self, values: &[f32]) -> Result<()> {
+        if matches!(self, Self::Q8_0(_))
+            && (!values.len().is_multiple_of(BLOCK) || values.iter().any(|v| !v.is_finite()))
+        {
+            return Err(RuntimeError::InvalidInput(
+                "Q8_0 KV requires complete finite blocks".into(),
+            ));
+        }
         if matches!(self, Self::F16(_))
             && values
                 .iter()
@@ -97,6 +131,7 @@ impl KvValues {
             Self::F32(v) => reserve(v, required, maximum),
             Self::Paged(p) => p.reserve(required, maximum),
             Self::F16(v) => reserve(v, required, maximum),
+            Self::Q8_0(v) => reserve(v, required / BLOCK, maximum / BLOCK),
         }
     }
 
@@ -104,6 +139,14 @@ impl KvValues {
         match self {
             Self::F32(v) => v.extend_from_slice(values),
             Self::Paged(p) => p.extend(values),
+            Self::Q8_0(v) => {
+                for chunk in values.as_chunks::<BLOCK>().0 {
+                    v.push(
+                        quantinfer_quant::quantize_q8_0_block(chunk)
+                            .expect("both K and V validated before appending"),
+                    );
+                }
+            }
             Self::F16(v) => {
                 let start = v.len();
                 v.resize(start + values.len(), f16::ZERO);
@@ -117,6 +160,7 @@ impl KvValues {
             Self::F32(v) => v.truncate(len),
             Self::Paged(p) => p.truncate(len),
             Self::F16(v) => v.truncate(len),
+            Self::Q8_0(v) => v.truncate(len / BLOCK),
         }
     }
 
@@ -130,8 +174,8 @@ impl KvValues {
             Self::Paged(_) => Err(RuntimeError::InvalidInput(
                 "paged KV is non-contiguous, use keys()/values()".into(),
             )),
-            Self::F16(_) => Err(RuntimeError::InvalidInput(
-                "F16 KV has no borrowed F32 slice; use keys()/values() to decode".into(),
+            Self::F16(_) | Self::Q8_0(_) => Err(RuntimeError::InvalidInput(
+                "Compact KV has no borrowed F32 slice; use keys()/values() to decode".into(),
             )),
         }
     }
@@ -140,6 +184,7 @@ impl KvValues {
         match self {
             Self::F32(v) => v.clone(),
             Self::Paged(p) => p.decoded(),
+            Self::Q8_0(blocks) => decoded_blocks(blocks).collect(),
             Self::F16(v) => {
                 let mut decoded = vec![0.0; v.len()];
                 v.convert_to_f32_slice(&mut decoded);
@@ -158,6 +203,12 @@ impl KvValues {
             Self::Paged(_) => Err(RuntimeError::InvalidInput(
                 "paged KV requires a page view".into(),
             )),
+            Self::Q8_0(blocks) => {
+                reserve(scratch, self.len(), maximum)?;
+                scratch.clear();
+                scratch.extend(decoded_blocks(blocks));
+                Ok(scratch)
+            }
             Self::F16(values) => {
                 reserve(scratch, values.len(), maximum)?;
                 scratch.resize(values.len(), 0.0);
@@ -166,4 +217,10 @@ impl KvValues {
             }
         }
     }
+}
+
+fn decoded_blocks(blocks: &[Q8_0Block]) -> impl Iterator<Item = f32> + '_ {
+    blocks
+        .iter()
+        .flat_map(|block| block.values.map(|v| f32::from(v) * block.scale))
 }

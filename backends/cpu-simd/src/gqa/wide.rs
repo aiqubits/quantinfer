@@ -14,7 +14,8 @@ pub fn gqa_wide<T: KvElement>(
 ) -> Option<usize> {
     let rows = queries.len() / Q;
     let end = start.checked_add(rows)?;
-    if !queries.len().is_multiple_of(ROWS * Q)
+    if T::ROW != KV
+        || !queries.len().is_multiple_of(ROWS * Q)
         || !keys.len().is_multiple_of(KV)
         || keys.len() != values.len()
         || keys.len() / KV < end

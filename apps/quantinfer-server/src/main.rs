@@ -29,7 +29,7 @@ use state::AppState;
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
@@ -153,6 +153,16 @@ mod tests {
             (parsed.kv_page_tokens, parsed.numa_node),
             (Some(16), Some(0))
         );
+        assert_eq!(
+            Settings::parse(["--kv-cache-dtype", "q8_0"].map(str::to_owned))
+                .unwrap()
+                .kv_storage,
+            quantinfer::runtime::KvStorage::Q8_0
+        );
+        assert!(Settings::parse(
+            ["--kv-page-tokens", "16", "--kv-cache-dtype", "q8_0"].map(str::to_owned)
+        )
+        .is_err());
         assert!(Settings::parse(["--kv-page-tokens", "0"].map(str::to_owned)).is_err());
         assert!(Settings::parse(
             ["--kv-page-tokens", "16", "--kv-cache-dtype", "f16"].map(str::to_owned)

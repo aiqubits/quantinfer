@@ -69,6 +69,26 @@ class KvStorageGateTests(unittest.TestCase):
         self.rows['f16'][1]['metrics']['kv_cache_allocated_bytes']=1000
         self.assertFalse(compare(self.rows, self.protocol)['passed'])
 
+    def test_native_q8_capacity_includes_scale_and_workspace(self):
+        q8 = json.loads((Path(__file__).parents[1] / 'tests/fixtures/qwen3-kv/q8_0.json').read_text())
+        with self.assertRaises(ValueError):
+            compare(self.rows, q8)
+        self.rows['q8_0'] = self.rows.pop('f16')
+        for dtype, group in self.rows.items():
+            for sample in group:
+                m = sample['metrics']
+                m['kv_cache_dtype'] = dtype
+                for field in ('kv_cache_bytes', 'kv_cache_allocated_bytes', 'kv_cache_capacity_bytes'):
+                    m[field] = 1024 if dtype == 'f32' else 288
+        self.assertTrue(compare(self.rows, q8)['passed'])
+        for field, wrong in [('kv_cache_bytes', 256), ('kv_cache_capacity_bytes', 512),
+                             ('kv_cache_allocated_bytes', 256), ('workspace_allocated_bytes', 100)]:
+            bad = copy.deepcopy(self.rows)
+            bad['q8_0'][1]['metrics'][field] = wrong
+            self.assertFalse(compare(bad, q8)['passed'])
+        with self.assertRaises(ValueError):
+            compare(self.rows, self.protocol)
+
     def test_decode_workspace_is_not_omitted(self):
         for row in self.rows['f16']:row['metrics']['workspace_allocated_bytes']=200
         self.assertFalse(compare(self.rows, self.protocol)['passed'])

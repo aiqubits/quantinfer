@@ -19,8 +19,8 @@ impl CpuScalar {
         if !input.queries.len().is_multiple_of(2048)
             || output.len() != input.queries.len()
             || input.keys.len() != input.values.len()
-            || !input.keys.len().is_multiple_of(1024)
-            || end > input.keys.len() / 1024
+            || !input.keys.len().is_multiple_of(T::ROW)
+            || end > input.keys.len() / T::ROW
         {
             return Err(invalid());
         }

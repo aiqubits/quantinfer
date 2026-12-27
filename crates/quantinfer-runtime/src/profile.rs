@@ -31,9 +31,9 @@ impl MemoryPlan {
             prefill_tokens,
             Some(storage),
         )?;
-        if storage == crate::KvStorage::F16 {
+        if storage != crate::KvStorage::F32 {
             let decode_workspace = plan.kv_cache_bytes / model.layers.len();
-            plan.kv_cache_bytes /= 2;
+            plan.kv_cache_bytes = storage.storage_bytes(plan.kv_cache_bytes / size_of::<f32>())?;
             plan.temporary_workspace_bytes = plan
                 .temporary_workspace_bytes
                 .checked_add(decode_workspace)
@@ -92,6 +92,9 @@ impl MemoryPlan {
             .first()
             .ok_or_else(|| RuntimeError::InvalidInput("model has no layers".to_owned()))?
             .attention;
+        if let Some(storage) = generation {
+            storage.storage_bytes(attention.head_dim)?;
+        }
         let mut plan = Self::for_model(
             weight_bytes,
             model.hidden_size,
@@ -157,13 +160,11 @@ impl MemoryPlan {
             attention.num_key_value_heads,
             attention.head_dim,
         ) == (16, 8, 128);
-        let tiled = gqa
-            && prefill_tokens >= 4
-            && (maximum_context_length > 2048 || generation == Some(crate::KvStorage::F16));
+        let compact = generation.is_some_and(|s| s != crate::KvStorage::F32);
+        let tiled = gqa && prefill_tokens >= 4 && (maximum_context_length > 2048 || compact);
         // Larger queries can use separate, disjoint score slices for two
         // workers. The scorer and cache retain no token-by-token square.
-        let retained = if gqa && prefill_tokens >= 128 && generation != Some(crate::KvStorage::F16)
-        {
+        let retained = if gqa && prefill_tokens >= 128 && !compact {
             // F32 AVX-512 processes 8 queries x 2 heads on each worker.
             32
         } else if gqa && prefill_tokens >= 16 {
@@ -448,6 +449,14 @@ mod tests {
             5 * 32 * 4 * 4 + 5 * 4 * 4 + 16 * 4
         );
         assert!(MemoryPlan::for_dense_prefill(&model, 4096, 16, 17).is_err());
+        assert!(MemoryPlan::for_dense_generation_with_kv_storage(
+            &model,
+            4096,
+            16,
+            5,
+            crate::KvStorage::Q8_0
+        )
+        .is_err());
         let generation = MemoryPlan::for_dense_generation(&model, 4096, 16, 5).unwrap();
         assert_eq!(generation.output_logits_bytes, 2 * 64 * 4);
         assert_eq!(generation.activation_bytes, plan.activation_bytes);
@@ -517,6 +526,17 @@ mod tests {
                 crate::KvStorage::F16,
             )
             .unwrap();
+            let q8 = MemoryPlan::for_dense_generation_with_kv_storage(
+                &model,
+                0,
+                context,
+                rows,
+                crate::KvStorage::Q8_0,
+            )
+            .unwrap();
+            assert_eq!(q8.kv_cache_bytes * 32, plan.kv_cache_bytes * 9);
+            assert_eq!(q8.temporary_workspace_bytes, half.temporary_workspace_bytes);
+            assert!(q8.ensure_budget(q8.total_bytes().unwrap() - 1).is_err());
             let fallback = plan.kv_cache_bytes / model.layers.len();
             let half_lanes = if rows >= 128 {
                 lanes - 16

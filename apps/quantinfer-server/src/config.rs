@@ -82,8 +82,9 @@ impl Settings {
                 "--kv-cache-dtype" => {
                     settings.kv_storage = match value.as_str() {
                         "f16" => quantinfer::runtime::KvStorage::F16,
+                        "q8_0" => quantinfer::runtime::KvStorage::Q8_0,
                         "f32" => quantinfer::runtime::KvStorage::F32,
-                        _ => return Err("--kv-cache-dtype must be f32 or f16".into()),
+                        _ => return Err("--kv-cache-dtype must be f32, f16 or q8_0".into()),
                     }
                 }
                 "--kv-budget-bytes" => settings.kv_budget_bytes = number()?,

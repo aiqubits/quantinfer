@@ -81,7 +81,7 @@ fn fixture_with_attention(
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
-fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
+fn gqa_profile_counts_actual_tiles_and_separates_decode() {
     if !std::arch::is_x86_feature_detected!("avx2") {
         return;
     }
@@ -89,14 +89,24 @@ fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
     let model = root.path().join("attention.gguf");
     fixture_with_attention(&model, false, 400, 16, 128);
     // Each process does one decode step as well. It must not change the count.
-    for (count, rows) in [(256, 0), (264, 4), (384, 124)] {
-        let report = root.path().join(format!("profile-{count}.json"));
+    // A short F32 tail borrows its output suffix. Compact storage always
+    // uses separate score tiles and can therefore process all eight rows.
+    for (dtype, count, tiled) in [
+        ("f32", 256, 256),
+        ("f32", 264, 260),
+        ("f32", 384, 384),
+        ("f16", 264, 264),
+        ("q8_0", 264, 264),
+    ] {
+        let report = root.path().join(format!("profile-{dtype}-{count}.json"));
         let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
             .args(["generate", "--input"])
             .arg(&model)
             .args([
                 "--backend",
                 "cpu",
+                "--kv-cache-dtype",
+                dtype,
                 "--prefill-chunk-size",
                 "128",
                 "--max-new-tokens",
@@ -122,6 +132,31 @@ fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
         assert_eq!(times["prefill"]["q_proj"]["calls"], count.div_ceil(128));
         assert_eq!(times["decode"]["lm_head"]["calls"], 1);
         assert!(times["decode"]["gate_proj"]["elapsed_ns"].is_number());
+        let m = &profile["metrics"];
+        assert_eq!(m["kv_cache_dtype"], dtype);
+        let token_bytes = match dtype {
+            "q8_0" => 2 * 32 * 36,
+            "f16" => 2 * 1024 * 2,
+            _ => 2 * 1024 * 4,
+        };
+        assert_eq!(m["kv_cache_bytes"], (count + 1) * token_bytes);
+        assert_eq!(m["workspace_allocated_bytes"], 0);
+        let wide = if dtype == "f32" && cpu["effective_isa"] == "Avx512" {
+            count / 128 * 128
+        } else {
+            0
+        };
+        if wide == 0 {
+            assert!(cpu.get("gqa_prefill_wide").is_none());
+        } else {
+            assert_eq!(
+                cpu["gqa_prefill_wide"],
+                serde_json::json!({
+                    "kernel":"gqa_8x2","isa":"Avx512","query_rows":wide
+                })
+            );
+        }
+        let rows = tiled - wide;
         if rows == 0 {
             assert!(cpu.get("gqa_prefill").is_none());
         } else {
@@ -354,9 +389,12 @@ fn f16_kv_reports_physical_capacity_and_its_separate_decode_workspace() {
                 .unwrap()
                 + 2 * 2 * 4 * 4
     );
+    let misaligned = run(&model, &["--tokens", "1", "--kv-cache-dtype", "q8_0"]);
+    assert!(!misaligned.status.success());
+    assert!(String::from_utf8_lossy(&misaligned.stderr).contains("head dimension divisible by 32"));
     let invalid = run(&model, &["--tokens", "1", "--kv-cache-dtype", "q8"]);
     assert!(!invalid.status.success());
-    assert!(String::from_utf8_lossy(&invalid.stderr).contains("must be f32 or f16"));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("must be f32, f16 or q8_0"));
 }
 
 #[test]

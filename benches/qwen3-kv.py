@@ -1,4 +1,4 @@
-"""Run the frozen Qwen3-0.6B F16 KV RSS/performance and English EOS gates."""
+"""Run the frozen Qwen3-0.6B compact KV RSS/performance and English EOS gates."""
 import argparse
 import hashlib
 import json
@@ -28,6 +28,7 @@ def require(condition, message):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--storage', choices=('f16', 'q8_0'), default='f16')
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--reference', type=Path, required=True)
@@ -42,7 +43,10 @@ def main():
         parser.error('output directory must be new; retain previous samples')
     args.output.mkdir(parents=True)
     args.cli, args.model = args.cli.resolve(), args.model.resolve()
-    protocol = json.loads(PROTOCOL.read_text())
+    candidate = args.storage
+    protocol_path = PROTOCOL if candidate == 'f16' else PROTOCOL.with_name('q8_0.json')
+    protocol = json.loads(protocol_path.read_text())
+    require(protocol['kv_storage'] == ['f32', candidate], 'storage and protocol disagree')
     reference = json.loads(args.reference.read_text())
     require(reference['source_revision'] == protocol['source_revision'], 'wrong checkpoint revision')
     cases = {case['name']: case for case in reference['cases']}
@@ -50,13 +54,13 @@ def main():
     require(len(prompt) == protocol['long_prompt_tokens'], 'wrong long input length')
     affinity = [min(os.sched_getaffinity(0))]
     report = {'passed': False, 'source_commit': args.commit, 'protocol': protocol,
-              'protocol_sha256': digest(PROTOCOL), 'driver_sha256': digest(Path(__file__)),
+              'protocol_sha256': digest(protocol_path), 'driver_sha256': digest(Path(__file__)),
               'comparison_sha256': digest(Path(__file__).with_name('kv_storage.py')),
               'cli_sha256': digest(args.cli), 'artifact_sha256': digest(args.model),
               'reference_sha256': digest(args.reference), 'platform': platform.platform(),
               'cpu_affinity': affinity, 'paired_eos_override': EOS_OVERRIDE,
               'cache_state': 'one recorded process warmup per storage; no exclusive-host/frequency guarantee',
-              'raw_samples': [], 'measured': {'f32': [], 'f16': []}}
+              'raw_samples': [], 'measured': {'f32': [], candidate: []}}
     cpuinfo = Path('/proc/cpuinfo')
     if cpuinfo.exists():
         report['cpu_model'] = next((line.partition(':')[2].strip() for line in cpuinfo.read_text().splitlines()
@@ -86,13 +90,13 @@ def main():
         english = cases['english']
         expected = [step['next_token'] for step in english['steps']]
         require(expected[-1] == 151645, 'reference English EOS must match the pinned model')
-        eos = run('f16', 'english-eos', english['prompt_tokens'], 8, 151645)
-        require(eos['tokens'] == expected, 'F16 English generation/EOS differs from the independent reference')
+        eos = run(candidate, 'english-eos', english['prompt_tokens'], 8, 151645)
+        require(eos['tokens'] == expected, f'{candidate} English generation/EOS differs from the independent reference')
         report['english_eos_passed'] = True
         settings = protocol['paired_measurements']
         require(settings['warmup_pairs'] == 1 and settings['measured_alternating_pairs'] == 3, 'unsupported sample protocol')
         for pair in range(4):
-            for dtype in (('f32', 'f16') if pair % 2 == 0 else ('f16', 'f32')):
+            for dtype in (('f32', candidate) if pair % 2 == 0 else (candidate, 'f32')):
                 label = f'{dtype}-warmup' if pair == 0 else f'{dtype}-{pair}'
                 sample = run(dtype, label, prompt, settings['decode_tokens'], EOS_OVERRIDE)
                 require(len(sample['tokens']) == settings['decode_tokens'], 'incomplete fixed decode workload')

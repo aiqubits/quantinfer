@@ -7,27 +7,35 @@ use crate::{QuantizationError, Result};
 
 pub fn quantize_q8_0(input: &Tensor) -> Result<QuantizedTensor> {
     let values = input.as_f32()?;
-    validate_finite(values)?;
     if !values.len().is_multiple_of(Q8_0_BLOCK_SIZE) {
         return Err(QuantizationError::InvalidInput(
             "Q8_0 requires a multiple of 32 elements".to_owned(),
         ));
     }
-    let mut blocks = Vec::with_capacity(values.len() / Q8_0_BLOCK_SIZE);
-    for chunk in values.as_chunks::<Q8_0_BLOCK_SIZE>().0 {
-        let maximum = chunk.iter().copied().map(f32::abs).fold(0.0, f32::max);
-        let scale = if maximum == 0.0 { 1.0 } else { maximum / 127.0 };
-        let mut quantized = [0_i8; Q8_0_BLOCK_SIZE];
-        for (index, value) in chunk.iter().copied().enumerate() {
-            let rounded = (value / scale).round().clamp(-127.0, 127.0);
-            quantized[index] = rounded as i8;
-        }
-        blocks.push(Q8_0Block {
-            scale,
-            values: quantized,
-        });
-    }
+    let blocks = values
+        .as_chunks::<Q8_0_BLOCK_SIZE>()
+        .0
+        .iter()
+        .map(quantize_q8_0_block)
+        .collect::<Result<Vec<_>>>()?;
     Ok(QuantizedTensor::from_blocks(input.shape().clone(), blocks)?)
+}
+
+/// Quantize one native Q8_0 block without allocating a tensor.
+pub fn quantize_q8_0_block(chunk: &[f32; Q8_0_BLOCK_SIZE]) -> Result<Q8_0Block> {
+    validate_finite(chunk)?;
+    let maximum = chunk.iter().copied().map(f32::abs).fold(0.0, f32::max);
+    let mut scale = if maximum == 0.0 {
+        1.0
+    } else {
+        (maximum / 127.0).max(f32::from_bits(1))
+    };
+    // Keep reconstructed extrema finite even when division rounded upwards.
+    if !(scale * 127.0).is_finite() {
+        scale = scale.next_down();
+    }
+    let values = chunk.map(|v| (v / scale).round().clamp(-127.0, 127.0) as i8);
+    Ok(Q8_0Block { scale, values })
 }
 
 pub fn dequantize_q8_0(input: &QuantizedTensor) -> Result<Tensor> {

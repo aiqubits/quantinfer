@@ -23,7 +23,7 @@ pub use providers::{
 };
 pub use schemes::{
     dequantize_q4_0, dequantize_q4_k, dequantize_q5_k, dequantize_q6_k, dequantize_q8_0,
-    quantize_q4_0, quantize_q4_k, quantize_q5_k, quantize_q6_k, quantize_q8_0,
+    quantize_q4_0, quantize_q4_k, quantize_q5_k, quantize_q6_k, quantize_q8_0, quantize_q8_0_block,
 };
 pub use types::{CalibrationDataset, ImatrixStatistics, MixedPrecisionPlan, QuantizationError};
 

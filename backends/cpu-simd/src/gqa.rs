@@ -10,15 +10,22 @@ const Q: usize = 2 * KV;
 const ROWS: usize = 4;
 const LANES: usize = ROWS * 2;
 
-/// Read only the visible 128-wide head. F32 aliases the cache, while F16
-/// conversion is bounded by the microkernel's key or value tile.
-pub trait KvElement: Copy + Sync {
+/// Read only the visible 128-wide head. Offsets count logical values.
+/// Conversion of compact types is bounded by the current key or value tile.
+pub trait KvElement: Sized + Sync {
+    /// Number of physical storage units per token for 8 heads of width 128.
+    const ROW: usize = KV;
     fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128];
     fn panel<'a>(
         input: &'a [Self],
         offset: usize,
         scratch: &'a mut [f32; 1024],
-    ) -> (&'a [f32], usize, usize);
+    ) -> (&'a [f32], usize, usize) {
+        for (i, out) in scratch.as_chunks_mut::<DIM>().0.iter_mut().enumerate() {
+            Self::head(&input[i * Self::ROW..(i + 1) * Self::ROW], offset, out);
+        }
+        (scratch, DIM, 0)
+    }
 }
 
 impl KvElement for f32 {
@@ -43,21 +50,24 @@ impl KvElement for half::f16 {
         input[offset..offset + DIM].convert_to_f32_slice(scratch);
         scratch
     }
-    #[inline]
-    fn panel<'a>(
-        input: &'a [Self],
-        offset: usize,
-        scratch: &'a mut [f32; 1024],
-    ) -> (&'a [f32], usize, usize) {
-        for (row, out) in input
-            .as_chunks::<KV>()
-            .0
+}
+
+impl KvElement for quantinfer_core::Q8_0Block {
+    const ROW: usize = KV / quantinfer_core::Q8_0_BLOCK_SIZE;
+
+    #[inline(always)]
+    fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; DIM]) -> &'a [f32; DIM] {
+        use quantinfer_core::Q8_0_BLOCK_SIZE as BLOCK;
+        let first = offset / BLOCK;
+        for (block, dst) in input[first..first + DIM / BLOCK]
             .iter()
-            .zip(scratch.as_chunks_mut::<DIM>().0)
+            .zip(scratch.as_chunks_mut::<BLOCK>().0)
         {
-            Self::head(row, offset, out);
+            for (out, &code) in dst.iter_mut().zip(&block.values) {
+                *out = f32::from(code) * block.scale;
+            }
         }
-        (scratch, DIM, 0)
+        scratch
     }
 }
 
@@ -129,13 +139,28 @@ fn run<T: KvElement>(
     output: &mut [f32],
     scratch: Option<Scores<'_>>,
 ) -> Option<usize> {
+    match T::ROW {
+        KV => run_strided::<T, KV>(queries, keys, values, start, output, scratch),
+        32 => run_strided::<T, 32>(queries, keys, values, start, output, scratch),
+        _ => None,
+    }
+}
+
+fn run_strided<T: KvElement, const STRIDE: usize>(
+    queries: &[f32],
+    keys: &[T],
+    values: &[T],
+    start: usize,
+    output: &mut [f32],
+    scratch: Option<Scores<'_>>,
+) -> Option<usize> {
     let (queries, q_tail) = queries.as_chunks::<Q>();
-    let (keys, k_tail) = keys.as_chunks::<KV>();
+    let (keys, k_tail) = keys.as_chunks::<STRIDE>();
     let end = start.checked_add(queries.len())?;
     if !q_tail.is_empty()
         || !k_tail.is_empty()
         || keys.len() < end
-        || values.len() != keys.len() * KV
+        || values.len() != keys.len() * STRIDE
         || output.len() != queries.len() * Q
     {
         return None;
@@ -171,7 +196,7 @@ fn run<T: KvElement>(
             x86::prefill(
                 &queries[..rows],
                 keys,
-                values.as_chunks::<KV>().0,
+                values.as_chunks::<STRIDE>().0,
                 start,
                 prefix.as_chunks_mut::<Q>().0,
                 scores.as_chunks_mut::<LANES>().0,
@@ -203,10 +228,10 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    pub(super) fn prefill<T: KvElement>(
+    pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
         queries: &[[f32; Q]],
-        keys: &[[T; KV]],
-        values: &[[T; KV]],
+        keys: &[[T; STRIDE]],
+        values: &[[T; STRIDE]],
         start: usize,
         output: &mut [[f32; Q]],
         scores: &mut [[f32; LANES]],
@@ -233,10 +258,20 @@ mod x86 {
                 // lane still accumulates dimensions 0..128 in the same order.
                 let full = end / 4 * 4;
                 for k in (0..full).step_by(4) {
-                    dot::<4, _>(&transposed, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
+                    dot::<4, _, STRIDE>(
+                        &transposed,
+                        &keys[k..k + 4],
+                        offset,
+                        &mut scores[k..k + 4],
+                    );
                 }
                 for k in full..end {
-                    dot::<1, _>(&transposed, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
+                    dot::<1, _, STRIDE>(
+                        &transposed,
+                        &keys[k..k + 1],
+                        offset,
+                        &mut scores[k..k + 1],
+                    );
                 }
                 let denominators = softmax(scores);
                 weighted_sum(&values[..end], offset, scores, denominators, out);
@@ -245,9 +280,9 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    fn dot<const N: usize, T: KvElement>(
+    fn dot<const N: usize, T: KvElement, const STRIDE: usize>(
         query: &[__m256; DIM],
-        keys: &[[T; KV]],
+        keys: &[[T; STRIDE]],
         offset: usize,
         scores: &mut [[f32; LANES]],
     ) {
@@ -290,8 +325,8 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    fn weighted_sum<T: KvElement>(
-        values: &[[T; KV]],
+    fn weighted_sum<T: KvElement, const STRIDE: usize>(
+        values: &[[T; STRIDE]],
         offset: usize,
         scores: &[[f32; LANES]],
         denominators: [f32; LANES],
