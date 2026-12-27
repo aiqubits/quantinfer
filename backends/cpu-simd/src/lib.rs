@@ -23,6 +23,9 @@ pub use integer::{ActivationQ8K, IntegerDot};
 mod vnni;
 pub use vnni::{ActivationQ8, VnniDot};
 
+mod norm;
+pub use norm::rms_norm_rope;
+
 mod tied;
 pub use tied::TiedHead;
 

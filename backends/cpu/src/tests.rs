@@ -1319,6 +1319,61 @@ fn fused_residual_and_head_rotation_reuse_storage_and_match_ordered_ops() {
     }
 }
 
+#[cfg(feature = "simd")]
+#[test]
+fn normalized_rope_matches_scalar_for_multiple_table_and_head_shapes() {
+    let scalar = CpuScalar::new();
+    let fast = CpuScalar::with_config(CpuRuntimeConfig {
+        isa: CpuIsa::Avx2,
+        ..Default::default()
+    });
+    for width in [64, 96, 128, 256] {
+        let w = Tensor::from_f32(
+            vec![width],
+            (0..width).map(|i| (i as f32 - 27.) / 17.).collect(),
+        )
+        .unwrap();
+        for heads in [4, 8, 16, 24] {
+            let input = Tensor::from_f32(
+                vec![3, heads, width],
+                (0..3 * heads * width)
+                    .map(|i| {
+                        if i < width {
+                            -0.
+                        } else {
+                            ((i * 13 % 251) as f32 - 127.) / 131.
+                        }
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            for count in [width / 2, 3 * width / 2] {
+                let c = (0..count).map(|i| (i as f32).cos()).collect::<Vec<_>>();
+                let s = (0..count).map(|i| (i as f32).sin()).collect::<Vec<_>>();
+                let reference = scalar
+                    .rms_norm_rope(input.clone(), &w, 1e-6, &c, &s)
+                    .unwrap();
+                let owned = input.clone();
+                let ptr = owned.as_f32().unwrap().as_ptr();
+                let actual = fast.rms_norm_rope(owned, &w, 1e-6, &c, &s).unwrap();
+                assert_eq!(ptr, actual.as_f32().unwrap().as_ptr());
+                for (x, y) in actual
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .zip(reference.as_f32().unwrap())
+                {
+                    assert_eq!(
+                        x.to_bits(),
+                        y.to_bits(),
+                        "width={width} heads={heads} table={count}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn native_k_panels_decode_once_per_input_and_row_tile() {
     use std::sync::atomic::{AtomicUsize, Ordering};

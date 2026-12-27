@@ -702,6 +702,20 @@ impl KernelBackend for CpuScalar {
             ));
         }
         let w = weight.as_f32()?;
+        #[cfg(feature = "simd")]
+        if matches!(
+            self.config.isa.effective(),
+            super::CpuIsa::Avx2 | super::CpuIsa::Avx512
+        ) && quantinfer_backend_cpu_simd::rms_norm_rope(
+            input.as_f32_mut()?,
+            heads,
+            w,
+            epsilon,
+            cos,
+            sin,
+        ) {
+            return Ok(input);
+        }
         for (row, dst) in input.as_f32_mut()?.chunks_exact_mut(width).enumerate() {
             let base = if cos.len() == pairs {
                 0
