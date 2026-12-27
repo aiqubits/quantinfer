@@ -185,6 +185,120 @@ pub(crate) fn load_linear_for_backend(
     }
 }
 
+fn head_values(
+    bytes: &[u8],
+    dtype: GgmlType,
+    hidden: usize,
+    vocabulary: usize,
+) -> Result<impl Fn(usize) -> f32 + '_> {
+    let width = if dtype == GgmlType::F32 { 4 } else { 2 };
+    let expected_bytes = hidden
+        .checked_mul(vocabulary)
+        .and_then(|n| n.checked_mul(width))
+        .ok_or_else(|| RuntimeError::InvalidInput("LM head size overflows usize".into()))?;
+    if bytes.len() != expected_bytes {
+        return Err(RuntimeError::InvalidInput(
+            "LM head byte length does not match shape".into(),
+        ));
+    }
+    Ok(move |index: usize| {
+        let offset = index * width;
+        match dtype {
+            GgmlType::F32 => f32::from_le_bytes(
+                bytes[offset..offset + 4]
+                    .try_into()
+                    .expect("checked F32 length"),
+            ),
+            GgmlType::F16 => half::f16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .expect("checked F16 length"),
+            )
+            .to_f32(),
+            GgmlType::BF16 => half::bf16::from_le_bytes(
+                bytes[offset..offset + 2]
+                    .try_into()
+                    .expect("checked BF16 length"),
+            )
+            .to_f32(),
+            _ => unreachable!("checked floating dtype"),
+        }
+    })
+}
+
+/// Share the embedding only after equality has been established. An
+/// independent output head may still use the same exact CPU panel kernel.
+pub(crate) fn load_lm_head(
+    reader: &GgufReader,
+    name: &str,
+    embedding: &mut Tensor,
+    backend: &impl KernelBackend,
+    tied: bool,
+    ggml: bool,
+) -> Result<Tensor> {
+    if (tied || ggml) && backend.supports_shared_transposed_f32() {
+        if let Some(head) = try_shared_lm_head(reader, name, embedding, tied)? {
+            return Ok(if backend.supports_tied_bf16() {
+                embedding.try_tied_bf16().unwrap_or(head)
+            } else {
+                head
+            });
+        }
+    }
+    if tied && reader.tensor_info(name).is_err() {
+        return transpose_matrix(embedding);
+    }
+    if backend.supports_tied_bf16() {
+        if let Some(head) = independent_head(reader, name, ggml)? {
+            return Ok(head);
+        }
+    }
+    if ggml {
+        crate::ggml::load_ggml_matrix(reader, name, None)
+    } else {
+        load_native_float(reader, name)
+    }
+}
+
+// Read directly from the serialized weights so a large independent head
+// needs neither a full F32 source nor a second transposed F32 allocation.
+fn independent_head(reader: &GgufReader, name: &str, ggml: bool) -> Result<Option<Tensor>> {
+    use quantinfer_core::TIED_PANEL;
+    let info = reader.tensor_info(name)?;
+    let &[hidden, vocab] = info.shape.as_slice() else {
+        return Ok(None);
+    };
+    if !vocab.is_multiple_of(TIED_PANEL)
+        || !matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16)
+    {
+        return Ok(None);
+    }
+    let rows = ggml || reader.matrix_uses_output_rows(name)?;
+    let data = reader.tensor_data(name)?;
+    let value = head_values(data.as_ref(), info.dtype, hidden, vocab)?;
+    let mut panels = Vec::with_capacity(hidden * vocab);
+    for base in (0..vocab).step_by(TIED_PANEL) {
+        // Limit outstanding strided streams on output-row checkpoints.
+        let tile = if rows { 8 } else { TIED_PANEL };
+        let begin = panels.len();
+        panels.resize(begin + hidden * TIED_PANEL, 0);
+        for lane in (0..TIED_PANEL).step_by(tile) {
+            for k in 0..hidden {
+                let start = begin + k * TIED_PANEL + lane;
+                for (j, dst) in panels[start..start + tile].iter_mut().enumerate() {
+                    let v = base + lane + j;
+                    let f = value(if rows { v * hidden + k } else { k * vocab + v });
+                    if !f.is_finite() || f.to_bits() & 0xffff != 0 {
+                        return Ok(None);
+                    }
+                    *dst = (f.to_bits() >> 16) as u16;
+                }
+            }
+        }
+    }
+    Ok(Some(Tensor::from_bf16_head_panels(hidden, vocab, panels)?))
+}
+
 /// GGML exporters can store an explicit identical output without a tying flag.
 /// A missing head can only be synthesized when the model declares tying.
 /// A different explicit head keeps its existing independent weight semantics.
@@ -210,40 +324,8 @@ pub(crate) fn try_shared_lm_head(
     let output_rows = reader.matrix_uses_output_rows(name)?;
     let data = reader.tensor_data(name)?;
     let bytes = data.as_ref();
-    let width = if info.dtype == GgmlType::F32 { 4 } else { 2 };
-    let expected_bytes = hidden
-        .checked_mul(vocabulary)
-        .and_then(|n| n.checked_mul(width))
-        .ok_or_else(|| RuntimeError::InvalidInput("LM head size overflows usize".into()))?;
-    if bytes.len() != expected_bytes {
-        return Err(RuntimeError::InvalidInput(
-            "LM head byte length does not match shape".into(),
-        ));
-    }
+    let value = head_values(bytes, info.dtype, hidden, vocabulary)?;
     let values = embedding.as_f32()?;
-    let value = |index: usize| {
-        let offset = index * width;
-        match info.dtype {
-            GgmlType::F32 => f32::from_le_bytes(
-                bytes[offset..offset + 4]
-                    .try_into()
-                    .expect("checked F32 length"),
-            ),
-            GgmlType::F16 => half::f16::from_le_bytes(
-                bytes[offset..offset + 2]
-                    .try_into()
-                    .expect("checked F16 length"),
-            )
-            .to_f32(),
-            GgmlType::BF16 => half::bf16::from_le_bytes(
-                bytes[offset..offset + 2]
-                    .try_into()
-                    .expect("checked BF16 length"),
-            )
-            .to_f32(),
-            _ => unreachable!("checked floating dtype"),
-        }
-    };
     if output_rows {
         for (index, &expected) in values.iter().enumerate() {
             if value(index).to_bits() != expected.to_bits() {
@@ -266,7 +348,6 @@ pub(crate) fn try_shared_lm_head(
             }
         }
     }
-    drop(data);
     Ok(Some(embedding.shared_transpose_f32()?))
 }
 

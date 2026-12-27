@@ -332,3 +332,136 @@ fn compact_loading_rejects_non_finite_parameters_like_the_float_decoder() {
         }
     }
 }
+
+#[test]
+fn independent_head_uses_only_exact_panels_in_both_physical_layouts() {
+    use quantinfer_backend_cpu::CpuRuntimeConfig;
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    let (hidden, vocab) = (37, 256);
+    let mut data = (0..hidden * vocab)
+        .map(|i| (i % 193) as f32 - 98.)
+        .collect::<Vec<_>>();
+    data[0] = -0.;
+    for dtype in [DType::BF16, DType::F32, DType::F16] {
+        for rows in [false, true] {
+            let reader = physical_source(dtype, &[hidden, vocab], &data);
+            let mut embedding = Tensor::zeros_f32(vec![vocab, hidden]).unwrap();
+            let expected = load_lm_head(
+                &reader,
+                "weight",
+                &mut embedding,
+                &CpuScalar::new(),
+                false,
+                rows,
+            )
+            .unwrap();
+            let head = load_lm_head(&reader, "weight", &mut embedding, &cpu, false, rows).unwrap();
+            assert_eq!(head.shape().dims(), [hidden, vocab]);
+            assert_eq!(
+                head.tied_bf16_panels(true).is_some(),
+                cpu.supports_tied_bf16()
+            );
+            assert!(embedding.tied_bf16_panels(false).is_none());
+            assert!(head.shared_transpose_source_f32().is_none());
+            for count in [1, 4, 7] {
+                let x = Tensor::from_f32(
+                    vec![count, hidden],
+                    (0..count * hidden)
+                        .map(|i| (i % 17) as f32 / 9. - 1.)
+                        .collect(),
+                )
+                .unwrap();
+                let left = CpuScalar::new().matmul(&x, &expected).unwrap();
+                let right = cpu.matmul(&x, &head).unwrap();
+                assert!(left
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .zip(right.as_f32().unwrap())
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+            assert!(expected
+                .as_f32()
+                .unwrap()
+                .iter()
+                .zip(head.as_f32().unwrap())
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
+            assert!(embedding.as_f32().unwrap().iter().all(|&v| v == 0.));
+        }
+    }
+    for special in [1.00001, f32::INFINITY, f32::NAN] {
+        // The writer rejects non-finite input. Corrupt the last element
+        // of the single serialized weight to exercise the loader directly.
+        let mut writer = GgufWriter::new();
+        writer
+            .add_f32_tensor("weight", vec![hidden, vocab], &data)
+            .unwrap();
+        let mut bytes = writer.finish().unwrap();
+        bytes
+            .last_chunk_mut::<4>()
+            .unwrap()
+            .copy_from_slice(&special.to_le_bytes());
+        let reader = GgufReader::open(bytes).unwrap();
+        assert!(independent_head(&reader, "weight", false)
+            .unwrap()
+            .is_none());
+    }
+    let reader = physical_source(DType::F32, &[1, 127], &[0.; 127]);
+    assert!(independent_head(&reader, "weight", false)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+#[ignore = "release-only paired independent vocabulary head load and single-row projection"]
+fn independent_head_probe() {
+    use quantinfer_backend_cpu::CpuRuntimeConfig;
+    use std::{hint::black_box, time::Instant};
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    assert!(cpu.supports_tied_bf16());
+    let (hidden, vocab) = (1024, 16384);
+    let data = (0..hidden * vocab)
+        .map(|i| (i % 107) as f32 / 32.)
+        .collect::<Vec<_>>();
+    let reader = physical_source(DType::BF16, &[hidden, vocab], &data);
+    drop(data);
+    let x = Tensor::from_f32(
+        vec![1, hidden],
+        (0..hidden).map(|i| (i % 197) as f32 / 109. - 1.).collect(),
+    )
+    .unwrap();
+    let mut measures = [vec![], vec![], vec![], vec![]];
+    let mut reference = None;
+    for pair in 0..=9 {
+        for side in [pair % 2, 1 - pair % 2] {
+            let start = Instant::now();
+            let head = if side == 0 {
+                crate::ggml::load_ggml_matrix(&reader, "weight", None).unwrap()
+            } else {
+                independent_head(&reader, "weight", true).unwrap().unwrap()
+            };
+            let setup = start.elapsed().as_secs_f64() * 1e3;
+            let start = Instant::now();
+            let logits = black_box(cpu.matmul(&x, &head).unwrap());
+            let compute = start.elapsed().as_secs_f64() * 1e3;
+            let bits: Vec<_> = logits
+                .as_f32()
+                .unwrap()
+                .iter()
+                .map(|v| v.to_bits())
+                .collect();
+            assert_eq!(reference.get_or_insert_with(|| bits.clone()), &bits);
+            if pair > 0 {
+                measures[side].push(setup);
+                measures[2 + side].push(compute);
+            }
+        }
+    }
+    for row in &mut measures {
+        row.sort_by(f64::total_cmp);
+    }
+    println!(
+        "ms setup plain/panels, compute plain/panels {:?}",
+        measures.map(|m| m[4])
+    );
+}

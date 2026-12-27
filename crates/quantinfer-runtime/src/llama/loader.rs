@@ -1,12 +1,10 @@
 //! GGUF loading and metadata decoding for Llama.
 
-use quantinfer_format::{GgmlType, GgufReader, GgufValue};
+use quantinfer_format::{GgufReader, GgufValue};
 use quantinfer_model::{LlamaAdapter, LlamaConfig, ModelSpec, TensorRole};
 
-use crate::ggml::{load_ggml_as_float, load_ggml_matrix};
-use crate::linear::{
-    load_linear_for_backend, load_native_float, transpose_matrix, try_shared_lm_head,
-};
+use crate::ggml::load_ggml_as_float;
+use crate::linear::{load_linear_for_backend, load_lm_head, load_native_float};
 use crate::storage::dense_storage_name;
 use crate::{Result, RuntimeError};
 
@@ -93,41 +91,14 @@ impl<B: quantinfer_kernel::KernelBackend> LlamaModel<B> {
         let final_norm_name = crate::tensor_source(&spec, TensorRole::FinalNormalization, None)?;
         let final_norm = reader.tensor_f32(&final_norm_name)?;
         let head_name = crate::lm_head_source(&spec)?;
-        let shared = if (spec.embedding.tied_lm_head || ggml_layout)
-            && backend.supports_shared_transposed_f32()
-        {
-            try_shared_lm_head(
-                reader,
-                &head_name,
-                &mut embedding,
-                spec.embedding.tied_lm_head,
-            )?
-        } else {
-            None
-        };
-        let lm_head = if let Some(head) = shared {
-            if backend.supports_tied_bf16() {
-                embedding.try_tied_bf16().unwrap_or(head)
-            } else {
-                head
-            }
-        } else {
-            match reader.tensor_info(&head_name) {
-                Ok(_) if ggml_layout => load_ggml_matrix(reader, &head_name, None)?,
-                Ok(info)
-                    if matches!(info.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16) =>
-                {
-                    load_native_float(reader, &head_name)?
-                }
-                Ok(_) => {
-                    return Err(RuntimeError::InvalidInput(format!(
-                        "Llama LM head {head_name} must be floating point"
-                    )))
-                }
-                Err(_) if spec.embedding.tied_lm_head => transpose_matrix(&embedding)?,
-                Err(error) => return Err(error.into()),
-            }
-        };
+        let lm_head = load_lm_head(
+            reader,
+            &head_name,
+            &mut embedding,
+            backend,
+            spec.embedding.tied_lm_head,
+            ggml_layout,
+        )?;
         let model_config = config.clone();
         let layers = (0..spec.layers.len()).map(move |index| {
             let layer = &spec.layers[index];

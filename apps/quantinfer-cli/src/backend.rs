@@ -321,8 +321,34 @@ pub trait Generator: DecoderModel {
     fn max_position_embeddings(&self) -> usize;
     fn new_cache(&self, context_length: usize) -> RuntimeResult<KvCache>;
     fn attach_lora(&mut self, adapter: LoraAdapter) -> RuntimeResult<()>;
-    fn shared_lm_head_bytes(&self) -> (usize, usize);
+    fn lm_head_bytes(&self) -> (usize, usize);
     fn compact_projection_bytes(&self) -> usize;
+}
+
+// First count the logical F32 allocation avoided by aliasing, then
+// the resident panel bytes (also the saving from packing those floats).
+fn head_storage_bytes(
+    embedding: &quantinfer::core::Tensor,
+    head: &quantinfer::core::Tensor,
+) -> (usize, usize) {
+    if let Some(panels) = head.tied_bf16_panels(true) {
+        let shared = embedding
+            .tied_bf16_panels(false)
+            .is_some_and(|table| std::ptr::eq(table, panels));
+        return (
+            if shared {
+                panels.len() * size_of::<f32>()
+            } else {
+                0
+            },
+            std::mem::size_of_val(panels),
+        );
+    }
+    (
+        head.shared_transpose_source_f32()
+            .map_or(0, std::mem::size_of_val),
+        0,
+    )
 }
 
 impl<B: KernelBackend> Generator for DenseModel<B> {
@@ -361,23 +387,12 @@ impl<B: KernelBackend> Generator for DenseModel<B> {
         }
     }
 
-    fn shared_lm_head_bytes(&self) -> (usize, usize) {
-        let head = match self {
-            DenseModel::Qwen3(model) => &model.lm_head,
-            DenseModel::Llama(model) => &model.lm_head,
+    fn lm_head_bytes(&self) -> (usize, usize) {
+        let (embedding, head) = match self {
+            DenseModel::Qwen3(model) => (&model.embedding, &model.lm_head),
+            DenseModel::Llama(model) => (&model.embedding, &model.lm_head),
         };
-        // Logical F32 head allocation avoided, plus actual resident panel bytes.
-        if let Some(panels) = head.tied_bf16_panels(true) {
-            return (
-                panels.len() * size_of::<f32>(),
-                std::mem::size_of_val(panels),
-            );
-        }
-        (
-            head.shared_transpose_source_f32()
-                .map_or(0, std::mem::size_of_val),
-            0,
-        )
+        head_storage_bytes(embedding, head)
     }
     fn vocab_size(&self) -> usize {
         self.vocab_size()
@@ -398,6 +413,17 @@ impl<B: KernelBackend> Generator for DenseModel<B> {
 
 #[cfg(test)]
 mod cpu_report_tests {
+    #[test]
+    fn independent_panels_do_not_claim_a_shared_embedding() {
+        use quantinfer::core::Tensor;
+        let mut table = Tensor::zeros_f32(vec![128, 8]).unwrap();
+        let separate = Tensor::from_bf16_head_panels(8, 128, vec![0; 1024]).unwrap();
+        assert_eq!(super::head_storage_bytes(&table, &separate), (0, 2048));
+        let head = table.try_tied_bf16().unwrap();
+        assert_eq!(super::head_storage_bytes(&table, &head), (4096, 2048));
+        assert_eq!(super::head_storage_bytes(&table, &separate), (0, 2048));
+    }
+
     #[test]
     fn reports_only_supported_compact_projections() {
         use quantinfer::core::DType;

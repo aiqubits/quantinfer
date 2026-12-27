@@ -1,4 +1,4 @@
-//! Exact storage for a BF16-representable embedding and its transposed head.
+//! Exact BF16 panels for a shared table or a standalone output head.
 //! Logical elements remain F32. CPU kernels access the same physical panels.
 use super::{DType, Shape, Storage, Strides, Tensor};
 use std::sync::{Arc, OnceLock};
@@ -50,6 +50,35 @@ impl TiedBf16 {
 }
 
 impl Tensor {
+    /// Take ownership of a standalone output projection in physical
+    /// [vocabulary / TIED_PANEL, hidden, TIED_PANEL] order. It has no
+    /// associated embedding. Logical access materializes [hidden, vocabulary].
+    pub fn from_bf16_head_panels(
+        hidden: usize,
+        vocabulary: usize,
+        panels: Vec<u16>,
+    ) -> crate::Result<Self> {
+        let shape = Shape::new(vec![hidden, vocabulary])?;
+        if !vocabulary.is_multiple_of(TIED_PANEL) || panels.len() != shape.num_elements()? {
+            return Err(crate::CoreError::InvalidShape(
+                "inconsistent BF16 output panels".into(),
+            ));
+        }
+        Ok(Self {
+            storage: Storage::TiedBf16(TiedBf16 {
+                panels: Arc::new(panels),
+                vocabulary,
+                hidden,
+                head: true,
+                flat: OnceLock::new(),
+            }),
+            dtype: DType::F32,
+            strides: Strides::row_major(&shape),
+            shape,
+            device: super::Device::Cpu,
+        })
+    }
+
     /// Replace an embedding and return its transpose only when every value
     /// round-trips bit for bit. Neither tensor is changed on a miss.
     pub fn try_tied_bf16(&mut self) -> Option<Self> {
@@ -127,6 +156,23 @@ impl Tensor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_panel_heads_validate_shape_and_detach_on_mutation() {
+        for (k, n) in [(0, 128), (1, 127), (usize::MAX, 256), (1, 256)] {
+            assert!(Tensor::from_bf16_head_panels(k, n, vec![0; 128]).is_err());
+        }
+        let mut head = Tensor::from_bf16_head_panels(3, 256, (0..768).collect()).unwrap();
+        assert!(head.tied_bf16_panels(false).is_none());
+        assert_eq!(head.shape().dims(), [3, 256]);
+        let original = head.clone();
+        let flat = head.as_f32_mut().unwrap();
+        assert_eq!(flat[256 + 128].to_bits(), (384 + 128) << 16);
+        flat[256 + 128] = 3.;
+        assert!(head.tied_bf16_panels(true).is_none());
+        assert_eq!(original.tied_bf16_panels(true).unwrap()[512], 512);
+        assert_ne!(original.as_f32().unwrap()[384], 3.);
+    }
+
     #[test]
     fn tied_panels_are_lossless_and_keep_views_independent() {
         let (v, k) = (256, 37);

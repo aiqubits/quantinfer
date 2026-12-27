@@ -429,7 +429,8 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .attach_lora(adapter)
             .map_err(|error| error.to_string())?;
     }
-    let (shared_lm_head_bytes, tied_panel_bytes) = model.shared_lm_head_bytes();
+    let (shared_lm_head_bytes, panel_bytes) = model.lm_head_bytes();
+    let standalone = panel_bytes > 0 && shared_lm_head_bytes == 0;
     let mut cpu_execution = if profile && backend == Backend::Cpu {
         Some(crate::backend::cpu_execution_report(
             &reader,
@@ -453,10 +454,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let compact = model.compact_projection_bytes();
         *bytes = bytes
             .saturating_sub(shared_lm_head_bytes)
-            .saturating_sub(tied_panel_bytes)
+            .saturating_sub(panel_bytes)
             .saturating_sub(compact);
-        if tied_panel_bytes > 0 {
-            report["tied_bf16_bytes"] = tied_panel_bytes.into();
+        if panel_bytes > 0 {
+            report[if standalone {
+                "independent_bf16_bytes"
+            } else {
+                "tied_bf16_bytes"
+            }] = panel_bytes.into();
         }
         if compact > 0 {
             report["compact_projection_bytes"] = compact.into();
@@ -561,8 +566,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     if let Some(report) = &mut cpu_execution {
         let heads = quantinfer::cpu::CpuScalar::tied_head_calls().wrapping_sub(before_tied);
         if heads > 0 {
-            report["tied_bf16_prefill"] = serde_json::json!({
-                "kernel":"tied_bf16_128", "isa":report["effective_isa"], "calls":heads
+            report[if standalone {
+                "independent_bf16_prefill"
+            } else {
+                "tied_bf16_prefill"
+            }] = serde_json::json!({
+                "kernel":if standalone { "independent_bf16_128" } else { "tied_bf16_128" }, "isa":report["effective_isa"], "calls":heads
             });
         }
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
@@ -633,8 +642,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     if let Some(report) = &mut cpu_execution {
         let heads = quantinfer::cpu::CpuScalar::tied_head_calls().wrapping_sub(before_tied);
         if heads > 0 {
-            report["tied_bf16_decode"] = serde_json::json!({
-                "kernel":"tied_bf16_128", "isa":report["effective_isa"], "calls":heads
+            report[if standalone {
+                "independent_bf16_decode"
+            } else {
+                "tied_bf16_decode"
+            }] = serde_json::json!({
+                "kernel":if standalone { "independent_bf16_128" } else { "tied_bf16_128" }, "isa":report["effective_isa"], "calls":heads
             });
         }
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
