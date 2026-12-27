@@ -309,6 +309,11 @@ impl Tensor {
     }
 
     pub fn reshape(&self, shape: impl Into<Shape>) -> Result<Self> {
+        self.clone().into_shape(shape)
+    }
+
+    /// Change the logical dimensions of an owned tensor without copying storage.
+    pub fn into_shape(mut self, shape: impl Into<Shape>) -> Result<Self> {
         let shape = shape.into();
         shape.validate()?;
         if shape.num_elements()? != self.shape.num_elements()? {
@@ -316,13 +321,9 @@ impl Tensor {
                 "reshape must preserve the number of elements".to_owned(),
             ));
         }
-        Ok(Self {
-            storage: self.storage.clone(),
-            dtype: self.dtype,
-            strides: Strides::row_major(&shape),
-            shape,
-            device: self.device,
-        })
+        self.strides = Strides::row_major(&shape);
+        self.shape = shape;
+        Ok(self)
     }
 
     pub fn view(&self) -> TensorView<'_> {

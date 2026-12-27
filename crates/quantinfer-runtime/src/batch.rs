@@ -2,6 +2,7 @@ use quantinfer_core::Tensor;
 use quantinfer_kernel::KernelBackend;
 
 use crate::attention::{gqa_attention, rope_tables};
+use crate::operators::timed;
 use crate::{KvCache, Result, RuntimeError};
 
 /// A sequence's input tokens and its private attention state for one batch step.
@@ -21,8 +22,8 @@ impl DenseAttention {
     pub fn apply(
         &self,
         backend: &impl KernelBackend,
-        query: &Tensor,
-        key: &Tensor,
+        (query, key): (Tensor, Tensor),
+        norm: Option<(&Tensor, &Tensor, f32)>,
         value: &Tensor,
         layer: usize,
         batch: &mut [DecodeBatchItem<'_>],
@@ -48,21 +49,33 @@ impl DenseAttention {
             }
             (cos, sin)
         };
-        let query = backend.apply_rope(query, &cos, &sin)?;
-        let key = backend.apply_rope(key, &cos, &sin)?;
+        let (query, key) = timed("qk_norm_rope", || -> quantinfer_kernel::Result<_> {
+            Ok(match norm {
+                Some((q, k, eps)) => (
+                    backend.rms_norm_rope(query, q, eps, &cos, &sin)?,
+                    backend.rms_norm_rope(key, k, eps, &cos, &sin)?,
+                ),
+                None => (
+                    backend.apply_rope(&query, &cos, &sin)?,
+                    backend.apply_rope(&key, &cos, &sin)?,
+                ),
+            })
+        })?;
         let attend = |query: &Tensor, key: &Tensor, value: &Tensor, cache: &mut KvCache| {
             let start = cache.sequence_length(layer)?;
-            cache.append(layer, key, value)?;
-            gqa_attention(
-                query,
-                cache,
-                layer,
-                self.query_heads,
-                self.key_value_heads,
-                self.head_dim,
-                start,
-                backend,
-            )
+            timed("kv_append", || cache.append(layer, key, value))?;
+            timed("gqa", || {
+                gqa_attention(
+                    query,
+                    cache,
+                    layer,
+                    self.query_heads,
+                    self.key_value_heads,
+                    self.head_dim,
+                    start,
+                    backend,
+                )
+            })
         };
         if let [request] = batch {
             return attend(&query, &key, value, request.cache);

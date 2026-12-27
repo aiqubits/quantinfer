@@ -46,6 +46,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--profile", false),
             ("--profile-report", true),
             ("--trace-phase-resources", false),
+            ("--trace-cpu-operators", false),
             ("--inference-profile", true),
             ("--chat", false),
             ("--role", true),
@@ -169,6 +170,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         && (backend != Backend::Cpu || profile_report.is_none())
     {
         return Err("--trace-phase-resources requires --backend cpu and --profile-report".into());
+    }
+    if options.has("--trace-cpu-operators") && (backend != Backend::Cpu || profile_report.is_none())
+    {
+        return Err("--trace-cpu-operators requires --backend cpu and --profile-report".into());
     }
     let mut phase_resources = options
         .has("--trace-phase-resources")
@@ -426,6 +431,14 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_gqa = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gqa_prefill_rows());
+    let mut operator_trace = if options.has("--trace-cpu-operators") {
+        Some(
+            quantinfer_runtime::operators::OperatorTrace::start()
+                .ok_or("an operator trace is already running")?,
+        )
+    } else {
+        None
+    };
     let prefill_started = Instant::now();
     let mut logits = model
         .prefill_last(
@@ -435,6 +448,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
+    let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
     let prefill_tiles = before_tiles
         .map(|start| quantinfer::cpu::CpuScalar::packed_q4_tile_count().wrapping_sub(start));
     let gqa_rows =
@@ -469,6 +483,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
+    if let (Some(trace), Some(cpu)) = (&mut operator_trace, &mut cpu_execution) {
+        cpu["operator_timings"] = serde_json::json!({"prefill":prefill_ops,"decode":trace.take()});
+    }
     if let (Some(report), Some((q4, f32_head))) = (&mut cpu_execution, before_gemv) {
         let after = quantinfer::cpu::CpuScalar::gemv_calls();
         let packed = after.0.wrapping_sub(q4);

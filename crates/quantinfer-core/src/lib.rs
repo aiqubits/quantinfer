@@ -32,6 +32,11 @@ mod tests {
         let tensor = Tensor::from_f32(vec![2, 2], vec![1.0, 2.0, 3.0, 4.0]).unwrap();
         let reshaped = tensor.reshape(Shape::new(vec![4]).unwrap()).unwrap();
         assert_eq!(reshaped.as_f32().unwrap(), &[1.0, 2.0, 3.0, 4.0]);
+        let ptr = tensor.as_f32().unwrap().as_ptr();
+        let moved = tensor.into_shape(vec![4]).unwrap();
+        assert_eq!(ptr, moved.as_f32().unwrap().as_ptr());
+        assert_eq!(reshaped, moved);
+        assert!(moved.into_shape(vec![3]).is_err());
     }
 
     #[test]

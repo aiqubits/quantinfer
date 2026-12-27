@@ -412,3 +412,14 @@ Run `cargo test --release --locked -p quantinfer-runtime --features quantinfer-b
 to check the last 32- and 128-row chunks at 4K through 32K on AVX2 hosts.
 This checks kernel coverage with synthetic KV. The ordinary attention suite
 compares nonzero inputs to the ordered scalar reference.
+
+### Per-operator diagnostics
+
+For Qwen3, pass `--trace-cpu-operators --profile-report report.json --backend cpu`
+to `generate`. The opt-in `metrics.cpu_execution.operator_timings` object
+splits prefill and decode. Each entry has `calls` and cumulative wall time
+`elapsed_ns` on the caller including worker completion. Timed spans cover
+the linear projections, RMSNorm, Q/K rotation, KV append, attention,
+activation, residual and output head. They omit sampling, embedding, table
+construction and other overhead. Run this separately from acceptance pairs
+so timing instrumentation never affects the baseline.

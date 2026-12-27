@@ -447,6 +447,89 @@ impl KernelBackend for CpuScalar {
         Ok(Tensor::from_f32(input.shape().clone(), output)?)
     }
 
+    fn add_rms_norm(
+        &self,
+        hidden: &Tensor,
+        mut projected: Tensor,
+        weight: &Tensor,
+        epsilon: f32,
+    ) -> Result<(Tensor, Tensor)> {
+        let width = self.expect_last_dim(hidden, "hidden")?;
+        if width == 0 || hidden.shape() != projected.shape() || weight.shape().dims() != [width] {
+            return Err(KernelError::InvalidInput(
+                "invalid residual or RMSNorm weight shape".into(),
+            ));
+        }
+        let w = weight.as_f32()?;
+        let mut normalized = Vec::with_capacity(hidden.as_f32()?.len());
+        for (src, dst) in hidden
+            .as_f32()?
+            .chunks_exact(width)
+            .zip(projected.as_f32_mut()?.chunks_exact_mut(width))
+        {
+            let squares = src
+                .iter()
+                .zip(dst.iter_mut())
+                .map(|(x, y)| {
+                    let sum = *x + *y;
+                    *y = sum;
+                    sum * sum
+                })
+                .sum::<f32>();
+            let inv = (squares / width as f32 + epsilon).sqrt().recip();
+            normalized.extend(dst.iter().zip(w).map(|(x, scale)| x * inv * scale));
+        }
+        Ok((
+            projected,
+            Tensor::from_f32(hidden.shape().clone(), normalized)?,
+        ))
+    }
+
+    fn rms_norm_rope(
+        &self,
+        mut input: Tensor,
+        weight: &Tensor,
+        epsilon: f32,
+        cos: &[f32],
+        sin: &[f32],
+    ) -> Result<Tensor> {
+        let &[tokens, heads, width] = input.shape().dims() else {
+            return Err(KernelError::InvalidInput(
+                "expected rank-three normalized RoPE input".into(),
+            ));
+        };
+        let pairs = width / 2;
+        if width == 0
+            || !width.is_multiple_of(2)
+            || weight.shape().dims() != [width]
+            || sin.len() != cos.len()
+            || (cos.len() != pairs && cos.len() != tokens * pairs)
+        {
+            return Err(KernelError::InvalidInput(
+                "invalid normalized RoPE weights or tables".into(),
+            ));
+        }
+        let w = weight.as_f32()?;
+        for (row, dst) in input.as_f32_mut()?.chunks_exact_mut(width).enumerate() {
+            let base = if cos.len() == pairs {
+                0
+            } else {
+                row / heads * pairs
+            };
+            let squares = dst.iter().map(|x| x * x).sum::<f32>();
+            let inv = (squares / width as f32 + epsilon).sqrt().recip();
+            let (lo, hi) = dst.split_at_mut(pairs);
+            for i in 0..pairs {
+                let a = lo[i] * inv * w[i];
+                let b = hi[i] * inv * w[i + pairs];
+                let (c, s) = (cos[base + i], sin[base + i]);
+                lo[i] = a * c - b * s;
+                hi[i] = a * s + b * c;
+            }
+        }
+        Ok(input)
+    }
+
     fn rms_norm_heads(&self, input: &Tensor, weight: &Tensor, epsilon: f32) -> Result<Tensor> {
         let dims = input.shape().dims();
         if dims.len() != 3 {

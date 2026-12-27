@@ -5,6 +5,7 @@ use quantinfer_model::{Qwen3Config, TensorRole};
 use crate::batch::{last_hidden_rows, DenseAttention, DenseBatchLimits};
 use crate::calibration::{ProjectionObserver, ProjectionTrace};
 use crate::linear::{add, LinearWeight};
+use crate::operators::timed;
 use crate::{DecodeBatchItem, KvCache, LoraAdapter, LoraProjection, Result, RuntimeError};
 
 pub struct Qwen3LayerWeights {
@@ -123,18 +124,21 @@ impl Qwen3LayerWeights {
         attention: &DenseAttention,
         batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
-        let residual = hidden.clone();
-        let normalized = backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)?;
+        let normalized = timed("input_rms", || {
+            backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)
+        })?;
         let projected =
             self.attention_block(backend, config, &normalized, &mut trace, attention, batch)?;
-        let residual = add(&residual, &projected)?;
-        let normalized = backend.rms_norm(
-            &residual,
-            &self.post_attention_layernorm,
-            config.rms_norm_eps,
-        )?;
+        let (residual, normalized) = timed("residual_rms", || {
+            backend.add_rms_norm(
+                hidden,
+                projected,
+                &self.post_attention_layernorm,
+                config.rms_norm_eps,
+            )
+        })?;
         let feed_forward = self.feed_forward_block(backend, &normalized, &mut trace)?;
-        add(&residual, &feed_forward)
+        timed("residual", || add(residual, &feed_forward))
     }
 
     fn attention_block<B: KernelBackend>(
@@ -155,40 +159,42 @@ impl Qwen3LayerWeights {
             ],
             normalized,
         )?;
-        let query = self
-            .q_proj
-            .matmul(backend, normalized)?
-            .reshape(Shape::from(vec![
+        let query = timed("q_proj", || self.q_proj.matmul(backend, normalized))?.into_shape(
+            Shape::from(vec![
                 sequence_length,
                 config.num_attention_heads,
                 config.effective_head_dim(),
-            ]))?;
-        let key = self
-            .k_proj
-            .matmul(backend, normalized)?
-            .reshape(Shape::from(vec![
+            ]),
+        )?;
+        let key = timed("k_proj", || self.k_proj.matmul(backend, normalized))?.into_shape(
+            Shape::from(vec![
                 sequence_length,
                 config.num_key_value_heads,
                 config.effective_head_dim(),
-            ]))?;
-        let value = self
-            .v_proj
-            .matmul(backend, normalized)?
-            .reshape(Shape::from(vec![
+            ]),
+        )?;
+        let value = timed("v_proj", || self.v_proj.matmul(backend, normalized))?.into_shape(
+            Shape::from(vec![
                 sequence_length,
                 config.num_key_value_heads,
                 config.effective_head_dim(),
-            ]))?;
-        let query = backend.rms_norm_heads(&query, &self.q_norm, config.rms_norm_eps)?;
-        let key = backend.rms_norm_heads(&key, &self.k_norm, config.rms_norm_eps)?;
+            ]),
+        )?;
         let attended = attention
-            .apply(backend, &query, &key, &value, trace.layer, batch)?
-            .reshape(Shape::from(vec![
+            .apply(
+                backend,
+                (query, key),
+                Some((&self.q_norm, &self.k_norm, config.rms_norm_eps)),
+                &value,
+                trace.layer,
+                batch,
+            )?
+            .into_shape(Shape::from(vec![
                 sequence_length,
                 config.query_projection_size(),
             ]))?;
         trace.record(&[TensorRole::OutputProjection], &attended)?;
-        self.o_proj.matmul(backend, &attended)
+        timed("o_proj", || self.o_proj.matmul(backend, &attended))
     }
 
     fn feed_forward_block<B: KernelBackend>(
@@ -201,11 +207,13 @@ impl Qwen3LayerWeights {
             &[TensorRole::GateProjection, TensorRole::UpProjection],
             normalized,
         )?;
-        let gate = self.gate_proj.matmul(backend, normalized)?;
-        let up = self.up_proj.matmul(backend, normalized)?;
-        let feed_forward = backend.silu_mul(&gate, &up)?;
+        let gate = timed("gate_proj", || self.gate_proj.matmul(backend, normalized))?;
+        let up = timed("up_proj", || self.up_proj.matmul(backend, normalized))?;
+        let feed_forward = timed("silu_mul", || backend.silu_mul(&gate, &up))?;
         trace.record(&[TensorRole::DownProjection], &feed_forward)?;
-        self.down_proj.matmul(backend, &feed_forward)
+        timed("down_proj", || {
+            self.down_proj.matmul(backend, &feed_forward)
+        })
     }
 }
 
@@ -401,10 +409,11 @@ impl<B: KernelBackend> Qwen3Model<B> {
     }
 
     fn project_logits(&self, hidden: &Tensor) -> Result<Tensor> {
-        let hidden = self
-            .backend
-            .rms_norm(hidden, &self.final_norm, self.config.rms_norm_eps)?;
-        let logits = self.backend.matmul(&hidden, &self.lm_head)?;
+        let hidden = timed("final_rms", || {
+            self.backend
+                .rms_norm(hidden, &self.final_norm, self.config.rms_norm_eps)
+        })?;
+        let logits = timed("lm_head", || self.backend.matmul(&hidden, &self.lm_head))?;
         match &self.lora_head {
             Some(adapter) => adapter.add_to(&self.backend, &hidden, logits),
             None => Ok(logits),

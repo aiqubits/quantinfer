@@ -110,18 +110,17 @@ impl LlamaLayerWeights {
         attention: &DenseAttention,
         batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
-        let residual = hidden.clone();
         let normalized = backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)?;
         let projected =
             self.attention_block(backend, config, &normalized, &mut trace, attention, batch)?;
-        let residual = add(&residual, &projected)?;
-        let normalized = backend.rms_norm(
-            &residual,
+        let (residual, normalized) = backend.add_rms_norm(
+            hidden,
+            projected,
             &self.post_attention_layernorm,
             config.rms_norm_eps,
         )?;
         let feed_forward = self.feed_forward_block(backend, &normalized, &mut trace)?;
-        add(&residual, &feed_forward)
+        add(residual, &feed_forward)
     }
 
     fn attention_block<B: KernelBackend>(
@@ -145,7 +144,7 @@ impl LlamaLayerWeights {
         let query = self
             .q_proj
             .matmul(backend, normalized)?
-            .reshape(Shape::from(vec![
+            .into_shape(Shape::from(vec![
                 sequence_length,
                 config.num_attention_heads,
                 config.effective_head_dim(),
@@ -153,7 +152,7 @@ impl LlamaLayerWeights {
         let key = self
             .k_proj
             .matmul(backend, normalized)?
-            .reshape(Shape::from(vec![
+            .into_shape(Shape::from(vec![
                 sequence_length,
                 config.num_key_value_heads(),
                 config.effective_head_dim(),
@@ -161,14 +160,14 @@ impl LlamaLayerWeights {
         let value = self
             .v_proj
             .matmul(backend, normalized)?
-            .reshape(Shape::from(vec![
+            .into_shape(Shape::from(vec![
                 sequence_length,
                 config.num_key_value_heads(),
                 config.effective_head_dim(),
             ]))?;
         let attended = attention
-            .apply(backend, &query, &key, &value, trace.layer, batch)?
-            .reshape(Shape::from(vec![
+            .apply(backend, (query, key), None, &value, trace.layer, batch)?
+            .into_shape(Shape::from(vec![
                 sequence_length,
                 config.query_projection_size(),
             ]))?;

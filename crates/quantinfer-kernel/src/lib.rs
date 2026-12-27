@@ -210,6 +210,39 @@ pub trait KernelBackend {
 
     fn rms_norm(&self, input: &Tensor, weight: &Tensor, epsilon: f32) -> Result<Tensor>;
 
+    /// Return both the residual sum and its normalized projection input.
+    fn add_rms_norm(
+        &self,
+        hidden: &Tensor,
+        mut projected: Tensor,
+        weight: &Tensor,
+        epsilon: f32,
+    ) -> Result<(Tensor, Tensor)> {
+        if hidden.shape() != projected.shape() {
+            return Err(KernelError::InvalidInput(
+                "residual tensors must have identical shapes".into(),
+            ));
+        }
+        for (x, y) in hidden.as_f32()?.iter().zip(projected.as_f32_mut()?) {
+            let sum = *x + *y;
+            *y = sum;
+        }
+        let normalized = self.rms_norm(&projected, weight, epsilon)?;
+        Ok((projected, normalized))
+    }
+
+    /// Consume the temporary Q or K so a backend can normalize and rotate in place.
+    fn rms_norm_rope(
+        &self,
+        input: Tensor,
+        weight: &Tensor,
+        epsilon: f32,
+        cos: &[f32],
+        sin: &[f32],
+    ) -> Result<Tensor> {
+        self.apply_rope(&self.rms_norm_heads(&input, weight, epsilon)?, cos, sin)
+    }
+
     fn rms_norm_heads(&self, input: &Tensor, weight: &Tensor, epsilon: f32) -> Result<Tensor>;
 
     fn softmax(&self, input: &Tensor) -> Result<Tensor>;

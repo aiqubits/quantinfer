@@ -238,19 +238,16 @@ pub(crate) fn transpose_matrix(tensor: &Tensor) -> Result<Tensor> {
     Ok(Tensor::from_f32(vec![columns, rows], values)?)
 }
 
-pub(crate) fn add(lhs: &Tensor, rhs: &Tensor) -> Result<Tensor> {
+pub(crate) fn add(mut lhs: Tensor, rhs: &Tensor) -> Result<Tensor> {
     if lhs.shape() != rhs.shape() {
         return Err(RuntimeError::InvalidInput(
             "residual tensors must have identical shapes".to_owned(),
         ));
     }
-    let values = lhs
-        .as_f32()?
-        .iter()
-        .zip(rhs.as_f32()?)
-        .map(|(left, right)| left + right)
-        .collect();
-    Ok(Tensor::from_f32(lhs.shape().clone(), values)?)
+    for (left, right) in lhs.as_f32_mut()?.iter_mut().zip(rhs.as_f32()?) {
+        *left += *right;
+    }
+    Ok(lhs)
 }
 
 #[cfg(test)]

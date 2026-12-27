@@ -101,6 +101,7 @@ fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
                 "128",
                 "--max-new-tokens",
                 "1",
+                "--trace-cpu-operators",
                 "--tokens",
             ])
             .arg(vec!["1"; count].join(","))
@@ -116,6 +117,11 @@ fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
             cpu["gqa_decode"],
             serde_json::json!({"kernel":"gqa_1x2","isa":cpu["effective_isa"],"query_rows":1,"calls":1})
         );
+        let times = &cpu["operator_timings"];
+        assert_eq!(times["decode"]["gqa"]["calls"], 1);
+        assert_eq!(times["prefill"]["q_proj"]["calls"], count.div_ceil(128));
+        assert_eq!(times["decode"]["lm_head"]["calls"], 1);
+        assert!(times["decode"]["gate_proj"]["elapsed_ns"].is_number());
         if rows == 0 {
             assert!(cpu.get("gqa_prefill").is_none());
         } else {

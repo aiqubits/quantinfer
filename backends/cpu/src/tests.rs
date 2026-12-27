@@ -1295,3 +1295,63 @@ fn decode_projection_probe() {
         );
     }
 }
+
+#[test]
+fn fused_residual_and_head_rotation_reuse_storage_and_match_ordered_ops() {
+    let cpu = CpuScalar::new();
+    let tensor = |n: usize, seed: usize| {
+        Tensor::from_f32(
+            vec![3, 2, n],
+            (0..6 * n)
+                .map(|i| (((i * 41 + seed) % 131) as f32 - 65.) / 19.)
+                .collect(),
+        )
+        .unwrap()
+    };
+    let bits = |t: &Tensor| {
+        t.as_f32()
+            .unwrap()
+            .iter()
+            .map(|v| v.to_bits())
+            .collect::<Vec<_>>()
+    };
+    for width in [2, 8, 128, 1024] {
+        let x = tensor(width, 23);
+        let y = tensor(width, 13);
+        let w = Tensor::from_f32(
+            vec![width],
+            (0..width).map(|i| (i % 17) as f32 / 5. - 1.).collect(),
+        )
+        .unwrap();
+        let eps = 1e-6;
+        let sum = Tensor::from_f32(
+            x.shape().clone(),
+            x.as_f32()
+                .unwrap()
+                .iter()
+                .zip(y.as_f32().unwrap())
+                .map(|(x, y)| x + y)
+                .collect(),
+        )
+        .unwrap();
+        let ptr = y.as_f32().unwrap().as_ptr();
+        let (residual, norm) = cpu.add_rms_norm(&x, y, &w, eps).unwrap();
+        assert_eq!(ptr, residual.as_f32().unwrap().as_ptr());
+        assert_eq!(bits(&sum), bits(&residual));
+        assert_eq!(bits(&norm), bits(&cpu.rms_norm(&sum, &w, eps).unwrap()));
+        for count in [width / 2, 3 * width / 2] {
+            let cos: Vec<_> = (0..count).map(|n| (n as f32).cos()).collect();
+            let sin: Vec<_> = (0..count).map(|n| (n as f32).sin()).collect();
+            let original = cpu
+                .apply_rope(&cpu.rms_norm_heads(&x, &w, eps).unwrap(), &cos, &sin)
+                .unwrap();
+            let owned = x.clone();
+            let ptr = owned.as_f32().unwrap().as_ptr();
+            let fused = cpu.rms_norm_rope(owned, &w, eps, &cos, &sin).unwrap();
+            assert_eq!(ptr, fused.as_f32().unwrap().as_ptr());
+            assert_eq!(bits(&original), bits(&fused));
+        }
+        assert!(cpu.rms_norm_rope(x.clone(), &w, eps, &[1.], &[]).is_err());
+        assert!(cpu.add_rms_norm(&x, w.clone(), &w, eps).is_err());
+    }
+}

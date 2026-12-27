@@ -13,6 +13,7 @@ mod linear;
 pub mod llama;
 mod lora;
 mod model;
+pub mod operators;
 pub mod profile;
 pub mod provider;
 pub mod qwen3;
