@@ -30,7 +30,7 @@ mod vnni;
 pub use vnni::{ActivationQ8, VnniDot};
 
 mod norm;
-pub use norm::rms_norm_rope;
+pub use norm::{rms_norm_rope, rms_norm_rows};
 
 mod tied;
 pub use tied::TiedHead;

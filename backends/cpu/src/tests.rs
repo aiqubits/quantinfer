@@ -1321,6 +1321,62 @@ fn fused_residual_and_head_rotation_reuse_storage_and_match_ordered_ops() {
 
 #[cfg(feature = "simd")]
 #[test]
+fn ordered_rms_rows_preserve_residuals_and_scalar_tails() {
+    let scalar = CpuScalar::new();
+    let fast = CpuScalar::with_config(CpuRuntimeConfig {
+        isa: CpuIsa::Avx2,
+        ..Default::default()
+    });
+    let bits = |t: &Tensor| {
+        t.as_f32()
+            .unwrap()
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>()
+    };
+    for width in [64, 128, 129, 136, 1024, 3072] {
+        let w = Tensor::from_f32(
+            vec![width],
+            (0..width).map(|i| (i as f32 - 27.) / 17.).collect(),
+        )
+        .unwrap();
+        for rows in [1, 7, 8, 15, 16, 26, 128] {
+            let tensor = |stride| {
+                Tensor::from_f32(
+                    vec![rows, width],
+                    (0..rows * width)
+                        .map(|i| {
+                            if i < width {
+                                -0.
+                            } else if i % 19 == 0 {
+                                32768.
+                            } else {
+                                ((i * stride % 251usize) as f32 - 127.) / 131.
+                            }
+                        })
+                        .collect(),
+                )
+                .unwrap()
+            };
+            let input = tensor(13usize);
+            let proj = tensor(17usize);
+            let reference = scalar.rms_norm(&input, &w, 1e-6).unwrap();
+            assert_eq!(
+                bits(&reference),
+                bits(&fast.rms_norm(&input, &w, 1e-6).unwrap())
+            );
+            let (sum, reference) = scalar.add_rms_norm(&input, proj.clone(), &w, 1e-6).unwrap();
+            let ptr = proj.as_f32().unwrap().as_ptr();
+            let (residual, actual) = fast.add_rms_norm(&input, proj, &w, 1e-6).unwrap();
+            assert_eq!(residual.as_f32().unwrap().as_ptr(), ptr);
+            assert_eq!(bits(&residual), bits(&sum));
+            assert_eq!(bits(&reference), bits(&actual));
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
 fn normalized_rope_matches_scalar_for_multiple_table_and_head_shapes() {
     let scalar = CpuScalar::new();
     let fast = CpuScalar::with_config(CpuRuntimeConfig {

@@ -787,7 +787,25 @@ impl KernelBackend for CpuScalar {
         }
         let input_values = self.f32_values(input, "input")?;
         let mut output = vec![0.0; input_values.len()];
-        for row in 0..input_values.len() / last_dim {
+        #[cfg(feature = "simd")]
+        let done = if input_values.len() / last_dim >= 8
+            && matches!(
+                self.config.isa.effective(),
+                super::CpuIsa::Avx2 | super::CpuIsa::Avx512
+            ) {
+            quantinfer_backend_cpu_simd::rms_norm_rows(
+                input_values,
+                None,
+                weight_values,
+                epsilon,
+                &mut output,
+            )
+        } else {
+            0
+        };
+        #[cfg(not(feature = "simd"))]
+        let done = 0;
+        for row in done / last_dim..input_values.len() / last_dim {
             let start = row * last_dim;
             let values = &input_values[start..start + last_dim];
             let mean_square =
@@ -814,11 +832,30 @@ impl KernelBackend for CpuScalar {
             ));
         }
         let w = weight.as_f32()?;
-        let mut normalized = Vec::with_capacity(hidden.as_f32()?.len());
-        for (src, dst) in hidden
-            .as_f32()?
+        let input = hidden.as_f32()?;
+        let residual = projected.as_f32_mut()?;
+        let mut normalized = Vec::with_capacity(input.len());
+        #[cfg(feature = "simd")]
+        if input.len() / width >= 8
+            && matches!(
+                self.config.isa.effective(),
+                super::CpuIsa::Avx2 | super::CpuIsa::Avx512
+            )
+        {
+            normalized.resize(input.len(), 0.);
+            let done = quantinfer_backend_cpu_simd::rms_norm_rows(
+                input,
+                Some(residual),
+                w,
+                epsilon,
+                &mut normalized,
+            );
+            normalized.truncate(done);
+        }
+        let done = normalized.len();
+        for (src, dst) in input[done..]
             .chunks_exact(width)
-            .zip(projected.as_f32_mut()?.chunks_exact_mut(width))
+            .zip(residual[done..].chunks_exact_mut(width))
         {
             let squares = src
                 .iter()
