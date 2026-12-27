@@ -406,6 +406,50 @@ impl CpuScalar {
     where
         F: Fn(usize, &mut [f32; 256]) + Sync,
     {
+        // Native K blocks span 256 output channels. Share an expanded block
+        // between consecutive query rows, keeping the K reduction in order.
+        if rows >= 2 && columns != 0 && columns.is_multiple_of(256) {
+            let len = rows
+                .checked_mul(columns)
+                .ok_or_else(|| KernelError::InvalidInput("K output size overflow".into()))?;
+            let mut out = vec![0.; len];
+            let threads = self.effective_threads();
+            let tile = rows.div_ceil(threads).min(8);
+            #[cfg(feature = "simd")]
+            let scaled = self.config.isa.scaled_add();
+            let compute = |(group, dst): (usize, &mut [f32])| {
+                let first = group * tile;
+                let mut decoded = [0.; 256];
+                for col in 0..columns / 256 {
+                    let start = col * 256;
+                    for k in 0..inner {
+                        decode(k * (columns / 256) + col, &mut decoded);
+                        for (r, row) in dst.chunks_exact_mut(columns).enumerate() {
+                            let factor = lhs[(first + r) * inner + k];
+                            let panel = &mut row[start..start + 256];
+                            #[cfg(feature = "simd")]
+                            if let Some(kernel) = scaled {
+                                kernel.apply(panel, &decoded, factor);
+                                continue;
+                            }
+                            for (value, w) in panel.iter_mut().zip(&decoded) {
+                                *value += factor * w;
+                            }
+                        }
+                    }
+                }
+            };
+            if threads > 1 && len.saturating_mul(inner) >= 32768 {
+                self.worker_pool()?.install(|| {
+                    out.par_chunks_mut(tile * columns)
+                        .enumerate()
+                        .for_each(compute)
+                });
+            } else {
+                out.chunks_mut(tile * columns).enumerate().for_each(compute);
+            }
+            return Ok(out);
+        }
         self.matmul_rows_accumulate(
             lhs,
             rows,

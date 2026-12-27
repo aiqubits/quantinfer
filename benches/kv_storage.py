@@ -17,13 +17,31 @@ def compare(rows, protocol):
     if (not isinstance(execution, dict) or execution.get('requested_threads') != paired['threads']
             or execution.get('effective_threads') != paired['threads'] or not execution.get('matmul_dispatch')):
         raise ValueError('missing actual CPU execution information')
+    # The F16 kernel streams half tiles and uses separate score storage.
+    # Keep all other dispatch metadata identical, including decode and ISA.
+    expected = {kind: dict(execution) for kind in rows}
+    if execution.get('effective_isa') in ('Avx2', 'Avx512'):
+        chunk = protocol['prefill_chunk_tokens']
+        length = protocol['long_prompt_tokens']
+        counts = {'f32': 0, 'f16': 0}
+        for start in range(0, length, chunk):
+            end = min(start + chunk, length)
+            counts['f16'] += (end - start) // 4 * 4
+            if end > 256:
+                spare = math.ceil(end / 256) if end <= 2048 else 0
+                counts['f32'] += max(0, end - start - spare) // 4 * 4
+        for kind, count in counts.items():
+            expected[kind]['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=count * 28)
+            calls = paired['decode_tokens'] * 28
+            expected[kind]['gqa_decode'] = dict(kernel='gqa_1x2', isa=execution['effective_isa'],
+                                                 calls=calls, query_rows=calls)
     for dtype, samples in rows.items():
         tokens = samples[0]['tokens']
         for sample in samples:
             m = sample['metrics']
             if m['workspace_allocated_bytes'] < 0:
                 raise ValueError('invalid workspace accounting')
-            if (m['kv_cache_dtype'] != dtype or m['cpu_execution'] != execution
+            if (m['kv_cache_dtype'] != dtype or m['cpu_execution'] != expected[dtype]
                     or sample['tokens'] != tokens or len(tokens) != paired['decode_tokens']
                     or m['max_sequence_length'] != protocol['long_prompt_tokens'] + paired['decode_tokens']
                     or m['prefill_chunk_size'] != protocol['prefill_chunk_tokens']):

@@ -1355,3 +1355,48 @@ fn fused_residual_and_head_rotation_reuse_storage_and_match_ordered_ops() {
         assert!(cpu.add_rms_norm(&x, w.clone(), &w, eps).is_err());
     }
 }
+
+#[test]
+fn native_k_panels_decode_once_per_input_and_row_tile() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (inner, columns) = (37, 512);
+    for rows in [2, 7, 8, 9, 17] {
+        let input: Vec<_> = (0..inner * rows)
+            .map(|i| ((i * 17 % 51) as f32 - 25.) / 19.)
+            .collect();
+        let weight = |i: usize| ((i * 19 % 137) as f32 - 60.) / 17.;
+        let mut reference = vec![0.; rows * columns];
+        for (i, row) in reference.chunks_mut(columns).enumerate() {
+            for k in 0..inner {
+                for (j, dst) in row.iter_mut().enumerate() {
+                    *dst += input[i * inner + k] * weight(k * columns + j);
+                }
+            }
+        }
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let calls = AtomicUsize::new(0);
+                let y = cpu
+                    .matmul_rows_k(&input, rows, inner, columns, |block, dst| {
+                        calls.fetch_add(1, Ordering::Relaxed);
+                        *dst = std::array::from_fn(|i| weight(block * 256 + i));
+                    })
+                    .unwrap();
+                let tile = rows.div_ceil(cpu.effective_threads()).min(8);
+                assert_eq!(
+                    calls.load(Ordering::Relaxed),
+                    rows.div_ceil(tile) * inner * (columns / 256)
+                );
+                assert!(reference
+                    .iter()
+                    .zip(y)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+        }
+    }
+}

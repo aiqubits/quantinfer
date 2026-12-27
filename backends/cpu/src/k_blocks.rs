@@ -49,18 +49,19 @@ pub(crate) fn q5(block: &Q5KBlock, output: &mut [f32; 256]) {
 }
 
 pub(crate) fn q6(block: &Q6KBlock, output: &mut [f32; 256]) {
-    for (subblock, output) in output.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+    for (subblock, dst) in output.as_chunks_mut::<16>().0.iter_mut().enumerate() {
         let scale = block.scale * f32::from(block.scales[subblock]);
-        for (local, value) in output.iter_mut().enumerate() {
-            let index = subblock * 16 + local;
-            let half = index / 128;
-            let within = index % 128;
-            let group = within / 32;
-            let column = within % 32;
-            let packed = block.low_bits[half * 64 + (group % 2) * 32 + column];
-            let low = if group < 2 { packed & 15 } else { packed >> 4 };
-            let high = (block.high_bits[half * 32 + column] >> (group * 2)) & 3;
-            *value = scale * (i32::from(low | (high << 4)) - 32) as f32;
+        let half = subblock / 8;
+        let group = (subblock / 2) % 4;
+        let col = (subblock % 2) * 16;
+        let lo = half * 64 + (group % 2) * 32 + col;
+        let hi = half * 32 + col;
+        let shift = group * 2;
+        let nibble = (group / 2) * 4;
+        for (i, y) in dst.iter_mut().enumerate() {
+            let low = (block.low_bits[lo + i] >> nibble) & 15;
+            let high = (block.high_bits[hi + i] >> shift) & 3;
+            *y = scale * (i32::from(low | (high << 4)) - 32) as f32;
         }
     }
 }

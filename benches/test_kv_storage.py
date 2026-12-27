@@ -22,6 +22,18 @@ class KvStorageGateTests(unittest.TestCase):
     def test_complete_bounded_sample_passes(self):
         self.assertTrue(compare(self.rows, self.protocol)['passed'])
 
+    def test_only_expected_attention_coverage_may_differ(self):
+        for kind, group in self.rows.items():
+            for row in group:
+                count = (24*28 + 32*24) if kind == 'f32' else 2048
+                row['metrics']['cpu_execution'].update(effective_isa='Avx512',
+                    gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=count*28),
+                    gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
+        self.assertTrue(compare(self.rows, self.protocol)['passed'])
+        self.rows['f16'][1]['metrics']['cpu_execution']['gqa_prefill']['query_rows'] -= 4
+        with self.assertRaises(ValueError):
+            compare(self.rows, self.protocol)
+
     def test_missing_pair_rejected(self):
         self.rows['f16'].pop()
         with self.assertRaises(ValueError): compare(self.rows, self.protocol)
