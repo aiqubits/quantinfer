@@ -45,6 +45,7 @@ pub fn gqa_wide<T: KvElement>(
 
 #[cfg(target_arch = "x86_64")]
 mod x86 {
+    use super::super::head_first;
     use super::*;
     use std::arch::x86_64::*;
 
@@ -68,32 +69,37 @@ mod x86 {
         output: &mut [[f32; Q]],
         scores: &mut [[f32; WIDTH]],
     ) {
-        for (tile, (query, out)) in queries
-            .as_chunks::<ROWS>()
-            .0
-            .iter()
-            .zip(output.as_chunks_mut::<ROWS>().0)
-            .enumerate()
+        let tiles = queries.as_chunks::<ROWS>().0;
+        let outputs = output.as_chunks_mut::<ROWS>().0;
+        let span = if head_first::<T>(start + queries.len()) {
+            tiles.len().max(1)
+        } else {
+            1
+        };
+        for (batch, (queries, outputs)) in
+            tiles.chunks(span).zip(outputs.chunks_mut(span)).enumerate()
         {
-            let end = start + (tile + 1) * ROWS;
             for head in 0..8 {
                 let offset = head * DIM;
-                let mut q = [_mm512_setzero_ps(); DIM];
-                for (d, col) in q.iter_mut().enumerate() {
-                    *col = load(&std::array::from_fn(|i| {
-                        query[i / 2][offset * 2 + i % 2 * DIM + d]
-                    }));
+                for (index, (query, out)) in queries.iter().zip(outputs.iter_mut()).enumerate() {
+                    let end = start + (batch * span + index + 1) * ROWS;
+                    let mut q = [_mm512_setzero_ps(); DIM];
+                    for (d, col) in q.iter_mut().enumerate() {
+                        *col = load(&std::array::from_fn(|i| {
+                            query[i / 2][offset * 2 + i % 2 * DIM + d]
+                        }));
+                    }
+                    let scores = &mut scores[..end];
+                    let full = end / 4 * 4;
+                    for k in (0..full).step_by(4) {
+                        dot::<4, _>(&q, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
+                    }
+                    for k in full..end {
+                        dot::<1, _>(&q, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
+                    }
+                    normalize(scores);
+                    reduce_values(&values[..end], offset, scores, out);
                 }
-                let scores = &mut scores[..end];
-                let full = end / 4 * 4;
-                for k in (0..full).step_by(4) {
-                    dot::<4, _>(&q, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
-                }
-                for k in full..end {
-                    dot::<1, _>(&q, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
-                }
-                normalize(scores);
-                reduce_values(&values[..end], offset, scores, out);
             }
         }
     }
@@ -215,11 +221,11 @@ mod tests {
             return;
         }
         let q = data(16 * Q);
-        let keys = data(274 * KV);
-        let mut scores = vec![0.; 274 * 16];
+        let keys = data(1024 * KV);
+        let mut scores = vec![0.; 1024 * 16];
         let mut reference = vec![0.; q.len()];
         let mut output = vec![0.; q.len()];
-        for start in [0, 1, 6, 127, 257] {
+        for start in [0, 1, 6, 127, 257, 880, 881, 1008] {
             let mut values = keys.clone();
             values[(start + 15) * KV..].fill(f32::NAN);
             assert_eq!(

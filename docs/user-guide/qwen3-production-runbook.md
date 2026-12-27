@@ -436,6 +436,7 @@ Q4、并发 4、约 300 秒及 512-token 活跃流重载；不将其扩大为任
 
 在 CPU 上给 `quantinfer-cli generate` 或 `quantinfer-server` 添加
 `--kv-cache-dtype q8_0` 可试用有损 KV 压缩。默认缓存仍为 F32。
+该试验在三组短输入中超过数值误差上限，生产建议继续使用 F32。
 每个头独立分块，头维度必须为 32 的倍数，暂不支持与
 `--kv-page-tokens` 同用。权重量化与 KV 存储可独立选择。
 

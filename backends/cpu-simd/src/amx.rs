@@ -12,7 +12,9 @@ unsafe extern "C" {
     fn qi_amx_dot(a: *const i8, b: *const u8, out: *mut i32);
 }
 
-fn available() -> bool {
+/// Check hardware support and request Linux tile-state permission once
+/// on this thread. Workers must still check before executing instructions.
+pub fn amx_int8_available() -> bool {
     thread_local! {
         // SAFETY: this only checks CPUID and requests the Linux XSTATE
         // permission. It is compiled without an AMX target attribute.
@@ -23,7 +25,7 @@ fn available() -> bool {
 
 /// Decline before touching the result if hardware/OS support is missing.
 pub fn amx_panel(a: &[ActivationQ8], b: &[PackedQ4_0Block], out: &mut [f32]) -> bool {
-    if !valid(a, b, out) || !available() {
+    if !valid(a, b, out) || !amx_int8_available() {
         return false;
     }
     panel(a, b, out, |left, right, dst| {

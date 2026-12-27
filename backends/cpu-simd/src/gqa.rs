@@ -224,6 +224,15 @@ fn run_strided<T: KvElement, const STRIDE: usize>(
     Some(0)
 }
 
+// Once the visible K + V footprint exceeds about 7 MiB, finish
+// successive query tiles for one KV head before streaming another.
+// Below that threshold keep the original short-prefix traversal.
+#[cfg(target_arch = "x86_64")]
+fn head_first<T: KvElement>(end: usize) -> bool {
+    let bytes_per_token = 2 * T::ROW * size_of::<T>();
+    end > (7 * 1024 * 1024) / bytes_per_token.max(1)
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     use super::*;
@@ -250,45 +259,50 @@ mod x86 {
         output: &mut [[f32; Q]],
         scores: &mut [[f32; LANES]],
     ) {
-        for (index, (query, out)) in queries
-            .as_chunks::<ROWS>()
-            .0
-            .iter()
-            .zip(output.as_chunks_mut::<ROWS>().0)
-            .enumerate()
+        let tiles = queries.as_chunks::<ROWS>().0;
+        let outputs = output.as_chunks_mut::<ROWS>().0;
+        let span = if head_first::<T>(start + queries.len()) {
+            tiles.len().max(1)
+        } else {
+            1
+        };
+        for (batch, (queries, outputs)) in
+            tiles.chunks(span).zip(outputs.chunks_mut(span)).enumerate()
         {
-            let end = start + (index + 1) * ROWS;
             for head in 0..8 {
                 let offset = head * DIM;
-                let scores = &mut scores[..end];
-                let mut transposed = [_mm256_setzero_ps(); DIM];
-                for (d, column) in transposed.iter_mut().enumerate() {
-                    let row = std::array::from_fn(|lane| {
-                        query[lane / 2][offset * 2 + (lane % 2) * DIM + d]
-                    });
-                    *column = load(&row);
+                for (index, (query, out)) in queries.iter().zip(outputs.iter_mut()).enumerate() {
+                    let end = start + (batch * span + index + 1) * ROWS;
+                    let scores = &mut scores[..end];
+                    let mut transposed = [_mm256_setzero_ps(); DIM];
+                    for (d, column) in transposed.iter_mut().enumerate() {
+                        let row = std::array::from_fn(|lane| {
+                            query[lane / 2][offset * 2 + (lane % 2) * DIM + d]
+                        });
+                        *column = load(&row);
+                    }
+                    // Interleave four independent keys to hide add latency. Each
+                    // lane still accumulates dimensions 0..128 in the same order.
+                    let full = end / 4 * 4;
+                    for k in (0..full).step_by(4) {
+                        dot::<4, _, STRIDE>(
+                            &transposed,
+                            &keys[k..k + 4],
+                            offset,
+                            &mut scores[k..k + 4],
+                        );
+                    }
+                    for k in full..end {
+                        dot::<1, _, STRIDE>(
+                            &transposed,
+                            &keys[k..k + 1],
+                            offset,
+                            &mut scores[k..k + 1],
+                        );
+                    }
+                    let denominators = softmax(scores);
+                    weighted_sum(&values[..end], offset, scores, denominators, out);
                 }
-                // Interleave four independent keys to hide add latency. Each
-                // lane still accumulates dimensions 0..128 in the same order.
-                let full = end / 4 * 4;
-                for k in (0..full).step_by(4) {
-                    dot::<4, _, STRIDE>(
-                        &transposed,
-                        &keys[k..k + 4],
-                        offset,
-                        &mut scores[k..k + 4],
-                    );
-                }
-                for k in full..end {
-                    dot::<1, _, STRIDE>(
-                        &transposed,
-                        &keys[k..k + 1],
-                        offset,
-                        &mut scores[k..k + 1],
-                    );
-                }
-                let denominators = softmax(scores);
-                weighted_sum(&values[..end], offset, scores, denominators, out);
             }
         }
     }
@@ -376,6 +390,18 @@ mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn traversal_order_accounts_for_the_physical_cache_width() {
+        assert!(!head_first::<f32>(896));
+        assert!(head_first::<f32>(897));
+        assert!(!head_first::<half::f16>(1792));
+        assert!(head_first::<half::f16>(1793));
+        assert!(!head_first::<quantinfer_core::Q8_0Block>(3185));
+        assert!(head_first::<quantinfer_core::Q8_0Block>(3186));
+        assert!(head_first::<f32>(usize::MAX));
+    }
 
     #[test]
     fn gqa_rejects_incomplete_and_overflowing_views_before_dispatch() {

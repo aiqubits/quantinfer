@@ -56,6 +56,7 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
         (257, 17, true, KvStorage::F16, 16),
         (257, 13, false, KvStorage::Q8_0, 12),
         (257, 17, true, KvStorage::Q8_0, 16),
+        (3180, 9, true, KvStorage::Q8_0, 8),
         (511, 4, true, KvStorage::F32, 0),
         (511, 1, true, KvStorage::F32, 0),
     ] {

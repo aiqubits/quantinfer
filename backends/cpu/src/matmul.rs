@@ -265,9 +265,10 @@ impl CpuScalar {
     pub(crate) fn panel_kernel(&self) -> Option<quantinfer_backend_cpu_simd::PanelKernel> {
         use super::config::CpuIsa;
         use quantinfer_backend_cpu_simd::{PanelKernel, SimdIsa};
-        // The tile backend consumes output rows in its original order.
+        // Only a usable AMX backend needs the original output-row layout.
+        // A portable AMX build must retain VNNI panel grouping on other hosts.
         #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
-        if self.q8_dot.is_some() {
+        if self.q8_dot.is_some() && quantinfer_backend_cpu_simd::amx_int8_available() {
             return None;
         }
         let isa = match self.config.isa.effective() {
@@ -405,6 +406,7 @@ impl CpuScalar {
                     && rows.is_multiple_of(16)
                     && columns > 0
                     && columns.is_multiple_of(16)
+                    && quantinfer_backend_cpu_simd::amx_int8_available()
                 {
                     let elements = rows.checked_mul(columns).ok_or_else(|| {
                         KernelError::InvalidInput("matmul output size overflows usize".into())

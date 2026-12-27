@@ -1372,6 +1372,10 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
     let Ok(vnni) = cpu.with_q8_activations() else {
         return;
     };
+    #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+    let amx = quantinfer_backend_cpu_simd::amx_int8_available();
+    #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(vnni.supports_q4_panels(), !amx);
     for rows in [17, 32] {
         let (inner, cols) = (64, 64);
         let input = Tensor::from_f32(
@@ -1398,9 +1402,24 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
         let exact = cpu
             .matmul_q4_0_packed_output_rows(&input, &weights)
             .unwrap();
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        let before = CpuScalar::amx_panels();
         let approx = vnni
+            .with_threads(1)
             .matmul_q4_0_packed_output_rows(&input, &weights)
             .unwrap();
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        {
+            let expected_tiles = if amx && rows == 32 { 2 } else { 0 };
+            assert_eq!(CpuScalar::amx_panels().wrapping_sub(before), expected_tiles);
+            if !amx {
+                let panels = quantinfer_core::Q4OutputPanels::pack(&weights).unwrap();
+                let before = CpuScalar::ggml_panel_calls().1;
+                let projected = vnni.matmul_q4_panels(&input, &panels).unwrap();
+                assert_eq!(CpuScalar::ggml_panel_calls().1.wrapping_sub(before), 1);
+                assert_eq!(projected, approx);
+            }
+        }
         assert_ne!(exact, approx);
         assert_eq!(
             vnni.with_threads(2)

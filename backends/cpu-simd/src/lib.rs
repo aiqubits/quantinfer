@@ -5,7 +5,7 @@
 #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
 mod amx;
 #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
-pub use amx::amx_panel;
+pub use amx::{amx_int8_available, amx_panel};
 
 mod decode;
 pub use decode::GqaDecode;
