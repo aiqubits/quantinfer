@@ -54,5 +54,67 @@ class ServicePair(unittest.TestCase):
                 compare_paged(sample(0), report)
 
 
+class NumaServiceTests(unittest.TestCase):
+    def test_distinct_nodes_with_cpu_allow_list(self):
+        import tempfile
+        from pathlib import Path
+        from numa_service import placements
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for node, cpu in [(0, 1), (0, 2), (1, 3), (2, 2)]:
+                (root / f"node{node}/cpu{cpu}").mkdir(parents=True)
+            self.assertEqual(placements([0, 1], root, {2, 3}), {0: {2}, 1: {3}})
+            for plan in ([], [1], [0, 0], [0, 2], [0, 5], [0, -1]):
+                with self.assertRaises(ValueError):
+                    placements(plan, root, {2, 3})
+            with self.assertRaises(ValueError):
+                placements([0, 1], root, {2})
+
+    def test_thread_masks_and_mixed_page_sizes(self):
+        from pathlib import Path
+        from numa_service import snapshot, resident_kib
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for tid in [11, 12]:
+                (root / f"11/task/{tid}").mkdir(parents=True)
+            (root / "11/numa_maps").write_text(
+                "0 default N0=2 N1=2 kernelpagesize_kB=4\n1 default N0=1 kernelpagesize_kB=2048\n")
+            masks = {11: {2}, 12: {2, 3}}
+            result = snapshot(11, 0, {2, 3}, root, masks.get)
+            self.assertEqual(result["mapped_kib_by_node"], {0: 2056, 1: 8})
+            self.assertAlmostEqual(result["local_mapped_fraction"], 2056 / 2064)
+            for node, allowed in [(2, {2, 3}), (0, {2})]:
+                with self.assertRaises(ValueError):
+                    snapshot(11, node, allowed, root, masks.get)
+            def vanished(tid):
+                if tid == 12:
+                    raise ProcessLookupError
+                return masks[tid]
+            with self.assertRaises(ValueError):
+                snapshot(11, 0, {2, 3}, root, vanished)
+        for invalid in ["", "0 N0=42", "1 N1=-1 kernelpagesize_kB=4"]:
+            with self.assertRaises(ValueError):
+                resident_kib(invalid)
+
+    def test_concurrent_replicas_count_the_full_wall_interval(self):
+        import tempfile
+        from pathlib import Path
+        from numa_service import run_replicas
+        def run(root, placement):
+            node, cpus, barrier = placement
+            self.assertEqual(root.name, f"node-{node}")
+            self.assertEqual(cpus, {node})
+            barrier.wait(timeout=3)
+            return dict(numa=dict(start_monotonic=node, end_monotonic=node + 10), rounds=10)
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_replicas({0: {0}, 1: {1}}, Path(tmp), run)
+            self.assertEqual(result["overlap_seconds"], 9)
+            self.assertAlmostEqual(result["aggregate_delivered_tokens_per_second"], 500 / 11)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                run_replicas({0: {0}, 11: {11}}, Path(tmp), run)
+
+
 if __name__ == "__main__":
     unittest.main()

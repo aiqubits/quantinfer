@@ -17,6 +17,7 @@ import traceback
 import urllib.error
 import urllib.request
 
+import numa_service
 from http_smoke import request, server
 from qwen3_http_chat import metrics
 
@@ -107,14 +108,21 @@ def check_dispatch(state, page_tokens):
         raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")
 
 
-def soak(args, cases, expected, samples, page_tokens=0):
+def soak(args, cases, expected, samples, page_tokens=0, placement=None):
     rows, seen, completed = [], set(), 0
     streams = []
+    bind = ("--numa-node", str(placement[0])) if placement else ()
+    evidence = {}
     with server(args.server, "--model", f"qwen3={args.model}", "--max-requests", "4",
                 "--max-batch-sequences", "4", "--max-batch-tokens", "256",
                 "--requests-per-second", "10000", "--request-timeout-ms", "120000",
-                *page_options(page_tokens)) as (base, process, log):
+                *page_options(page_tokens), *bind) as (base, process, log):
         try:
+            if placement:
+                node, cpus, barrier = placement
+                evidence = {"node": node, "allowed_cpus": sorted(cpus),
+                            "startup": numa_service.snapshot(process.pid, node, cpus)}
+                barrier.wait()
             start = time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 while len(rows) < args.minimum_rounds or time.monotonic() - start < args.duration_seconds:
@@ -149,7 +157,11 @@ def soak(args, cases, expected, samples, page_tokens=0):
                     print(f"soak_round={len(rows)} requests={completed} rss_kib={rows[-1]['memory']['VmRSS']}", flush=True)
             assert state["quantinfer_batched_forward_steps_total"] > 0, state
             check_dispatch(state, page_tokens)
-            active_seconds = time.monotonic() - start
+            end = time.monotonic()
+            active_seconds = end - start
+            if placement:
+                evidence.update(start_monotonic=start, end_monotonic=end,
+                                loaded=numa_service.snapshot(process.pid, node, cpus))
         finally:
             (samples / "soak-server.log").write_text(log.read_text())
     warm = statistics.median(row["memory"]["VmRSS"] for row in rows[:5])
@@ -161,7 +173,8 @@ def soak(args, cases, expected, samples, page_tokens=0):
     for key in ("ttft_ms", "duration_ms", "tpot_ms"):
         values = sorted(sample[key] for sample in streams)
         latency[key] = {f"p{p}": values[math.ceil(len(values) * p / 100) - 1] for p in (50, 95, 99)}
-    return {"kv_page_tokens": page_tokens, "complete_streams": streams, "client_latency": latency, "seconds": active_seconds, "rounds": len(rows), "requests": completed,
+    return {**({"numa": evidence} if placement else {}),
+            "kv_page_tokens": page_tokens, "complete_streams": streams, "client_latency": latency, "seconds": active_seconds, "rounds": len(rows), "requests": completed,
             "disconnects": len(rows), "concurrency": 4, "samples": rows,
             "warm_rss_kib": warm, "final_rss_kib": final, "maximum_final_rss_kib": limit,
             "all_reservations_drained": True, "rss_gate_passed": True}
@@ -276,7 +289,16 @@ def main():
     parser.add_argument("--minimum-rounds", type=int, default=10)
     parser.add_argument("--kv-page-tokens", type=int, choices=[0, 16, 32, 64], default=0)
     parser.add_argument("--reload-tokens", type=int, default=512)
+    parser.add_argument("--numa-nodes", nargs="+", type=int,
+                        help="add concurrent bound service replicas on two or more Linux NUMA nodes")
     args = parser.parse_args()
+    if args.numa_nodes:
+        if platform.system() != "Linux":
+            parser.error("NUMA service probes require Linux")
+        try:
+            numa_plan = numa_service.placements(args.numa_nodes)
+        except ValueError as error:
+            parser.error(str(error))
     if not 1 <= args.duration_seconds <= 3600 or args.minimum_rounds < 10:
         parser.error("duration must be 1..3600 seconds and minimum-rounds at least 10")
     if not 128 <= args.reload_tokens <= 768:
@@ -313,6 +335,11 @@ def main():
         report["reload"] = reload_during_stream(args, cases["thinking"], cases["english"], expected[0], samples)
         if args.kv_page_tokens and not report["paged_comparison"]["passed"]:
             raise ValueError("paged service performance outside acceptance limits")
+        if args.numa_nodes:
+            report["numa_driver_sha256"] = digest(numa_service.__file__)
+            report["numa_diagnostic"] = numa_service.run_replicas(
+                numa_plan, samples, lambda root, placement: soak(
+                    args, chosen, expected, root, args.kv_page_tokens, placement))
         report["passed"] = True
         print("qwen3_service_soak_ok", flush=True)
     except Exception:
