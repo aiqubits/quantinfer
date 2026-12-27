@@ -2081,6 +2081,9 @@ dependencies = [
 [[package]]
 name = "quantinfer-backend-cpu-simd"
 version = "0.1.0"
+dependencies = [
+ "quantinfer-core",
+]
 
 [[package]]
 name = "quantinfer-backend-cuda"

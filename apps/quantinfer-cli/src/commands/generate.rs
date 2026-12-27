@@ -350,7 +350,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     if let Some(bytes) = &mut resident_weight_estimate_bytes {
         *bytes = bytes.saturating_sub(shared_lm_head_bytes);
     }
-    let cpu_execution = if profile && backend == Backend::Cpu {
+    let mut cpu_execution = if profile && backend == Backend::Cpu {
         Some(crate::backend::cpu_execution_report(
             &reader,
             crate::backend::resolve_cpu(&reader, manifest, inference_profile.as_ref(), threads)?,
@@ -420,6 +420,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut first_token_at = None;
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_tiles = cpu_execution
+        .as_ref()
+        .map(|_| quantinfer::cpu::CpuScalar::packed_q4_tile_count());
     let prefill_started = Instant::now();
     let mut logits = model
         .prefill_last(
@@ -429,6 +432,8 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
+    let prefill_tiles = before_tiles
+        .map(|start| quantinfer::cpu::CpuScalar::packed_q4_tile_count().wrapping_sub(start));
     if let (Some(trace), Some(span)) = (&mut phase_resources, prefill_span) {
         trace.end("prefill", span);
     }
@@ -455,6 +460,13 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let decode_elapsed = decode_started.elapsed();
     if let (Some(trace), Some(span)) = (&mut phase_resources, decode_span) {
         trace.end("decode_loop", span);
+    }
+    if let (Some(report), Some(tiles)) = (&mut cpu_execution, prefill_tiles) {
+        if tiles > 0 {
+            report["packed_q4_prefill"] = serde_json::json!({
+                "kernel": "q4_0_native_packed_4x32", "rows": 4, "columns": 32, "tiles": tiles
+            });
+        }
     }
     println!("prompt_tokens={prompt_tokens:?}");
     println!("generated_tokens={generated:?}");

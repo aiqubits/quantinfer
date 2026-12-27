@@ -35,7 +35,18 @@ fn quantized_block_dot<T: Copy>(
     products[0] * scale
 }
 
+thread_local! {
+    // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static Q4_TILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl CpuScalar {
+    /// Number of native packed Q4_0 SIMD 4x32 tiles completed on this caller
+    /// thread, including work delegated to the pool. Use deltas for profiling.
+    pub fn packed_q4_tile_count() -> u64 {
+        Q4_TILES.get()
+    }
+
     pub(crate) fn matmul_shared_transpose(
         &self,
         lhs: &[f32],
@@ -150,6 +161,11 @@ impl CpuScalar {
         };
         #[cfg(feature = "simd")]
         if let Some(kernel) = self.config.isa.quantized_add() {
+            if rows >= 4 && columns.is_multiple_of(32) && inner > 0 && columns > 0 {
+                if let Some(tile) = self.config.isa.packed_q4_rows() {
+                    return self.packed_q4_tiles(left, rhs, rows, kernel, tile);
+                }
+            }
             let output = self.matmul_rows_blocks(
                 left,
                 rows,
@@ -179,6 +195,57 @@ impl CpuScalar {
                 value,
             )?,
         )?)
+    }
+
+    #[cfg(feature = "simd")]
+    fn packed_q4_tiles(
+        &self,
+        left: &[f32],
+        rhs: &PackedQuantizedTensor4,
+        rows: usize,
+        kernel: quantinfer_backend_cpu_simd::QuantizedAdd,
+        tile: quantinfer_backend_cpu_simd::PackedQ4Rows,
+    ) -> Result<Tensor> {
+        // The caller validated the matrix and selected complete 32-column blocks.
+        let inner = rhs.shape().dims()[0];
+        let columns = rhs.shape().dims()[1];
+        let blocks = rhs.blocks();
+        let elements = rows.checked_mul(columns).ok_or_else(|| {
+            KernelError::InvalidInput("matmul output size overflows usize".into())
+        })?;
+        let mut output = vec![0.; elements];
+        let compute = |(group, result): (usize, &mut [f32])| {
+            let first = group * 4 * inner;
+            if result.len() == 4 * columns {
+                tile.apply(&left[first..first + 4 * inner], blocks, result);
+                return;
+            }
+            // The last one to three rows keep the single-row kernel.
+            for (row, result) in result.chunks_exact_mut(columns).enumerate() {
+                let input = &left[first + row * inner..first + (row + 1) * inner];
+                for (&factor, weights) in input.iter().zip(blocks.chunks_exact(columns / 32)) {
+                    for (dst, block) in result.as_chunks_mut::<32>().0.iter_mut().zip(weights) {
+                        kernel.q4(dst, factor, block.scale, &block.unpack_values());
+                    }
+                }
+            }
+        };
+        if self.effective_threads() > 1 && rows > 4 && elements.saturating_mul(inner) >= 32_768 {
+            self.worker_pool()?.install(|| {
+                output
+                    .par_chunks_mut(4 * columns)
+                    .enumerate()
+                    .for_each(compute)
+            });
+        } else {
+            output.chunks_mut(4 * columns).enumerate().for_each(compute);
+        }
+        Q4_TILES.set(
+            Q4_TILES
+                .get()
+                .wrapping_add(((rows / 4) * (columns / 32)) as u64),
+        );
+        Ok(Tensor::from_f32(vec![rows, columns], output)?)
     }
 
     pub(crate) fn matmul_rows_with<F>(
