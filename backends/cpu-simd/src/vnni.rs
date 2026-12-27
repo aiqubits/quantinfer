@@ -12,19 +12,7 @@ pub struct ActivationQ8 {
 
 impl ActivationQ8 {
     pub fn quantize(row: &[f32; 32]) -> Option<Self> {
-        if !row.iter().all(|x| x.is_finite()) {
-            return None;
-        }
-        let peak = row.iter().map(|x| x.abs()).fold(0., f32::max);
-        let scale = peak / 127.;
-        if peak != 0. && scale == 0. {
-            return None;
-        }
-        let bytes = if peak == 0. {
-            [0; 32]
-        } else {
-            row.map(|x| (x / scale).round().clamp(-127., 127.) as i8)
-        };
+        let (bytes, scale) = crate::activation::quantize(row)?;
         let correction = 8 * bytes.iter().map(|&x| i32::from(x)).sum::<i32>();
         Some(Self {
             bytes,

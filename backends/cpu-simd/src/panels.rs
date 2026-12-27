@@ -185,7 +185,7 @@ mod x86 {
 
     macro_rules! vnni {
         ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$seti:ident,
-         $shr:ident,$and:ident,$dot:ident,$cvt:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
+         $shr:ident,$and:ident,$dot:ident,$addi:ident,$cvt:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name(
                 _x: &[f32],
@@ -194,39 +194,64 @@ mod x86 {
                 dst: &mut [f32],
                 rows: usize,
             ) {
-                let columns = dst.len() / rows;
-                let blocks = a.len() / rows;
-                let mask = $seti(0x0f0f0f0f);
-                for (group, weights) in panels.chunks_exact(blocks).enumerate() {
-                    for lane in (0..16).step_by($width) {
-                        let mut sums = [$set(0.); 4];
-                        for (k, w) in weights.iter().enumerate() {
-                            // SAFETY: each load spans 8 or 16 complete output lanes.
-                            let scale = unsafe { $loadf(w.scales.as_ptr().add(lane)) };
-                            let codes = w.groups.each_ref().map(|g| {
-                                let word = unsafe { $load(g.as_ptr().add(lane * 4).cast()) };
-                                ($and(word, mask), $and($shr::<4>(word), mask))
-                            });
-                            for (r, sum) in sums[..rows].iter_mut().enumerate() {
-                                let x = &a[r * blocks + k];
-                                let words = x.bytes.as_chunks::<4>().0;
-                                let broadcast =
-                                    |i: usize| $seti(i32::from_le_bytes(words[i].map(|v| v as u8)));
-                                let mut acc = $seti(-x.correction);
-                                for (g, &(low, high)) in codes.iter().enumerate() {
-                                    acc = $dot(acc, low, broadcast(g));
-                                    acc = $dot(acc, high, broadcast(g + 4));
+                #[target_feature(enable=$isa)]
+                fn tile<const M: usize>(a: &[ActivationQ8], panels: &[Q4Panel], dst: &mut [f32]) {
+                    let columns = dst.len() / M;
+                    let blocks = a.len() / M;
+                    let mask = $seti(0x0f0f0f0f);
+                    for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+                        for lane in (0..16).step_by($width) {
+                            let mut sums = [$set(0.); M];
+                            for (k, w) in weights.iter().enumerate() {
+                                // SAFETY: each load spans 8 or 16 complete output lanes.
+                                let scale = unsafe { $loadf(w.scales.as_ptr().add(lane)) };
+                                let codes = w.groups.each_ref().map(|g| {
+                                    let word = unsafe { $load(g.as_ptr().add(lane * 4).cast()) };
+                                    ($and(word, mask), $and($shr::<4>(word), mask))
+                                });
+                                for (r, sum) in sums.iter_mut().enumerate() {
+                                    let x = &a[r * blocks + k];
+                                    let words = x.bytes.as_chunks::<4>().0;
+                                    let broadcast = |i: usize| {
+                                        $seti(i32::from_le_bytes(words[i].map(|v| v as u8)))
+                                    };
+                                    let mut acc = $seti(-x.correction);
+                                    if M == 1 {
+                                        // Two independent integer chains for single-token decode.
+                                        // Both stay within 32 * 127 * (15 + 8) before conversion.
+                                        let mut upper = $seti(0);
+                                        for (g, &(low, high)) in codes.iter().enumerate() {
+                                            acc = $dot(acc, low, broadcast(g));
+                                            upper = $dot(upper, high, broadcast(g + 4));
+                                        }
+                                        acc = $addi(acc, upper);
+                                    } else {
+                                        for (g, &(low, high)) in codes.iter().enumerate() {
+                                            acc = $dot(acc, low, broadcast(g));
+                                            acc = $dot(acc, high, broadcast(g + 4));
+                                        }
+                                    }
+                                    *sum = $add(*sum, $mul($cvt(acc), $mul(scale, $set(x.scale))));
                                 }
-                                *sum = $add(*sum, $mul($cvt(acc), $mul(scale, $set(x.scale))));
+                            }
+                            for (r, &sum) in sums.iter().enumerate() {
+                                // SAFETY: complete row and complete output panel.
+                                unsafe {
+                                    $store(
+                                        dst.as_mut_ptr().add(r * columns + group * 16 + lane),
+                                        sum,
+                                    )
+                                };
                             }
                         }
-                        for (r, &sum) in sums[..rows].iter().enumerate() {
-                            // SAFETY: complete row and complete output panel.
-                            unsafe {
-                                $store(dst.as_mut_ptr().add(r * columns + group * 16 + lane), sum)
-                            };
-                        }
                     }
+                }
+                match rows {
+                    1 => tile::<1>(a, panels, dst),
+                    2 => tile::<2>(a, panels, dst),
+                    3 => tile::<3>(a, panels, dst),
+                    4 => tile::<4>(a, panels, dst),
+                    _ => unreachable!(),
                 }
             }
         };
@@ -241,6 +266,7 @@ mod x86 {
         _mm256_srli_epi32,
         _mm256_and_si256,
         _mm256_dpbusd_avx_epi32,
+        _mm256_add_epi32,
         _mm256_cvtepi32_ps,
         _mm256_mul_ps,
         _mm256_add_ps,
@@ -257,6 +283,7 @@ mod x86 {
         _mm512_srli_epi32,
         _mm512_and_si512,
         _mm512_dpbusd_epi32,
+        _mm512_add_epi32,
         _mm512_cvtepi32_ps,
         _mm512_mul_ps,
         _mm512_add_ps,
@@ -268,6 +295,62 @@ mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vnni_tiles_match_signed_scalar_products_and_block_order() {
+        let panels: Vec<_> = (0..6)
+            .map(|p| Q4Panel {
+                groups: std::array::from_fn(|g| {
+                    std::array::from_fn(|i| (i * 23 + g * 71 + p * 53) as u8)
+                }),
+                scales: std::array::from_fn(|i| ((p * 16 + i) as f32 - 45.) / 53.),
+            })
+            .collect();
+        let x: Vec<_> = (0..12 * 32)
+            .map(|i| match i / 32 {
+                0 => -127.,
+                1 => 127.,
+                2 => 0.,
+                _ => (i * 11 % 253) as f32 - 126.,
+            })
+            .collect();
+        let input: Vec<_> = x
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .map(|v| ActivationQ8::quantize(v).unwrap())
+            .collect();
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = PanelKernel::select(isa, true) else {
+                continue;
+            };
+            for rows in 1..=4 {
+                let mut out = vec![f32::NAN; rows * 32];
+                kernel.apply(&x[..rows * 96], &input[..rows * 3], &panels, &mut out, rows);
+                for (i, value) in out.iter().enumerate() {
+                    let mut expected = 0.;
+                    for k in 0..3 {
+                        let act = &input[i / 32 * 3 + k];
+                        let w = &panels[i % 32 / 16 * 3 + k];
+                        let lane = i % 16;
+                        let dot: i32 = (0..32)
+                            .map(|d| {
+                                let byte = w.groups[d % 16 / 4][lane * 4 + d % 4];
+                                let code = if d < 16 { byte & 15 } else { byte >> 4 };
+                                (i32::from(code) - 8) * i32::from(act.bytes[d])
+                            })
+                            .sum();
+                        expected += dot as f32 * (w.scales[lane] * act.scale);
+                    }
+                    assert_eq!(
+                        expected.to_bits(),
+                        value.to_bits(),
+                        "{isa:?} row count {rows}, index {i}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn strict_nibbles_match_integer_subtraction_at_every_offset_and_tile_height() {

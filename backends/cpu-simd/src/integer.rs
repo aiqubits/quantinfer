@@ -13,19 +13,7 @@ pub struct ActivationQ8K {
 
 impl ActivationQ8K {
     pub fn quantize(x: &[f32; 256]) -> Option<Self> {
-        if !x.iter().all(|v| v.is_finite()) {
-            return None;
-        }
-        let peak = x.iter().map(|v| v.abs()).fold(0., f32::max);
-        let scale = peak / 127.;
-        if peak != 0. && scale == 0. {
-            return None;
-        }
-        let bytes = if peak == 0. {
-            [0; 256]
-        } else {
-            x.map(|v| (v / scale).round().clamp(-127., 127.) as i8)
-        };
+        let (bytes, scale) = crate::activation::quantize(x)?;
         let sums = std::array::from_fn(|i| {
             bytes[i * 16..i * 16 + 16]
                 .iter()

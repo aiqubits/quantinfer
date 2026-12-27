@@ -16,6 +16,7 @@ pub use gqa::{gqa_prefill_16x8x128, gqa_wide, gqa_with_buffer, gqa_with_scores, 
 mod float_tiles;
 pub use float_tiles::FloatTile;
 
+mod activation;
 mod integer;
 pub use integer::{ActivationQ8K, IntegerDot};
 
