@@ -11,6 +11,8 @@ const BLOCK: usize = 64;
 /// AVX-512F F32 prefill for 16 query heads sharing 8 KV heads, width 128.
 /// Uses FMA and different rounding from the ordered kernel. Returns the
 /// number of complete query rows and never modifies an unprocessed suffix.
+/// With at least 32 complete rows and 512 visible keys the grouped path uses
+/// about 197 KiB of fixed tile and KV arrays per worker on the stack.
 pub fn gqa_online(
     queries: &[f32],
     keys: &[f32],
@@ -85,9 +87,9 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx512f")]
-    fn dots<const N: usize>(
+    fn dots<const N: usize, const STRIDE: usize>(
         q: &[__m512; DIM],
-        keys: &[[f32; KV]],
+        keys: &[[f32; STRIDE]],
         offset: usize,
         dst: &mut [__m512],
     ) {
@@ -109,9 +111,9 @@ mod x86 {
     // The last seven keys have a triangular mask. Do not multiply masked
     // values by zero as that would leak NaNs from later positions.
     #[target_feature(enable = "avx512f")]
-    fn weighted(
+    fn weighted<const STRIDE: usize>(
         sums: &mut [__m512; DIM],
-        v: &[[f32; KV]],
+        v: &[[f32; STRIDE]],
         offset: usize,
         scores: &[__m512],
         rescale: __m512,
@@ -139,6 +141,98 @@ mod x86 {
         }
     }
 
+    #[derive(Clone, Copy)]
+    struct Tile {
+        q: [__m512; DIM],
+        sums: [__m512; DIM],
+        peak: __m512,
+        denom: __m512,
+    }
+
+    impl Tile {
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        fn empty() -> Self {
+            Self {
+                q: [_mm512_setzero_ps(); DIM],
+                sums: [_mm512_setzero_ps(); DIM],
+                peak: _mm512_set1_ps(f32::MIN),
+                denom: _mm512_setzero_ps(),
+            }
+        }
+
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        fn load_query(&mut self, queries: &[[f32; Q]; ROWS], offset: usize) {
+            for (d, col) in self.q.iter_mut().enumerate() {
+                *col = load(&std::array::from_fn(|i| {
+                    queries[i / 2][offset * 2 + i % 2 * DIM + d]
+                }));
+            }
+        }
+
+        // Process exactly the visible prefix of a shared block. k is the
+        // absolute position of its first key, end is this tile's causal end.
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        fn advance<const STRIDE: usize>(
+            &mut self,
+            keys: &[[f32; STRIDE]],
+            values: &[[f32; STRIDE]],
+            offset: usize,
+            k: usize,
+            end: usize,
+            buf: &mut [__m512; BLOCK],
+        ) {
+            let shared = end - (ROWS - 1);
+            let n = (end - k).min(BLOCK);
+            let scores = &mut buf[..n];
+            let aligned = n / 8 * 8;
+            for j in (0..aligned).step_by(8) {
+                dots::<8, STRIDE>(&self.q, &keys[j..j + 8], offset, &mut scores[j..j + 8]);
+            }
+            for j in aligned..n {
+                dots::<1, STRIDE>(&self.q, &keys[j..j + 1], offset, &mut scores[j..j + 1]);
+            }
+            let full = shared.saturating_sub(k).min(n);
+            let masked = k.saturating_sub(shared);
+            for (i, score) in scores[full..].iter_mut().enumerate() {
+                let mask = u16::MAX << ((masked + i + 1) * 2);
+                *score = _mm512_mask_mov_ps(_mm512_set1_ps(f32::NEG_INFINITY), mask, *score);
+            }
+            let old = self.peak;
+            for &score in scores.iter() {
+                self.peak = _mm512_max_ps(score, self.peak);
+            }
+            let rescale = exp_neg(_mm512_sub_ps(old, self.peak));
+            self.denom = _mm512_mul_ps(self.denom, rescale);
+            for score in scores.iter_mut() {
+                *score = exp_neg(_mm512_sub_ps(*score, self.peak));
+                self.denom = _mm512_add_ps(self.denom, *score);
+            }
+            weighted(
+                &mut self.sums,
+                &values[..n],
+                offset,
+                scores,
+                rescale,
+                full,
+                masked,
+            );
+        }
+
+        #[target_feature(enable = "avx512f")]
+        #[inline]
+        fn store(&self, out: &mut [[f32; Q]; ROWS], offset: usize) {
+            for (d, sum) in self.sums.iter().copied().enumerate() {
+                let column = lanes(_mm512_div_ps(sum, self.denom));
+                for (i, v) in column.into_iter().enumerate() {
+                    out[i / 2][offset * 2 + i % 2 * DIM + d] = v;
+                }
+            }
+        }
+    }
+
     #[target_feature(enable = "avx512f")]
     pub(super) fn run(
         queries: &[[f32; Q]],
@@ -149,63 +243,73 @@ mod x86 {
     ) {
         let tiles = queries.as_chunks::<ROWS>().0;
         let outputs = output.as_chunks_mut::<ROWS>().0;
+
+        if tiles.len() >= 4 && start + tiles.len() * ROWS >= 512 {
+            grouped(queries, keys, values, start, output);
+            return;
+        }
         for head in 0..8 {
             let offset = head * DIM;
-            for (tile, (queries, out)) in tiles.iter().zip(outputs.iter_mut()).enumerate() {
-                let end = start + (tile + 1) * ROWS;
-                let shared = end - (ROWS - 1);
-                let mut q = [_mm512_setzero_ps(); DIM];
-                for (d, col) in q.iter_mut().enumerate() {
-                    *col = load(&std::array::from_fn(|i| {
-                        queries[i / 2][offset * 2 + i % 2 * DIM + d]
-                    }));
-                }
-                let mut sums = [_mm512_setzero_ps(); DIM];
-                let mut peak = _mm512_set1_ps(f32::MIN);
-                let mut denom = _mm512_setzero_ps();
+            for (i, (queries, out)) in tiles.iter().zip(outputs.iter_mut()).enumerate() {
+                let end = start + (i + 1) * ROWS;
+                let mut tile = Tile::empty();
+                tile.load_query(queries, offset);
                 let mut buf = [_mm512_setzero_ps(); BLOCK];
                 for k in (0..end).step_by(BLOCK) {
-                    let n = (end - k).min(BLOCK);
-                    let scores = &mut buf[..n];
-                    let aligned = n / 8 * 8;
-                    for j in (0..aligned).step_by(8) {
-                        dots::<8>(&q, &keys[k + j..k + j + 8], offset, &mut scores[j..j + 8]);
-                    }
-                    for j in aligned..n {
-                        dots::<1>(&q, &keys[k + j..k + j + 1], offset, &mut scores[j..j + 1]);
-                    }
-                    let full = shared.saturating_sub(k).min(n);
-                    let masked = k.saturating_sub(shared);
-                    for (i, score) in scores[full..].iter_mut().enumerate() {
-                        let mask = u16::MAX << ((masked + i + 1) * 2);
-                        *score =
-                            _mm512_mask_mov_ps(_mm512_set1_ps(f32::NEG_INFINITY), mask, *score);
-                    }
-                    let old = peak;
-                    for &score in scores.iter() {
-                        peak = _mm512_max_ps(score, peak);
-                    }
-                    let rescale = exp_neg(_mm512_sub_ps(old, peak));
-                    denom = _mm512_mul_ps(denom, rescale);
-                    for score in scores.iter_mut() {
-                        *score = exp_neg(_mm512_sub_ps(*score, peak));
-                        denom = _mm512_add_ps(denom, *score);
-                    }
-                    weighted(
-                        &mut sums,
-                        &values[k..k + n],
-                        offset,
-                        scores,
-                        rescale,
-                        full,
-                        masked,
-                    );
+                    tile.advance(&keys[k..], &values[k..], offset, k, end, &mut buf);
                 }
-                for (d, sum) in sums.into_iter().enumerate() {
-                    let column = lanes(_mm512_div_ps(sum, denom));
-                    for (i, v) in column.into_iter().enumerate() {
-                        out[i / 2][offset * 2 + i % 2 * DIM + d] = v;
+                tile.store(out, offset);
+            }
+        }
+    }
+
+    // Pack one KV head at a time to avoid repeated 4096-byte strides.
+    // Bound the stack independently of context length and keep the larger
+    // workspace off the short prompt path.
+    #[inline(never)]
+    #[target_feature(enable = "avx512f")]
+    fn grouped(
+        queries: &[[f32; Q]],
+        keys: &[[f32; KV]],
+        values: &[[f32; KV]],
+        start: usize,
+        output: &mut [[f32; Q]],
+    ) {
+        let tiles = queries.as_chunks::<ROWS>().0;
+        let outputs = output.as_chunks_mut::<ROWS>().0;
+
+        const GROUP: usize = 8;
+        let mut kbuf = [[0.; DIM]; BLOCK];
+        let mut vbuf = [[0.; DIM]; BLOCK];
+        let mut buf = [_mm512_setzero_ps(); BLOCK];
+        for head in 0..8 {
+            let offset = head * DIM;
+            for (g, (queries, outputs)) in tiles
+                .chunks(GROUP)
+                .zip(outputs.chunks_mut(GROUP))
+                .enumerate()
+            {
+                let start = start + g * ROWS * GROUP;
+                let last = start + queries.len() * ROWS;
+                let mut states = [Tile::empty(); GROUP];
+                let states = &mut states[..queries.len()];
+                for (tile, q) in states.iter_mut().zip(queries) {
+                    tile.load_query(q, offset);
+                }
+                for k in (0..last).step_by(BLOCK) {
+                    for i in 0..(last - k).min(BLOCK) {
+                        kbuf[i].copy_from_slice(&keys[k + i][offset..offset + DIM]);
+                        vbuf[i].copy_from_slice(&values[k + i][offset..offset + DIM]);
                     }
+                    for (i, tile) in states.iter_mut().enumerate() {
+                        let end = start + (i + 1) * ROWS;
+                        if k < end {
+                            tile.advance(&kbuf, &vbuf, 0, k, end, &mut buf);
+                        }
+                    }
+                }
+                for (tile, out) in states.iter().zip(outputs) {
+                    tile.store(out, offset);
                 }
             }
         }
@@ -299,6 +403,61 @@ mod tests {
                 assert!(actual[Q * visible..].iter().all(|x| x.is_nan()));
             }
         }
+    }
+
+    #[test]
+    fn grouped_online_matches_independent_tiles_including_partial_groups() {
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        let q = data(136 * Q, 44);
+        let k = data(800 * KV, 61);
+        let v = data(800 * KV, 27);
+        // Shared blocks can straddle both causal edges and tile-group edges.
+        for (start, rows) in [(480, 32), (481, 39), (455, 73), (500, 119), (577, 135)] {
+            let mut expected = vec![-2.; rows * Q];
+            let mut actual = expected.clone();
+            for (i, dst) in expected
+                .as_chunks_mut::<{ ROWS * Q }>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let first = i * ROWS;
+                assert_eq!(
+                    gqa_online(
+                        &q[first * Q..(first + ROWS) * Q],
+                        &k,
+                        &v,
+                        start + first,
+                        dst
+                    ),
+                    Some(ROWS)
+                );
+            }
+            assert_eq!(
+                gqa_online(&q[..rows * Q], &k, &v, start, &mut actual),
+                Some(rows / ROWS * ROWS)
+            );
+            assert!(actual
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
+        }
+        let mut k = k;
+        let mut v = v;
+        let mut expected = vec![0.; 64 * Q];
+        let mut actual = expected.clone();
+        assert_eq!(
+            gqa_online(&q[..64 * Q], &k, &v, 479, &mut expected),
+            Some(64)
+        );
+        // Poison the first future row in the middle of a shared block.
+        k[(479 + 43) * KV..].fill(f32::NAN);
+        v[(479 + 43) * KV..].fill(f32::NAN);
+        assert_eq!(gqa_online(&q[..64 * Q], &k, &v, 479, &mut actual), Some(64));
+        assert_eq!(actual[..43 * Q], expected[..43 * Q]);
+        assert!(actual[43 * Q..].iter().all(|x| x.is_nan()));
     }
 
     #[test]

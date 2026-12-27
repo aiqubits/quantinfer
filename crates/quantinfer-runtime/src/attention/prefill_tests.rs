@@ -899,7 +899,9 @@ fn online_prefill_keeps_tail_strict_and_needs_no_score_workspace_for_complete_ti
 fn long_online_prefill_4k_to_32k() {
     let cpu = backend(CpuIsa::Avx512, true).with_threads(2);
     let online = cpu.with_online_attention().unwrap();
-    let q = tensor(16, 16, 23);
+    // Exercise the grouped kernel on both workers.
+    const ROWS: usize = 128;
+    let q = tensor(ROWS, 16, 23);
     let k = tensor(32768, 8, 46);
     let v = tensor(32768, 8, 136);
     for end in [4096, 8192, 16384, 32768] {
@@ -910,9 +912,9 @@ fn long_online_prefill_4k_to_32k() {
             query_heads: 16,
             key_value_heads: 8,
             head_dim: 128,
-            start_position: end - 16,
+            start_position: end - ROWS,
         };
-        let mut output = vec![0.; 16 * 2048];
+        let mut output = vec![0.; ROWS * 2048];
         let mut reference = output.clone();
         let mut scores = Vec::new();
         let before = CpuScalar::gqa_online_rows();
@@ -920,14 +922,17 @@ fn long_online_prefill_4k_to_32k() {
             online
                 .gqa_prefill_with_scratch(input(), &mut output, &mut scores)
                 .unwrap(),
-            16
+            ROWS
         );
-        assert_eq!(CpuScalar::gqa_online_rows().wrapping_sub(before), 16);
+        assert_eq!(
+            CpuScalar::gqa_online_rows().wrapping_sub(before),
+            ROWS as u64
+        );
         assert_eq!(scores.capacity(), 0);
         assert_eq!(
             cpu.gqa_prefill_with_scratch(input(), &mut reference, &mut scores)
                 .unwrap(),
-            16
+            ROWS
         );
         let mut max = 0f32;
         for (&a, &b) in output.iter().zip(&reference) {
