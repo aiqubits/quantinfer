@@ -22,6 +22,10 @@ on:
         type: choice
         options: [q4_0, q8_0, q4_k, q5_k, q6_k, f32]
         default: q4_0
+      service_only:
+        description: Run five HTTP service pairs for strict Q4_0, excluding CLI timings
+        type: boolean
+        default: false
       vnni_quality_run:
         description: Optional passing calibrated Q4 VNNI quality run on this exact main commit
         type: string
@@ -45,6 +49,7 @@ jobs:
       QUALITY_RUN: ${{ inputs.paired_quality && github.run_id || inputs.vnni_quality_run }}
       INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' || false }}
       DTYPE: ${{ inputs.dtype }}
+      SERVICE: ${{ inputs.service_only || false }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -96,14 +101,28 @@ jobs:
             python3 benches/paired_quality.py --check-host
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
           fi
+      - name: Validate service protocol
+        if: inputs.service_only
+        run: |
+          set -euo pipefail
+          [[ "$DTYPE" == q4_0 && -z "$QUALITY_RUN" ]]
+          python3 -m unittest discover -s benches -p test_llama_service.py
       - name: Build both CPU executables
         run: |
           set -euo pipefail
           src=vendor/llama.cpp
           out="$RUNNER_TEMP/llama"
+          tools=OFF
+          if [[ "$SERVICE" == true ]]; then tools=ON; fi
           cmake -S "$src" -B "$out" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON \
             -DGGML_CUDA=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF \
-            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_BUILD_TOOLS=OFF
+            -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_BUILD_TOOLS="$tools" \
+            -DLLAMA_BUILD_SERVER="$tools" -DLLAMA_OPENSSL=OFF
+          if [[ "$SERVICE" == true ]]; then
+            cmake --build "$out" --target llama-server --parallel 2
+            cargo build --release --locked -p quantinfer-server -p quantinfer-convert --features quantinfer-server/cpu-simd
+            exit 0
+          fi
           cmake --build "$out" --target llama --parallel 2
           c++ -O3 -std=c++17 -Wall -Wextra -Werror -I"$src/include" -I"$src/ggml/include" \
             benches/llama_cpu_probe.cpp -L"$out/bin" -Wl,-rpath,"$out/bin" -lllama -o "$out/probe"
@@ -139,6 +158,11 @@ jobs:
           fi
           "${convert[@]}" --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
             "${extra[@]}" --output model.gguf
+          if [[ "$SERVICE" == true ]]; then
+            python3 benches/llama_service.py --model model.gguf --llama "$RUNNER_TEMP/llama/bin/llama-server" \
+              --quantinfer target/release/quantinfer-server --output results
+            exit 0
+          fi
           if [[ "$ACCEPT" == true ]]; then options+=(--accept); fi
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           python3 benches/llama_compare.py "${options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \
@@ -146,7 +170,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: ${{ inputs.paired_quality && format('qwen3-llama-cpu-{0}-paired', inputs.dtype) || 'qwen3-llama-cpu' }}
+          name: ${{ inputs.service_only && 'qwen3-llama-service' || inputs.paired_quality && format('qwen3-llama-cpu-{0}-paired', inputs.dtype) || 'qwen3-llama-cpu' }}
           path: |
             qwen3.sha256
             results/

@@ -1,0 +1,283 @@
+"""Single-core HTTP comparison on the pinned Q4_0 GGUF, with no prompt reuse."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, ExitStack
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import socket
+import subprocess
+import threading
+import time
+
+from llama_compare import FIXTURE, LLAMA
+from workload import cpu_counters, digest, host_report, physical_cpus, steal_fraction
+
+COUNT = 8
+REQUESTS = 4
+PAIRS = 5
+NAMES = ("llama", "quantinfer")
+
+
+def command(name, binary, model, port):
+    if name == "llama":
+        return [binary, "--model", model, "--host", "127.0.0.1", "--port", str(port),
+                "--threads", "1", "--threads-batch", "1", "--n-gpu-layers", "0",
+                "--parallel", "4", "--ctx-size", "2048", "--load-mode", "none",
+                "--cache-type-k", "f32", "--cache-type-v", "f32",
+                "--batch-size", "128", "--ubatch-size", "128", "--cont-batching",
+                "--no-cache-prompt", "--cache-ram", "0", "--no-webui"]
+    return [binary, "--model", f"qwen3={model}", "--bind", f"127.0.0.1:{port}",
+            "--context-length", "512", "--kv-cache-dtype", "f32", "--max-requests", "4",
+            "--max-batch-sequences", "4", "--max-batch-tokens", "128",
+            "--requests-per-second", "10000", "--request-timeout-ms", "180000"]
+
+
+def check_affinity(process, cpu):
+    if process.poll() is not None:
+        raise RuntimeError("service exited during the comparison")
+    workers = 0
+    for thread in Path(f"/proc/{process.pid}/task").iterdir():
+        try:
+            mask = os.sched_getaffinity(int(thread.name))
+        except ProcessLookupError:
+            continue
+        if mask != {cpu}:
+            raise ValueError(f"service worker escaped CPU {cpu}: {mask}")
+        workers += 1
+    if not workers:
+        raise ValueError("no service CPU placement evidence")
+    return workers
+
+
+@contextmanager
+def launch(args, name, cpu):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    cmd = command(name, getattr(args, name), args.model, port)
+    path = "/health" if name == "llama" else "/healthz"
+    with (args.output / f"{name}.log").open("w") as log:
+        process = subprocess.Popen(["taskset", "-c", str(cpu), *cmd], stdout=log, stderr=log)
+    try:
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline and process.poll() is None:
+            client = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            try:
+                client.request("GET", path)
+                response = client.getresponse()
+                if response.status == 200 and json.loads(response.read())["status"] == "ok":
+                    break
+            except (OSError, http.client.HTTPException):
+                pass
+            finally:
+                client.close()
+            time.sleep(.1)
+        else:
+            raise RuntimeError(f"{name} did not start, inspect {name}.log")
+        check_affinity(process, cpu)
+        yield port, process
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise
+
+
+def payload(name, prompt):
+    if name == "llama":
+        return "/completion", dict(prompt=prompt, stream=True, temperature=0, n_predict=COUNT,
+                                    cache_prompt=False, return_tokens=True, ignore_eos=True)
+    return "/v1/generate", dict(model="qwen3", tokens=prompt, max_new_tokens=COUNT,
+                                temperature=0, stream=True, ignore_eos=True)
+
+
+def consume(name, lines, prompt_length):
+    tokens, arrivals = [], []
+    done = False
+    request_id = None
+    for elapsed, line in lines:
+        if not line.startswith(b"data:"):
+            continue
+        event = json.loads(line[5:])
+        if "error" in event or done:
+            raise ValueError(f"{name} stream error or data after finish")
+        if name == "llama":
+            ids = event["tokens"]
+            done = event["stop"]
+            if done:
+                # tokens_cached also counts newly decoded tokens in this revision.
+                timing = event["timings"]
+                if (event["tokens_evaluated"] != prompt_length or event["tokens_predicted"] != COUNT
+                        or event["truncated"] or event["stop_type"] != "limit"
+                        or timing["cache_n"] != 0 or timing["prompt_n"] != prompt_length):
+                    raise ValueError("reference prompt reused, truncated or changed")
+        else:
+            if request_id is not None and request_id != event["request_id"]:
+                raise ValueError("mixed stream identities")
+            request_id = event["request_id"]
+            ids = [event["token_id"]] if "token_id" in event else []
+            if event["finish_reason"] not in (None, "length"):
+                raise ValueError("unexpected QuantInfer termination")
+            done = event["finish_reason"] == "length"
+        if not isinstance(ids, list) or len(ids) > 1:
+            raise ValueError("expected single-token SSE events")
+        if ids:
+            if type(ids[0]) is not int or ids[0] < 0 or not math.isfinite(elapsed) or elapsed <= 0:
+                raise ValueError("invalid streamed token or timestamp")
+            tokens.extend(ids)
+            arrivals.append(elapsed)
+    if (not done or len(tokens) != COUNT or arrivals != sorted(arrivals)
+            or arrivals[-1] <= arrivals[0]):
+        raise ValueError(f"incomplete or untimed {name} stream")
+    return {"tokens": tokens, "arrival_ms": arrivals, "ttft_ms": arrivals[0],
+            "tpot_ms": (arrivals[-1] - arrivals[0]) / (COUNT - 1)}
+
+
+def stream(name, port, prompt, ready):
+    url, fields = payload(name, prompt)
+    body = json.dumps(fields).encode()
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=240)
+    try:
+        ready.wait(timeout=30)
+        started = time.perf_counter()
+        client.request("POST", url, body, {"Content-Type": "application/json"})
+        response = client.getresponse()
+        if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
+            raise ValueError(f"{name} failed to stream: {response.status} {response.read(512)!r}")
+        lines = (((time.perf_counter() - started) * 1000, line) for line in response)
+        return consume(name, lines, len(prompt))
+    finally:
+        client.close()
+
+
+def counters(port):
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    try:
+        client.request("GET", "/metrics")
+        response = client.getresponse()
+        if response.status != 200:
+            raise RuntimeError("cannot verify QuantInfer batching")
+        return {key.removeprefix("quantinfer_"): int(value)
+                for key, value in (line.split() for line in response.read().decode().splitlines())}
+    finally:
+        client.close()
+
+
+def check_counts(before, after, concurrency):
+    delta = {k: after[k] - v for k, v in before.items()}
+    if (delta["requests_total"] != REQUESTS or delta["requests_finished_total"] != REQUESTS
+            or delta["requests_rejected_total"] or delta["generated_tokens_total"] != COUNT * REQUESTS
+            or delta["batched_forward_steps_total"] < 0
+            or (delta["batched_forward_steps_total"] > 0) != (concurrency > 1)):
+        raise ValueError(f"unexpected completion or batching counters {delta}")
+    return delta
+
+
+def measure(pool, name, service, prompt, concurrency, cpu):
+    port, process = service
+    workers = check_affinity(process, cpu)
+    initial = counters(port) if name == "quantinfer" else None
+    streams = []
+    before = cpu_counters([cpu])
+    start = time.perf_counter()
+    for _ in range(REQUESTS // concurrency):
+        ready = threading.Barrier(concurrency)
+        tasks = [pool.submit(stream, name, port, prompt, ready) for _ in range(concurrency)]
+        streams.extend(task.result() for task in tasks)
+    seconds = time.perf_counter() - start
+    steal = steal_fraction(before, cpu_counters([cpu]))
+    metrics = check_counts(initial, counters(port), concurrency) if initial is not None else None
+    return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
+                workers_after=check_affinity(process, cpu))
+
+
+def assess(samples):
+    if set(samples) != set(NAMES):
+        raise ValueError("both services are required")
+    summary, failures = {}, []
+    for name, rows in samples.items():
+        if len(rows) != PAIRS + 1 or any(len(r["streams"]) != REQUESTS for r in rows):
+            raise ValueError("expected one warm-up and five complete measured batches")
+        first = rows[0]["streams"][0]["tokens"]
+        if len(first) != COUNT or any(s["tokens"] != first for r in rows for s in r["streams"]):
+            raise ValueError(f"{name} produced incomplete or non-deterministic tokens")
+        measured = rows[1:]
+        if any(not 0 <= r["steal_fraction"] <= .01 for r in measured):
+            failures.append(f"{name} steal")
+        times = [r["seconds"] for r in measured]
+        if any(not math.isfinite(v) or v <= 0 for v in times):
+            raise ValueError("invalid service timing")
+        if max(times) / min(times) > 1.25:
+            failures.append(f"{name} unstable batch times")
+        result = {"tokens_per_second": COUNT * REQUESTS * PAIRS / sum(times), "tokens": first}
+        for key in ("ttft_ms", "tpot_ms"):
+            values = sorted(s[key] for r in measured for s in r["streams"])
+            if any(not math.isfinite(v) or v <= 0 for v in values):
+                raise ValueError("invalid client latency")
+            result[key + "_p95"] = values[math.ceil(.95 * len(values)) - 1]
+        summary[name] = result
+    if summary["llama"]["tokens"] != summary["quantinfer"]["tokens"]:
+        failures.append("greedy token divergence")
+    ratios = {k: summary["quantinfer"][k] / summary["llama"][k]
+              for k in ("tokens_per_second", "ttft_ms_p95", "tpot_ms_p95")}
+    if ratios["tokens_per_second"] < .90:
+        failures.append("throughput")
+    failures.extend(k for k in ("ttft_ms_p95", "tpot_ms_p95") if ratios[k] > 1.15)
+    return dict(summary=summary, quantinfer_over_llama=ratios, failures=failures, passed=not failures)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in (*NAMES, "model", "output"):
+        parser.add_argument("--" + key, type=Path, required=True)
+    args = parser.parse_args()
+    args.output.mkdir(exist_ok=False)
+    cpus = physical_cpus()[:2]
+    if len(cpus) != 2:
+        raise ValueError("need one service core and a separate load-generator core")
+    cpu, driver = cpus
+    report = dict(source_commit=os.environ.get("GITHUB_SHA"), llama_revision=LLAMA,
+                  gguf_sha256=digest(args.model), driver_sha256=digest(__file__),
+                  binary_sha256={k: digest(getattr(args, k)) for k in NAMES},
+                  host=host_report(cpus), server_cpu=cpu, client_cpu=driver,
+                  measured_pairs=PAIRS, cases=[], accepted=False)
+    path = args.output / "service.json"
+    original = os.sched_getaffinity(0)
+    try:
+        with ExitStack() as stack:
+            services = {key: stack.enter_context(launch(args, key, cpu)) for key in NAMES}
+            os.sched_setaffinity(0, [driver])
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=REQUESTS))
+            for prompt in (FIXTURE["SHORT"], FIXTURE["LONG_PATTERN"] * 32):
+                for concurrency in (1, 4):
+                    samples = {key: [] for key in NAMES}
+                    for pair in range(PAIRS + 1):
+                        for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
+                            samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpu))
+                    gate = assess(samples)
+                    print(len(prompt), concurrency, gate, flush=True)
+                    report["cases"].append(dict(prompt=prompt, concurrency=concurrency,
+                                                 samples=samples, gate=gate))
+                    path.write_text(json.dumps(report, indent=2, allow_nan=False))
+        if report["gguf_sha256"] != digest(args.model):
+            raise ValueError("GGUF changed during service measurement")
+        report["accepted"] = all(case["gate"]["passed"] for case in report["cases"])
+    except Exception as error:
+        report["error"] = f"{type(error).__name__} {error}"
+        raise
+    finally:
+        os.sched_setaffinity(0, original)
+        path.write_text(json.dumps(report, indent=2, allow_nan=False))
+    if not report["accepted"]:
+        raise SystemExit("service comparison failed, see service.json")
+
+
+if __name__ == "__main__":
+    main()
