@@ -1,6 +1,7 @@
 //! Shared dense attention helpers.
 
 use quantinfer_core::{Shape, Tensor};
+use quantinfer_kernel::{GqaPrefill, KernelBackend};
 
 use crate::{KvCache, Result, RuntimeError};
 
@@ -49,7 +50,7 @@ pub(crate) fn gqa_attention(
     key_value_heads: usize,
     head_dim: usize,
     start_position: usize,
-    reuse_workspace: bool,
+    backend: &impl KernelBackend,
 ) -> Result<Tensor> {
     let layer = cache
         .layers
@@ -99,8 +100,29 @@ pub(crate) fn gqa_attention(
             RuntimeError::InvalidInput("attention output size overflows usize".to_owned())
         })?;
     let mut output = vec![0.0; output_elements];
+    let completed = if query_tokens > 1 {
+        backend.gqa_prefill_prefix(
+            GqaPrefill {
+                queries: query_values,
+                keys: key_values,
+                values: value_values,
+                query_heads,
+                key_value_heads,
+                head_dim,
+                start_position,
+            },
+            &mut output,
+        )?
+    } else {
+        0
+    };
+    if completed > query_tokens {
+        return Err(RuntimeError::InvalidInput(
+            "GQA backend returned too many query rows".into(),
+        ));
+    }
     let mut local_scores = Vec::new();
-    let scores = if reuse_workspace {
+    let scores = if backend.reuse_workspace() {
         &mut cache.attention_scores
     } else {
         &mut local_scores
@@ -112,7 +134,7 @@ pub(crate) fn gqa_attention(
             .min(cache.max_sequence_length);
         scores.reserve_exact(target);
     }
-    for token in 0..query_tokens {
+    for token in completed..query_tokens {
         let last_key = start_position + token;
         for query_head in 0..query_heads {
             let kv_head = query_head / group_size;
@@ -154,8 +176,19 @@ pub(crate) fn gqa_attention(
 }
 
 #[cfg(test)]
+mod prefill_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use quantinfer_backend_cpu::{CpuRuntimeConfig, CpuScalar};
+
+    fn scalar(workspace_reuse: bool) -> CpuScalar {
+        CpuScalar::with_config(CpuRuntimeConfig {
+            workspace_reuse,
+            ..CpuScalar::new().config()
+        })
+    }
 
     #[test]
     fn f16_attention_matches_explicitly_rounded_f32_and_reuses_bounded_decode_workspace() {
@@ -179,8 +212,8 @@ mod tests {
         for reuse in [false, true] {
             for _ in 0..2 {
                 assert_eq!(
-                    gqa_attention(&query, &mut half, 0, 2, 1, 2, 1, reuse).unwrap(),
-                    gqa_attention(&query, &mut float, 0, 2, 1, 2, 1, reuse).unwrap()
+                    gqa_attention(&query, &mut half, 0, 2, 1, 2, 1, &scalar(reuse)).unwrap(),
+                    gqa_attention(&query, &mut float, 0, 2, 1, 2, 1, &scalar(reuse)).unwrap()
                 );
                 assert!(half.workspace_allocated_bytes() <= 13 * (2 * 4 * 2 + 4));
             }
@@ -288,7 +321,7 @@ mod tests {
                         kv_heads,
                         head_dim,
                         14,
-                        reuse,
+                        &scalar(reuse),
                     )
                     .unwrap();
                     assert_eq!(actual.as_f32().unwrap(), expected);

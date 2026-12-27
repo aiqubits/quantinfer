@@ -1,0 +1,136 @@
+//! Compare whole causal chunks, including the scalar suffix, on identical decoded KV.
+use super::*;
+use crate::KvStorage;
+use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
+
+fn backend(isa: CpuIsa, workspace_reuse: bool) -> CpuScalar {
+    CpuScalar::with_config(CpuRuntimeConfig {
+        isa,
+        threads: 1,
+        workspace_reuse,
+    })
+}
+
+fn tensor(tokens: usize, heads: usize, mut seed: u32) -> Tensor {
+    let values = (0..tokens * heads * 128)
+        .map(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed as i32 as f32) / (1_u32 << 30) as f32
+        })
+        .collect();
+    Tensor::from_f32(vec![tokens, heads, 128], values).unwrap()
+}
+
+fn cache(tokens: usize, storage: KvStorage) -> KvCache {
+    let mut cache = KvCache::new(1, tokens, 8, 128).unwrap();
+    cache.set_storage(storage).unwrap();
+    cache
+        .append(0, &tensor(tokens, 8, 32), &tensor(tokens, 8, 87))
+        .unwrap();
+    cache
+}
+
+fn run(query: &Tensor, cache: &mut KvCache, start: usize, cpu: &CpuScalar) -> Tensor {
+    gqa_attention(query, cache, 0, 16, 8, 128, start, cpu).unwrap()
+}
+
+fn equal_bits(expected: &Tensor, actual: &Tensor) {
+    assert_eq!(expected.shape(), actual.shape());
+    for (i, (x, y)) in expected
+        .as_f32()
+        .unwrap()
+        .iter()
+        .zip(actual.as_f32().unwrap())
+        .enumerate()
+    {
+        assert_eq!(x.to_bits(), y.to_bits(), "attention element {i}");
+    }
+}
+
+#[test]
+fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
+    for (start, count, reuse, storage) in [
+        (248, 8, false, KvStorage::F32),
+        (248, 9, true, KvStorage::F32),
+        (257, 13, false, KvStorage::F16),
+        (257, 17, true, KvStorage::F16),
+        (511, 4, true, KvStorage::F32),
+        (511, 1, true, KvStorage::F32),
+    ] {
+        let query = tensor(count, 16, 76);
+        // The cache deliberately contains keys beyond the final query.
+        let mut kv = cache(start + count + 3, storage);
+        let expected = run(&query, &mut kv, start, &backend(CpuIsa::Scalar, reuse));
+        let workspace = kv.workspace_allocated_bytes();
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let actual = run(&query, &mut kv, start, &backend(isa, reuse));
+            equal_bits(&expected, &actual);
+            assert_eq!(kv.workspace_allocated_bytes(), workspace);
+            assert_eq!(kv.sequence_length(0).unwrap(), start + count + 3);
+        }
+    }
+}
+
+#[test]
+fn gqa_prefill_rejects_missing_or_overflowing_causal_ranges() {
+    let mut kv = cache(260, KvStorage::F32);
+    let query = tensor(8, 16, 13);
+    for position in [253, usize::MAX] {
+        assert!(gqa_attention(
+            &query,
+            &mut kv,
+            0,
+            16,
+            8,
+            128,
+            position,
+            &CpuScalar::default()
+        )
+        .is_err());
+    }
+}
+
+/// One layer, all sixteen 128-token chunks, no weights, projection or I/O.
+#[test]
+#[ignore = "release-only paired attention measurements, not an end-to-end TTFT result"]
+fn gqa_prefill_paired_measurements() {
+    use std::{hint::black_box, time::Instant};
+    let isa = CpuIsa::detect();
+    assert!(matches!(isa, CpuIsa::Avx2 | CpuIsa::Avx512));
+    let cpus = [CpuScalar::new(), backend(isa, true)];
+    let queries: Vec<_> = (0..16).map(|i| tensor(128, 16, 37 + i)).collect();
+    let mut kv = cache(2048, KvStorage::F32);
+    let mut execute = |cpu: &CpuScalar| {
+        queries
+            .iter()
+            .enumerate()
+            .map(|(i, query)| run(query, &mut kv, i * 128, cpu))
+            .collect::<Vec<_>>()
+    };
+    let expected = execute(&cpus[0]);
+    for (x, y) in expected.iter().zip(execute(&cpus[1])) {
+        equal_bits(x, &y);
+    }
+    let mut samples = [[0.0; 3]; 2];
+    for pair in 0..3 {
+        for kind in if pair % 2 == 0 { [1, 0] } else { [0, 1] } {
+            let start = Instant::now();
+            let result = black_box(execute(&cpus[kind]));
+            samples[kind][pair] = start.elapsed().as_secs_f64();
+            for (x, y) in expected.iter().zip(result) {
+                equal_bits(x, &y);
+            }
+        }
+    }
+    println!(
+        "GQA one layer 2048/chunk128 seconds scalar={:?} {isa:?}={:?}",
+        samples[0], samples[1]
+    );
+    for set in &mut samples {
+        set.sort_by(f64::total_cmp);
+    }
+    println!(
+        "GQA candidate/scalar median={:.4}",
+        samples[1][1] / samples[0][1]
+    );
+}

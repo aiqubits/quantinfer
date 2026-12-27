@@ -61,7 +61,7 @@ impl DenseAttention {
                 self.key_value_heads,
                 self.head_dim,
                 start,
-                backend.reuse_workspace(),
+                backend,
             )
         };
         if let [request] = batch {

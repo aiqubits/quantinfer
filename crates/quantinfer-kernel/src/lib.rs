@@ -79,6 +79,20 @@ impl BackendId {
     }
 }
 
+/// Borrowed causal grouped-query attention inputs, in token/head/dimension order.
+/// Query row i sees keys and values through start_position + i inclusive.
+/// The decoded KV slices can include additional, invisible rows.
+#[derive(Clone, Copy)]
+pub struct GqaPrefill<'a> {
+    pub queries: &'a [f32],
+    pub keys: &'a [f32],
+    pub values: &'a [f32],
+    pub query_heads: usize,
+    pub key_value_heads: usize,
+    pub head_dim: usize,
+    pub start_position: usize,
+}
+
 /// The minimal operator contract required by the first native CPU runtime.
 pub trait KernelBackend {
     /// Custom backends default to no registered identity. This cannot satisfy
@@ -90,6 +104,13 @@ pub trait KernelBackend {
     /// Keep temporary buffers across calls within one sequence.
     fn reuse_workspace(&self) -> bool {
         false
+    }
+
+    /// Write a prefix of complete query tokens into zeroed, query-shaped output.
+    /// Return the number of completed tokens, leaving all remaining rows zero
+    /// for the runtime's ordered scalar implementation. Zero declines the work.
+    fn gqa_prefill_prefix(&self, _input: GqaPrefill<'_>, _output: &mut [f32]) -> Result<usize> {
+        Ok(0)
     }
 
     fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor>;
