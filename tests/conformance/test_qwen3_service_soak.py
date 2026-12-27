@@ -129,5 +129,90 @@ class NumaServiceTests(unittest.TestCase):
                 run_replicas({0: {0}, 11: {11}}, Path(tmp), run)
 
 
+class ImcTests(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.sys = Path(directory.name)
+        self.plan = {7: {1, 2}, 3: {4}}
+        for cpu, socket in [(1, 12), (2, 12), (4, 0)]:
+            path = self.sys / f"devices/system/cpu/cpu{cpu}/topology/physical_package_id"
+            path.parent.mkdir(parents=True)
+            path.write_text(str(socket))
+        for channel in (0, 1):
+            self.pmu = self.sys / f"bus/event_source/devices/uncore_imc_{channel}"
+            (self.pmu / "events").mkdir(parents=True)
+            (self.pmu / "format").mkdir()
+            (self.pmu / "type").write_text(str(20 + channel))
+            (self.pmu / "cpumask").write_text("1,4\n")
+            (self.pmu / "format/event").write_text("config:0-7")
+            (self.pmu / "format/umask").write_text("config:8-15,32-55")
+            for direction, mask in [("read", "0x103"), ("write", "0x0c")]:
+                event = self.pmu / f"events/cas_count_{direction}"
+                event.write_text(f"event=0x04,umask={mask}\n")
+                event.with_suffix(".unit").write_text("MiB\n")
+                event.with_suffix(".scale").write_text("6.103515625e-5\n")
+
+    def test_package_coverage_and_counter_delta(self):
+        from numa_imc import discover, bandwidth
+        events = discover(self.plan, self.sys)
+        self.assertEqual([e["config"] for e in events[7]], [0x100000304, 0xc04] * 2)
+        self.assertEqual([e["socket"] for e in events[7]], [12] * 4)
+        self.assertEqual([e["cpu"] for e in events[3]], [4] * 4)
+        first = [(e, (77, 8000, 6000)) for e in events[7]]
+        last = [(e, (77 + 1000000 * (i + 1), 2000008000, 2000006000))
+                for i, e in enumerate(events[7])]
+        result = bandwidth(first, last, 2)
+        self.assertEqual(result["gb_per_second"], {"read": .128, "write": .192})
+        self.assertEqual(result["events"][0]["cas"], 1000000)
+        for seconds in (0, 1, float("nan")):
+            with self.assertRaises(ValueError):
+                bandwidth(first, last, seconds)
+        for invalid in (last[:-1], last[::-1], [(last[0][0], (1, 4, 4)), *last[1:]],
+                        [(last[0][0], (88, 2000008000, 1000006000)), *last[1:]]):
+            with self.assertRaises(ValueError):
+                bandwidth(first, invalid, 2)
+
+    def test_refuse_shared_socket_unavailable_cpu_and_ambiguous_units(self):
+        from numa_imc import discover
+        for plan in ({0: {1}, 1: {2}}, {0: {2}, 1: {4}}, {0: {1, 4}}):
+            with self.assertRaises(ValueError):
+                discover(plan, self.sys)
+        (self.pmu / "format/umask").write_text("config:4-11")
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            discover(self.plan, self.sys)
+        (self.pmu / "format/umask").write_text("config:8-15,32-55")
+        (self.pmu / "events/cas_count_read.unit").write_text("MB")
+        with self.assertRaisesRegex(ValueError, "64-byte"):
+            discover(self.plan, self.sys)
+        with self.assertRaisesRegex(ValueError, "no Intel"):
+            discover(self.plan, self.sys / "missing")
+
+    def test_counter_abi_and_error_cleanup(self):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+        import ctypes
+        import numa_imc
+        import struct
+        events = numa_imc.discover(self.plan, self.sys)[7]
+        with patch.object(numa_imc.platform, "system", return_value="Linux"), \
+             patch.object(numa_imc.platform, "machine", return_value="x86_64"), \
+             patch.object(numa_imc.ctypes, "CDLL") as loader, \
+             patch.object(numa_imc.os, "close") as close:
+            syscall = loader.return_value.syscall
+            syscall.side_effect = [41, -1]
+            with self.assertRaises(OSError), ExitStack() as stack:
+                numa_imc.open_counters(events, stack)
+            close.assert_called_once_with(41)
+            number, attr, pid, cpu, group, flags = syscall.call_args_list[0].args
+            self.assertEqual((number, pid, cpu, group, flags), (298, -1, 1, -1, 8))
+            self.assertEqual(struct.unpack("=IIQQQQ24x", ctypes.string_at(attr, 64)),
+                             (20, 64, 0x100000304, 0, 0, 3))
+        with patch.object(numa_imc.os, "read", return_value=struct.pack("=QQQ", 5, 6, 7)):
+            self.assertEqual(numa_imc.snapshot([(events[0], 41)]), [(events[0], (5, 6, 7))])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,6 @@
 """Bounded Qwen3 CPU service soak and registry reload across an active stream."""
 import argparse
+from contextlib import ExitStack
 import concurrent.futures
 import hashlib
 import json
@@ -17,6 +18,7 @@ import traceback
 import urllib.error
 import urllib.request
 
+import numa_imc
 import numa_service
 from http_smoke import request, server
 from qwen3_http_chat import metrics
@@ -111,7 +113,7 @@ def check_dispatch(state, page_tokens):
         raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")
 
 
-def soak(args, cases, expected, samples, page_tokens=0, placement=None):
+def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters=None):
     rows, seen, completed = [], set(), 0
     streams = []
     bind = ("--numa-node", str(placement[0])) if placement else ()
@@ -126,6 +128,8 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None):
                 evidence = {"node": node, "allowed_cpus": sorted(cpus),
                             "startup": numa_service.snapshot(process.pid, node, cpus)}
                 barrier.wait()
+            if counters:
+                before = numa_imc.snapshot(counters)
             start = time.monotonic()
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 while len(rows) < args.minimum_rounds or time.monotonic() - start < args.duration_seconds:
@@ -162,6 +166,8 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None):
             check_dispatch(state, page_tokens)
             end = time.monotonic()
             active_seconds = end - start
+            if counters:
+                evidence["imc"] = numa_imc.bandwidth(before, numa_imc.snapshot(counters), active_seconds)
             if placement:
                 evidence.update(start_monotonic=start, end_monotonic=end,
                                 loaded=numa_service.snapshot(process.pid, node, cpus))
@@ -294,13 +300,23 @@ def main():
     parser.add_argument("--reload-tokens", type=int, default=512)
     parser.add_argument("--numa-nodes", nargs="+", type=int,
                         help="add concurrent bound service replicas on two or more Linux NUMA nodes")
+    parser.add_argument("--numa-imc-bandwidth", action="store_true",
+                        help="require Intel socket-wide DRAM counters during bound replica measurements")
     args = parser.parse_args()
+    if args.numa_imc_bandwidth and not args.numa_nodes:
+        parser.error("--numa-imc-bandwidth requires --numa-nodes")
     if args.numa_nodes:
         if platform.system() != "Linux":
             parser.error("NUMA service probes require Linux")
         try:
             numa_plan = numa_service.placements(args.numa_nodes)
-        except ValueError as error:
+            if args.numa_imc_bandwidth:
+                events = numa_imc.discover(numa_plan)
+                # Probe permissions and all PMUs before starting the long soak.
+                with ExitStack() as stack:
+                    for group in events.values():
+                        numa_imc.open_counters(group, stack)
+        except (OSError, ValueError) as error:
             parser.error(str(error))
     if not 1 <= args.duration_seconds <= 3600 or args.minimum_rounds < 10:
         parser.error("duration must be 1..3600 seconds and minimum-rounds at least 10")
@@ -340,9 +356,16 @@ def main():
             raise ValueError("paged service performance outside acceptance limits")
         if args.numa_nodes:
             report["numa_driver_sha256"] = digest(numa_service.__file__)
-            report["numa_diagnostic"] = numa_service.run_replicas(
-                numa_plan, samples, lambda root, placement: soak(
-                    args, chosen, expected, root, args.kv_page_tokens, placement))
+            with ExitStack() as stack:
+                counters = {}
+                if args.numa_imc_bandwidth:
+                    report["numa_imc_sha256"] = digest(numa_imc.__file__)
+                    counters = {node: numa_imc.open_counters(group, stack)
+                                for node, group in events.items()}
+                report["numa_diagnostic"] = numa_service.run_replicas(
+                    numa_plan, samples, lambda root, placement: soak(
+                        args, chosen, expected, root, args.kv_page_tokens, placement,
+                        counters.get(placement[0])))
         report["passed"] = True
         print("qwen3_service_soak_ok", flush=True)
     except Exception:

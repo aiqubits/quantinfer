@@ -577,3 +577,23 @@ decode uses VNNI. Only completed AMX prefill panels count toward
 `cpu_execution.amx_prefill.panels` in the profile report. The regular build
 has no AMX C dependency. Validate both output parity and throughput on the
 target server before enabling this experimental build for production.
+
+### Socket memory traffic during NUMA service measurements
+
+On a dedicated Linux x86-64 host, add `--numa-nodes 0 1 --numa-imc-bandwidth`
+to the normal `tests/conformance/qwen3_service_soak.py` invocation. The
+optional counters measure total DRAM traffic on each physical socket while
+its replica serves the timed requests. File-backed shared pages, other
+processes and remote accesses can contribute to that traffic. Interpret
+the measurements alongside replica throughput, tail latency and page
+placement. Leave out `--numa-imc-bandwidth` for affinity and page data alone.
+
+This mode needs a distinct socket for each selected node, access to its
+Intel `uncore_imc_<index>` PMU representatives and permission to count
+system-wide events. It uses the kernel's event encodings, verifies the
+64-byte CAS units and preflights all read/write counters before the soak.
+It does not change host permissions. Missing counters, multiplexing or a
+measurement interval differing from the timed replica by over 1% fail the
+requested measurement. Each `numa_diagnostic.replicas.<node>.numa.imc`
+record preserves the event configurations, raw read and write counts,
+enabled and running times and decimal GB/s for each direction.
