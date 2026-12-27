@@ -8,6 +8,7 @@ license.workspace = true
 simd = ["dep:quantinfer-backend-cpu-simd"]
 
 [dependencies]
+half.workspace = true
 quantinfer-core = { workspace = true }
 quantinfer-kernel = { workspace = true }
 rayon = "1.12"

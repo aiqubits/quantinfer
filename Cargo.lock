@@ -2072,6 +2072,7 @@ dependencies = [
 name = "quantinfer-backend-cpu"
 version = "0.1.0"
 dependencies = [
+ "half",
  "quantinfer-backend-cpu-simd",
  "quantinfer-core",
  "quantinfer-kernel",
@@ -2082,6 +2083,7 @@ dependencies = [
 name = "quantinfer-backend-cpu-simd"
 version = "0.1.0"
 dependencies = [
+ "half",
  "quantinfer-core",
 ]
 
@@ -2226,6 +2228,7 @@ dependencies = [
 name = "quantinfer-kernel"
 version = "0.1.0"
 dependencies = [
+ "half",
  "quantinfer-core",
 ]
 

@@ -6,7 +6,7 @@ mod decode;
 pub use decode::GqaDecode;
 
 mod gqa;
-pub use gqa::gqa_prefill_16x8x128;
+pub use gqa::{gqa_prefill_16x8x128, gqa_with_scores, KvElement};
 
 mod gemv;
 pub use gemv::{shared_f32_gemv, PackedQ4Gemv};

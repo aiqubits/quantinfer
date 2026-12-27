@@ -56,13 +56,6 @@ pub(crate) fn gqa_attention(
         .layers
         .get(layer_index)
         .ok_or_else(|| RuntimeError::InvalidInput("KV layer index is out of bounds".to_owned()))?;
-    let maximum_values = cache.max_sequence_length * cache.num_key_value_heads * cache.head_dim;
-    let key_values = layer
-        .keys
-        .decode_into(&mut cache.decoded_keys, maximum_values)?;
-    let value_values = layer
-        .values
-        .decode_into(&mut cache.decoded_values, maximum_values)?;
     let key_tokens = layer.sequence_length;
     let query_dims = query.shape().dims();
     if query_dims.len() != 3
@@ -73,8 +66,8 @@ pub(crate) fn gqa_attention(
         || key_tokens
             .checked_mul(key_value_heads)
             .and_then(|size| size.checked_mul(head_dim))
-            != Some(key_values.len())
-        || value_values.len() != key_values.len()
+            != Some(layer.keys.len())
+        || layer.values.len() != layer.keys.len()
         || !query_heads.is_multiple_of(key_value_heads)
     {
         return Err(RuntimeError::InvalidInput(
@@ -100,6 +93,39 @@ pub(crate) fn gqa_attention(
             RuntimeError::InvalidInput("attention output size overflows usize".to_owned())
         })?;
     let mut output = vec![0.0; output_elements];
+    let mut local_scores = Vec::new();
+    let scores = if backend.reuse_workspace() {
+        &mut cache.attention_scores
+    } else {
+        &mut local_scores
+    };
+    if let (crate::cache::KvValues::F16(keys), crate::cache::KvValues::F16(values)) =
+        (&layer.keys, &layer.values)
+    {
+        let half = GqaPrefill {
+            queries: query_values,
+            keys,
+            values,
+            query_heads,
+            key_value_heads,
+            head_dim,
+            start_position,
+        };
+        if backend.gqa_f16(half, &mut output, scores)? {
+            scores.clear();
+            return Ok(Tensor::from_f32(
+                Shape::from(vec![query_tokens, query_heads, head_dim]),
+                output,
+            )?);
+        }
+    }
+    let maximum_values = cache.max_sequence_length * cache.num_key_value_heads * cache.head_dim;
+    let key_values = layer
+        .keys
+        .decode_into(&mut cache.decoded_keys, maximum_values)?;
+    let value_values = layer
+        .values
+        .decode_into(&mut cache.decoded_values, maximum_values)?;
     let input = GqaPrefill {
         queries: query_values,
         keys: key_values,
@@ -112,19 +138,13 @@ pub(crate) fn gqa_attention(
     let completed = match query_tokens {
         0 => 0,
         1 => usize::from(backend.gqa_decode(input, &mut output)?),
-        _ => backend.gqa_prefill_prefix(input, &mut output)?,
+        _ => backend.gqa_prefill_with_scratch(input, &mut output, scores)?,
     };
     if completed > query_tokens {
         return Err(RuntimeError::InvalidInput(
             "GQA backend returned too many query rows".into(),
         ));
     }
-    let mut local_scores = Vec::new();
-    let scores = if backend.reuse_workspace() {
-        &mut cache.attention_scores
-    } else {
-        &mut local_scores
-    };
     scores.clear();
     if scores.capacity() < key_tokens {
         let target = key_tokens

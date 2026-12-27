@@ -52,8 +52,8 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
     for (start, count, reuse, storage, optimized) in [
         (248, 8, false, KvStorage::F32, 0),
         (248, 9, true, KvStorage::F32, 4),
-        (257, 13, false, KvStorage::F16, 8),
-        (257, 17, true, KvStorage::F16, 12),
+        (257, 13, false, KvStorage::F16, 12),
+        (257, 17, true, KvStorage::F16, 16),
         (511, 4, true, KvStorage::F32, 0),
         (511, 1, true, KvStorage::F32, 0),
     ] {
@@ -71,7 +71,11 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
                 if available { optimized } else { 0 }
             );
             equal_bits(&expected, &actual);
-            assert_eq!(kv.workspace_allocated_bytes(), workspace);
+            if storage == KvStorage::F32 || !reuse {
+                assert_eq!(kv.workspace_allocated_bytes(), workspace);
+            } else {
+                assert!(kv.workspace_allocated_bytes() <= workspace + 8 * (start + count) * 4);
+            }
             assert_eq!(kv.sequence_length(0).unwrap(), start + count + 3);
         }
     }
@@ -218,6 +222,75 @@ fn gqa_decode_paired_measurements() {
                 cpu.config().isa,
                 cpu.effective_threads(),
                 times[2]
+            );
+        }
+    }
+}
+
+#[test]
+fn direct_half_gqa_avoids_layer_expansion_for_prefill_and_decode() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    let mut compact = cache(2057, KvStorage::F16);
+    let mut reference = compact.clone();
+    let cpu = backend(CpuIsa::detect(), true).with_threads(2);
+    for (start, count) in [(0, 2), (0, 32), (252, 9), (2016, 32), (2048, 7), (2055, 1)] {
+        let input = tensor(count, 16, 102);
+        let expected = run(&input, &mut reference, start, &CpuScalar::new());
+        let actual = run(&input, &mut compact, start, &cpu);
+        equal_bits(&expected, &actual);
+        assert_eq!(compact.decoded_keys.capacity(), 0);
+        assert_eq!(compact.decoded_values.capacity(), 0);
+        assert!(compact.workspace_allocated_bytes() <= 2057 * 8 * 4);
+    }
+}
+
+#[test]
+fn long_chunks_use_independent_scores_and_preserve_causal_order() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    let cpu = backend(CpuIsa::detect(), true);
+    let q = tensor(9, 16, 101);
+    let mut kv = cache(2060, KvStorage::F32);
+    let expected = run(&q, &mut kv, 2048, &CpuScalar::new());
+    let before = CpuScalar::gqa_prefill_rows();
+    let actual = run(&q, &mut kv, 2048, &cpu);
+    equal_bits(&expected, &actual);
+    assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before), 8);
+    assert!(kv.workspace_allocated_bytes() <= 2060 * 8 * 4);
+}
+
+#[test]
+#[ignore = "release only, up to 128 MiB of synthetic KV"]
+fn long_context_dispatch_4k_to_32k() {
+    let cpu = backend(CpuIsa::detect(), true);
+    assert_eq!(CpuIsa::Avx2.effective(), CpuIsa::Avx2);
+    let kv = vec![0.; 32768 * 1024];
+    let q = vec![1.; 128 * 2048];
+    let mut scores = Vec::new();
+    for end in [4096, 8192, 16384, 32768] {
+        for rows in [32, 128] {
+            let input = GqaPrefill {
+                queries: &q[..rows * 2048],
+                keys: &kv,
+                values: &kv,
+                query_heads: 16,
+                key_value_heads: 8,
+                head_dim: 128,
+                start_position: end - rows,
+            };
+            let mut output = vec![0.; rows * 2048];
+            let done = cpu
+                .gqa_prefill_with_scratch(input, &mut output, &mut scores)
+                .unwrap();
+            assert_eq!(done, rows);
+            assert!(output.iter().all(|&x| x == 0.));
+            assert_eq!(scores.len(), end * 8);
+            println!(
+                "end={end} completed={done}/{rows} score_bytes={}",
+                scores.len() * 4
             );
         }
     }

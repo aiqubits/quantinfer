@@ -24,7 +24,14 @@ impl GqaDecode {
     }
 
     /// All KV rows supplied here must be visible to this query.
-    pub fn pair(self, head: usize, q: &[f32], k: &[f32], v: &[f32], out: &mut [f32]) {
+    pub fn pair<T: crate::KvElement>(
+        self,
+        head: usize,
+        q: &[f32],
+        k: &[T],
+        v: &[T],
+        out: &mut [f32],
+    ) {
         assert!(head < 8 && q.len() == 2 * D && out.len() == 2 * D);
         assert!(!k.is_empty() && k.len().is_multiple_of(KV) && k.len() == v.len());
         let n = k.len() / KV;
@@ -117,13 +124,20 @@ pub(crate) mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    pub(super) fn dots(q: &[f32], k: &[f32], offset: usize, scores: &mut [&mut [f32]; 2]) {
+    pub(super) fn dots<T: crate::KvElement>(
+        q: &[f32],
+        k: &[T],
+        offset: usize,
+        scores: &mut [&mut [f32]; 2],
+    ) {
         let scale = (D as f32).sqrt().recip();
         let (chunks, tail) = k.as_chunks::<{ 8 * KV }>();
         for (i, rows) in chunks.iter().enumerate() {
+            let mut tile = [0.; 8 * D];
+            let (rows, stride, base) = T::panel(rows, offset, &mut tile);
             let mut sums = [_mm256_set1_ps(-0.0); 2];
             for d in (0..D).step_by(8) {
-                for (j, col) in transpose(rows, KV, offset + d).into_iter().enumerate() {
+                for (j, col) in transpose(rows, stride, base + d).into_iter().enumerate() {
                     for h in 0..2 {
                         let x = _mm256_set1_ps(q[h * D + d + j]);
                         sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
@@ -143,10 +157,12 @@ pub(crate) mod x86 {
         }
         let start = (k.len() - tail.len()) / KV;
         for (i, key) in tail.as_chunks::<KV>().0.iter().enumerate() {
+            let mut tile = [0.; D];
+            let key = T::head(key, offset, &mut tile);
             for h in 0..2 {
                 scores[h][start + i] = q[h * D..(h + 1) * D]
                     .iter()
-                    .zip(&key[offset..offset + D])
+                    .zip(key)
                     .map(|(x, y)| x * y)
                     .sum::<f32>()
                     * scale;
@@ -157,8 +173,8 @@ pub(crate) mod x86 {
     macro_rules! weighted {
         ($name:ident,$isa:literal,$lanes:literal,$zero:ident,$set:ident,$load:ident,$mul:ident,$add:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
-            pub(super) fn $name(
-                v: &[f32],
+            pub(super) fn $name<T: crate::KvElement>(
+                v: &[T],
                 offset: usize,
                 scores: [&mut [f32]; 2],
                 out: &mut [f32],
@@ -166,7 +182,11 @@ pub(crate) mod x86 {
                 let mut sums = [[$zero(); D / $lanes]; 2];
                 for (i, row) in v.chunks_exact(KV).enumerate() {
                     let weights = [$set(scores[0][i]), $set(scores[1][i])];
-                    for (j, col) in row[offset..offset + D].chunks_exact($lanes).enumerate() {
+                    let mut tile = [0.; D];
+                    for (j, col) in T::head(row, offset, &mut tile)
+                        .chunks_exact($lanes)
+                        .enumerate()
+                    {
                         // SAFETY: each chunk contains a full vector.
                         let x = unsafe { $load(col.as_ptr()) };
                         for h in 0..2 {

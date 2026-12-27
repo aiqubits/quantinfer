@@ -83,10 +83,10 @@ impl BackendId {
 /// Query row i sees keys and values through start_position + i inclusive.
 /// The decoded KV slices can include additional, invisible rows.
 #[derive(Clone, Copy)]
-pub struct GqaPrefill<'a> {
+pub struct GqaPrefill<'a, T = f32> {
     pub queries: &'a [f32],
-    pub keys: &'a [f32],
-    pub values: &'a [f32],
+    pub keys: &'a [T],
+    pub values: &'a [T],
     pub query_heads: usize,
     pub key_value_heads: usize,
     pub head_dim: usize,
@@ -104,6 +104,27 @@ pub trait KernelBackend {
     /// Keep temporary buffers across calls within one sequence.
     fn reuse_workspace(&self) -> bool {
         false
+    }
+
+    /// Optional direct F16 KV attention. True completes all rows. A decline
+    /// leaves output unchanged and uses the runtime's decoded F32 path.
+    fn gqa_f16(
+        &self,
+        _input: GqaPrefill<'_, half::f16>,
+        _output: &mut [f32],
+        _scores: &mut Vec<f32>,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Request-local score storage for long causal chunks.
+    fn gqa_prefill_with_scratch(
+        &self,
+        input: GqaPrefill<'_>,
+        output: &mut [f32],
+        _scores: &mut Vec<f32>,
+    ) -> Result<usize> {
+        self.gqa_prefill_prefix(input, output)
     }
 
     /// Compute one causal row. False leaves the zeroed output untouched.

@@ -7,6 +7,57 @@ const Q: usize = 2 * KV;
 const ROWS: usize = 4;
 const LANES: usize = ROWS * 2;
 
+/// Read only the visible 128-wide head. F32 aliases the cache, while F16
+/// conversion is bounded by the microkernel's key or value tile.
+pub trait KvElement: Copy + Sync {
+    fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128];
+    fn panel<'a>(
+        input: &'a [Self],
+        offset: usize,
+        scratch: &'a mut [f32; 1024],
+    ) -> (&'a [f32], usize, usize);
+}
+
+impl KvElement for f32 {
+    #[inline]
+    fn head<'a>(input: &'a [Self], offset: usize, _: &'a mut [f32; 128]) -> &'a [f32; 128] {
+        input[offset..offset + DIM].try_into().unwrap()
+    }
+    #[inline]
+    fn panel<'a>(
+        input: &'a [Self],
+        offset: usize,
+        _: &'a mut [f32; 1024],
+    ) -> (&'a [f32], usize, usize) {
+        (input, KV, offset)
+    }
+}
+
+impl KvElement for half::f16 {
+    #[inline]
+    fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128] {
+        use half::slice::HalfFloatSliceExt;
+        input[offset..offset + DIM].convert_to_f32_slice(scratch);
+        scratch
+    }
+    #[inline]
+    fn panel<'a>(
+        input: &'a [Self],
+        offset: usize,
+        scratch: &'a mut [f32; 1024],
+    ) -> (&'a [f32], usize, usize) {
+        for (row, out) in input
+            .as_chunks::<KV>()
+            .0
+            .iter()
+            .zip(scratch.as_chunks_mut::<DIM>().0)
+        {
+            Self::head(row, offset, out);
+        }
+        (scratch, DIM, 0)
+    }
+}
+
 /// Ordered F32 GQA for 16 query heads, 8 KV heads and head width 128.
 /// Returns None for inconsistent buffers, Some(0) for scalar fallback, or
 /// the number of complete output tokens. Pass a zeroed query-shaped output.
@@ -17,6 +68,19 @@ pub fn gqa_prefill_16x8x128(
     values: &[f32],
     start: usize,
     output: &mut [f32],
+) -> Option<usize> {
+    gqa_with_scores(queries, keys, values, start, output, None)
+}
+
+/// With caller-provided scores, all complete four-row groups can use SIMD.
+/// Without them, the output suffix holds scratch for small F32 prompts.
+pub fn gqa_with_scores<T: KvElement>(
+    queries: &[f32],
+    keys: &[T],
+    values: &[T],
+    start: usize,
+    output: &mut [f32],
+    scratch: Option<&mut Vec<f32>>,
 ) -> Option<usize> {
     let (queries, q_tail) = queries.as_chunks::<Q>();
     let (keys, k_tail) = keys.as_chunks::<KV>();
@@ -29,17 +93,29 @@ pub fn gqa_prefill_16x8x128(
     {
         return None;
     }
-    // The suffix already has space for a complete causal score column per lane.
-    // Never reserve additional heap scratch or borrow from a completed row.
-    let spare = end.div_ceil(Q / LANES);
+    let spare = if scratch.is_some() {
+        0
+    } else {
+        end.div_ceil(Q / LANES)
+    };
     let rows = queries.len().saturating_sub(spare) / ROWS * ROWS;
-    if end <= 256 || rows == 0 {
+    if (scratch.is_none() && end <= 256) || rows == 0 {
         return Some(0);
     }
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
         let (prefix, suffix) = output.split_at_mut(rows * Q);
-        let scores = &mut suffix[..end * LANES];
+        let count = end.checked_mul(LANES)?;
+        let borrowed = scratch.is_none();
+        let scores = if let Some(buf) = scratch {
+            if buf.len() < count {
+                buf.try_reserve_exact(count - buf.len()).ok()?;
+                buf.resize(count, 0.);
+            }
+            &mut buf[..count]
+        } else {
+            &mut suffix[..count]
+        };
         // SAFETY: AVX2 is available. The checked complete rows and disjoint
         // slices bound the output prefix and all visible KV and score rows.
         unsafe {
@@ -52,7 +128,9 @@ pub fn gqa_prefill_16x8x128(
                 scores.as_chunks_mut::<LANES>().0,
             )
         }
-        scores.fill(0.0);
+        if borrowed {
+            scores.fill(0.0);
+        }
         return Some(rows);
     }
     Some(0)
@@ -76,10 +154,10 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    pub(super) fn prefill(
+    pub(super) fn prefill<T: KvElement>(
         queries: &[[f32; Q]],
-        keys: &[[f32; KV]],
-        values: &[[f32; KV]],
+        keys: &[[T; KV]],
+        values: &[[T; KV]],
         start: usize,
         output: &mut [[f32; Q]],
         scores: &mut [[f32; LANES]],
@@ -106,10 +184,10 @@ mod x86 {
                 // lane still accumulates dimensions 0..128 in the same order.
                 let full = end / 4 * 4;
                 for k in (0..full).step_by(4) {
-                    dot::<4>(&transposed, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
+                    dot::<4, _>(&transposed, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
                 }
                 for k in full..end {
-                    dot::<1>(&transposed, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
+                    dot::<1, _>(&transposed, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
                 }
                 let denominators = softmax(scores);
                 weighted_sum(&values[..end], offset, scores, denominators, out);
@@ -118,14 +196,17 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    fn dot<const N: usize>(
+    fn dot<const N: usize, T: KvElement>(
         query: &[__m256; DIM],
-        keys: &[[f32; KV]],
+        keys: &[[T; KV]],
         offset: usize,
         scores: &mut [[f32; LANES]],
     ) {
-        let rows: [&[f32; DIM]; N] =
-            std::array::from_fn(|i| keys[i][offset..offset + DIM].try_into().unwrap());
+        let mut decoded = [[0.; DIM]; N];
+        let mut iter = keys.iter();
+        let rows = decoded
+            .each_mut()
+            .map(|dst| T::head(iter.next().unwrap(), offset, dst));
         let mut sums = [_mm256_set1_ps(-0.0); N];
         for (d, &q) in query.iter().enumerate() {
             for i in 0..N {
@@ -160,8 +241,8 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    fn weighted_sum(
-        values: &[[f32; KV]],
+    fn weighted_sum<T: KvElement>(
+        values: &[[T; KV]],
         offset: usize,
         scores: &[[f32; LANES]],
         denominators: [f32; LANES],
@@ -172,7 +253,8 @@ mod x86 {
         for (k, (row, score)) in values.iter().zip(scores).enumerate() {
             let mut weights = [0.0; LANES];
             store(&mut weights, _mm256_div_ps(load(score), denom));
-            let cols = row[offset..offset + DIM].as_chunks::<LANES>().0;
+            let mut decoded = [0.; DIM];
+            let cols = T::head(row, offset, &mut decoded).as_chunks::<LANES>().0;
             // Mask the future values as well as the scores. Multiplication by
             // zero would still propagate non-finite values from future tokens.
             let first = (k + ROWS).saturating_sub(values.len()) * 2;

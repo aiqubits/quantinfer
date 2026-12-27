@@ -396,3 +396,19 @@ checks short decode throughput (+15%), 2K decode (at least 95% of baseline),
 TTFT and peak RSS (at most 105%). Profile fields `packed_q4_decode` and
 `shared_f32_decode` record actual calls during decode, overriding the general
 layout kernels in `matmul_dispatch` for those operations.
+
+### Long attention and half-precision cache
+
+The x86 16:8:128 runtime uses a caller-owned score vector above 2048
+positions. It needs eight F32 scores per visible key, or 1 MiB at 32768
+positions. Smaller F32 prompts retain the output-tail optimization.
+F16 KV kernels expand only the current head tile (up to eight keys) and
+reuse the score vector for prefill. Decode uses two temporary scores per
+visible token per active head pair. Unsupported layouts keep the generic
+F32 view. Request workspace telemetry counts retained capacity, excluding
+transient kernel stack and heap storage.
+
+Run `cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib long_context_dispatch -- --ignored --nocapture`
+to check the last 32- and 128-row chunks at 4K through 32K on AVX2 hosts.
+This checks kernel coverage with synthetic KV. The ordinary attention suite
+compares nonzero inputs to the ordered scalar reference.
