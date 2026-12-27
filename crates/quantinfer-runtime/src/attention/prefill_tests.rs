@@ -49,13 +49,13 @@ fn equal_bits(expected: &Tensor, actual: &Tensor) {
 
 #[test]
 fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
-    for (start, count, reuse, storage) in [
-        (248, 8, false, KvStorage::F32),
-        (248, 9, true, KvStorage::F32),
-        (257, 13, false, KvStorage::F16),
-        (257, 17, true, KvStorage::F16),
-        (511, 4, true, KvStorage::F32),
-        (511, 1, true, KvStorage::F32),
+    for (start, count, reuse, storage, optimized) in [
+        (248, 8, false, KvStorage::F32, 0),
+        (248, 9, true, KvStorage::F32, 4),
+        (257, 13, false, KvStorage::F16, 8),
+        (257, 17, true, KvStorage::F16, 12),
+        (511, 4, true, KvStorage::F32, 0),
+        (511, 1, true, KvStorage::F32, 0),
     ] {
         let query = tensor(count, 16, 76);
         // The cache deliberately contains keys beyond the final query.
@@ -63,7 +63,13 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
         let expected = run(&query, &mut kv, start, &backend(CpuIsa::Scalar, reuse));
         let workspace = kv.workspace_allocated_bytes();
         for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let before = CpuScalar::gqa_prefill_rows();
             let actual = run(&query, &mut kv, start, &backend(isa, reuse));
+            let available = isa.effective() == isa && CpuIsa::Avx2.effective() == CpuIsa::Avx2;
+            assert_eq!(
+                CpuScalar::gqa_prefill_rows().wrapping_sub(before),
+                if available { optimized } else { 0 }
+            );
             equal_bits(&expected, &actual);
             assert_eq!(kv.workspace_allocated_bytes(), workspace);
             assert_eq!(kv.sequence_length(0).unwrap(), start + count + 3);
@@ -107,16 +113,25 @@ fn gqa_prefill_paired_measurements() {
             .map(|(i, query)| run(query, &mut kv, i * 128, cpu))
             .collect::<Vec<_>>()
     };
+    let before = CpuScalar::gqa_prefill_rows();
     let expected = execute(&cpus[0]);
+    assert_eq!(CpuScalar::gqa_prefill_rows(), before);
     for (x, y) in expected.iter().zip(execute(&cpus[1])) {
         equal_bits(x, &y);
     }
+    // Two scalar chunks, six AVX2 prefixes of 124 rows and eight of 120.
+    assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before), 1704);
     let mut samples = [[0.0; 3]; 2];
-    for pair in 0..3 {
-        for kind in if pair % 2 == 0 { [1, 0] } else { [0, 1] } {
+    for (pair, order) in [[1, 0], [0, 1], [1, 0]].into_iter().enumerate() {
+        for kind in order {
+            let rows = CpuScalar::gqa_prefill_rows();
             let start = Instant::now();
             let result = black_box(execute(&cpus[kind]));
             samples[kind][pair] = start.elapsed().as_secs_f64();
+            assert_eq!(
+                CpuScalar::gqa_prefill_rows().wrapping_sub(rows),
+                [0, 1704][kind]
+            );
             for (x, y) in expected.iter().zip(result) {
                 equal_bits(x, &y);
             }

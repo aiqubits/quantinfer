@@ -1120,3 +1120,54 @@ fn native_packed_q4_tiles_match_every_scalar_bit_and_report_only_full_tiles() {
         }
     }
 }
+
+#[test]
+fn gqa_dispatch_only_counts_completed_supported_tokens() {
+    use quantinfer_kernel::GqaPrefill;
+    let queries = vec![1.0; 11 * 2048];
+    let kv = vec![1.0; 265 * 1024];
+    let input = GqaPrefill {
+        queries: &queries,
+        keys: &kv,
+        values: &kv,
+        query_heads: 16,
+        key_value_heads: 8,
+        head_dim: 128,
+        start_position: 254,
+    };
+    for isa in [CpuIsa::Scalar, CpuIsa::Neon, CpuIsa::Avx2, CpuIsa::Avx512] {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            ..CpuRuntimeConfig::default()
+        });
+        let mut output = vec![0.0; queries.len()];
+        let before = CpuScalar::gqa_prefill_rows();
+        let other = GqaPrefill {
+            query_heads: 32,
+            key_value_heads: 16,
+            head_dim: 64,
+            ..input
+        };
+        assert_eq!(cpu.gqa_prefill_prefix(other, &mut output).unwrap(), 0);
+        assert_eq!(CpuScalar::gqa_prefill_rows(), before);
+        let expected = if matches!(isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
+            && CpuIsa::Avx2.effective() == CpuIsa::Avx2
+        {
+            8
+        } else {
+            0
+        };
+        assert_eq!(
+            cpu.gqa_prefill_prefix(input, &mut output).unwrap(),
+            expected
+        );
+        assert_eq!(
+            CpuScalar::gqa_prefill_rows().wrapping_sub(before),
+            expected as u64
+        );
+        assert!(output[..expected * 2048]
+            .iter()
+            .all(|x| *x > 0.99 && *x < 1.01));
+        assert!(output[expected * 2048..].iter().all(|x| x.to_bits() == 0));
+    }
+}

@@ -1,0 +1,255 @@
+//! Four causal query positions share a KV head. Two query heads per position
+//! occupy adjacent AVX2 lanes. Neither dot products nor softmax are reassociated.
+
+const DIM: usize = 128;
+const KV: usize = 8 * DIM;
+const Q: usize = 2 * KV;
+const ROWS: usize = 4;
+const LANES: usize = ROWS * 2;
+
+/// Ordered F32 GQA for 16 query heads, 8 KV heads and head width 128.
+/// Returns None for inconsistent buffers, Some(0) for scalar fallback, or
+/// the number of complete output tokens. Pass a zeroed query-shaped output.
+/// All rows remaining for scalar evaluation stay zero.
+pub fn gqa_prefill_16x8x128(
+    queries: &[f32],
+    keys: &[f32],
+    values: &[f32],
+    start: usize,
+    output: &mut [f32],
+) -> Option<usize> {
+    let (queries, q_tail) = queries.as_chunks::<Q>();
+    let (keys, k_tail) = keys.as_chunks::<KV>();
+    let end = start.checked_add(queries.len())?;
+    if !q_tail.is_empty()
+        || !k_tail.is_empty()
+        || keys.len() < end
+        || values.len() != keys.len() * KV
+        || output.len() != queries.len() * Q
+    {
+        return None;
+    }
+    // The suffix already has space for a complete causal score column per lane.
+    // Never reserve additional heap scratch or borrow from a completed row.
+    let spare = end.div_ceil(Q / LANES);
+    let rows = queries.len().saturating_sub(spare) / ROWS * ROWS;
+    if end <= 256 || rows == 0 {
+        return Some(0);
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        let (prefix, suffix) = output.split_at_mut(rows * Q);
+        let scores = &mut suffix[..end * LANES];
+        // SAFETY: AVX2 is available. The checked complete rows and disjoint
+        // slices bound the output prefix and all visible KV and score rows.
+        unsafe {
+            x86::prefill(
+                &queries[..rows],
+                keys,
+                values.as_chunks::<KV>().0,
+                start,
+                prefix.as_chunks_mut::<Q>().0,
+                scores.as_chunks_mut::<LANES>().0,
+            )
+        }
+        scores.fill(0.0);
+        return Some(rows);
+    }
+    Some(0)
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    #[target_feature(enable = "avx2")]
+    fn load(row: &[f32; LANES]) -> __m256 {
+        // SAFETY: exactly eight initialized floats, no alignment required.
+        unsafe { _mm256_loadu_ps(row.as_ptr()) }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn store(row: &mut [f32; LANES], data: __m256) {
+        // SAFETY: the exclusive row has room for all eight floats.
+        unsafe { _mm256_storeu_ps(row.as_mut_ptr(), data) }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn prefill(
+        queries: &[[f32; Q]],
+        keys: &[[f32; KV]],
+        values: &[[f32; KV]],
+        start: usize,
+        output: &mut [[f32; Q]],
+        scores: &mut [[f32; LANES]],
+    ) {
+        for (index, (query, out)) in queries
+            .as_chunks::<ROWS>()
+            .0
+            .iter()
+            .zip(output.as_chunks_mut::<ROWS>().0)
+            .enumerate()
+        {
+            let end = start + (index + 1) * ROWS;
+            for head in 0..8 {
+                let offset = head * DIM;
+                let scores = &mut scores[..end];
+                let mut transposed = [_mm256_setzero_ps(); DIM];
+                for (d, column) in transposed.iter_mut().enumerate() {
+                    let row = std::array::from_fn(|lane| {
+                        query[lane / 2][offset * 2 + (lane % 2) * DIM + d]
+                    });
+                    *column = load(&row);
+                }
+                // Interleave four independent keys to hide add latency. Each
+                // lane still accumulates dimensions 0..128 in the same order.
+                let full = end / 4 * 4;
+                for k in (0..full).step_by(4) {
+                    dot::<4>(&transposed, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
+                }
+                for k in full..end {
+                    dot::<1>(&transposed, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
+                }
+                let denominators = softmax(scores);
+                weighted_sum(&values[..end], offset, scores, denominators, out);
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn dot<const N: usize>(
+        query: &[__m256; DIM],
+        keys: &[[f32; KV]],
+        offset: usize,
+        scores: &mut [[f32; LANES]],
+    ) {
+        let rows: [&[f32; DIM]; N] =
+            std::array::from_fn(|i| keys[i][offset..offset + DIM].try_into().unwrap());
+        let mut sums = [_mm256_set1_ps(-0.0); N];
+        for (d, &q) in query.iter().enumerate() {
+            for i in 0..N {
+                let k = _mm256_set1_ps(rows[i][d]);
+                sums[i] = _mm256_add_ps(sums[i], _mm256_mul_ps(q, k));
+            }
+        }
+        let scale = _mm256_set1_ps((DIM as f32).sqrt().recip());
+        for i in 0..N {
+            store(&mut scores[i], _mm256_mul_ps(sums[i], scale));
+        }
+    }
+
+    // Keep exp, max, and denominator in the reference order. Never include a
+    // masked key, even if its score is infinite or NaN.
+    fn softmax(scores: &mut [[f32; LANES]]) -> [f32; LANES] {
+        std::array::from_fn(|lane| {
+            let count = scores.len() - (ROWS - 1 - lane / 2);
+            let visible = &mut scores[..count];
+            let maximum = visible
+                .iter()
+                .map(|row| row[lane])
+                .fold(f32::NEG_INFINITY, f32::max);
+            visible
+                .iter_mut()
+                .map(|row| {
+                    row[lane] = (row[lane] - maximum).exp();
+                    row[lane]
+                })
+                .sum()
+        })
+    }
+
+    #[target_feature(enable = "avx2")]
+    fn weighted_sum(
+        values: &[[f32; KV]],
+        offset: usize,
+        scores: &[[f32; LANES]],
+        denominators: [f32; LANES],
+        out: &mut [[f32; Q]],
+    ) {
+        let mut sums = [[_mm256_setzero_ps(); DIM / LANES]; LANES];
+        let denom = load(&denominators);
+        for (k, (row, score)) in values.iter().zip(scores).enumerate() {
+            let mut weights = [0.0; LANES];
+            store(&mut weights, _mm256_div_ps(load(score), denom));
+            let cols = row[offset..offset + DIM].as_chunks::<LANES>().0;
+            // Mask the future values as well as the scores. Multiplication by
+            // zero would still propagate non-finite values from future tokens.
+            let first = (k + ROWS).saturating_sub(values.len()) * 2;
+            for lane in first..LANES {
+                let w = _mm256_set1_ps(weights[lane]);
+                for (sum, column) in sums[lane].iter_mut().zip(cols) {
+                    *sum = _mm256_add_ps(*sum, _mm256_mul_ps(w, load(column)));
+                }
+            }
+        }
+        for (lane, row) in sums.iter().enumerate() {
+            let start = offset * 2 + (lane % 2) * DIM;
+            let columns = out[lane / 2][start..start + DIM].as_chunks_mut::<LANES>().0;
+            for (col, &sum) in columns.iter_mut().zip(row) {
+                store(col, sum);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gqa_rejects_incomplete_and_overflowing_views_before_dispatch() {
+        let q = vec![0.0; 8 * Q];
+        let kv = vec![0.0; 260 * KV];
+        let mut out = vec![0.0; q.len()];
+        assert_eq!(gqa_prefill_16x8x128(&q[1..], &kv, &kv, 252, &mut out), None);
+        assert_eq!(gqa_prefill_16x8x128(&q, &kv[1..], &kv, 252, &mut out), None);
+        assert_eq!(gqa_prefill_16x8x128(&q, &kv, &kv[1..], 252, &mut out), None);
+        assert_eq!(gqa_prefill_16x8x128(&q, &kv, &kv, 252, &mut out[1..]), None);
+        for start in [253, usize::MAX] {
+            assert_eq!(gqa_prefill_16x8x128(&q, &kv, &kv, start, &mut out), None);
+        }
+        // Short prompt and insufficient output tail, respectively.
+        assert_eq!(gqa_prefill_16x8x128(&q, &kv, &kv, 248, &mut out), Some(0));
+        assert_eq!(
+            gqa_prefill_16x8x128(&q[..4 * Q], &kv, &kv, 256, &mut out[..4 * Q]),
+            Some(0)
+        );
+        assert!(out.iter().all(|x| x.to_bits() == 0));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn gqa_masks_both_future_keys_and_values_and_clears_scratch() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let q = vec![1.0; 10 * Q];
+        let mut keys = vec![0.0; 261 * KV];
+        let mut values = vec![0.0; 261 * KV];
+        for (head, value) in values[..KV].chunks_mut(DIM).enumerate() {
+            value.fill(head as f32 + 1.0);
+        }
+        // Only lanes for the fourth query should see key 254. The first
+        // three must ignore its extreme score AND its non-finite value.
+        keys[254 * KV..255 * KV].fill(1000.0);
+        values[254 * KV..255 * KV].fill(f32::NAN);
+        let mut output = vec![0.0; q.len()];
+        assert_eq!(
+            gqa_prefill_16x8x128(&q, &keys, &values, 251, &mut output),
+            Some(8)
+        );
+        for i in 0..3 {
+            for head in 0..16 {
+                let weight = 1.0 / (252 + i) as f32;
+                let expected = weight * (head / 2 + 1) as f32;
+                let offset = i * Q + head * DIM;
+                assert!(output[offset..offset + DIM]
+                    .iter()
+                    .all(|x| x.to_bits() == expected.to_bits()));
+            }
+        }
+        assert!(output[3 * Q..8 * Q].iter().all(|x| x.is_nan()));
+        assert!(output[8 * Q..].iter().all(|x| x.to_bits() == 0));
+    }
+}

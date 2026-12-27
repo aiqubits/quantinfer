@@ -8,7 +8,44 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 
 use super::config::CpuScalar;
 
+thread_local! {
+    static GQA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+impl CpuScalar {
+    /// Completed AVX2 GQA query-token rows, summed across layers on this caller.
+    pub fn gqa_prefill_rows() -> u64 {
+        GQA_ROWS.get()
+    }
+}
+
 impl KernelBackend for CpuScalar {
+    #[cfg(feature = "simd")]
+    fn gqa_prefill_prefix(
+        &self,
+        input: quantinfer_kernel::GqaPrefill<'_>,
+        output: &mut [f32],
+    ) -> Result<usize> {
+        use super::CpuIsa;
+        if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128)
+            || !matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
+        {
+            return Ok(0);
+        }
+        let rows = quantinfer_backend_cpu_simd::gqa_prefill_16x8x128(
+            input.queries,
+            input.keys,
+            input.values,
+            input.start_position,
+            output,
+        )
+        .ok_or_else(|| KernelError::InvalidInput("inconsistent GQA prefill buffers".into()))?;
+        if rows > 0 {
+            GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
+        }
+        Ok(rows)
+    }
+
     fn backend_id(&self) -> Option<quantinfer_kernel::BackendId> {
         Some(quantinfer_kernel::BackendId::Cpu)
     }

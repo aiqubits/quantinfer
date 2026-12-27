@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_op_in_unsafe_fn)]
 
+mod gqa;
+pub use gqa::gqa_prefill_16x8x128;
+
 mod packed_q4;
 pub use packed_q4::PackedQ4Rows;
 
