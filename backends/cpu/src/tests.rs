@@ -1747,6 +1747,117 @@ fn softmax_preserves_reduction_and_owned_swiglu_reuses_storage() {
     assert!(cpu.silu_mul_owned(actual, &Tensor::scalar(1.)).is_err());
 }
 
+#[test]
+fn swiglu_matches_elementwise_reference_across_threads_and_tails() {
+    let special = [
+        -0.,
+        0.,
+        f32::from_bits(1),
+        -1000.,
+        1000.,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ];
+    for n in [
+        1,
+        63,
+        64,
+        65,
+        3072,
+        262143,
+        262144,
+        262145,
+        26 * 3072,
+        128 * 3072 + 5,
+    ] {
+        let xs: Vec<f32> = (0..n)
+            .map(|i| {
+                if i % 37 < special.len() {
+                    special[i % 37]
+                } else {
+                    (i % 127) as f32 * 0.18 - 11.
+                }
+            })
+            .collect();
+        let ys: Vec<f32> = (0..n).map(|i| (i % 31) as f32 * 0.01 - 0.125).collect();
+        let expected: Vec<f32> = xs
+            .iter()
+            .zip(&ys)
+            .map(|(g, u)| g / (1. + (-g).exp()) * u)
+            .collect();
+        let gate = Tensor::from_f32(vec![n], xs).unwrap();
+        let up = Tensor::from_f32(vec![n], ys).unwrap();
+        for threads in [1, 2, 4] {
+            let cpu = CpuScalar::new().with_threads(threads);
+            for result in [
+                cpu.silu_mul(&gate, &up).unwrap(),
+                cpu.silu_mul_owned(gate.clone(), &up).unwrap(),
+            ] {
+                for (&a, &b) in result.as_f32().unwrap().iter().zip(&expected) {
+                    assert!(a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual ordered SwiGLU timing with paired inputs"]
+fn swiglu_probe() {
+    use std::time::Instant;
+    for rows in [1, 26, 128] {
+        let n = rows * 3072;
+        let source: Vec<_> = (0..n)
+            .map(|i| ((i * 137) % 127) as f32 * 0.15 - 9.)
+            .collect();
+        let up = Tensor::from_f32(
+            vec![n],
+            (0..n).map(|i| (i % 31) as f32 * 0.02 - 0.25).collect(),
+        )
+        .unwrap();
+        let reference: Vec<_> = source
+            .iter()
+            .zip(up.as_f32().unwrap())
+            .map(|(g, u)| g / (1. + (-g).exp()) * u)
+            .collect();
+        for threads in [1, 2] {
+            let cpu = CpuScalar::new().with_threads(threads);
+            let mut samples = [[0.; 51]; 2];
+            for r in 0..52 {
+                for mode in [r % 2, 1 - r % 2] {
+                    let mut gate = Tensor::from_f32(vec![n], source.clone()).unwrap();
+                    let start = Instant::now();
+                    if mode == 0 {
+                        for (g, u) in gate
+                            .as_f32_mut()
+                            .unwrap()
+                            .iter_mut()
+                            .zip(up.as_f32().unwrap())
+                        {
+                            *g = *g / (1. + (-*g).exp()) * u;
+                        }
+                    } else {
+                        gate = cpu.silu_mul_owned(gate, &up).unwrap();
+                    }
+                    if r != 0 {
+                        samples[mode][r - 1] = start.elapsed().as_secs_f64() * 1e6;
+                    }
+                    assert_eq!(gate.as_f32().unwrap(), reference);
+                }
+            }
+            for v in &mut samples {
+                v.sort_by(f64::total_cmp);
+            }
+            eprintln!(
+                "rows={rows} threads={threads} scalar={:.2} owned={:.2} us",
+                samples[0][25], samples[1][25]
+            );
+        }
+    }
+}
+
 fn k_weight_fixture(
     inner: usize,
     outputs: usize,

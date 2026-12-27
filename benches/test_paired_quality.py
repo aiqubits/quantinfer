@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from paired_quality import compare, host_has_vnni, main
+from paired_quality import compare, host_has_vnni, main, qualified_integer_formats
 
 
 class QualityPair(unittest.TestCase):
@@ -18,6 +18,27 @@ class QualityPair(unittest.TestCase):
                             baseline={'correct': 22}, protocol={'version': 1}, perplexity_ratio=1.12,
                             actual={'correct': 22, 'token_normalized_correct': 23})
         self.test = dict(self.control, variant='q4_vnni')
+
+    def test_integer_matrix_qualifies_each_completed_pair_independently(self):
+        def job(name, result='success'):
+            return dict(name=name, head_sha='abc', status='completed', conclusion=result)
+
+        def eligible(rows):
+            return qualified_integer_formats(dict(total_count=len(rows), jobs=rows), 'abc')
+
+        jobs = [job('reference'), job('quality (q8_0_integer)'), job('quality (q6_k_integer)'),
+                job('quality (q4_k_integer)', 'failure'), job('quality (q5_k_integer)', 'failure')]
+        self.assertEqual(eligible([*jobs, job('integer-formats', None)]), ['q6_k', 'q8_0'])
+        self.assertEqual(eligible([jobs[0], *[dict(row, conclusion='skipped') for row in jobs[1:]]]), [])
+        self.assertEqual(eligible([dict(row, conclusion='success') for row in jobs]),
+                         ['q4_k', 'q5_k', 'q6_k', 'q8_0'])
+        for rows in [jobs[1:], jobs[:-1], jobs + [jobs[1]], [job('reference', 'failure'), *jobs[1:]],
+                     [*jobs[:-1], dict(jobs[-1], head_sha='old')],
+                     [*jobs[:-1], dict(jobs[-1], status='in_progress')]]:
+            with self.assertRaises(ValueError):
+                eligible(rows)
+        with self.assertRaises(ValueError):
+            qualified_integer_formats(dict(total_count=10, jobs=jobs), 'abc')
 
     def test_absolute_paths_cross_working_directories(self):
         root = Path(__file__).resolve().parents[1]

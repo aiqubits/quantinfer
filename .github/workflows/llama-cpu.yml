@@ -117,6 +117,8 @@ jobs:
             online=$(jq -r '.online_attention // false' quality/task-quality.json)
             [[ "$SERVICE" != true || "$online" == false ]]
             QUANTINFER_QWEN3_ONLINE_ATTENTION="$online" python3 benches/paired_quality.py --check-host
+          fi
+          if [[ "$DTYPE" == q4_0 || "$K_IMATRIX" == true ]]; then
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
           fi
       - name: Validate service protocol

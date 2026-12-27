@@ -6,8 +6,29 @@ import sys
 from pathlib import Path
 
 
+INTEGER_DTYPES = ('q4_k', 'q5_k', 'q6_k', 'q8_0')
+
+
+def qualified_integer_formats(jobs, revision):
+    """Select completed pairs only. Each benchmark rechecks the actual reports."""
+    if not revision or jobs['total_count'] != len(jobs['jobs']):
+        raise ValueError('incomplete quality job inventory')
+    expected = {f'quality ({dtype}_integer)': dtype for dtype in INTEGER_DTYPES}
+    status = {}
+    for job in jobs['jobs']:
+        name = job['name']
+        if name not in expected and name != 'reference':
+            continue
+        if name in status or job['head_sha'] != revision or job['status'] != 'completed':
+            raise ValueError(f'ambiguous or stale quality job {name}')
+        status[name] = job['conclusion']
+    if status.get('reference') != 'success' or not expected.keys() <= status.keys():
+        raise ValueError('missing successful reference or incomplete integer matrix')
+    return [dtype for name, dtype in expected.items() if status[name] == 'success']
+
+
 def compare(control, candidate, *, kv_q8=False):
-    pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in ('q4_k', 'q5_k', 'q6_k', 'q8_0')}
+    pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in INTEGER_DTYPES}
     pairs['q4_ggml'] = 'q4_vnni'
     if kv_q8:
         pairs = {'q4_ggml': 'q4_q8_kv'}
@@ -66,6 +87,10 @@ def host_has_vnni(cpuinfo, online=False):
 
 
 def main(args):
+    if args == ['--integer-formats']:
+        formats = qualified_integer_formats(json.load(sys.stdin), os.environ['GITHUB_SHA'])
+        print(json.dumps(formats, separators=(',', ':')))
+        return
     online = os.environ.get('QUANTINFER_QWEN3_ONLINE_ATTENTION') == 'true'
     if args == ['--check-host']:
         if not host_has_vnni(Path('/proc/cpuinfo').read_text(), online):

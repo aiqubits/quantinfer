@@ -303,14 +303,42 @@ jobs:
             imatrix.sha256
             source.sha256
 
-  cpu-comparison:
-    if: github.event_name == 'workflow_dispatch' && inputs.compare_cpu
+  # A failing format keeps the quality matrix red. Independent passing pairs
+  # can still be measured, with both reports verified again in llama-cpu.
+  integer-formats:
     needs: quality
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compare_cpu &&
+      inputs.integer_only == 'all' && (needs.quality.result == 'success' || needs.quality.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      formats: ${{ steps.select.outputs.formats }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          formats=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
+            python3 benches/paired_quality.py --integer-formats)
+          echo "formats=$formats" >> "$GITHUB_OUTPUT"
+
+  cpu-comparison:
+    needs: [quality, integer-formats]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && inputs.compare_cpu &&
+      ((inputs.integer_only != 'all' && needs.quality.result == 'success') ||
+      (inputs.integer_only == 'all' && needs.integer-formats.result == 'success' &&
+      needs.integer-formats.outputs.formats != '[]' && needs.integer-formats.outputs.formats != ''))
     strategy:
       fail-fast: false
       matrix:
         dtype: >-
-          ${{ fromJSON(inputs.vnni_imatrix && '["q4_0"]' || inputs.integer_only == 'all' && '["q4_k","q5_k","q6_k","q8_0"]' || format('["{0}"]', inputs.integer_only)) }}
+          ${{ fromJSON(inputs.vnni_imatrix && '["q4_0"]' || inputs.integer_only == 'all' && needs.integer-formats.outputs.formats || format('["{0}"]', inputs.integer_only)) }}
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: ${{ matrix.dtype }}

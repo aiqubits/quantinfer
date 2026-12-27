@@ -8,16 +8,13 @@ import runpy
 import statistics
 import subprocess
 
-from paired_quality import compare
+from paired_quality import INTEGER_DTYPES, compare
 from workload import (cpu_counters, digest, generated_tokens, host_report, physical_cpus,
                       steal_fraction)
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("qwen3-workload.py")))
 METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
-
-
-INTEGER_DTYPES = ('q4_k', 'q5_k', 'q6_k', 'q8_0')
 
 
 def verified_integer(directory, revision, model_sha, dtype):
