@@ -128,21 +128,31 @@ mod x86 {
         }
     }
 
+    // All queries see the prefix. Keep each reduction in increasing key
+    // order, skipping masked columns for the triangular tail.
     #[target_feature(enable = "avx512f")]
     fn normalize(scores: &mut [[f32; WIDTH]]) {
-        // Scan contiguous cache lines while preserving key order per lane.
         let mut maximum = [f32::NEG_INFINITY; WIDTH];
-        let first_partial = scores.len() - (ROWS - 1);
-        for (i, row) in scores.iter().enumerate() {
-            let first = (i + 1).saturating_sub(first_partial) * 2;
-            for (m, &x) in maximum[first..].iter_mut().zip(&row[first..]) {
+        let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
+        for row in visible.iter() {
+            for (m, &x) in maximum.iter_mut().zip(row) {
                 *m = m.max(x);
             }
         }
+        for (i, row) in tail.iter().enumerate() {
+            for j in (i + 1) * 2..WIDTH {
+                maximum[j] = maximum[j].max(row[j]);
+            }
+        }
         let mut denominator = [0.; WIDTH];
-        for (i, row) in scores.iter_mut().enumerate() {
-            let first = (i + 1).saturating_sub(first_partial) * 2;
-            for j in first..WIDTH {
+        for row in visible {
+            for j in 0..WIDTH {
+                row[j] = (row[j] - maximum[j]).exp();
+                denominator[j] += row[j];
+            }
+        }
+        for (i, row) in tail.iter_mut().enumerate() {
+            for j in (i + 1) * 2..WIDTH {
                 row[j] = (row[j] - maximum[j]).exp();
                 denominator[j] += row[j];
             }
@@ -161,25 +171,24 @@ mod x86 {
         out: &mut [[f32; Q]; ROWS],
     ) {
         let mut totals = [[_mm512_setzero_ps(); DIM / WIDTH]; WIDTH];
-        // Every row is visible to all lanes except the last seven. Reuse
-        // a panel of eight values and keep sixteen accumulators in registers.
+        // For keys visible to every query, reuse each weight across
+        // 128 contiguous channels. Keep the ordered sums in registers.
         let full = (values.len() - (ROWS - 1)) / 8 * 8;
         for k in (0..full).step_by(8) {
             let mut decoded = [0.; 1024];
             let (data, stride, base) =
                 T::panel(values[k..k + 8].as_flattened(), offset, &mut decoded);
-            for d in 0..DIM / WIDTH {
-                let mut acc = std::array::from_fn::<_, WIDTH, _>(|i| totals[i][d]);
+            for (lane, row) in totals.iter_mut().enumerate() {
+                let mut acc = *row;
                 for (i, weights) in scores[k..k + 8].iter().enumerate() {
-                    let p = base + i * stride + d * WIDTH;
-                    let col = load(data[p..p + WIDTH].try_into().unwrap());
-                    for (a, &w) in acc.iter_mut().zip(weights) {
-                        *a = _mm512_add_ps(*a, _mm512_mul_ps(col, _mm512_set1_ps(w)));
+                    let p = base + i * stride;
+                    let cols = data[p..p + DIM].as_chunks::<WIDTH>().0;
+                    let w = _mm512_set1_ps(weights[lane]);
+                    for (a, col) in acc.iter_mut().zip(cols) {
+                        *a = _mm512_add_ps(*a, _mm512_mul_ps(w, load(col)));
                     }
                 }
-                for (row, a) in totals.iter_mut().zip(acc) {
-                    row[d] = a;
-                }
+                *row = acc;
             }
         }
         for k in full..values.len() {
@@ -254,6 +263,44 @@ mod tests {
         )
         .is_none());
     }
+    #[test]
+    fn compact_panels_mask_every_future_key_and_value_in_the_tail() {
+        if !std::arch::is_x86_feature_detected!("avx512f")
+            || !std::arch::is_x86_feature_detected!("avx2")
+        {
+            return;
+        }
+        let q = data(ROWS * Q);
+        let compact = data(3 * ROWS * KV)
+            .into_iter()
+            .map(half::f16::from_f32)
+            .collect::<Vec<_>>();
+        let mut scratch = vec![f32::NAN; 3 * ROWS * WIDTH];
+        let mut expected = vec![0.; q.len()];
+        let mut actual = expected.clone();
+        for tail in 1..ROWS {
+            let start = ROWS + tail;
+            let mut keys = compact.clone();
+            let mut values = compact.clone();
+            let hidden = (start + tail) * KV;
+            keys[hidden..].fill(half::f16::NAN);
+            values[hidden..].fill(half::f16::INFINITY);
+            assert_eq!(
+                gqa_with_buffer(&q, &keys, &values, start, &mut expected, &mut scratch),
+                Some(ROWS)
+            );
+            assert_eq!(
+                gqa_wide(&q, &keys, &values, start, &mut actual, &mut scratch),
+                Some(ROWS)
+            );
+            for (a, b) in actual[..tail * Q].iter().zip(&expected) {
+                assert!(a.is_finite());
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+            assert!(actual[tail * Q..].iter().all(|x| x.is_nan()));
+        }
+    }
+
     #[test]
     #[ignore = "compare ordered AVX2 and AVX512 GQA on matching causal tiles"]
     fn gqa_width_probe() {
