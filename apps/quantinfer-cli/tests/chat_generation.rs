@@ -3,17 +3,27 @@ use quantinfer_tokenizer::{TOKENIZER_CONFIG_METADATA_KEY, TOKENIZER_CONFIG_SHA25
 use std::{fs, process::Command};
 
 fn fixture(path: &std::path::Path, with_template: bool) {
+    fixture_with_attention(path, with_template, 16, 2, 4);
+}
+
+fn fixture_with_attention(
+    path: &std::path::Path,
+    with_template: bool,
+    context: u32,
+    heads: u32,
+    dim: u32,
+) {
     let mut writer = GgufWriter::new();
     writer.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
     for (key, value) in [
         ("vocab_size", 4),
-        ("context_length", 16),
+        ("context_length", context),
         ("embedding_length", 8),
         ("feed_forward_length", 16),
         ("block_count", 1),
-        ("attention.head_count", 2),
-        ("attention.head_count_kv", 1),
-        ("attention.head_dim", 4),
+        ("attention.head_count", heads),
+        ("attention.head_count_kv", heads / 2),
+        ("attention.head_dim", dim),
     ] {
         writer.insert_metadata(format!("qwen3.{key}"), GgufValue::U32(value));
     }
@@ -38,17 +48,18 @@ fn fixture(path: &std::path::Path, with_template: bool) {
             GgufValue::String(sha256_hex(config.as_bytes())),
         );
     }
+    let query_width = (heads * dim) as usize;
     for (name, shape) in [
         ("token_embd.weight", vec![4, 8]),
         ("output_norm.weight", vec![8]),
         ("blk.0.attn_norm.weight", vec![8]),
-        ("blk.0.attn_q_norm.weight", vec![4]),
-        ("blk.0.attn_k_norm.weight", vec![4]),
+        ("blk.0.attn_q_norm.weight", vec![dim as usize]),
+        ("blk.0.attn_k_norm.weight", vec![dim as usize]),
         ("blk.0.ffn_norm.weight", vec![8]),
-        ("blk.0.attn_q.weight", vec![8, 8]),
-        ("blk.0.attn_k.weight", vec![8, 4]),
-        ("blk.0.attn_v.weight", vec![8, 4]),
-        ("blk.0.attn_output.weight", vec![8, 8]),
+        ("blk.0.attn_q.weight", vec![8, query_width]),
+        ("blk.0.attn_k.weight", vec![8, query_width / 2]),
+        ("blk.0.attn_v.weight", vec![8, query_width / 2]),
+        ("blk.0.attn_output.weight", vec![query_width, 8]),
         ("blk.0.ffn_gate.weight", vec![8, 16]),
         ("blk.0.ffn_up.weight", vec![8, 16]),
         ("blk.0.ffn_down.weight", vec![16, 8]),
@@ -66,6 +77,52 @@ fn fixture(path: &std::path::Path, with_template: bool) {
         writer.add_f32_tensor(name, shape, &values).unwrap();
     }
     fs::write(path, writer.finish().unwrap()).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn gqa_profile_counts_only_the_optimized_prefill_prefix() {
+    if !std::arch::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("attention.gguf");
+    fixture_with_attention(&model, false, 400, 16, 128);
+    // Each process does one decode step as well. It must not change the count.
+    for (count, rows) in [(256, 0), (264, 4), (384, 124)] {
+        let report = root.path().join(format!("profile-{count}.json"));
+        let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+            .args(["generate", "--input"])
+            .arg(&model)
+            .args([
+                "--backend",
+                "cpu",
+                "--prefill-chunk-size",
+                "128",
+                "--max-new-tokens",
+                "1",
+                "--tokens",
+            ])
+            .arg(vec!["1"; count].join(","))
+            .arg("--profile-report")
+            .arg(&report)
+            .output()
+            .unwrap();
+        assert_eq!(tokens(&output, "generated_tokens=").len(), 1);
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        let cpu = &profile["metrics"]["cpu_execution"];
+        if rows == 0 {
+            assert!(cpu.get("gqa_prefill").is_none());
+        } else {
+            assert_eq!(
+                cpu["gqa_prefill"],
+                serde_json::json!({
+                    "kernel": "gqa_4x2", "isa": "Avx2", "query_rows": rows
+                })
+            );
+        }
+    }
 }
 
 #[test]

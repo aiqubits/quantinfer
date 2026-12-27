@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from q4_prefill import LABEL, verify
+from q4_prefill import GQA_REFERENCE, LABEL, LONG, verify
 from test_workload_matrix import CURRENT, REFERENCE, fixture, write
 from workload import digest
 from workload_matrix import ROOT, read
@@ -102,3 +102,55 @@ class PrefillTests(unittest.TestCase):
         write(self.path, doc)
         with self.assertRaisesRegex(ValueError, 'tile count'):
             verify(self.root, CURRENT, REFERENCE)
+
+    def test_incremental_gqa_requires_post_q4_baseline_and_actual_dispatch(self):
+        with self.assertRaisesRegex(ValueError, 'post-Q4 baseline'):
+            verify(self.root, CURRENT, REFERENCE, 'gqa')
+        doc = read(self.path)
+        doc['code_commits']['reference'] = GQA_REFERENCE
+        cases = doc['artifacts'][0]['cases']
+        expected = {'kernel': 'gqa_4x2', 'isa': 'Avx2', 'query_rows': 47712}
+
+        def update(case, raw):
+            path = self.root / case['case']['name'] / raw['report']
+            sample = read(path)
+            sample['metrics']['cpu_execution'] = raw['cpu_execution']
+            write(path, sample)
+            raw['sha256'] = digest(path)
+
+        for case in cases:
+            for raw in case['raw']:
+                cpu = raw['cpu_execution']
+                if raw['label'].startswith('reference-'):
+                    cpu['packed_q4_prefill'] = {'kernel': 'q4_0_native_packed_4x32',
+                        'rows': 4, 'columns': 32, 'tiles': (len(case['case']['tokens']) // 4) * 10752}
+                elif case['case']['name'] == LONG:
+                    cpu['gqa_prefill'] = expected.copy()
+                update(case, raw)
+        write(self.path, doc)
+        self.assertEqual(verify(self.root, CURRENT, GQA_REFERENCE, 'gqa')['mode'], 'gqa')
+
+        # A warmup is excluded from medians but must still run the right kernel.
+        for case, label, key, value, error in [
+            (cases[-1], 'current-warmup', 'gqa_prefill', None, 'wrong GQA'),
+            (cases[-1], 'current-warmup', 'gqa_prefill', dict(expected, query_rows=47711), 'wrong GQA'),
+            (cases[-1], 'current-warmup', 'gqa_prefill', dict(expected, isa='Avx512'), 'wrong GQA'),
+            (cases[-1], 'reference-warmup', 'gqa_prefill', expected, 'unexpected GQA'),
+            (cases[-1], 'reference-warmup', 'packed_q4_prefill', None, 'tile count'),
+            (cases[0], 'reference-warmup', 'requested_isa', 'Avx512', 'changed CPU'),
+            (cases[0], 'current-warmup', 'matmul_dispatch', [{'isa': 'Scalar'}], 'matrix dispatch'),
+            (cases[0], 'current-warmup', 'gqa_prefill', expected, 'unexpected GQA'),
+        ]:
+            with self.subTest(label=label, value=value, key=key):
+                raw = next(row for row in case['raw'] if row['label'] == label)
+                original = raw['cpu_execution'].copy()
+                if value is None:
+                    del raw['cpu_execution'][key]
+                else:
+                    raw['cpu_execution'][key] = value
+                update(case, raw)
+                write(self.path, doc)
+                with self.assertRaisesRegex(ValueError, error):
+                    verify(self.root, CURRENT, GQA_REFERENCE, 'gqa')
+                raw['cpu_execution'] = original
+                update(case, raw)

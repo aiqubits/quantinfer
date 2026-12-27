@@ -423,6 +423,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tiles = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::packed_q4_tile_count());
+    let before_gqa = cpu_execution
+        .as_ref()
+        .map(|_| quantinfer::cpu::CpuScalar::gqa_prefill_rows());
     let prefill_started = Instant::now();
     let mut logits = model
         .prefill_last(
@@ -434,6 +437,8 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_tiles = before_tiles
         .map(|start| quantinfer::cpu::CpuScalar::packed_q4_tile_count().wrapping_sub(start));
+    let gqa_rows =
+        before_gqa.map(|start| quantinfer::cpu::CpuScalar::gqa_prefill_rows().wrapping_sub(start));
     if let (Some(trace), Some(span)) = (&mut phase_resources, prefill_span) {
         trace.end("prefill", span);
     }
@@ -465,6 +470,13 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if tiles > 0 {
             report["packed_q4_prefill"] = serde_json::json!({
                 "kernel": "q4_0_native_packed_4x32", "rows": 4, "columns": 32, "tiles": tiles
+            });
+        }
+    }
+    if let (Some(report), Some(rows)) = (&mut cpu_execution, gqa_rows) {
+        if rows > 0 {
+            report["gqa_prefill"] = serde_json::json!({
+                "kernel": "gqa_4x2", "isa": "Avx2", "query_rows": rows
             });
         }
     }

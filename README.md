@@ -23,6 +23,10 @@ The [current Qwen3-0.6B/x86 software MVP delivery index](docs/architecture/qwen3
 collects the accepted model source, actual support/build matrix, evidence checks,
 retained failures and deferred performance work. It links the current runbook;
 the attention optimization in PR #60 remains unmerged pending an actual environment.
+The current CPU implementation has a separate x86 prefill path that groups
+four query positions and two heads sharing a KV head. See the
+[paired Q4 and GQA checks](benches/README.md#q4-prefill-candidate-pair)
+for its dispatch conditions, fallback behavior and incremental latency target.
 The [Qwen3-0.6B x86 delivery review](docs/architecture/qwen3-x86-delivery-audit.md)
 records verified source revisions, bounded acceptance, retained failures and publication checks.
 The [repository review and CPU priorities](docs/architecture/repository-review-2026-12-21.md)

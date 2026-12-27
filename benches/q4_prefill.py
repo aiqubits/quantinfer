@@ -4,12 +4,19 @@ import json
 from pathlib import Path
 import re
 
-from workload import digest
+from workload import digest, execution_identity
 from workload_matrix import ROOT, check_selection, read, require
 
 MAX_TTFT_RATIO = 0.85
 LABEL = 'q4_0-single-none'
 LONG = LABEL + '-2048-t2'
+GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
+
+
+def check_mode(mode, reference):
+    require(mode in ('q4', 'gqa'), 'unknown prefill comparison')
+    if mode == 'gqa':
+        require(reference == GQA_REFERENCE, f'GQA requires the post-Q4 baseline {GQA_REFERENCE}')
 
 
 def check_build(directory, summary):
@@ -43,15 +50,29 @@ def check_build(directory, summary):
         require(case['cli_sha256'] == expected, 'CLI build differs between inventory and sample')
 
 
-def check_dispatch(case):
+def check_dispatch(case, mode):
     # Per layer Q/K/V/O and gate/up/down have 12,288 output channels.
     expected = {'kernel': 'q4_0_native_packed_4x32', 'rows': 4, 'columns': 32,
                 'tiles': len(case['case']['tokens']) // 4 * 28 * (12288 // 32)}
+    first = case['raw'][0]['cpu_execution']
     for row in case['raw']:
         cpu = row['cpu_execution']
         require(cpu['effective_isa'] in ('Avx2', 'Avx512'), 'expected x86 SIMD')
-        if row['label'].startswith('current-'):
+        current = row['label'].startswith('current-')
+        if current or mode == 'gqa':
             require(cpu.get('packed_q4_prefill') == expected, 'missing or wrong SIMD tile count')
+        if mode == 'gqa':
+            require(execution_identity(cpu) == execution_identity(first)
+                    and cpu['matmul_dispatch'] == first['matmul_dispatch'],
+                    'GQA comparison changed CPU or matrix dispatch')
+            if current and case['case']['name'] == LONG:
+                # Per layer: two scalar chunks, then six 124-row and eight
+                # 120-row prefixes. Count complete tokens, not query heads.
+                require(cpu.get('gqa_prefill') == {'kernel': 'gqa_4x2', 'isa': 'Avx2',
+                                                   'query_rows': 28 * (6 * 124 + 8 * 120)},
+                        'missing or wrong GQA dispatch')
+            else:
+                require('gqa_prefill' not in cpu, 'unexpected GQA dispatch on reference or short input')
 
 
 def check_states(entry, reference, current):
@@ -70,7 +91,8 @@ def check_states(entry, reference, current):
         require(all(re.fullmatch('[0-9a-f]{64}', h) for h in hashes), 'invalid state digest')
 
 
-def verify(directory, current, reference):
+def verify(directory, current, reference, mode='q4'):
+    check_mode(mode, reference)
     path = directory / 'summary.json'
     require(current != reference and all(re.fullmatch('[0-9a-f]{40}', sha)
                                          for sha in (current, reference)), 'invalid commit pair')
@@ -80,12 +102,12 @@ def verify(directory, current, reference):
     check_build(directory, summary)
     entry = summary['artifacts'][0]
     for case in entry['cases']:
-        check_dispatch(case)
+        check_dispatch(case, mode)
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))
     ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == LONG)
     require(ratio <= MAX_TTFT_RATIO, f'2K TTFT ratio {ratio} exceeds {MAX_TTFT_RATIO}')
-    return {**report, 'base': reference, 'candidate': current, 'ttft_ratio': ratio,
+    return {**report, 'mode': mode, 'base': reference, 'candidate': current, 'ttft_ratio': ratio,
             'maximum_ratio': MAX_TTFT_RATIO, 'probe_sha256': {p.name: digest(p) for p in probes},
             'passed': True}
 
@@ -93,7 +115,8 @@ def verify(directory, current, reference):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
+    parser.add_argument('--mode', choices=('q4', 'gqa'), default='q4')
     parser.add_argument('--current', required=True)
     parser.add_argument('--reference', required=True)
     args = parser.parse_args()
-    print(json.dumps(verify(args.directory, args.current, args.reference), indent=2, allow_nan=False))
+    print(json.dumps(verify(args.directory, args.current, args.reference, args.mode), indent=2, allow_nan=False))

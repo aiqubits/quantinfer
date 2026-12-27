@@ -323,3 +323,48 @@ The verifier checks both CLI digests for every workload, the converter
 digest and the replay probe source against the build inventory.
 Review unsuccessful runs with their original samples. No speed is implied for
 other hosts, formats, thread counts or end-to-end HTTP requests.
+
+#### Incremental GQA prefill
+
+Use `mode=gqa` to isolate the change after the packed Q4 optimization. The
+reference is pinned to the last main commit before this GQA implementation.
+Both executables must report the original Q4 tile counts, including warmups.
+The default `mode=q4` continues to support the older Q4 comparison and its
+archived results.
+
+```sh
+base=e7ca0a231e3f25e2d153a07797fdf984907f1a88
+gh workflow run q4-prefill.yml --ref main -f mode=gqa -f baseline="$base"
+# With the extracted artifact at the candidate revision
+python3 benches/q4_prefill.py paired --mode gqa --reference "$base" --current "$(git rev-parse HEAD)"
+```
+
+On x86-64 with CPU SIMD and AVX2 available, both Avx2 and Avx512 configurations
+use the AVX2 kernel for 16 query heads, 8 KV heads and head width 128. Each
+lane represents one of two query heads at one of four consecutive positions.
+Every dot product accumulates dimensions in order. Each lane normalizes and
+uses only its causal prefix. The runtime still decodes F16 KV to F32 and
+computes the remaining query rows with the scalar loop.
+
+For a chunk ending at context length `n > 256`, the kernel borrows the unused
+output tail for eight columns of `n` scores. It reserves `ceil(n / 256)`
+output rows, rounds the remaining prefix down to a multiple of four tokens
+and clears the borrowed space before scalar evaluation. Single-token decode,
+short contexts and insufficient space use the scalar path throughout.
+
+The CLI reports `cpu_execution.gqa_prefill` only when this kernel ran.
+`query_rows` counts completed token rows across layers, excluding decode.
+At 2,048 tokens and chunk size 128 the first two chunks use the scalar loop,
+six chunks complete 124 rows each and eight complete 120 rows each. The
+verifier requires 47,712 rows across 28 layers on every long candidate run,
+no GQA dispatch on the reference or short workloads, unchanged state digests
+and an additional 15% reduction in median two-thread TTFT.
+
+For a local one-layer diagnostic, run the following on an AVX2 machine.
+It checks every returned float bit and prints all three interleaved timings
+after warmup. The measurement excludes model projections and token selection.
+
+```sh
+cargo test --locked --release -p quantinfer-runtime --features quantinfer-backend-cpu/simd \
+  --lib gqa_prefill_paired_measurements -- --ignored --nocapture --test-threads=1
+```

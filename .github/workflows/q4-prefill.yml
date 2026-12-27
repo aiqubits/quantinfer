@@ -3,6 +3,12 @@ name: Qwen3 Q4 prefill pair
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'Compare Q4 projections or incremental GQA prefill on top of Q4'
+        type: choice
+        options: [q4, gqa]
+        default: q4
+        required: true
       baseline:
         description: 'Full commit SHA to compare with this revision'
         required: true
@@ -15,6 +21,8 @@ jobs:
   q4-prefill:
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    env:
+      PAIR_MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != "$GITHUB_SHA" ]]
+          PYTHONPATH=benches python3 -c 'import os, q4_prefill as q; q.check_mode(os.environ["PAIR_MODE"], os.environ["BASE"])'
           git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
           echo "BASE=$BASE" >> "$GITHUB_ENV"
           git worktree add --detach "$RUNNER_TEMP/ref" "$BASE"
@@ -76,7 +85,7 @@ jobs:
             paired/temporary-model paired/summary.json paired/reference-state.json
           taskset -c "$CORES" target/release/examples/q4_prefill_state \
             paired/temporary-model paired/summary.json paired/current-state.json
-          python3 benches/q4_prefill.py paired --reference "$BASE" --current "$GITHUB_SHA" | tee q4-result.json
+          python3 benches/q4_prefill.py paired --mode "$PAIR_MODE" --reference "$BASE" --current "$GITHUB_SHA" | tee q4-result.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
