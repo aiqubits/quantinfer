@@ -269,3 +269,66 @@ fn prepared_panels_respect_logical_axes_and_output_tail() {
         assert_eq!(p.matmul(&cpu, &x).unwrap(), expected);
     }
 }
+
+#[test]
+fn compact_weight_storage_preserves_rotary_order_and_scalar_fallback() {
+    use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
+    for dtype in [DType::F16, DType::BF16] {
+        for (k, n) in [(65, 96), (31, 33), (129, 32)] {
+            let src: Vec<_> = (0..k * n)
+                .map(|i| ((i * 37 % 113) as f32 - 62.) / 79.)
+                .collect();
+            for (ggml, physical, heads) in [
+                (false, false, None),
+                (false, true, None),
+                (true, true, Some(3)),
+            ] {
+                if heads.is_some() && n != 96 {
+                    continue;
+                }
+                let (reader, _) = fixture(dtype, &[k, n], &src, ggml, physical);
+                let old =
+                    load_linear_for_backend(&reader, "weight", &CpuScalar::new(), heads).unwrap();
+                let x = Tensor::from_f32(vec![11, k], src[..11 * k].to_vec()).unwrap();
+                let expected = old.matmul(&CpuScalar::new(), &x).unwrap();
+                for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+                    let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                        isa,
+                        threads: 2,
+                        workspace_reuse: true,
+                    });
+                    let weight = load_linear_for_backend(&reader, "weight", &cpu, heads).unwrap();
+                    if let LinearWeight::CompactFloat { bits, .. } = &weight {
+                        assert_eq!(weight.dtype(), dtype);
+                        assert_eq!(std::mem::size_of_val(bits.as_slice()), k * n * 2);
+                    } else {
+                        assert!(!cpu.supports_compact_float(dtype, &[k, n]));
+                    }
+                    assert_eq!(weight.matmul(&cpu, &x).unwrap(), expected);
+                    assert_eq!(weight.matmul(&CpuScalar::new(), &x).unwrap(), expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn compact_loading_rejects_non_finite_parameters_like_the_float_decoder() {
+    for (dtype, infinity) in [(DType::F16, 0x7c00_u16), (DType::BF16, 0x7f80_u16)] {
+        let mut writer = GgufWriter::new();
+        match dtype {
+            DType::F16 => writer.add_f16_tensor("weight", vec![2, 32], &[0.; 64]),
+            _ => writer.add_bf16_tensor("weight", vec![2, 32], &[0.; 64]),
+        }
+        .unwrap();
+        let mut file = writer.finish().unwrap();
+        let end = file.len();
+        for bad in [infinity, infinity | 0x8000, infinity | 1] {
+            file[end - 2..].copy_from_slice(&bad.to_le_bytes());
+            let reader = GgufReader::open(file.clone()).unwrap();
+            assert!(reader.tensor_f32("weight").is_err());
+            let err = crate::ggml::load_compact_float(&reader, "weight", dtype, None).unwrap_err();
+            assert!(err.to_string().contains("non-finite"));
+        }
+    }
+}

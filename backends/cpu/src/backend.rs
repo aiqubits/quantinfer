@@ -292,6 +292,44 @@ impl KernelBackend for CpuScalar {
         )
     }
 
+    #[cfg(feature = "simd")]
+    fn supports_compact_float(&self, dtype: quantinfer_core::DType, shape: &[usize]) -> bool {
+        matches!(shape,[k,n] if *k>0 && *n>0 && n.is_multiple_of(32))
+            && self
+                .float_isa()
+                .and_then(|isa| quantinfer_backend_cpu_simd::FloatTile::compact(isa, dtype))
+                .is_some()
+    }
+
+    #[cfg(feature = "simd")]
+    fn matmul_compact_float(
+        &self,
+        lhs: &Tensor,
+        dtype: quantinfer_core::DType,
+        shape: &[usize],
+        bits: &[u16],
+    ) -> Result<Tensor> {
+        let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
+        let invalid = || KernelError::InvalidInput("invalid compact floating projection".into());
+        let &[k, n] = shape else {
+            return Err(invalid());
+        };
+        if k != inner
+            || k == 0
+            || n == 0
+            || !n.is_multiple_of(32)
+            || k.checked_mul(n) != Some(bits.len())
+        {
+            return Err(invalid());
+        }
+        let kernel = self
+            .float_isa()
+            .and_then(|isa| quantinfer_backend_cpu_simd::FloatTile::compact(isa, dtype))
+            .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
+        let output = self.float_rows(self.f32_values(lhs, "lhs")?, bits, rows, inner, n, kernel)?;
+        Ok(Tensor::from_f32(vec![rows, n], output)?)
+    }
+
     fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor> {
         let (m, k) = self.expect_matrix(lhs, "lhs")?;
         let (rhs_k, n) = self.expect_matrix(rhs, "rhs")?;

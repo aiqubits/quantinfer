@@ -142,6 +142,24 @@ pub trait KernelBackend {
 
     fn matmul(&self, lhs: &Tensor, rhs: &Tensor) -> Result<Tensor>;
 
+    /// Keep row-major projection weights as FP16 or BF16. Backends that
+    /// decline continue to receive their existing F32 tensor representation.
+    fn supports_compact_float(&self, _dtype: quantinfer_core::DType, _shape: &[usize]) -> bool {
+        false
+    }
+
+    fn matmul_compact_float(
+        &self,
+        _lhs: &Tensor,
+        _dtype: quantinfer_core::DType,
+        _shape: &[usize],
+        _bits: &[u16],
+    ) -> Result<Tensor> {
+        Err(KernelError::Unsupported(
+            "compact floating projection".into(),
+        ))
+    }
+
     fn matmul_q8_0(&self, lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor>;
 
     fn matmul_q4_0(&self, lhs: &Tensor, rhs: &QuantizedTensor4) -> Result<Tensor>;

@@ -37,6 +37,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -45,6 +46,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Completed F32 or compact tiled projections on the calling thread.
+    pub fn float_projection_calls() -> u64 {
+        FLOAT_PROJECTIONS.get()
+    }
+
     /// Number of complete 16-row AMX panels on this submitting thread.
     pub fn amx_panels() -> u64 {
         AMX_PANELS.get()
@@ -840,6 +846,35 @@ impl CpuScalar {
         Ok(Tensor::from_f32(vec![rows, outputs], result)?)
     }
 
+    #[cfg(feature = "simd")]
+    pub(crate) fn float_rows<T: Sync>(
+        &self,
+        x: &[f32],
+        w: &[T],
+        rows: usize,
+        k: usize,
+        n: usize,
+        tile: quantinfer_backend_cpu_simd::FloatTile<T>,
+    ) -> Result<Vec<f32>> {
+        let elements = rows
+            .checked_mul(n)
+            .ok_or_else(|| KernelError::InvalidInput("floating output size overflow".into()))?;
+        let mut y = vec![0.; elements];
+        let compute = |(i, out): (usize, &mut [f32])| {
+            let start = i * 4 * k;
+            tile.apply(&x[start..start + (out.len() / n) * k], w, out, k, n);
+        };
+        let threads = self.effective_threads();
+        if threads > 1 && rows > 4 && elements.saturating_mul(k) >= 32768 {
+            Self::pool_for(threads)?
+                .install(|| y.par_chunks_mut(4 * n).enumerate().for_each(compute));
+        } else {
+            y.chunks_mut(4 * n).enumerate().for_each(compute);
+        }
+        FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
+        Ok(y)
+    }
+
     pub(crate) fn matmul_rows(
         &self,
         lhs_values: &[f32],
@@ -848,6 +883,15 @@ impl CpuScalar {
         inner: usize,
         columns: usize,
     ) -> Result<Vec<f32>> {
+        #[cfg(feature = "simd")]
+        if rows >= 8 && inner >= 64 && columns >= 32 && columns.is_multiple_of(32) {
+            if let Some(tile) = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::FloatTile::full)
+            {
+                return self.float_rows(lhs_values, rhs_values, rows, inner, columns, tile);
+            }
+        }
         #[cfg(feature = "simd")]
         if let Some(kernel) = self.config.isa.scaled_add() {
             return self.matmul_rows_accumulate(

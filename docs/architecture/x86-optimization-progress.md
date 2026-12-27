@@ -21,7 +21,7 @@ Q4 仅重排完整 16 输出通道，每组 32 个输入。带符号的缩放、
 
 ```sh
 cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib
-for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe gqa_thread_probe long_context_dispatch_4k_to_32k
+for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe float_tile_probe gqa_thread_probe long_context_dispatch_4k_to_32k
 do
   cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib "$probe" -- --ignored --nocapture --test-threads=1
 done
@@ -75,6 +75,19 @@ AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K
 
 四种格式可共享一次独立参考计算，手动执行 `gh workflow run qwen3-task-quality.yml --ref main -f integer_only=all`。每种格式均需在同一权重上比较严格激活和动态激活，两份报告缺一不可。
 
+## 正式对照与浮点投影
+
+[f185ee3 严格 Q4 五对正式对照](https://github.com/aiqubits/quantinfer/actions/runs/52110755674) 未通过性能验收。六组输出均逐 token 一致，稳定性检查通过。26 token 双线程首字时间为 llama.cpp 的 1.825 倍，解码吞吐为 0.772 倍。2048 输入、128 输出、双线程的首字时间为 2.695 倍，解码吞吐为 1.159 倍，整请求时间为 1.810 倍。该组预填充 GQA 占算子时间 52%，解码 GQA 与输出头分别占 44% 和 27%。后续 8×2 GQA 需另行验收。
+
+浮点投影按 4 个输入行和 16 或 32 个输出列分块，沿 K 轴每 64 个元素回写一次，保持逐元素乘加顺序。F16、BF16 权重通过原始位重排后以每元素 2 字节驻留，运算时扩展至 F32。仅将实际加载的紧凑投影计入内存节省，预算预检保留 F32 回退空间。以下是单进程双线程绑核、输入和输出均为 1024 列、六轮轮换执行的中位数。对照和候选使用相同的 F16 可表示权重。共享机器上的内核数据不作为正式验收证据。
+
+| ISA / 输入行 | 旧 F32 ms | 分块 F32 ms | 分块 F16 ms |
+| --- | ---: | ---: | ---: |
+| AVX2 / 26 | 10.4545 | 6.2705 | 6.2066 |
+| AVX2 / 128 | 65.5317 | 24.8893 | 22.7116 |
+| AVX‑512 / 26 | 12.8123 | 6.1750 | 5.0638 |
+| AVX‑512 / 128 | 67.0945 | 24.0243 | 18.0146 |
+
 ## 分阶段进度
 
 | 优先级与轮次 | 已有实现与剩余证据 |
@@ -85,7 +98,7 @@ AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K
 | P0 06–07 | Q4_K、Q5_K、Q6_K 与 Q8_K 的直接整数点积已接入，待公开质量与对标。 |
 | P0 08–09 | 16/8/128 的因果 GQA 分块、双线程与 4K～32K 合成检查已覆盖。在线 softmax、更多头型及长上下文端到端验收待完成。 |
 | P0 10 | QKV、Gate/Up 共用输入量化和一次线程池调度。待整模型对照。 |
-| P1 11–13 | W8A8 已接入，待公开质量与对标。F32 分块与可选 FMA、BF16/FP16 原生计算待完成。 |
+| P1 11–13 | W8A8 已接入，待公开质量与对标。F32 分块、BF16/FP16 紧凑驻留和 F32 累加已接入。可选 FMA 和原生低精度计算仍待验证。 |
 | P1 14–18 | 已有 RMSNorm 与 RoPE 融合、逐次前向复用旋转表、原地 SwiGLU、单次指数 softmax、F16 KV 和 Top‑K 分区。仍需 SIMD 覆盖、量化 KV 和完整回归。 |
 | P1 19–22 | LoRA、T‑MAC、工作区、ISA 分派、跨模型头型仍需逐项验证和性能测量。 |
 | P2 23–26 | 已有分页存储和批调度基础。直接分页注意力、前缀隔离和连续批处理待服务压测。目标吞吐至少达到同条件参考的 90%，首字与逐 token 延迟 p95 不超过 115%。 |

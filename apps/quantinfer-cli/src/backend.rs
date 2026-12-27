@@ -222,6 +222,18 @@ pub fn cpu_execution_report(
         .iter()
         .filter(|t| t.shape.len() == 2 && t.name.starts_with("blk."))
     {
+        let compact = match tensor.dtype {
+            GgmlType::F16 => Some(DType::F16),
+            GgmlType::BF16 => Some(DType::BF16),
+            _ => None,
+        };
+        if let Some(dtype) = compact.filter(|&d| backend.supports_compact_float(d, &tensor.shape)) {
+            kernels.insert(format!("{dtype:?}:false"),serde_json::json!({
+                "dtype":format!("{dtype:?}"),"layout":"row_major",
+                "isa":format!("{:?}",backend.config().isa.effective()),"kernel":"float16_tile_f32_accumulate",
+            }));
+            continue;
+        }
         let dtype = match tensor.dtype {
             GgmlType::F32 | GgmlType::F16 | GgmlType::BF16 => DType::F32,
             GgmlType::Q8_0 => DType::Q8_0,
@@ -310,9 +322,45 @@ pub trait Generator: DecoderModel {
     fn new_cache(&self, context_length: usize) -> RuntimeResult<KvCache>;
     fn attach_lora(&mut self, adapter: LoraAdapter) -> RuntimeResult<()>;
     fn shared_lm_head_bytes(&self) -> usize;
+    fn compact_projection_bytes(&self) -> usize;
 }
 
 impl<B: KernelBackend> Generator for DenseModel<B> {
+    fn compact_projection_bytes(&self) -> usize {
+        // Count loaded buffers, including custom manifest names and wrapped LoRA weights.
+        use quantinfer_runtime::LinearWeight;
+        fn bytes(weight: &LinearWeight) -> usize {
+            match weight {
+                LinearWeight::CompactFloat { bits, .. } => std::mem::size_of_val(bits.as_slice()),
+                LinearWeight::Lora { base, .. } => bytes(base),
+                _ => 0,
+            }
+        }
+        macro_rules! total {
+            ($layers:expr) => {
+                $layers
+                    .iter()
+                    .flat_map(|l| {
+                        [
+                            &l.q_proj,
+                            &l.k_proj,
+                            &l.v_proj,
+                            &l.o_proj,
+                            &l.gate_proj,
+                            &l.up_proj,
+                            &l.down_proj,
+                        ]
+                    })
+                    .map(bytes)
+                    .sum()
+            };
+        }
+        match self {
+            DenseModel::Qwen3(model) => total!(model.layers),
+            DenseModel::Llama(model) => total!(model.layers),
+        }
+    }
+
     fn shared_lm_head_bytes(&self) -> usize {
         let head = match self {
             DenseModel::Qwen3(model) => &model.lm_head,
@@ -340,6 +388,35 @@ impl<B: KernelBackend> Generator for DenseModel<B> {
 
 #[cfg(test)]
 mod cpu_report_tests {
+    #[test]
+    fn reports_only_supported_compact_projections() {
+        use quantinfer::core::DType;
+        use quantinfer::cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
+        use quantinfer::kernel::KernelBackend;
+        use quantinfer_format::{GgufReader, GgufWriter};
+        let mut w = GgufWriter::new();
+        w.add_f16_tensor("blk.0.attn_q.weight", vec![31, 64], &[0.; 31 * 64])
+            .unwrap();
+        w.add_bf16_tensor("blk.0.attn_k.weight", vec![31, 33], &[0.; 31 * 33])
+            .unwrap();
+        let reader = GgufReader::open(w.finish().unwrap()).unwrap();
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                ..Default::default()
+            });
+            let report = super::cpu_execution_report(&reader, cpu, false).unwrap();
+            let dispatch = report["matmul_dispatch"].as_array().unwrap();
+            assert_eq!(
+                dispatch
+                    .iter()
+                    .any(|d| d["dtype"] == "F16" && d["kernel"] == "float16_tile_f32_accumulate"),
+                cpu.supports_compact_float(DType::F16, &[31, 64])
+            );
+            assert!(!dispatch.iter().any(|d| d["dtype"] == "BF16"));
+        }
+    }
+
     #[test]
     fn quantized_ggml_head_is_reported_as_the_materialized_float_kernel() {
         use quantinfer::core::{Q8_0Block, QuantizedTensor};

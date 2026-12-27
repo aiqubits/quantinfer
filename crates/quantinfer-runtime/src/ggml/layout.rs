@@ -144,6 +144,68 @@ fn reorder_ggml_rows<T: Clone>(blocks: &[T], row_blocks: usize, dim: usize) -> V
     ordered
 }
 
+/// Retain 16-bit storage in logical [input, output] order. Permute Q/K
+/// channels directly on the bit pattern, before any floating conversion.
+pub(crate) fn load_compact_float(
+    reader: &GgufReader,
+    name: &str,
+    dtype: quantinfer_core::DType,
+    heads: Option<usize>,
+) -> Result<LinearWeight> {
+    let shape = &reader.tensor_info(name)?.shape;
+    let invalid = || RuntimeError::InvalidInput(format!("invalid compact projection {name}"));
+    let &[k, n] = shape.as_slice() else {
+        return Err(invalid());
+    };
+    let raw = reader.tensor_data(name)?;
+    let (src, remainder) = raw.as_chunks::<2>();
+    if !remainder.is_empty() || k == 0 || n == 0 || k.checked_mul(n) != Some(src.len()) {
+        return Err(invalid());
+    }
+    // This path bypasses tensor_f32. Preserve the same finite-weight rule
+    // before the raw bytes reach any kernel, including scalar fallback.
+    let exponent = match dtype {
+        quantinfer_core::DType::F16 => 0x7c00,
+        quantinfer_core::DType::BF16 => 0x7f80,
+        _ => return Err(invalid()),
+    };
+    if src
+        .iter()
+        .any(|&v| u16::from_le_bytes(v) & exponent == exponent)
+    {
+        return Err(RuntimeError::InvalidInput(format!(
+            "GGUF tensor {name} contains non-finite values"
+        )));
+    }
+    let bits = if reader.matrix_uses_output_rows(name)? {
+        let dim = if reader.uses_ggml_output_rows()? {
+            rope_head_dim(name, n, heads)?
+        } else {
+            None
+        };
+        let mut dst = vec![0; src.len()];
+        for j in (0..n).step_by(64) {
+            let stop = (j + 64).min(n);
+            for i in (0..k).step_by(64) {
+                for col in j..stop {
+                    let output = dim.map_or(col, |d| qk_channel(col, d));
+                    for row in i..(i + 64).min(k) {
+                        dst[row * n + output] = u16::from_le_bytes(src[col * k + row]);
+                    }
+                }
+            }
+        }
+        dst
+    } else {
+        src.iter().map(|&v| u16::from_le_bytes(v)).collect()
+    };
+    Ok(LinearWeight::CompactFloat {
+        dtype,
+        shape: shape.clone().into(),
+        bits,
+    })
+}
+
 pub(crate) fn load_ggml_matrix(
     reader: &GgufReader,
     name: &str,

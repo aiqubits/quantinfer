@@ -1876,3 +1876,146 @@ fn integer_product_probe() {
         }
     }
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn floating_tiles_preserve_k_order_row_tails_and_partial_cache_blocks() {
+    use quantinfer_core::DType;
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        });
+        for (m, k, n) in [
+            (1, 1, 32),
+            (2, 31, 64),
+            (3, 63, 32),
+            (4, 64, 32),
+            (9, 65, 96),
+            (10, 129, 32),
+            (11, 128, 32),
+            (12, 256, 256),
+        ] {
+            let data = |len: usize| {
+                (0..len)
+                    .map(|i| ((i * 47 % 103) as f32 - 51.) / 39.)
+                    .collect::<Vec<_>>()
+            };
+            let x = Tensor::from_f32(vec![m, k], data(m * k)).unwrap();
+            let w = Tensor::from_f32(vec![k, n], data(k * n)).unwrap();
+            assert_eq!(
+                cpu.matmul(&x, &w).unwrap(),
+                CpuScalar::new().matmul(&x, &w).unwrap()
+            );
+            for ty in [DType::F16, DType::BF16] {
+                if !cpu.supports_compact_float(ty, &[k, n]) {
+                    continue;
+                }
+                let bits: Vec<_> = (0..k * n)
+                    .map(|i| match i % 7 {
+                        0 => 1,
+                        1 => 0x8000,
+                        2 => 0x8001,
+                        _ => (0x3000 + i % 1024) as u16,
+                    })
+                    .collect();
+                let decoded = Tensor::from_f32(
+                    vec![k, n],
+                    bits.iter()
+                        .map(|&b| {
+                            if ty == DType::F16 {
+                                half::f16::from_bits(b).to_f32()
+                            } else {
+                                half::bf16::from_bits(b).to_f32()
+                            }
+                        })
+                        .collect(),
+                )
+                .unwrap();
+                let expected = CpuScalar::new().matmul(&x, &decoded).unwrap();
+                let actual = cpu.matmul_compact_float(&x, ty, &[k, n], &bits).unwrap();
+                for (a, b) in actual
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .zip(expected.as_f32().unwrap())
+                {
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
+                assert!(cpu
+                    .matmul_compact_float(&x, ty, &[k, n], &bits[1..])
+                    .is_err());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "compare old scaled-add and ordered register tiles"]
+fn float_tile_probe() {
+    use quantinfer_core::DType;
+    let (k, n) = (1024, 1024);
+    let bits: Vec<_> = (0..k * n).map(|i| 0x3800 + (i % 256) as u16).collect();
+    let w: Vec<_> = bits
+        .iter()
+        .map(|&b| half::f16::from_bits(b).to_f32())
+        .collect();
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        });
+        let Some(add) = isa.scaled_add() else {
+            continue;
+        };
+        if !cpu.supports_compact_float(DType::F16, &[k, n]) {
+            continue;
+        }
+        for m in [26, 128] {
+            let x = Tensor::from_f32(vec![m, k], w[..m * k].to_vec()).unwrap();
+            let run = |which| match which {
+                0 => {
+                    let values = cpu
+                        .matmul_rows_accumulate(x.as_f32().unwrap(), m, k, n, |out, row, v, col| {
+                            let start = row * n + col;
+                            add.apply(out, &w[start..start + out.len()], v);
+                            Ok(())
+                        })
+                        .unwrap();
+                    Tensor::from_f32(vec![m, n], values).unwrap()
+                }
+                1 => Tensor::from_f32(
+                    vec![m, n],
+                    cpu.matmul_rows(x.as_f32().unwrap(), &w, m, k, n).unwrap(),
+                )
+                .unwrap(),
+                _ => cpu
+                    .matmul_compact_float(&x, DType::F16, &[k, n], &bits)
+                    .unwrap(),
+            };
+            let reference = run(0);
+            for j in [1, 2] {
+                assert_eq!(run(j), reference);
+            }
+            let mut times = [vec![], vec![], vec![]];
+            for i in 0..6 {
+                for j in [i % 3, (i + 1) % 3, (i + 2) % 3] {
+                    let start = std::time::Instant::now();
+                    std::hint::black_box(run(j));
+                    times[j].push(start.elapsed().as_secs_f64() * 1000.);
+                }
+            }
+            let medians = times.map(|mut t| {
+                t.sort_by(f64::total_cmp);
+                (t[2] + t[3]) * 0.5
+            });
+            eprintln!(
+                "float-tile {isa:?} m={m} scaled={:.4} f32={:.4} f16={:.4} ms",
+                medians[0], medians[1], medians[2]
+            );
+        }
+    }
+}

@@ -426,9 +426,6 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| error.to_string())?;
     }
     let shared_lm_head_bytes = model.shared_lm_head_bytes();
-    if let Some(bytes) = &mut resident_weight_estimate_bytes {
-        *bytes = bytes.saturating_sub(shared_lm_head_bytes);
-    }
     let mut cpu_execution = if profile && backend == Backend::Cpu {
         Some(crate::backend::cpu_execution_report(
             &reader,
@@ -446,6 +443,17 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    if let (Some(bytes), Some(report)) = (&mut resident_weight_estimate_bytes, &mut cpu_execution) {
+        // Admission deliberately budgets four bytes per floating element. Each
+        // 16-bit projection saves exactly its resident size after conversion.
+        let compact = model.compact_projection_bytes();
+        *bytes = bytes
+            .saturating_sub(shared_lm_head_bytes)
+            .saturating_sub(compact);
+        if compact > 0 {
+            report["compact_projection_bytes"] = compact.into();
+        }
+    }
     let model_load_elapsed = model_read_elapsed + model_load_started.elapsed();
     if let (Some(trace), Some(span)) = (&mut phase_resources, setup_span) {
         trace.end("model_setup", span);
@@ -507,6 +515,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut first_token_at = None;
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_amx = cpu_execution
         .as_ref()
@@ -537,6 +546,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
     if let Some(report) = &mut cpu_execution {
+        let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
+        if calls > 0 {
+            report["prefill_float_tile_calls"] = calls.into();
+        }
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let (strict, vnni) = (
             strict.wrapping_sub(before_panels.0),
@@ -564,6 +577,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         trace.end("prefill", span);
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_gemv = cpu_execution
         .as_ref()
@@ -595,6 +609,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         cpu["operator_timings"] = serde_json::json!({"prefill":prefill_ops,"decode":trace.take()});
     }
     if let Some(report) = &mut cpu_execution {
+        let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
+        if calls > 0 {
+            report["decode_float_tile_calls"] = calls.into();
+        }
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let (strict, vnni) = (
             strict.wrapping_sub(before_panels.0),

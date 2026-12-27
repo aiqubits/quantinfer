@@ -13,6 +13,11 @@ use crate::{LoraProjection, Result, RuntimeError};
 #[allow(non_camel_case_types)]
 pub enum LinearWeight {
     F32(Tensor),
+    CompactFloat {
+        dtype: DType,
+        shape: Shape,
+        bits: Vec<u16>,
+    },
     Q8_0(QuantizedTensor),
     Q4_0(QuantizedTensor4),
     PackedQ4_0(PackedQuantizedTensor4),
@@ -35,6 +40,7 @@ pub enum LinearWeight {
 impl LinearWeight {
     pub fn shape(&self) -> &Shape {
         match self {
+            Self::CompactFloat { shape, .. } => shape,
             Self::PanelsQ4_0(p) => p.shape(),
             Self::F32(tensor) => tensor.shape(),
             Self::Q8_0(tensor) | Self::Q8_0OutputRows(tensor) => tensor.shape(),
@@ -49,6 +55,7 @@ impl LinearWeight {
 
     pub fn dtype(&self) -> DType {
         match self {
+            Self::CompactFloat { dtype, .. } => *dtype,
             Self::F32(_) => DType::F32,
             Self::Q8_0(_) | Self::Q8_0OutputRows(_) => DType::Q8_0,
             Self::Q4_0(_)
@@ -91,6 +98,28 @@ impl LinearWeight {
 
     pub(crate) fn matmul<B: KernelBackend>(&self, backend: &B, input: &Tensor) -> Result<Tensor> {
         match self {
+            Self::CompactFloat { dtype, shape, bits } => {
+                if backend.supports_compact_float(*dtype, shape.dims()) {
+                    return Ok(backend.matmul_compact_float(input, *dtype, shape.dims(), bits)?);
+                }
+                // A prepared model can also be evaluated with a different backend.
+                let values = match dtype {
+                    DType::F16 => bits
+                        .iter()
+                        .map(|&v| half::f16::from_bits(v).to_f32())
+                        .collect(),
+                    DType::BF16 => bits
+                        .iter()
+                        .map(|&v| half::bf16::from_bits(v).to_f32())
+                        .collect(),
+                    _ => {
+                        return Err(RuntimeError::InvalidInput(
+                            "invalid compact float dtype".into(),
+                        ))
+                    }
+                };
+                Ok(backend.matmul(input, &Tensor::from_f32(shape.clone(), values)?)?)
+            }
             Self::F32(weight) => Ok(backend.matmul(input, weight)?),
             Self::Q8_0(weight) => Ok(backend.matmul_q8_0(input, weight)?),
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
@@ -120,7 +149,18 @@ pub(crate) fn load_linear_for_backend(
     backend: &impl KernelBackend,
     rope_heads: Option<usize>,
 ) -> Result<LinearWeight> {
-    if backend.supports_packed_q4_0() && reader.tensor_info(name)?.dtype == GgmlType::Q4_0 {
+    let info = reader.tensor_info(name)?;
+    if matches!(info.dtype, GgmlType::F16 | GgmlType::BF16) {
+        let dtype = if info.dtype == GgmlType::F16 {
+            DType::F16
+        } else {
+            DType::BF16
+        };
+        if backend.supports_compact_float(dtype, &info.shape) {
+            return crate::ggml::load_compact_float(reader, name, dtype, rope_heads);
+        }
+    }
+    if backend.supports_packed_q4_0() && info.dtype == GgmlType::Q4_0 {
         return if reader.matrix_uses_output_rows(name)? {
             // Q/K permutation must run before interleaving output channels.
             let loaded = crate::ggml::load_ggml_packed_q4(reader, name, rope_heads)?;

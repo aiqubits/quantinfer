@@ -196,6 +196,16 @@ impl CpuScalar {
         self
     }
 
+    #[cfg(feature = "simd")]
+    pub(crate) fn float_isa(&self) -> Option<quantinfer_backend_cpu_simd::SimdIsa> {
+        use quantinfer_backend_cpu_simd::SimdIsa;
+        match self.config.isa.effective() {
+            CpuIsa::Avx2 => Some(SimdIsa::Avx2),
+            CpuIsa::Avx512 => Some(SimdIsa::Avx512),
+            _ => None,
+        }
+    }
+
     pub fn kernel_info(&self, dtype: DType, output_rows: bool) -> CpuKernelInfo {
         if output_rows && matches!(dtype, DType::F32 | DType::F16 | DType::BF16) {
             return CpuKernelInfo {
