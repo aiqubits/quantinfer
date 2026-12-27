@@ -8,6 +8,7 @@ impl<B: KernelBackend> Qwen3Model<B> {
             query_heads: self.config.num_attention_heads,
             key_value_heads: self.config.num_key_value_heads,
             head_dim: self.config.effective_head_dim(),
+            prepared_rope: None,
             rope_theta: self.config.rope_theta,
         }
     }

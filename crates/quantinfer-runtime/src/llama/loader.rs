@@ -42,6 +42,7 @@ impl<B: quantinfer_kernel::KernelBackend> LlamaModel<B> {
             query_heads: config.num_attention_heads,
             key_value_heads: config.num_key_value_heads(),
             head_dim: config.effective_head_dim(),
+            prepared_rope: None,
             rope_theta: config.rope_theta,
         };
         let epsilon = config.rms_norm_eps;

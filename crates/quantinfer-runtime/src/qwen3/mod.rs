@@ -390,7 +390,7 @@ impl<B: KernelBackend> Qwen3Model<B> {
         batch: &mut [DecodeBatchItem<'_>],
         mut observer: Option<&mut dyn ProjectionObserver>,
     ) -> Result<Tensor> {
-        let attention = self.block_attention();
+        let attention = self.block_attention().prepare(batch, token_ids.len())?;
         let mut hidden = self.backend.embedding(&self.embedding, token_ids)?;
         for (index, layer) in self.layers.iter().enumerate() {
             hidden = layer.forward(

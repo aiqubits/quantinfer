@@ -16,9 +16,45 @@ pub(crate) struct DenseAttention {
     pub key_value_heads: usize,
     pub head_dim: usize,
     pub rope_theta: f32,
+    // One instance is owned by one forward pass. Only a validated full-model
+    // batch can share positions across layers. A calibration block uses its
+    // own layer's sequence length instead.
+    pub(crate) prepared_rope: Option<(Vec<f32>, Vec<f32>)>,
 }
 
 impl DenseAttention {
+    pub(crate) fn prepare(mut self, batch: &[DecodeBatchItem<'_>], rows: usize) -> Result<Self> {
+        self.prepared_rope = Some(timed("rope_tables", || self.tables(0, batch, rows))?);
+        Ok(self)
+    }
+
+    fn tables(
+        &self,
+        layer: usize,
+        batch: &[DecodeBatchItem<'_>],
+        rows: usize,
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
+        let tables = |request: &DecodeBatchItem<'_>| {
+            let start = request.cache.sequence_length(layer)?;
+            rope_tables(self.rope_theta, self.head_dim, start, request.tokens.len())
+        };
+        Ok(if let [request] = batch {
+            tables(request)?
+        } else {
+            let entries = rows.checked_mul(self.head_dim / 2).ok_or_else(|| {
+                RuntimeError::InvalidInput("batched RoPE table size overflows usize".to_owned())
+            })?;
+            let mut cos = Vec::with_capacity(entries);
+            let mut sin = Vec::with_capacity(entries);
+            for request in batch.iter() {
+                let (request_cos, request_sin) = tables(request)?;
+                cos.extend(request_cos);
+                sin.extend(request_sin);
+            }
+            (cos, sin)
+        })
+    }
+
     pub fn apply(
         &self,
         backend: &impl KernelBackend,
@@ -28,36 +64,22 @@ impl DenseAttention {
         layer: usize,
         batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
-        let tables = |request: &DecodeBatchItem<'_>| {
-            let start = request.cache.sequence_length(layer)?;
-            rope_tables(self.rope_theta, self.head_dim, start, request.tokens.len())
-        };
-        let (cos, sin) = if let [request] = batch {
-            tables(request)?
+        let local;
+        let (cos, sin) = if let Some(prepared) = &self.prepared_rope {
+            prepared
         } else {
-            let entries = query.shape().dims()[0]
-                .checked_mul(self.head_dim / 2)
-                .ok_or_else(|| {
-                    RuntimeError::InvalidInput("batched RoPE table size overflows usize".to_owned())
-                })?;
-            let mut cos = Vec::with_capacity(entries);
-            let mut sin = Vec::with_capacity(entries);
-            for request in batch.iter() {
-                let (request_cos, request_sin) = tables(request)?;
-                cos.extend(request_cos);
-                sin.extend(request_sin);
-            }
-            (cos, sin)
+            local = self.tables(layer, batch, query.shape().dims()[0])?;
+            &local
         };
         let (query, key) = timed("qk_norm_rope", || -> quantinfer_kernel::Result<_> {
             Ok(match norm {
                 Some((q, k, eps)) => (
-                    backend.rms_norm_rope(query, q, eps, &cos, &sin)?,
-                    backend.rms_norm_rope(key, k, eps, &cos, &sin)?,
+                    backend.rms_norm_rope(query, q, eps, cos, sin)?,
+                    backend.rms_norm_rope(key, k, eps, cos, sin)?,
                 ),
                 None => (
-                    backend.apply_rope(&query, &cos, &sin)?,
-                    backend.apply_rope(&key, &cos, &sin)?,
+                    backend.apply_rope(&query, cos, sin)?,
+                    backend.apply_rope(&key, cos, sin)?,
                 ),
             })
         })?;
@@ -304,6 +326,44 @@ pub(crate) fn last_hidden_rows(hidden: &Tensor, batch: &[DecodeBatchItem<'_>]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_rotations_respect_each_prefix_and_calibration_layer() {
+        let mut a = KvCache::new(2, 8, 1, 4).unwrap();
+        let mut b = a.clone();
+        let kv = Tensor::from_f32(vec![2, 1, 4], vec![1.; 8]).unwrap();
+        for index in 0..2 {
+            a.append(index, &kv, &kv).unwrap();
+        }
+        let batch = [
+            DecodeBatchItem {
+                tokens: &[1, 2],
+                cache: &mut a,
+            },
+            DecodeBatchItem {
+                tokens: &[3],
+                cache: &mut b,
+            },
+        ];
+        let op = DenseAttention {
+            query_heads: 2,
+            key_value_heads: 1,
+            head_dim: 4,
+            rope_theta: 10000.,
+            prepared_rope: None,
+        }
+        .prepare(&batch, 3)
+        .unwrap();
+        let reference = op.tables(1, &batch, 3).unwrap();
+        assert_eq!(op.prepared_rope.as_ref().unwrap(), &reference);
+        let (cos, sin) = rope_tables(10000., 4, 2, 2).unwrap();
+        assert_eq!(&reference.0[..4], cos);
+        assert_eq!(&reference.1[..4], sin);
+        assert_eq!(&reference.0[4..], &[1., 1.]);
+        batch[0].cache.append(0, &kv, &kv).unwrap();
+        assert_eq!(op.tables(1, &batch, 3).unwrap(), reference);
+        assert_ne!(op.tables(0, &batch, 3).unwrap(), reference);
+    }
 
     #[test]
     fn rolls_back_every_cache_after_a_shared_operator_error() {

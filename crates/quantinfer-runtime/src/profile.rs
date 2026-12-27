@@ -132,6 +132,11 @@ impl MemoryPlan {
         };
         let mut compute =
             allocation(model.intermediate_size, 4)?.max(allocation(projection_width, 8)?);
+        // The shared cosine and sine arrays span head_dim floats per
+        // token and stay live throughout the stack, including the MLP.
+        compute = compute
+            .checked_add(allocation(attention.head_dim, 1)?)
+            .ok_or_else(|| RuntimeError::InvalidInput("RoPE workspace overflows usize".into()))?;
         if generation.is_some() {
             // The sampler sorts a single (token, probability) buffer in place.
             // Selection and projection do not overlap. Reserve the larger workspace.
@@ -422,7 +427,10 @@ mod tests {
         assert_eq!(plan.weight_bytes, 4096);
         assert_eq!(plan.output_logits_bytes, 5 * 64 * 4);
         assert_eq!(plan.kv_cache_bytes, 2 * 16 * 2 * 4 * 2 * 4);
-        assert_eq!(plan.temporary_workspace_bytes, 5 * 32 * 4 * 4 + 16 * 4);
+        assert_eq!(
+            plan.temporary_workspace_bytes,
+            5 * 32 * 4 * 4 + 5 * 4 * 4 + 16 * 4
+        );
         assert!(MemoryPlan::for_dense_prefill(&model, 4096, 16, 17).is_err());
         let generation = MemoryPlan::for_dense_generation(&model, 4096, 16, 5).unwrap();
         assert_eq!(generation.output_logits_bytes, 2 * 64 * 4);
@@ -475,7 +483,7 @@ mod tests {
             (32768, 1, 17),
         ] {
             let plan = MemoryPlan::for_dense_generation(&model, 0, context, rows).unwrap();
-            let compute = rows * 2048 * 8 * 4;
+            let compute = rows * (2048 * 8 + 128) * 4;
             assert_eq!(
                 plan.temporary_workspace_bytes,
                 compute + context * lanes * 4

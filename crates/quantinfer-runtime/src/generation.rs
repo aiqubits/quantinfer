@@ -92,9 +92,25 @@ pub fn select_token(logits: &Tensor, config: &GenerationConfig) -> Result<usize>
     select_token_at(logits, config, 0)
 }
 
+// Token ID breaks every tie, including at the partition boundary. Sorting
+// this exact prefix preserves the order of the f64 sums for seeded sampling.
+fn rank_candidates(candidates: &mut Vec<(usize, f64)>, top_k: Option<usize>) {
+    let compare = |left: &(usize, f64), right: &(usize, f64)| {
+        right.1.total_cmp(&left.1).then(left.0.cmp(&right.0))
+    };
+    if let Some(k) = top_k.filter(|&k| k < candidates.len()) {
+        candidates.select_nth_unstable_by(k, compare);
+        candidates.truncate(k);
+    }
+    candidates.sort_unstable_by(compare);
+}
+
 /// Counter-based sampling. Only this request's emitted count advances its stream.
 pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) -> Result<usize> {
     config.validate()?;
+    if config.temperature == 0.0 {
+        return argmax(logits);
+    }
     let values = logits.as_f32()?;
     if values.is_empty() {
         return Err(RuntimeError::InvalidInput(
@@ -106,10 +122,6 @@ pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) 
             "logits must contain only finite values".to_owned(),
         ));
     }
-    if config.temperature == 0.0 {
-        return argmax(logits);
-    }
-
     // Keep the sampling calculation in f64. A positive f32 temperature can be
     // subnormal, and dividing an ordinary f32 logit by it would otherwise
     // produce infinities even though both inputs passed validation.
@@ -120,11 +132,7 @@ pub fn select_token_at(logits: &Tensor, config: &GenerationConfig, step: usize) 
         .enumerate()
         .map(|(index, value)| (index, f64::from(value) / temperature))
         .collect();
-    candidates
-        .sort_unstable_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
-    if let Some(top_k) = config.top_k {
-        candidates.truncate(top_k.min(candidates.len()));
-    }
+    rank_candidates(&mut candidates, config.top_k);
     let maximum = candidates[0].1;
     for (_, weight) in &mut candidates {
         *weight = (*weight - maximum).exp();
@@ -258,4 +266,58 @@ fn deterministic_unit(seed: u64, step: usize) -> f64 {
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
     ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+}
+
+#[cfg(test)]
+mod ranking {
+    use super::*;
+    fn scores(n: usize) -> Vec<(usize, f64)> {
+        (0..n)
+            .map(|i| {
+                (
+                    i,
+                    match i % 7 {
+                        0 => -0.0,
+                        1 => 0.0,
+                        _ => ((i * 9127) % 89) as f64 - 44.,
+                    },
+                )
+            })
+            .collect()
+    }
+    #[test]
+    fn partial_rank_matches_full_sort_with_duplicate_logits() {
+        let original = scores(257);
+        let mut expected = original.clone();
+        expected.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for k in 1..=original.len() + 1 {
+            let mut actual = original.clone();
+            rank_candidates(&mut actual, Some(k));
+            assert_eq!(actual, &expected[..k.min(expected.len())]);
+        }
+    }
+    #[test]
+    #[ignore = "manual release test for Qwen vocabulary"]
+    fn top_k_probe() {
+        let original = scores(151936);
+        let mut timings = [[0.; 9]; 2];
+        let [old, new] = &mut timings;
+        for (i, (a, b)) in old.iter_mut().zip(new).enumerate() {
+            let pair = [a, b];
+            for j in [i % 2, 1 - i % 2] {
+                let mut data = original.clone();
+                let start = std::time::Instant::now();
+                rank_candidates(&mut data, (j == 1).then_some(40));
+                *pair[j] = start.elapsed().as_secs_f64() * 1000.;
+                std::hint::black_box(data);
+            }
+        }
+        for samples in &mut timings {
+            samples.sort_by(f64::total_cmp)
+        }
+        eprintln!(
+            "151936 logits full sort {:.4} ms, top 40 {:.4} ms",
+            timings[0][4], timings[1][4]
+        );
+    }
 }
