@@ -477,7 +477,9 @@ For the pinned Qwen3-0.6B GGUF, every measured process and trace must
 report all seven projections in all 28 layers for every prefill chunk and
 every profiled decode step. Profiling includes the last output token's
 forward pass. Both strict and dynamic Q4_0 must use the selected 16-column
-panels. Integer runs must account for the selected format alone. A partial
+panels. F32 must report all prefill projections on the floating-point tile
+path and zero such calls for single-token decode. Integer runs must account
+for the selected format alone. A partial
 fallback or a missing counter invalidates the run.
 
 For a strict HTTP comparison, select `-f service_only=true` instead. This

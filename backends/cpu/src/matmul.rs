@@ -991,16 +991,24 @@ impl CpuScalar {
             .checked_mul(n)
             .ok_or_else(|| KernelError::InvalidInput("floating output size overflow".into()))?;
         let mut y = vec![0.; elements];
+        let threads = self.effective_threads();
+        // Reuse a K slice across adjacent register tiles, keeping at least
+        // one job per worker. Small matrices retain four-row scheduling.
+        let block = match (k, rows / threads) {
+            (64.., 32..) => 32,
+            (64.., 16..) => 16,
+            _ => 4,
+        };
         let compute = |(i, out): (usize, &mut [f32])| {
-            let start = i * 4 * k;
+            let start = i * block * k;
             tile.apply(&x[start..start + (out.len() / n) * k], w, out, k, n);
         };
-        let threads = self.effective_threads();
-        if threads > 1 && rows > 4 && elements.saturating_mul(k) >= 32768 {
+        let chunk = block.saturating_mul(n);
+        if threads > 1 && rows > block && elements.saturating_mul(k) >= 32768 {
             Self::pool_for(threads)?
-                .install(|| y.par_chunks_mut(4 * n).enumerate().for_each(compute));
+                .install(|| y.par_chunks_mut(chunk).enumerate().for_each(compute));
         } else {
-            y.chunks_mut(4 * n).enumerate().for_each(compute);
+            y.chunks_mut(chunk).enumerate().for_each(compute);
         }
         FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
         Ok(y)

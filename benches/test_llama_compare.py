@@ -73,7 +73,6 @@ class VnniEvidenceTests(unittest.TestCase):
 
     def test_requires_complete_panel_coverage_in_both_phases(self):
         from llama_compare import verify_dispatch
-        verify_dispatch({}, 'f32', 'strict', 26, 8)
         for mode in ('strict', 'q8_vnni'):
             for isa in ('Avx512', 'Avx2'):
                 cpu = self.panels(isa, mode, 3136, 25088)
@@ -95,6 +94,16 @@ class VnniEvidenceTests(unittest.TestCase):
                         altered = {**cpu, key: {**cpu[key], **change}}
                         with self.assertRaises(ValueError):
                             verify_dispatch(altered, 'q4_0', mode, 2048, 128)
+
+    def test_float_tiles_cover_every_prefill_chunk_and_skip_decode(self):
+        from llama_compare import verify_dispatch
+        for isa in ('Avx2', 'Avx512'):
+            cpu = dict(effective_isa=isa, prefill_float_tile_calls=3136)
+            verify_dispatch(cpu, 'f32', 'strict', 2048, 128)
+            for change in [dict(effective_isa='Scalar'), dict(prefill_float_tile_calls=0),
+                           dict(prefill_float_tile_calls=3135), dict(decode_float_tile_calls=1)]:
+                with self.assertRaises(ValueError):
+                    verify_dispatch({**cpu, **change}, 'f32', 'strict', 2048, 128)
 
     def test_online_must_match_completed_tiles_and_quality_mode(self):
         from llama_compare import verify_dispatch

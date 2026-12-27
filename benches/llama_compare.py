@@ -80,6 +80,11 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     w8_panels = any(f'ggml_q8_{phase}' in cpu for phase in ('prefill', 'decode'))
     for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
         expected_calls = steps * 28 * 7
+        if dtype == 'f32':
+            # F32 uses cache tiles in prefill and scaled-add for one-row decode.
+            tiles = expected_calls if phase == 'prefill' else 0
+            if isa not in ('Avx512', 'Avx2') or cpu.get(f'{phase}_float_tile_calls', 0) != tiles:
+                raise ValueError(f'unexpected F32 projection coverage in {phase}')
         calls = cpu.get(f'integer_{phase}', {})
         active = {key: count for key, count in calls.items() if count != 0}
         if active != ({dtype: expected_calls} if integer else {}):

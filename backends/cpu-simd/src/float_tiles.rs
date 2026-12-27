@@ -5,19 +5,46 @@ use quantinfer_core::DType;
 
 type Run<T> = unsafe fn(&[f32], &[T], &mut [f32], usize, usize);
 #[derive(Clone, Copy, Debug)]
-pub struct FloatTile<T>(Run<T>);
+pub struct FloatTile<T>(Run<T>, Run<T>);
 
 impl<T> FloatTile<T> {
+    /// Multiply up to 32 contiguous rows by the same row-major weight
+    /// matrix. All columns must form complete 32-column groups.
     pub fn apply(&self, lhs: &[f32], rhs: &[T], out: &mut [f32], inner: usize, columns: usize) {
         assert!(columns > 0 && columns.is_multiple_of(32) && inner > 0);
         assert_eq!(inner.checked_mul(columns), Some(rhs.len()));
         assert!(lhs.len().is_multiple_of(inner));
         let m = lhs.len() / inner;
-        assert!((1..=4).contains(&m));
+        assert!((1..=32).contains(&m));
         assert_eq!(m.checked_mul(columns), Some(out.len()));
-        // SAFETY: CPU features checked in the constructors. Both 16- and
-        // 32-column loops end exactly at the validated output stride.
-        unsafe { (self.0)(lhs, rhs, out, inner, columns) };
+        if m <= 4 {
+            // SAFETY: constructors checked the ISA. Both 16- and 32-column
+            // loops end exactly at the validated output stride.
+            unsafe { (self.0)(lhs, rhs, out, inner, columns) };
+            return;
+        }
+        // Only full groups of 16 enter the wide loop. A partial final
+        // job uses the original register tiles and never pads a query.
+        let full = m / 16 * 16;
+        if full > 0 {
+            // SAFETY: full <= m, so these are complete input and output rows.
+            unsafe {
+                (self.1)(
+                    &lhs[..full * inner],
+                    rhs,
+                    &mut out[..full * columns],
+                    inner,
+                    columns,
+                )
+            };
+        }
+        for (x, y) in lhs[full * inner..]
+            .chunks(4 * inner)
+            .zip(out[full * columns..].chunks_mut(4 * columns))
+        {
+            // SAFETY: both slices have the same remaining row count, 1..=4.
+            unsafe { (self.0)(x, rhs, y, inner, columns) };
+        }
     }
 }
 
@@ -26,10 +53,10 @@ impl FloatTile<f32> {
         #[cfg(target_arch = "x86_64")]
         match isa {
             SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
-                return Some(Self(x86::f32_512))
+                return Some(Self(x86::f32_512::<false>, x86::f32_512::<true>))
             }
             SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => {
-                return Some(Self(x86::f32_256))
+                return Some(Self(x86::f32_256::<false>, x86::f32_256::<true>))
             }
             _ => {}
         }
@@ -43,15 +70,15 @@ impl FloatTile<u16> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
             return match dtype {
-                DType::BF16 => Some(Self(x86::bf16_512)),
-                DType::F16 => Some(Self(x86::f16_512)),
+                DType::BF16 => Some(Self(x86::bf16_512::<false>, x86::bf16_512::<true>)),
+                DType::F16 => Some(Self(x86::f16_512::<false>, x86::f16_512::<true>)),
                 _ => None,
             };
         } else if isa == SimdIsa::Avx2 && std::arch::is_x86_feature_detected!("avx2") {
             return match dtype {
-                DType::BF16 => Some(Self(x86::bf16_256)),
+                DType::BF16 => Some(Self(x86::bf16_256::<false>, x86::bf16_256::<true>)),
                 DType::F16 if std::arch::is_x86_feature_detected!("f16c") => {
-                    Some(Self(x86::f16_256))
+                    Some(Self(x86::f16_256::<false>, x86::f16_256::<true>))
                 }
                 _ => None,
             };
@@ -65,7 +92,7 @@ impl FloatTile<u16> {
 mod x86 {
     use std::arch::x86_64::*;
 
-    // SAFETY for weight loaders: called only by the shape-checked 4-row
+    // SAFETY for weight loaders: called only by the shape-checked
     // tile loops. Pointers address a complete vector in one weight row.
     #[target_feature(enable = "avx2")]
     unsafe fn bf256(p: *const u16) -> __m256 {
@@ -89,51 +116,80 @@ mod x86 {
     macro_rules! tile {
         ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$mul:ident,$add:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
-            pub(super) fn $name(x: &[f32], w: &[$t], y: &mut [f32], k: usize, n: usize) {
+            pub(super) fn $name<const BLOCK: bool>(
+                x: &[f32],
+                w: &[$t],
+                y: &mut [f32],
+                k: usize,
+                n: usize,
+            ) {
                 #[target_feature(enable=$isa)]
-                fn rows<const M: usize>(x: &[f32], w: &[$t], y: &mut [f32], k: usize, n: usize) {
+                fn rows<const M: usize, const MULTI: bool>(
+                    x: &[f32],
+                    w: &[$t],
+                    y: &mut [f32],
+                    k: usize,
+                    n: usize,
+                ) {
+                    // A single tile includes decode and the vocabulary head.
+                    // Retain a constant trip count in those hot paths.
+                    let groups = if MULTI { x.len() / k / M } else { 1 };
                     for base in (0..k).step_by(64) {
                         let stop = (base + 64).min(k);
-                        for col in (0..n).step_by(2 * $lanes) {
-                            let mut sums = [[$set(0.); 2]; M];
-                            if base != 0 {
-                                for (r, s) in sums.iter_mut().enumerate() {
-                                    // SAFETY: complete output block from the preceding K tile.
-                                    unsafe {
-                                        let p = y.as_ptr().add(r * n + col);
-                                        s[0] = $load(p);
-                                        s[1] = $load(p.add($lanes));
+                        for group in 0..groups {
+                            let x = &x[group * M * k..];
+                            let y = &mut y[group * M * n..];
+                            for col in (0..n).step_by(2 * $lanes) {
+                                let mut sums = [[$set(0.); 2]; M];
+                                if base != 0 {
+                                    for (r, s) in sums.iter_mut().enumerate() {
+                                        // SAFETY: complete output block from the preceding K tile.
+                                        unsafe {
+                                            let p = y.as_ptr().add(r * n + col);
+                                            s[0] = $load(p);
+                                            s[1] = $load(p.add($lanes));
+                                        }
                                     }
                                 }
-                            }
-                            for i in base..stop {
-                                // SAFETY: i < k and col + 2*lanes <= n.
-                                let (a, b) = unsafe {
-                                    let p = w.as_ptr().add(i * n + col);
-                                    ($read(p), $read(p.add($lanes)))
-                                };
-                                for (r, s) in sums.iter_mut().enumerate() {
-                                    let v = $set(x[r * k + i]);
-                                    s[0] = $add(s[0], $mul(v, a));
-                                    s[1] = $add(s[1], $mul(v, b));
+                                for i in base..stop {
+                                    // SAFETY: i < k and col + 2*lanes <= n.
+                                    let (a, b) = unsafe {
+                                        let p = w.as_ptr().add(i * n + col);
+                                        ($read(p), $read(p.add($lanes)))
+                                    };
+                                    for (r, s) in sums.iter_mut().enumerate() {
+                                        let v = $set(x[r * k + i]);
+                                        s[0] = $add(s[0], $mul(v, a));
+                                        s[1] = $add(s[1], $mul(v, b));
+                                    }
                                 }
-                            }
-                            for (r, s) in sums.iter().enumerate() {
-                                // SAFETY: output is exclusive and holds M full rows.
-                                unsafe {
-                                    let p = y.as_mut_ptr().add(r * n + col);
-                                    $store(p, s[0]);
-                                    $store(p.add($lanes), s[1]);
+                                for (r, s) in sums.iter().enumerate() {
+                                    // SAFETY: output is exclusive and holds M full rows.
+                                    unsafe {
+                                        let p = y.as_mut_ptr().add(r * n + col);
+                                        $store(p, s[0]);
+                                        $store(p.add($lanes), s[1]);
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                // Compile separate entry points for single tiles and larger
+                // blocks. AVX-512 has room for sixteen accumulators.
+                if BLOCK {
+                    if $lanes == 16 {
+                        rows::<8, true>(x, w, y, k, n);
+                    } else {
+                        rows::<4, true>(x, w, y, k, n);
+                    }
+                    return;
+                }
                 match x.len() / k {
-                    4 => rows::<4>(x, w, y, k, n),
-                    3 => rows::<3>(x, w, y, k, n),
-                    2 => rows::<2>(x, w, y, k, n),
-                    1 => rows::<1>(x, w, y, k, n),
+                    4 => rows::<4, false>(x, w, y, k, n),
+                    3 => rows::<3, false>(x, w, y, k, n),
+                    2 => rows::<2, false>(x, w, y, k, n),
+                    1 => rows::<1, false>(x, w, y, k, n),
                     _ => unreachable!(),
                 }
             }
