@@ -38,6 +38,8 @@ jobs:
           else
             grep -F 'verified T-MAC LUT4 Avx2' tmac.log
           fi
+      - name: Check native LUT4 with SIMD attention and vocabulary fallback
+        run: cargo test --release --locked -p quantinfer-backend-tmac --features quantinfer-backend-cpu/simd --test lut
       - run: cargo clippy --locked -p quantinfer-backend-tmac --all-targets -- -D warnings
       - run: cargo test --locked -p quantinfer-cli --features tmac
       - run: cargo clippy --locked -p quantinfer-cli --features tmac --all-targets -- -D warnings

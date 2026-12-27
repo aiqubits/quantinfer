@@ -145,7 +145,12 @@ impl TmacKernel for NativeLut4Kernel {
 
 impl TmacBackend<NativeLut4Kernel> {
     pub fn open() -> Result<Self> {
-        Ok(Self::new(NativeLut4Kernel::new()))
+        // Keep the native LUT selector independent of the CPU implementation
+        // for attention, norm and the vocabulary head. The detected config
+        // respects the CPU SIMD build feature and defaults to one thread.
+        let mut backend = Self::new(NativeLut4Kernel::new());
+        backend.fallback = CpuScalar::with_config(Default::default());
+        Ok(backend)
     }
     pub fn implementation(&self) -> LutIsa {
         self.kernel.isa()

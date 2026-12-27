@@ -15,7 +15,7 @@ use quantinfer_core::{
     DType, Device, QuantizationScheme, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
     QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
 };
-use quantinfer_kernel::{KernelBackend, Result};
+use quantinfer_kernel::{GqaPrefill, KernelBackend, PagedGqa, Result};
 use quantinfer_runtime::{KernelCapability, Operation, RuntimeProvider};
 
 #[derive(Debug, Clone)]
@@ -159,7 +159,21 @@ impl<K: TmacKernel> KernelBackend for TmacBackend<K> {
         }
     }
 
+    fn supports_shared_transposed_f32(&self) -> bool {
+        self.kernel.native_lut4().is_some() && self.fallback.supports_shared_transposed_f32()
+    }
+
     fallback_kernel! {
+        supports_tied_bf16() -> bool,
+        gqa_paged(input: PagedGqa<'_>, output: &mut [f32], scores: &mut Vec<f32>) -> Result<bool>,
+        gqa_q8_0(input: GqaPrefill<'_, quantinfer_core::Q8_0Block>, output: &mut [f32], scores: &mut Vec<f32>) -> Result<bool>,
+        gqa_f16(input: GqaPrefill<'_, half::f16>, output: &mut [f32], scores: &mut Vec<f32>) -> Result<bool>,
+        gqa_decode(input: GqaPrefill<'_>, output: &mut [f32]) -> Result<bool>,
+        gqa_prefill_prefix(input: GqaPrefill<'_>, output: &mut [f32]) -> Result<usize>,
+        gqa_prefill_with_scratch(input: GqaPrefill<'_>, output: &mut [f32], scores: &mut Vec<f32>) -> Result<usize>,
+        add_rms_norm(hidden: &Tensor, projected: Tensor, weight: &Tensor, epsilon: f32) -> Result<(Tensor, Tensor)>,
+        rms_norm_rope(input: Tensor, weight: &Tensor, epsilon: f32, cos: &[f32], sin: &[f32]) -> Result<Tensor>,
+        silu_mul_owned(gate: Tensor, up: &Tensor) -> Result<Tensor>,
         reuse_workspace() -> bool,
         matmul(lhs: &Tensor, rhs: &Tensor) -> Result<Tensor>,
         matmul_q8_0(lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor>,

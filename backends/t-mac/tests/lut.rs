@@ -138,3 +138,75 @@ fn prepared_weights_are_immutable_snapshots_and_invalid_profiles_fail() {
         assert!(native.matmul_prepared(&input, &prepared).is_err());
     }
 }
+
+#[test]
+fn native_backend_uses_the_detected_cpu_for_vocabulary_and_attention() {
+    use quantinfer_backend_cpu::{CpuRuntimeConfig, CpuScalar};
+    use quantinfer_kernel::GqaPrefill;
+
+    let backend = TmacBackend::open().unwrap();
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    assert!(backend.supports_lut4());
+    assert!(backend.supports_shared_transposed_f32());
+    assert_eq!(backend.supports_tied_bf16(), cpu.supports_tied_bf16());
+
+    let mut table = Tensor::from_f32(
+        vec![256, 128],
+        (0..256 * 128).map(|i| (i % 83) as f32 - 41.).collect(),
+    )
+    .unwrap();
+    let input = Tensor::from_f32(
+        vec![1, 128],
+        (0..128).map(|i| ((i % 29) as f32 - 14.) / 32.).collect(),
+    )
+    .unwrap();
+    let embedded = cpu.embedding(&table, &[1, 127, 128, 255]).unwrap();
+    let shared = table.shared_transpose_f32().unwrap();
+    let expected = cpu.matmul(&input, &shared).unwrap();
+    let head = if backend.supports_tied_bf16() {
+        table.try_tied_bf16().unwrap()
+    } else {
+        shared
+    };
+    assert_eq!(
+        backend.embedding(&table, &[1, 127, 128, 255]).unwrap(),
+        embedded
+    );
+    assert_eq!(backend.matmul(&input, &head).unwrap(), expected);
+
+    let q = vec![0.25; 16 * 2048];
+    let kv: Vec<_> = (0..32 * 1024).map(|i| (i % 17) as f32 / 17.).collect();
+    let prefill = || GqaPrefill {
+        queries: &q,
+        keys: &kv,
+        values: &kv,
+        query_heads: 16,
+        key_value_heads: 8,
+        head_dim: 128,
+        start_position: 16,
+    };
+    let mut a = vec![0.; q.len()];
+    let mut b = a.clone();
+    let rows = cpu
+        .gqa_prefill_with_scratch(prefill(), &mut a, &mut vec![])
+        .unwrap();
+    assert_eq!(
+        backend
+            .gqa_prefill_with_scratch(prefill(), &mut b, &mut vec![])
+            .unwrap(),
+        rows
+    );
+    assert_eq!(a, b);
+    let decode = || GqaPrefill {
+        queries: &q[..2048],
+        start_position: 31,
+        ..prefill()
+    };
+    let mut a = vec![0.; 2048];
+    let mut b = a.clone();
+    assert_eq!(
+        backend.gqa_decode(decode(), &mut b).unwrap(),
+        cpu.gqa_decode(decode(), &mut a).unwrap()
+    );
+    assert_eq!(a, b);
+}
