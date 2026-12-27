@@ -5,8 +5,10 @@ from pathlib import Path
 
 
 def compare(control, candidate):
-    if (control['variant'], candidate['variant']) != ('q4_ggml', 'q4_vnni'):
-        raise ValueError('expected F32 and dynamic Q8 activation reports, in order')
+    pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in ('q4_k', 'q5_k', 'q6_k', 'q8_0')}
+    pairs['q4_ggml'] = 'q4_vnni'
+    if control['variant'] not in pairs or pairs[control['variant']] != candidate['variant']:
+        raise ValueError('expected matched F32 and dynamic Q8 activation reports, in order')
     for key in ('source_commit', 'artifact_sha256', 'reference_sha256', 'inventory',
                 'test_executable_sha256', 'effective_isa', 'effective_threads', 'baseline', 'protocol'):
         if not control[key] or control[key] != candidate[key]:

@@ -768,6 +768,47 @@ impl CpuScalar {
         })
     }
 
+    #[cfg(feature = "simd")]
+    pub(crate) fn integer_rows<const BLOCK: usize, A: Sync, W: Sync>(
+        &self,
+        lhs: &Tensor,
+        shape: &Shape,
+        weights: &[W],
+        quantize: impl Fn(&[f32; BLOCK]) -> Option<A>,
+        dot: impl Fn(&[A], &[W]) -> f32 + Sync,
+    ) -> Result<Tensor> {
+        let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
+        let invalid = || KernelError::InvalidInput("invalid integer projection dimensions".into());
+        let &[input, outputs] = shape.dims() else {
+            return Err(invalid());
+        };
+        let stride = inner / BLOCK;
+        if input != inner
+            || stride == 0
+            || outputs == 0
+            || !inner.is_multiple_of(BLOCK)
+            || outputs.checked_mul(stride) != Some(weights.len())
+        {
+            return Err(invalid());
+        }
+        let x = self
+            .f32_values(lhs, "lhs")?
+            .as_chunks::<BLOCK>()
+            .0
+            .iter()
+            .map(quantize)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                KernelError::InvalidInput("invalid or unrepresentable integer activation".into())
+            })?;
+        self.map_outputs(rows, inner, outputs, |row, col| {
+            Ok(dot(
+                &x[row * stride..(row + 1) * stride],
+                &weights[col * stride..(col + 1) * stride],
+            ))
+        })
+    }
+
     fn map_outputs<F>(&self, rows: usize, inner: usize, outputs: usize, dot: F) -> Result<Tensor>
     where
         F: Fn(usize, usize) -> Result<f32> + Sync,

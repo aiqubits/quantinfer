@@ -111,6 +111,8 @@ pub struct CpuScalar {
     pub(crate) config: CpuRuntimeConfig,
     #[cfg(feature = "simd")]
     pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::VnniDot>,
+    #[cfg(feature = "simd")]
+    pub(crate) integer_dot: Option<quantinfer_backend_cpu_simd::IntegerDot>,
 }
 
 /// Dispatch information for a concrete in-memory weight dtype and layout.
@@ -140,6 +142,8 @@ impl CpuScalar {
             config,
             #[cfg(feature = "simd")]
             q8_dot: None,
+            #[cfg(feature = "simd")]
+            integer_dot: None,
         }
     }
 
@@ -166,6 +170,23 @@ impl CpuScalar {
         ))
     }
 
+    /// Experimental Q8_0 and K-quant output rows only. This introduces
+    /// activation rounding and must be enabled separately from Q4 VNNI.
+    pub fn with_integer_activations(self) -> Result<Self> {
+        #[cfg(feature = "simd")]
+        if matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512) {
+            if let Some(dot) = quantinfer_backend_cpu_simd::IntegerDot::avx2() {
+                return Ok(Self {
+                    integer_dot: Some(dot),
+                    ..self
+                });
+            }
+        }
+        Err(KernelError::Unsupported(
+            "integer activations require AVX2 and cpu-simd".into(),
+        ))
+    }
+
     pub const fn config(&self) -> CpuRuntimeConfig {
         self.config
     }
@@ -188,6 +209,20 @@ impl CpuScalar {
             if isa != CpuIsa::Scalar {
                 let name = match (dtype, output_rows) {
                     (DType::F32 | DType::F16 | DType::BF16, _) => Some("f32_scaled_add"),
+                    (DType::Q8_0, true) if self.integer_dot.is_some() => {
+                        return CpuKernelInfo {
+                            isa: CpuIsa::Avx2,
+                            name: "q8_0_q8_0_avx2",
+                        }
+                    }
+                    (DType::Q4_K | DType::Q5_K | DType::Q6_K, true)
+                        if self.integer_dot.is_some() =>
+                    {
+                        return CpuKernelInfo {
+                            isa: CpuIsa::Avx2,
+                            name: "k_q8_k_avx2",
+                        }
+                    }
                     (DType::Q8_0, true) => Some("q8_0_output_dot"),
                     (DType::Q4_0, true) if self.q8_dot.is_some() => Some("q4_0_q8_vnni"),
                     (DType::Q4_0, true) => Some("q4_0_output_dot"),

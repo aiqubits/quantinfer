@@ -21,7 +21,7 @@ Q4 仅重排完整 16 输出通道，每组 32 个输入。带符号的缩放、
 
 ```sh
 cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib
-for probe in ggml_panel_probe ggml_group_probe top_k_probe gqa_thread_probe long_context_dispatch_4k_to_32k
+for probe in ggml_panel_probe ggml_group_probe top_k_probe integer_product_probe gqa_thread_probe long_context_dispatch_4k_to_32k
 do
   cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib "$probe" -- --ignored --nocapture --test-threads=1
 done
@@ -35,6 +35,34 @@ done
 - llama.cpp 固定在 `0ec4027a2a0183de87c007069adddc06e665f7de`。同一 GGUF、相同 token ID、绑核、贪心、F32 KV。预热后诊断测 3 对，正式测 5 对。要求输出一致、每项最大与最小耗时或速率之比不超过 1.25、steal 不超过 1%。Q4_0 预填充、首字和请求总时长均不超过对照的 110%，短上下文解码吞吐至少持平，2048 上下文至少达到 110%。现有其余格式的解码门槛为 95%。只认正式报告的 `accepted=true`。内部回归另按固定基线验收。
 - 手动对比默认使用严格路径。可选输入 `vnni_quality_run` 只接受相同 main 提交、校准质量已通过的执行号。复用验证集 token，重建并校验重要性矩阵与模型摘要，检查预填充和解码均有 VNNI 调用。缺少硬件或证据时终止。保持现有触发方式。
 
+## 整模型差距与直接整数点积
+
+[4efe892 诊断](https://github.com/aiqubits/quantinfer/actions/runs/52109334856) 的六组输出均与 llama.cpp 逐 token 一致，重复测量稳定。以下为 QuantInfer 除以 llama.cpp 的比值。时间越低越好，吞吐越高越好。该版尚未包含分组投影和并行 GQA。
+
+| 输入 / 线程 / 输出 | 首字时间 | 解码吞吐 | 整请求时间 |
+| --- | ---: | ---: | ---: |
+| 26 / 1 / 8 | 1.978 | 0.883 | 1.380 |
+| 26 / 2 / 8 | 2.219 | 0.700 | 1.686 |
+| 256 / 1 / 8 | 4.087 | 0.940 | 3.002 |
+| 256 / 2 / 8 | 5.165 | 0.833 | 3.673 |
+| 2048 / 2 / 8 | 4.645 | 1.368 | 4.247 |
+| 2048 / 2 / 128 | 4.617 | 1.422 | 1.987 |
+
+最后一组中 GQA 占追踪到的预填充算子时间 62.2%。双线程 26 token 的 LM head 占解码算子时间 41.0%。[f185ee3 五对验收](https://github.com/aiqubits/quantinfer/actions/runs/52110755674) 单独记录。[同版校准质量](https://github.com/aiqubits/quantinfer/actions/runs/52110759867) 因主机缺少 VNNI 在构建前停止。
+
+AVX2 的实验选项 `--integer-activations` 仅处理 GGML 输出行中的 Q4_K、Q5_K、Q6_K 和 Q8_0。K 系列每 256 项使用一个动态激活尺度和 16 个局部和，Q8_0 每 32 项一个尺度。每次投影只量化一次输入。原生 QIF、Q4_0 和严格默认模式保持原有路径。此选项与 `--q4-activation-q8`、内存预算和推理配置文件互斥。精度变化需通过配对质量评估。
+
+以下是 `integer_product_probe` 的双线程、128×1024×1024、5 对中位耗时，包含输入量化。只与本机严格浮点激活实现比较。
+
+| 权重 | 严格激活 ms | 动态激活 ms |
+| --- | ---: | ---: |
+| Q4_K | 57.4563 | 13.7895 |
+| Q5_K | 71.6404 | 15.0208 |
+| Q6_K | 73.0249 | 13.3325 |
+| Q8_0 | 26.6684 | 12.0068 |
+
+四种格式可共享一次独立参考计算，手动执行 `gh workflow run qwen3-task-quality.yml --ref main -f integer_only=all`。每种格式均需在同一权重上比较严格激活和动态激活，两份报告缺一不可。
+
 ## 分阶段进度
 
 | 优先级与轮次 | 已有实现与剩余证据 |
@@ -42,10 +70,10 @@ done
 | P0 01 | 性能门槛、算子追踪、配对质量控制已落地。扩大到 256 题、8192 个预测位置仍待完成。 |
 | P0 02–04 | Q4 GGML 重排、严格 SIMD、动态 VNNI 分组均已接入。待最新提交的校准质量及五对端到端验收。 |
 | P0 05 | 显式相同浮点输出头与嵌入共享，保留不同权重。低精度驻留和独立头仍需优化。 |
-| P0 06–07 | K 系列已有分块解码。Q4_K、Q5_K、Q6_K 与 Q8_K 的直接整数点积及质量门槛待完成。 |
+| P0 06–07 | Q4_K、Q5_K、Q6_K 与 Q8_K 的直接整数点积已接入，待公开质量与对标。 |
 | P0 08–09 | 16/8/128 的因果 GQA 分块、双线程与 4K～32K 合成检查已覆盖。在线 softmax、更多头型及长上下文端到端验收待完成。 |
 | P0 10 | QKV、Gate/Up 共用输入量化和一次线程池调度。待整模型对照。 |
-| P1 11–13 | 待验证 W8A8、F32 分块与可选 FMA、BF16/FP16 原生计算。 |
+| P1 11–13 | W8A8 已接入，待公开质量与对标。F32 分块与可选 FMA、BF16/FP16 原生计算待完成。 |
 | P1 14–18 | 已有 RMSNorm 与 RoPE 融合、逐次前向复用旋转表、原地 SwiGLU、单次指数 softmax、F16 KV 和 Top‑K 分区。仍需 SIMD 覆盖、量化 KV 和完整回归。 |
 | P1 19–22 | LoRA、T‑MAC、工作区、ISA 分派、跨模型头型仍需逐项验证和性能测量。 |
 | P2 23–26 | 已有分页存储和批调度基础。直接分页注意力、前缀隔离和连续批处理待服务压测。目标吞吐至少达到同条件参考的 90%，首字与逐 token 延迟 p95 不超过 115%。 |

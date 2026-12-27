@@ -48,6 +48,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--trace-phase-resources", false),
             ("--trace-cpu-operators", false),
             ("--q4-activation-q8", false),
+            ("--integer-activations", false),
             ("--inference-profile", true),
             ("--chat", false),
             ("--role", true),
@@ -346,7 +347,43 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         None
     };
-    let dynamic = if options.has("--q4-activation-q8") {
+    let dynamic = if options.has("--integer-activations") {
+        use quantinfer_format::GgmlType;
+        if options.has("--q4-activation-q8")
+            || backend != Backend::Cpu
+            || inference_profile.is_some()
+            || memory_budget_bytes.is_some()
+        {
+            return Err("--integer-activations requires CPU without a memory budget, inference profile or --q4-activation-q8".into());
+        }
+        let mut found = false;
+        for matrix in reader.tensors().iter().filter(|t| {
+            t.name.starts_with("blk.")
+                && t.shape.len() == 2
+                && matches!(
+                    t.dtype,
+                    GgmlType::Q8_0 | GgmlType::Q4_K | GgmlType::Q5_K | GgmlType::Q6_K
+                )
+        }) {
+            if !reader
+                .matrix_uses_output_rows(&matrix.name)
+                .map_err(|e| e.to_string())?
+            {
+                return Err("--integer-activations requires GGML output rows".into());
+            }
+            found = true;
+        }
+        if !found {
+            return Err(
+                "--integer-activations requires GGML Q8_0, Q4_K, Q5_K or Q6_K projections".into(),
+            );
+        }
+        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?
+            .with_integer_activations()
+            .map_err(|e| e.to_string())?;
+        eprintln!("warning: experimental integer activations change logits and require separate quality validation");
+        Some(cpu)
+    } else if options.has("--q4-activation-q8") {
         if backend != Backend::Cpu || inference_profile.is_some() || memory_budget_bytes.is_some() {
             return Err(
                 "--q4-activation-q8 requires an unprofiled CPU model without a memory budget"

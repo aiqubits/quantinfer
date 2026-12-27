@@ -107,11 +107,22 @@ fn score(model: &CpuModel, reference: &Value) -> Scores {
     Scores { perplexity, tasks }
 }
 
+fn paired_dtype(variant: &str) -> Option<GgmlType> {
+    match variant {
+        "q4_vnni" | "q4_ggml" => Some(GgmlType::Q4_0),
+        "q4_k_integer" | "q4_k_ggml" => Some(GgmlType::Q4_K),
+        "q5_k_integer" | "q5_k_ggml" => Some(GgmlType::Q5_K),
+        "q6_k_integer" | "q6_k_ggml" => Some(GgmlType::Q6_K),
+        "q8_0_integer" | "q8_0_ggml" => Some(GgmlType::Q8_0),
+        _ => None,
+    }
+}
+
 fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, Value> {
     let source = ModelSource::open(path).unwrap();
     let reader = source.open_reader(None).unwrap();
-    let ggml_q4 = matches!(variant, "q4_vnni" | "q4_ggml");
-    if !ggml_q4 {
+    let paired = paired_dtype(variant);
+    if paired.is_none() {
         reader.verify_qif().unwrap();
     }
     let spec = CpuModel::spec_from_gguf(&reader, None).unwrap();
@@ -128,7 +139,7 @@ fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, 
         let hash = sha256_hex(reader.tensor_data(&tensor.name).unwrap().as_ref());
         // GGML stores the tied output in [vocab, hidden] byte order. The
         // independent native reference transposes only output.weight.
-        let expected_name = if ggml_q4 && tensor.name == "output.weight" {
+        let expected_name = if paired.is_some() && tensor.name == "output.weight" {
             "token_embd.weight"
         } else {
             &tensor.name
@@ -145,8 +156,8 @@ fn inventory(path: &Path, reference: &Value, variant: &str) -> BTreeMap<String, 
             assert!(tensor.name.starts_with("blk.") && tensor.shape.len() == 2);
             projection_count += 1;
             kinds.insert(format!("{:?}", tensor.dtype));
-            if ggml_q4 {
-                assert_eq!(tensor.dtype, GgmlType::Q4_0);
+            if let Some(expected) = paired {
+                assert_eq!(tensor.dtype, expected);
                 assert!(reader.matrix_uses_output_rows(&tensor.name).unwrap());
             } else if variant != "mixed" {
                 assert_eq!(format!("{:?}", tensor.dtype).to_lowercase(), variant);
@@ -231,8 +242,8 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     );
     let variant = env::var("QUANTINFER_QWEN3_TASK_VARIANT").unwrap();
     assert!(
-        ["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed", "q4_vnni", "q4_ggml"]
-            .contains(&variant.as_str())
+        paired_dtype(&variant).is_some()
+            || ["f32", "q8_0", "q4_0", "q4_k", "q5_k", "q6_k", "mixed"].contains(&variant.as_str())
     );
     let reference: Value = serde_json::from_slice(&fs::read(&reference_path).unwrap()).unwrap();
     let protocol: Value = serde_json::from_str(include_str!(
@@ -269,7 +280,11 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let source = ModelSource::open(&path).unwrap();
     let reader = source.open_reader(None).unwrap();
     let backend = resolve_backend(&reader, None).unwrap();
-    let backend = if variant == "q4_vnni" {
+    let backend = if variant.ends_with("_integer") {
+        backend
+            .with_integer_activations()
+            .expect("AVX2 required for integer output rows")
+    } else if variant == "q4_vnni" {
         backend
             .with_q8_activations()
             .expect("VNNI is required for the opt-in Q4 × Q8 quality comparison")

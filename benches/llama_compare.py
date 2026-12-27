@@ -24,7 +24,8 @@ def verified_vnni(directory, revision, model_sha, dtype):
     control, candidate = (json.loads((directory / name).read_text())
                           for name in ('control.json', 'task-quality.json'))
     compare(control, candidate)
-    if candidate['source_commit'] != revision or candidate['artifact_sha256'] != model_sha:
+    if (candidate['variant'] != 'q4_vnni' or candidate['source_commit'] != revision
+            or candidate['artifact_sha256'] != model_sha):
         raise ValueError('quality evidence does not cover this source and GGUF')
     if not (directory / 'imatrix.sha256').is_file():
         raise ValueError('calibrated imatrix identity is missing')

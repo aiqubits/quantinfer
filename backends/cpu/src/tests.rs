@@ -13,44 +13,7 @@ fn k_output_rows_kernel_probe() {
     use std::io::Write;
     use std::time::Instant;
     let (inner, outputs) = (1024, 1024);
-    let blocks = inner * outputs / 256;
-    let q4 = QuantizedTensorQ4K::from_blocks(
-        vec![inner, outputs],
-        (0..blocks)
-            .map(|b| Q4KBlock {
-                scale: 0.003,
-                min_scale: -0.002,
-                scales: std::array::from_fn(|i| (b * 19 + i * 31) as u8),
-                values: std::array::from_fn(|i| (b * 7 + i * 37) as u8),
-            })
-            .collect(),
-    )
-    .unwrap();
-    let q5 = QuantizedTensorQ5K::from_blocks(
-        vec![inner, outputs],
-        (0..blocks)
-            .map(|b| Q5KBlock {
-                scale: -0.0017,
-                min_scale: 0.0021,
-                scales: std::array::from_fn(|i| (b * 7 + i * 43) as u8),
-                high_bits: std::array::from_fn(|i| (b * 17 + i * 23) as u8),
-                values: std::array::from_fn(|i| (b * 13 + i * 19) as u8),
-            })
-            .collect(),
-    )
-    .unwrap();
-    let q6 = QuantizedTensorQ6K::from_blocks(
-        vec![inner, outputs],
-        (0..blocks)
-            .map(|b| Q6KBlock {
-                scale: 0.0011,
-                scales: std::array::from_fn(|i| (b * 11 + i * 17) as i8),
-                high_bits: std::array::from_fn(|i| (b * 7 + i * 31) as u8),
-                low_bits: std::array::from_fn(|i| (b * 23 + i * 19) as u8),
-            })
-            .collect(),
-    )
-    .unwrap();
+    let (q4, q5, q6) = k_weight_fixture(inner, outputs);
     let mut bits = std::fs::File::create(
         std::env::var("QUANTINFER_K_PROBE_OUTPUT").expect("set output bit archive path"),
     )
@@ -1705,4 +1668,211 @@ fn softmax_preserves_reduction_and_owned_swiglu_reuses_storage() {
     assert_eq!(ptr, actual.as_f32().unwrap().as_ptr());
     assert_eq!(actual, expected);
     assert!(cpu.silu_mul_owned(actual, &Tensor::scalar(1.)).is_err());
+}
+
+fn k_weight_fixture(
+    inner: usize,
+    outputs: usize,
+) -> (QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K) {
+    let blocks = inner * outputs / 256;
+    let q4 = QuantizedTensorQ4K::from_blocks(
+        vec![inner, outputs],
+        (0..blocks)
+            .map(|b| Q4KBlock {
+                scale: 0.003,
+                min_scale: -0.002,
+                scales: std::array::from_fn(|i| (b * 19 + i * 31) as u8),
+                values: std::array::from_fn(|i| (b * 7 + i * 37) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q5 = QuantizedTensorQ5K::from_blocks(
+        vec![inner, outputs],
+        (0..blocks)
+            .map(|b| Q5KBlock {
+                scale: -0.0017,
+                min_scale: 0.0021,
+                scales: std::array::from_fn(|i| (b * 7 + i * 43) as u8),
+                high_bits: std::array::from_fn(|i| (b * 17 + i * 23) as u8),
+                values: std::array::from_fn(|i| (b * 13 + i * 19) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let q6 = QuantizedTensorQ6K::from_blocks(
+        vec![inner, outputs],
+        (0..blocks)
+            .map(|b| Q6KBlock {
+                scale: 0.0011,
+                scales: std::array::from_fn(|i| (b * 11 + i * 17) as i8),
+                high_bits: std::array::from_fn(|i| (b * 7 + i * 31) as u8),
+                low_bits: std::array::from_fn(|i| (b * 23 + i * 19) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+
+    (q4, q5, q6)
+}
+
+#[cfg(feature = "simd")]
+fn q8_weight_fixture(k: usize, n: usize) -> QuantizedTensor {
+    QuantizedTensor::from_blocks(
+        vec![k, n],
+        (0..k * n / 32)
+            .map(|b| Q8_0Block {
+                scale: 0.03125,
+                values: std::array::from_fn(|i| {
+                    if b == 0 {
+                        -128
+                    } else {
+                        (17 * b + i * 73) as i8
+                    }
+                }),
+            })
+            .collect(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn integer_activations_require_explicit_dispatch() {
+    assert!(CpuScalar::new().with_integer_activations().is_err());
+}
+
+#[cfg(feature = "simd")]
+#[test]
+fn integer_dot_matches_independent_block_decode() {
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    let Ok(dot) = cpu.with_integer_activations() else {
+        return;
+    };
+    let (k, n) = (512, 29);
+    let (q4, q5, q6) = k_weight_fixture(k, n);
+    let q8 = q8_weight_fixture(k, n);
+    let orig = Tensor::from_f32(
+        vec![5, k],
+        (0..5 * k)
+            .map(|i| match i / k {
+                0 => 0.,
+                1 => 127.,
+                2 => -127.,
+                _ => ((i * 761) % 301) as f32 / 4. - 38.,
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut x = orig.as_f32().unwrap().to_vec();
+    for (kind, tensor) in [
+        dot.matmul_q4_k_output_rows(&orig, &q4).unwrap(),
+        dot.matmul_q5_k_output_rows(&orig, &q5).unwrap(),
+        dot.matmul_q6_k_output_rows(&orig, &q6).unwrap(),
+        dot.matmul_q8_0_output_rows(&orig, &q8).unwrap(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        x.copy_from_slice(orig.as_f32().unwrap());
+        for chunk in x.chunks_mut(if kind == 3 { 32 } else { 256 }) {
+            let scale = chunk.iter().map(|v| v.abs()).fold(0., f32::max) / 127.;
+            if scale > 0. {
+                for v in chunk {
+                    *v = (*v / scale).round().clamp(-127., 127.) * scale;
+                }
+            }
+        }
+        for (i, &actual) in tensor.as_f32().unwrap().iter().enumerate() {
+            let start = i % n * k;
+            let mut expected = 0.;
+            let mut magnitude = 0.;
+            for (j, &value) in x[i / n * k..(i / n + 1) * k].iter().enumerate() {
+                let idx = start + j;
+                let w = match kind {
+                    0 => cpu.quantized_value_q4_k(&q4, idx).unwrap(),
+                    1 => cpu.quantized_value_q5_k(&q5, idx).unwrap(),
+                    2 => cpu.quantized_value_q6_k(&q6, idx).unwrap(),
+                    _ => {
+                        q8.blocks()[idx / 32].scale
+                            * f32::from(q8.blocks()[idx / 32].values[idx % 32])
+                    }
+                };
+                let product = f64::from(w) * f64::from(value);
+                expected += product;
+                magnitude += product.abs();
+            }
+            assert!(
+                (expected - f64::from(actual)).abs() <= 1e-6 * magnitude + 1e-6,
+                "kind {kind} at {i}, expected {expected} got {actual}"
+            );
+        }
+    }
+    for value in [f32::INFINITY, f32::NAN, f32::from_bits(1)] {
+        let bad = Tensor::from_f32(vec![1, k], vec![value; k]).unwrap();
+        assert!(dot.matmul_q4_k_output_rows(&bad, &q4).is_err());
+        assert!(dot.matmul_q8_0_output_rows(&bad, &q8).is_err());
+    }
+    assert_eq!(
+        cpu.matmul_q4_k(&orig, &q4).unwrap(),
+        dot.matmul_q4_k(&orig, &q4).unwrap()
+    );
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "paired strict and lossy integer measurements including input quantization"]
+fn integer_product_probe() {
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+        threads: 2,
+        ..Default::default()
+    });
+    let Ok(dot) = cpu.with_integer_activations() else {
+        return;
+    };
+    let (k, n) = (1024, 1024);
+    let (a, b, c) = k_weight_fixture(k, n);
+    let d = q8_weight_fixture(k, n);
+    for m in [1, 128] {
+        let x = Tensor::from_f32(
+            vec![m, k],
+            (0..m * k)
+                .map(|i| ((i * 29 % 91) as f32 - 40.) / 53.)
+                .collect(),
+        )
+        .unwrap();
+        for kind in [4, 5, 6, 8] {
+            let run = |backend: CpuScalar| {
+                match kind {
+                    4 => backend.matmul_q4_k_output_rows(&x, &a),
+                    5 => backend.matmul_q5_k_output_rows(&x, &b),
+                    6 => backend.matmul_q6_k_output_rows(&x, &c),
+                    _ => backend.matmul_q8_0_output_rows(&x, &d),
+                }
+                .unwrap()
+            };
+            let mut times = [[0.; 5]; 2];
+            let [old, new] = &mut times;
+            for backend in [cpu, dot] {
+                std::hint::black_box(run(backend));
+            }
+            for (i, (t0, t1)) in old.iter_mut().zip(new).enumerate() {
+                let pair = [t0, t1];
+                for j in [i % 2, 1 - i % 2] {
+                    let count = if m == 1 { 8 } else { 1 };
+                    let start = std::time::Instant::now();
+                    for _ in 0..count {
+                        std::hint::black_box(run([cpu, dot][j]));
+                    }
+                    *pair[j] = start.elapsed().as_secs_f64() * 1000. / count as f64;
+                }
+            }
+            for row in &mut times {
+                row.sort_by(f64::total_cmp)
+            }
+            eprintln!(
+                "int-dot q{kind} m={m} strict={:.4} dynamic={:.4} ms",
+                times[0][2], times[1][2]
+            );
+        }
+    }
 }

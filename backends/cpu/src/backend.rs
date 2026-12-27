@@ -245,6 +245,16 @@ impl KernelBackend for CpuScalar {
 
     fn matmul_q8_0_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensor) -> Result<Tensor> {
         #[cfg(feature = "simd")]
+        if let Some(dot) = self.integer_dot {
+            return self.integer_rows(
+                lhs,
+                rhs.shape(),
+                rhs.blocks(),
+                quantinfer_backend_cpu_simd::ActivationQ8::quantize,
+                |x, w| dot.q8(x, w),
+            );
+        }
+        #[cfg(feature = "simd")]
         if let Some(dot) = self.config.isa.quantized_dot() {
             return self.matmul_output_rows_q8_simd(lhs, rhs.shape(), rhs.blocks(), dot);
         }
@@ -411,6 +421,16 @@ impl KernelBackend for CpuScalar {
     }
 
     fn matmul_q4_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
+        #[cfg(feature = "simd")]
+        if let Some(dot) = self.integer_dot {
+            return self.integer_rows(
+                lhs,
+                rhs.shape(),
+                rhs.blocks(),
+                quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                |x, w| dot.q4(x, w),
+            );
+        }
         self.matmul_output_rows_k(
             lhs,
             rhs.shape(),
@@ -421,6 +441,16 @@ impl KernelBackend for CpuScalar {
     }
 
     fn matmul_q5_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ5K) -> Result<Tensor> {
+        #[cfg(feature = "simd")]
+        if let Some(dot) = self.integer_dot {
+            return self.integer_rows(
+                lhs,
+                rhs.shape(),
+                rhs.blocks(),
+                quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                |x, w| dot.q5(x, w),
+            );
+        }
         self.matmul_output_rows_k(
             lhs,
             rhs.shape(),
@@ -431,6 +461,16 @@ impl KernelBackend for CpuScalar {
     }
 
     fn matmul_q6_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ6K) -> Result<Tensor> {
+        #[cfg(feature = "simd")]
+        if let Some(dot) = self.integer_dot {
+            return self.integer_rows(
+                lhs,
+                rhs.shape(),
+                rhs.blocks(),
+                quantinfer_backend_cpu_simd::ActivationQ8K::quantize,
+                |x, w| dot.q6(x, w),
+            );
+        }
         self.matmul_output_rows_k(
             lhs,
             rhs.shape(),

@@ -3,6 +3,11 @@ name: Qwen3 Public Task Quality
 on:
   workflow_dispatch:
     inputs:
+      integer_only:
+        description: Paired GGML strict and AVX2 integer activations for selected projection formats
+        type: choice
+        options: [none, all, q4_k, q5_k, q6_k, q8_0]
+        default: none
       vnni_only:
         description: 'Check opt-in GGML Q4_0 with Q8 activation quantization on VNNI hardware'
         type: boolean
@@ -93,7 +98,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON((inputs.vnni_only || inputs.vnni_imatrix) && '["q4_vnni"]' || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
+        variant: >-
+          ${{ fromJSON(inputs.integer_only == 'all' && '["q4_k_integer","q5_k_integer","q6_k_integer","q8_0_integer"]'
+          || (inputs.integer_only && inputs.integer_only != 'none') && format('["{0}_integer"]', inputs.integer_only)
+          || (inputs.vnni_only || inputs.vnni_imatrix) && '["q4_vnni"]'
+          || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
@@ -104,6 +113,9 @@ jobs:
           name: qwen3-public-reference
           path: reference
           digest-mismatch: error
+      - name: Reject conflicting activation modes
+        if: endsWith(matrix.variant, '_integer') && (inputs.vnni_only || inputs.vnni_imatrix)
+        run: exit 1
       - name: Check VNNI availability before building either half of a pair
         if: matrix.variant == 'q4_vnni'
         run: python3 benches/paired_quality.py --check-host
@@ -137,7 +149,10 @@ jobs:
             rm -- calibration-f32.qif
             sha256sum imatrix.json > imatrix.sha256
           fi
-          if [[ "$VARIANT" == q4_vnni ]]; then
+          if [[ "$VARIANT" == *_integer ]]; then
+            "${convert[@]}" --quantize "${VARIANT%_integer}" --output-format gguf --gguf-layout ggml \
+              --tokenizer-pre qwen2 --output model.gguf
+          elif [[ "$VARIANT" == q4_vnni ]]; then
             extra=()
             if [[ "$CALIBRATE" == true ]]; then
               extra=(--imatrix imatrix.json)
@@ -162,7 +177,7 @@ jobs:
       - name: Gate every scored token, public task accuracy and perplexity
         shell: bash
         env:
-          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ matrix.variant == 'q4_vnni' && 'model.gguf' || 'model.qif' }}
+          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ (matrix.variant == 'q4_vnni' || endsWith(matrix.variant, '_integer')) && 'model.gguf' || 'model.qif' }}
           QUANTINFER_QWEN3_TASK_REFERENCE: ${{ github.workspace }}/reference/reference.json
           CONTROL_REPORT: ${{ github.workspace }}/control.json
           QUANTINFER_QWEN3_TASK_REPORT: ${{ github.workspace }}/task-quality.json
@@ -174,13 +189,18 @@ jobs:
           score=(cargo test --release --locked -p quantinfer --features cpu-simd --test qwen3_task_quality
             qwen3_public_tasks -- --ignored --nocapture)
           failed=0
-          if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
+          control=""
+          case "$QUANTINFER_QWEN3_TASK_VARIANT" in
+            q4_vnni) control=q4_ggml ;;
+            *_integer) control="${QUANTINFER_QWEN3_TASK_VARIANT%_integer}_ggml" ;;
+          esac
+          if [[ -n "$control" ]]; then
             # Complete both evaluations even if one fails the frozen thresholds.
-            QUANTINFER_QWEN3_TASK_VARIANT=q4_ggml QUANTINFER_QWEN3_TASK_REPORT="$CONTROL_REPORT" \
+            QUANTINFER_QWEN3_TASK_VARIANT="$control" QUANTINFER_QWEN3_TASK_REPORT="$CONTROL_REPORT" \
               "${score[@]}" 2>&1 | tee control.log || failed=1
           fi
           "${score[@]}" 2>&1 | tee public-quality.log || failed=1
-          if [[ "$QUANTINFER_QWEN3_TASK_VARIANT" == q4_vnni ]]; then
+          if [[ -n "$control" ]]; then
             python3 benches/paired_quality.py "$CONTROL_REPORT" "$QUANTINFER_QWEN3_TASK_REPORT" || failed=1
           fi
           exit "$failed"
@@ -206,7 +226,7 @@ jobs:
             test ! -e rejected-report.json
           done
       - name: Record held-out multilingual generation diagnostics separately
-        if: matrix.variant != 'q4_vnni'
+        if: matrix.variant != 'q4_vnni' && !endsWith(matrix.variant, '_integer')
         run: |
           cargo build --release --locked -p quantinfer-server --features cpu-simd
           python3 tests/conformance/qwen3_heldout.py --server target/release/quantinfer-server \
@@ -214,7 +234,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: qwen3-public-quality-${{ matrix.variant }}${{ inputs.vnni_imatrix && '-imatrix' || '' }}
+          name: qwen3-public-quality-${{ matrix.variant }}${{ matrix.variant == 'q4_vnni' && inputs.vnni_imatrix && '-imatrix' || '' }}
           path: |
             task-quality.json
             control.json

@@ -49,3 +49,13 @@ class QualityPair(unittest.TestCase):
             first.write_text(json.dumps(self.control))
             with self.assertRaisesRegex(SystemExit, 'VNNI candidate report is missing'):
                 main([first, Path(work) / 'missing.json'])
+
+    def test_no_cross_format_integer_evidence(self):
+        for name in ('q4_k', 'q5_k', 'q6_k', 'q8_0'):
+            control = dict(self.control, variant=name + '_ggml')
+            candidate = dict(self.test, variant=name + '_integer')
+            compare(control, candidate)
+            with self.assertRaises(ValueError):
+                compare(control, self.test)
+            with self.assertRaises(ValueError):
+                compare(self.control, candidate)
