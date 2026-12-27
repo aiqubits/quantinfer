@@ -53,12 +53,14 @@ result uses the standard packed Q4_0 format.
 For GGML Q4_K and Q5_K, use the same command with `--quantize q4_k` or
 `--quantize q5_k` and a matching output filename. Each quantized projection
 needs an input width divisible by 256. The converter fits 32-channel affine
-grids and tests neighboring six-bit scale and offset codes after rounding
-the global scales to F16. It adopts the candidate only when the weighted
-squared reconstruction error falls over the full 256 weights. Without
-`--imatrix` the converter retains the native encoding. Calibration changes
-the conversion cost and weights, while the block layout and runtime kernels
-stay the same. Measure task accuracy separately on held-out data.
+grids and searches up to four steps in either direction for both six-bit
+scale and offset codes. It then refits the two global scales by weighted
+least squares for up to three iterations, rounding them to F16 before
+recomputing codes. Each update must reduce weighted squared error across
+all 256 reconstructed weights. The wider search costs extra conversion
+time. Without `--imatrix` the converter retains the native encoding.
+Both methods use the same block layout and runtime kernels. Measure task
+accuracy separately on held-out data.
 
 ## Automatic mixed-precision policy
 

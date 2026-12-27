@@ -268,7 +268,14 @@ fn affine_k_calibration_preserves_or_improves_every_serialized_block() {
                 total[1] += after;
             }
         }
-        assert!(total[1] < total[0] * 0.95, "weighted loss {total:?}");
+        // The previous 3x3 search reached 0.747 and 0.659 on this fixed
+        // fixture. Check the wider search after decoding the actual blocks.
+        let limit = match native.scheme() {
+            QuantizationScheme::Q4_K => 0.72,
+            QuantizationScheme::Q5_K => 0.62,
+            _ => unreachable!(),
+        };
+        assert!(total[1] < total[0] * limit, "weighted loss {total:?}");
         eprintln!("{:?} weighted loss {total:?}", native.scheme());
         assert!(calibrated
             .quantize(&input.clone().reshape(vec![256, 96]).unwrap())
