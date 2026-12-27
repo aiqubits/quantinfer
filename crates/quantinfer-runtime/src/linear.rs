@@ -23,6 +23,7 @@ pub enum LinearWeight {
     PackedQ4_0(PackedQuantizedTensor4),
     PackedQ4_0OutputRows(PackedQuantizedTensor4),
     PanelsQ4_0(quantinfer_core::Q4OutputPanels),
+    Lut4OutputRows(quantinfer_kernel::Lut4Weights),
     Q4_K(QuantizedTensorQ4K),
     Q5_K(QuantizedTensorQ5K),
     Q6_K(QuantizedTensorQ6K),
@@ -42,6 +43,7 @@ impl LinearWeight {
         match self {
             Self::CompactFloat { shape, .. } => shape,
             Self::PanelsQ4_0(p) => p.shape(),
+            Self::Lut4OutputRows(p) => p.logical_shape(),
             Self::F32(tensor) => tensor.shape(),
             Self::Q8_0(tensor) | Self::Q8_0OutputRows(tensor) => tensor.shape(),
             Self::Q4_0(tensor) | Self::Q4_0OutputRows(tensor) => tensor.shape(),
@@ -61,6 +63,7 @@ impl LinearWeight {
             Self::Q4_0(_)
             | Self::Q4_0OutputRows(_)
             | Self::PackedQ4_0(_)
+            | Self::Lut4OutputRows(_)
             | Self::PanelsQ4_0(_)
             | Self::PackedQ4_0OutputRows(_) => DType::Q4_0,
             Self::Q4_K(_) | Self::Q4_KOutputRows(_) => DType::Q4_K,
@@ -141,6 +144,7 @@ impl LinearWeight {
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
             Self::PackedQ4_0(weight) => Ok(backend.matmul_q4_0_packed(input, weight)?),
             Self::PanelsQ4_0(p) => Ok(backend.matmul_q4_panels(input, p)?),
+            Self::Lut4OutputRows(p) => Ok(backend.matmul_lut4(input, p)?),
             Self::PackedQ4_0OutputRows(weight) => {
                 Ok(backend.matmul_q4_0_packed_output_rows(input, weight)?)
             }
@@ -195,7 +199,16 @@ pub(crate) fn load_linear_for_backend(
         };
     }
     if reader.uses_ggml_output_rows()? {
-        crate::ggml::load_ggml_linear(reader, name, rope_heads)
+        let loaded = crate::ggml::load_ggml_linear(reader, name, rope_heads)?;
+        // GGML rotary row reordering must happen before transposing bit planes.
+        if backend.supports_lut4() {
+            if let LinearWeight::Q4_0OutputRows(w) = &loaded {
+                return Ok(LinearWeight::Lut4OutputRows(
+                    quantinfer_kernel::Lut4Weights::from_output_rows(w)?,
+                ));
+            }
+        }
+        Ok(loaded)
     } else {
         load_linear(reader, name)
     }

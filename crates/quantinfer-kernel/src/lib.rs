@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+mod lut4;
+pub use lut4::Lut4Weights;
+
 use std::fmt;
 
 use quantinfer_core::{
@@ -246,6 +249,16 @@ pub trait KernelBackend {
 
     fn supports_shared_transposed_f32(&self) -> bool {
         false
+    }
+
+    /// Prepare bit planes once when loading a GGML Q4_0 model.
+    fn supports_lut4(&self) -> bool {
+        false
+    }
+
+    /// A different backend can still consume an already-prepared matrix.
+    fn matmul_lut4(&self, lhs: &Tensor, rhs: &Lut4Weights) -> Result<Tensor> {
+        self.matmul_q4_0_output_rows(lhs, &rhs.output_rows()?)
     }
 
     fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {

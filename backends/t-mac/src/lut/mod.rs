@@ -1,15 +1,14 @@
 //! A native LUT4 profile following the T-MAC bit-plane/lookup method. It does
 //! not invoke the upstream TVM compiler or claim its tuning/performance results.
 mod lookup;
-mod weights;
 use crate::{TmacBackend, TmacKernel};
 pub use lookup::LutIsa;
 use lookup::Selector;
 use quantinfer_backend_cpu::CpuScalar;
 use quantinfer_core::{QuantizedTensor4, Tensor};
+pub use quantinfer_kernel::Lut4Weights;
 use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use quantinfer_runtime::{CpuScalarProvider, KernelCapability, RuntimeProvider};
-pub use weights::Lut4Weights;
 
 pub struct NativeLut4Kernel {
     selector: Selector,
@@ -54,7 +53,8 @@ impl NativeLut4Kernel {
                 "LUT4 lhs must be a matrix".into(),
             ));
         };
-        if *m == 0 || *k != rhs.k {
+        let [inner, n] = rhs.shape();
+        if *m == 0 || *k != inner {
             return Err(KernelError::InvalidInput(
                 "LUT4 matrix dimensions disagree".into(),
             ));
@@ -66,7 +66,7 @@ impl NativeLut4Kernel {
             ));
         }
         let count = m
-            .checked_mul(rhs.n)
+            .checked_mul(n)
             .ok_or_else(|| KernelError::InvalidInput("LUT4 output size overflows".into()))?;
         let mut output = Vec::new();
         output
@@ -94,26 +94,22 @@ impl NativeLut4Kernel {
                     ));
                 }
             }
-            let out = &mut output[row * rhs.n..(row + 1) * rhs.n];
+            let out = &mut output[row * n..(row + 1) * n];
             let done = if GROUPED {
                 self.selector.project_eight(&tables, rhs, out)
             } else {
                 0
             };
             for (column, dst) in out.iter_mut().enumerate().skip(done) {
-                let (base, lane, width) = weights::layout(column, rhs.n);
-                let offset = base * (k / 32);
+                let (planes, scales, width) = rhs.column(column);
                 let mut sum = 0.0;
                 for block in 0..k / 32 {
                     let mut unscaled = 0.0;
                     for group in 0..8 {
                         let index = block * 8 + group;
-                        unscaled += self.selector.dot(
-                            &tables[index],
-                            rhs.planes[8 * offset + index * width + lane],
-                        );
+                        unscaled += self.selector.dot(&tables[index], planes[index * width]);
                     }
-                    sum += unscaled * rhs.scales[offset + block * width + lane];
+                    sum += unscaled * scales[block * width];
                 }
                 *dst = sum;
             }
@@ -121,11 +117,14 @@ impl NativeLut4Kernel {
                 return Err(KernelError::InvalidInput("LUT4 matmul overflow".into()));
             }
         }
-        Ok(Tensor::from_f32(vec![*m, rhs.n], output)?)
+        Ok(Tensor::from_f32(vec![*m, n], output)?)
     }
 }
 
 impl TmacKernel for NativeLut4Kernel {
+    fn native_lut4(&self) -> Option<&NativeLut4Kernel> {
+        Some(self)
+    }
     fn matmul_q4_0(&self, lhs: &Tensor, rhs: &QuantizedTensor4) -> Result<Tensor> {
         self.cpu.matmul_q4_0(lhs, rhs)
     }

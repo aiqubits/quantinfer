@@ -1,14 +1,13 @@
+use crate::{KernelError, Result};
 use quantinfer_core::QuantizedTensor4;
-use quantinfer_kernel::{KernelError, Result};
 
 /// Immutable packed snapshot. Mutating the source Core tensor later does not
 /// change this prepared object; applications may share it across requests.
 #[derive(Debug, Clone)]
 pub struct Lut4Weights {
-    pub(super) k: usize,
-    pub(super) n: usize,
-    pub(super) planes: Vec<u16>,
-    pub(super) scales: Vec<f32>,
+    shape: quantinfer_core::Shape,
+    planes: Vec<u16>,
+    scales: Vec<f32>,
 }
 
 impl Lut4Weights {
@@ -58,23 +57,72 @@ impl Lut4Weights {
             }
         }
         Ok(Self {
-            k: *k,
-            n: *n,
+            shape: rhs.shape().clone(),
             planes,
             scales,
         })
     }
 
     pub fn shape(&self) -> [usize; 2] {
-        [self.k, self.n]
+        [self.shape.dims()[0], self.shape.dims()[1]]
     }
+    pub fn logical_shape(&self) -> &quantinfer_core::Shape {
+        &self.shape
+    }
+
+    /// Full groups interleave eight consecutive columns. Any remaining
+    /// columns follow individually, in increasing output order.
+    pub fn planes(&self) -> &[u16] {
+        &self.planes
+    }
+    pub fn scales(&self) -> &[f32] {
+        &self.scales
+    }
+
+    /// Start at one column and step by the same stride in both slices.
+    pub fn column(&self, column: usize) -> (&[u16], &[f32], usize) {
+        let [k, n] = self.shape();
+        assert!(column < n);
+        let (base, lane, stride) = layout(column, n);
+        let offset = base * (k / 32);
+        (
+            &self.planes[8 * offset + lane..],
+            &self.scales[offset + lane..],
+            stride,
+        )
+    }
+
+    /// Reconstruct the original GGML output rows for an alternate backend.
+    pub fn output_rows(&self) -> Result<QuantizedTensor4> {
+        let [k, n] = self.shape();
+        let mut blocks = Vec::new();
+        blocks
+            .try_reserve_exact(self.scales.len())
+            .map_err(|_| KernelError::InvalidInput("cannot restore LUT4 output rows".into()))?;
+        for col in 0..n {
+            let (planes, scales, stride) = self.column(col);
+            for b in 0..k / 32 {
+                let mut values = [0; 32];
+                for (g, group) in values.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    let word = swap_axes(planes[(b * 8 + g) * stride]) ^ 0x8888;
+                    *group = std::array::from_fn(|j| ((word >> (j * 4)) & 15) as u8);
+                }
+                blocks.push(quantinfer_core::Q4_0Block {
+                    scale: scales[b * stride],
+                    values,
+                });
+            }
+        }
+        Ok(QuantizedTensor4::from_blocks(self.shape.clone(), blocks)?)
+    }
+
     /// Bit-plane/scale payload only; excludes allocator and struct overhead.
     pub fn packed_bytes(&self) -> usize {
         self.planes.len() * size_of::<u16>() + self.scales.len() * size_of::<f32>()
     }
 }
 
-pub(super) fn layout(column: usize, n: usize) -> (usize, usize, usize) {
+fn layout(column: usize, n: usize) -> (usize, usize, usize) {
     if column < n / 8 * 8 {
         (column / 8 * 8, column % 8, 8)
     } else {
@@ -86,7 +134,10 @@ pub(super) fn layout(column: usize, n: usize) -> (usize, usize, usize) {
 // bit matrix. Exchange the low index bits and then the high index bits.
 fn transpose(codes: [u8; 4]) -> u16 {
     let [a, b, c, d] = codes.map(u16::from);
-    let mut x = (a | (b << 4) | (c << 8) | (d << 12)) ^ 0x8888;
+    swap_axes((a | (b << 4) | (c << 8) | (d << 12)) ^ 0x8888)
+}
+
+fn swap_axes(mut x: u16) -> u16 {
     let t = (x ^ (x >> 3)) & 0x0a0a;
     x ^= t ^ (t << 3);
     let t = (x ^ (x >> 6)) & 0x00cc;

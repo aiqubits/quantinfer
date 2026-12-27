@@ -46,10 +46,21 @@ the scalar multiply-accumulate order.
 `Lut4Weights::from_output_rows` builds an immutable packed snapshot. Applications
 may reuse it with `NativeLut4Kernel::matmul_prepared`; subsequent mutations of
 the source Core tensor do not change that snapshot. Its plane/scale payload
-uses `K*N/2 + 4*K*N/32` bytes, excluding allocation/struct overhead. The ordinary
-`KernelBackend` call prepares a fresh snapshot each time. Lookup tables are
-allocated once per call and reused for each input row. These choices do not
-establish an end-to-end speedup; performance must be measured for the workload.
+uses `K*N/2 + 4*K*N/32` bytes, excluding allocation/struct overhead. The native provider prepares GGML Q4_0 output-row projections at model load,
+after any rotary row permutation. The runtime stores the snapshot in
+`LinearWeight::Lut4OutputRows` and reuses it for prefill and decode. The
+transient unpacked source is dropped. The original public `Lut4Weights`
+path re-exports the shared type from `quantinfer-kernel`.
+
+Calling `matmul_q4_0_output_rows` directly still prepares a fresh snapshot
+for mutable source weights. External T-MAC hooks continue to receive the
+unpacked output rows. If a different backend receives a prepared matrix,
+the default `matmul_lut4` restores the original codes and F32 scales first.
+Per-call activation tables are reused across input rows.
+
+Use `cargo test --release --locked -p quantinfer-cli --features tmac --test tmac`
+for model-loader coverage. The `lut_resident_probe` ignored backend test
+compares preparation per call with resident weights.
 
 The lookup module contains the SIMD unsafe boundary. Selection checks the ISA,
 and every mask is within the 16-element table. Shape/size arithmetic, scale/code

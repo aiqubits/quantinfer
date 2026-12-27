@@ -110,7 +110,7 @@ impl Selector {
             // SAFETY: AVX2 checked above. The
             // kernel consumes only complete groups from the validated snapshot.
             unsafe {
-                eight(tables, &rhs.planes, &rhs.scales, &mut out[..complete]);
+                eight(tables, rhs.planes(), rhs.scales(), &mut out[..complete]);
             }
             return complete;
         }
@@ -188,17 +188,13 @@ mod tests {
         let mut tables = [[0.; 16]; 8];
         tables[0] = std::array::from_fn(|i| (i as f32 - 5.25) / 3.7);
         let n = 65536;
-        let mut rhs = crate::Lut4Weights {
-            k: 32,
-            n,
-            planes: vec![0; 8 * n],
-            scales: vec![1.; n],
-        };
+        let mut planes = vec![0; 8 * n];
         for i in 0..n {
-            rhs.planes[(i / 8) * 64 + i % 8] = i as u16;
+            planes[(i / 8) * 64 + i % 8] = i as u16;
         }
         let mut out = vec![f32::NAN; n];
-        assert_eq!(selector.project_eight(&tables, &rhs, &mut out), n);
+        // SAFETY: runtime feature detection above, one full block per column.
+        unsafe { eight(&tables, &planes, &vec![1.; n], &mut out) };
         for (i, actual) in out.into_iter().enumerate() {
             let expected = 0. + selector.dot(&tables[0], i as u16);
             assert_eq!(actual.to_bits(), expected.to_bits(), "word {i}");

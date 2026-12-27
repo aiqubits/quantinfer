@@ -29,6 +29,7 @@ fn scalar_and_simd_lut_matrices_match_an_independent_f64_dot_product() {
         .unwrap();
         let packed = Lut4Weights::from_output_rows(&rhs).unwrap();
         assert_eq!(packed.shape(), [k, n]);
+        assert_eq!(packed.output_rows().unwrap(), rhs);
         assert_eq!(packed.packed_bytes(), k * n / 2 + k * n / 32 * 4);
         let values: Vec<_> = (0..m * k)
             .map(|index| (index % 23) as f32 * 0.173 - 1.3)
@@ -58,6 +59,16 @@ fn scalar_and_simd_lut_matrices_match_an_independent_f64_dot_product() {
             }
         }
         let backend = TmacBackend::open().unwrap();
+        assert!(backend.supports_lut4());
+        assert_eq!(
+            backend.matmul_lut4(&lhs, &packed).unwrap(),
+            native.matmul_prepared(&lhs, &packed).unwrap()
+        );
+        let portable = quantinfer_backend_cpu::CpuScalar::new();
+        assert_eq!(
+            portable.matmul_lut4(&lhs, &packed).unwrap(),
+            portable.matmul_q4_0_output_rows(&lhs, &rhs).unwrap()
+        );
         assert_eq!(
             backend
                 .matmul_q4_0_output_rows(&lhs, &rhs)

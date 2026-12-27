@@ -36,8 +36,19 @@ fn full_tiles_tail_and_reused_tables_preserve_lane_order() {
         let (x, w) = fixture(5, 192, n);
         check(&NativeLut4Kernel::new(), &x, &w);
     }
-    let (x, mut w) = fixture(1, 32, 8);
-    w.scales.fill(f32::MAX);
+    let x = Tensor::from_f32(vec![1, 32], vec![1.; 32]).unwrap();
+    let raw = QuantizedTensor4::from_blocks(
+        vec![32, 8],
+        vec![
+            Q4_0Block {
+                scale: f32::MAX,
+                values: [11; 32]
+            };
+            8
+        ],
+    )
+    .unwrap();
+    let w = Lut4Weights::from_output_rows(&raw).unwrap();
     assert!(NativeLut4Kernel::new().matmul_prepared(&x, &w).is_err());
 }
 
@@ -69,5 +80,42 @@ fn lut_eight_probe() {
             v.sort_by(f64::total_cmp);
         }
         eprintln!("m={m} one={:.4} eight={:.4} ms", times[0][2], times[1][2]);
+    }
+}
+
+#[test]
+#[ignore = "time preparation per call versus per model for GGML Q4_0"]
+fn lut_resident_probe() {
+    let backend = TmacBackend::open().unwrap();
+    for m in [1, 26, 128] {
+        let (x, w) = fixture(m, 1024, 2048);
+        let unpacked = w.output_rows().unwrap();
+        let expected = backend.matmul_q4_0_output_rows(&x, &unpacked).unwrap();
+        assert_eq!(expected, backend.matmul_lut4(&x, &w).unwrap());
+        let mut times = [[0.; 5]; 2];
+        let [old, new] = &mut times;
+        for (round, (a, b)) in old.iter_mut().zip(new).enumerate() {
+            let pair = [a, b];
+            for i in [round % 2, 1 - round % 2] {
+                let t = std::time::Instant::now();
+                let result = if i == 0 {
+                    backend.matmul_q4_0_output_rows(&x, &unpacked)
+                } else {
+                    backend.matmul_lut4(&x, &w)
+                }
+                .unwrap();
+                *pair[i] = t.elapsed().as_secs_f64() * 1000.;
+                assert_eq!(result, expected);
+            }
+        }
+        for v in &mut times {
+            v.sort_by(f64::total_cmp);
+        }
+        eprintln!(
+            "m={m} repack={:.4} resident={:.4} ms bytes={}",
+            times[0][2],
+            times[1][2],
+            w.packed_bytes()
+        );
     }
 }

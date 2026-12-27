@@ -74,6 +74,10 @@ impl RuntimeProvider for TmacProvider {
 
 /// The small execution hook a linked T-MAC build must implement.
 pub trait TmacKernel: std::fmt::Debug + Send + Sync {
+    /// External kernels retain their existing output-row hook by default.
+    fn native_lut4(&self) -> Option<&NativeLut4Kernel> {
+        None
+    }
     fn matmul_q4_0(&self, lhs: &Tensor, rhs: &QuantizedTensor4) -> Result<Tensor>;
     fn matmul_q4_0_output_rows(
         &self,
@@ -142,6 +146,17 @@ impl<K: TmacKernel> KernelBackend for TmacBackend<K> {
         self.kernel
             .matmul_q4_0_output_rows(lhs, rhs)
             .unwrap_or_else(|| self.fallback.matmul_q4_0_output_rows(lhs, rhs))
+    }
+
+    fn supports_lut4(&self) -> bool {
+        self.kernel.native_lut4().is_some()
+    }
+
+    fn matmul_lut4(&self, lhs: &Tensor, rhs: &Lut4Weights) -> Result<Tensor> {
+        match self.kernel.native_lut4() {
+            Some(kernel) => kernel.matmul_prepared(lhs, rhs),
+            None => self.matmul_q4_0_output_rows(lhs, &rhs.output_rows()?),
+        }
     }
 
     fallback_kernel! {
