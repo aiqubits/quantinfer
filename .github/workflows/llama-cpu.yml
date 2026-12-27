@@ -12,6 +12,9 @@ on:
       service_only:
         type: boolean
         default: false
+      service_profile:
+        type: string
+        default: short
       k_imatrix:
         type: boolean
         default: false
@@ -40,6 +43,11 @@ on:
         type: choice
         options: ['2048', '4096', '8192']
         default: '2048'
+      service_profile:
+        description: HTTP protocol (dual requires two service cores and a separate client core)
+        type: choice
+        options: [short, long, dual, dual-long]
+        default: short
       vnni_quality_run:
         description: Optional passing calibrated Q4 VNNI quality run on this exact main commit
         type: string
@@ -66,7 +74,12 @@ jobs:
       DTYPE: ${{ inputs.dtype }}
       MAX_PROMPT: ${{ inputs.max_prompt }}
       SERVICE: ${{ inputs.service_only || false }}
+      SERVICE_PROFILE: ${{ inputs.service_profile }}
     steps:
+      - name: Check HTTP profile selection
+        run: |
+          [[ "$SERVICE_PROFILE" == short || "$SERVICE" == true ]]
+          [[ "$SERVICE_PROFILE" =~ ^(short|long|dual|dual-long)$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -184,7 +197,7 @@ jobs:
           "${convert[@]}" --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
             "${extra[@]}" --output model.gguf
           if [[ "$SERVICE" == true ]]; then
-            service_options=()
+            service_options=(--profile "$SERVICE_PROFILE")
             if [[ -n "$QUALITY_RUN" ]]; then service_options+=(--vnni-quality quality); fi
             python3 benches/llama_service.py "${service_options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/bin/llama-server" \
               --quantinfer target/release/quantinfer-server --output results

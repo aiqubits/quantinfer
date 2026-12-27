@@ -1,4 +1,4 @@
-"""Single-core HTTP comparison on the pinned Q4_0 GGUF, with no prompt reuse."""
+"""Pinned CPU HTTP comparison on the pinned Q4_0 GGUF, with no prompt reuse."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
@@ -21,47 +21,73 @@ PAIRS = 5
 NAMES = ("llama", "quantinfer")
 
 
-def command(name, binary, model, port, vnni=False):
+PROFILES = ("short", "long", "dual", "dual-long")
+
+
+def placement(profile, cores):
+    if profile not in PROFILES:
+        raise ValueError("unknown service profile")
+    threads = 2 if profile.startswith("dual") else 1
+    chosen = cores[:threads + 1]
+    if len(set(chosen)) != threads + 1:
+        raise ValueError(f"need {threads} service cores and a separate load-generator core")
+    return chosen[:-1], chosen[-1]
+
+
+def workload(profile):
+    if profile.endswith("long"):
+        return 2304, (FIXTURE["LONG_PATTERN"] * 256,)
+    return 512, (FIXTURE["SHORT"], FIXTURE["LONG_PATTERN"] * 32)
+
+
+def command(name, binary, model, port, vnni=False, threads=1, context=512):
     if name == "llama":
         return [binary, "--model", model, "--host", "127.0.0.1", "--port", str(port),
-                "--threads", "1", "--threads-batch", "1", "--n-gpu-layers", "0",
-                "--parallel", "4", "--ctx-size", "2048", "--load-mode", "none",
+                "--threads", str(threads), "--threads-batch", str(threads), "--n-gpu-layers", "0",
+                "--parallel", str(REQUESTS), "--ctx-size", str(context * REQUESTS), "--load-mode", "none",
                 "--cache-type-k", "f32", "--cache-type-v", "f32",
                 "--batch-size", "128", "--ubatch-size", "128", "--cont-batching",
                 "--no-cache-prompt", "--cache-ram", "0", "--no-webui"]
     activation = ["--q4-activation-q8", "qwen3"] if vnni else []
+    # Four 2304-token F32 slots alone consume 2016 MiB in Qwen3-0.6B.
+    budget = ["--kv-budget-bytes", str(3 << 30)] if context > 512 else []
     return [binary, "--model", f"qwen3={model}", *activation, "--bind", f"127.0.0.1:{port}",
-            "--context-length", "512", "--kv-cache-dtype", "f32", "--max-requests", "4",
+            "--threads", str(threads), "--context-length", str(context), *budget,
+            "--kv-cache-dtype", "f32", "--max-requests", str(REQUESTS),
             "--max-batch-sequences", "4", "--max-batch-tokens", "128",
-            "--requests-per-second", "10000", "--request-timeout-ms", "180000"]
+            "--requests-per-second", "10000", "--request-timeout-ms", "600000" if context > 512 else "180000"]
 
 
-def check_affinity(process, cpu):
+def check_affinity(process, cpus, verify_pool=False):
     if process.poll() is not None:
         raise RuntimeError("service exited during the comparison")
-    workers = 0
+    workers = pool_workers = 0
     for thread in Path(f"/proc/{process.pid}/task").iterdir():
         try:
             mask = os.sched_getaffinity(int(thread.name))
-        except ProcessLookupError:
+            is_worker = (thread / "comm").read_text().startswith("quantinfer-cpu-")
+        except (ProcessLookupError, FileNotFoundError):
             continue
-        if mask != {cpu}:
-            raise ValueError(f"service worker escaped CPU {cpu}: {mask}")
+        if mask != set(cpus):
+            raise ValueError(f"service worker escaped CPUs {cpus}: {mask}")
         workers += 1
+        pool_workers += is_worker
+    if verify_pool and pool_workers != len(cpus):
+        raise ValueError(f"expected {len(cpus)} CPU inference workers, found {pool_workers}")
     if not workers:
         raise ValueError("no service CPU placement evidence")
     return workers
 
 
 @contextmanager
-def launch(args, name, cpu):
+def launch(args, name, cpus, context):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    cmd = command(name, getattr(args, name), args.model, port, bool(args.vnni_quality))
+    cmd = command(name, getattr(args, name), args.model, port, bool(args.vnni_quality), len(cpus), context)
     path = "/health" if name == "llama" else "/healthz"
     with (args.output / f"{name}.log").open("w") as log:
-        process = subprocess.Popen(["taskset", "-c", str(cpu), *cmd], stdout=log, stderr=log)
+        process = subprocess.Popen(["taskset", "-c", ",".join(map(str, cpus)), *cmd], stdout=log, stderr=log)
     try:
         deadline = time.monotonic() + 180
         while time.monotonic() < deadline and process.poll() is None:
@@ -78,7 +104,7 @@ def launch(args, name, cpu):
             time.sleep(.1)
         else:
             raise RuntimeError(f"{name} did not start, inspect {name}.log")
-        check_affinity(process, cpu)
+        check_affinity(process, cpus)
         yield port, process
     finally:
         if process.poll() is None:
@@ -165,7 +191,7 @@ def consume(name, lines, prompt_length, suppressed=None):
 def stream(name, port, prompt, ready, suppressed):
     url, fields = payload(name, prompt, suppressed)
     body = json.dumps(fields).encode()
-    client = http.client.HTTPConnection("127.0.0.1", port, timeout=240)
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=660 if len(prompt) > 512 else 240)
     try:
         ready.wait(timeout=30)
         started = time.perf_counter()
@@ -207,22 +233,22 @@ def check_counts(before, after, concurrency, vnni=False):
     return delta
 
 
-def measure(pool, name, service, prompt, concurrency, cpu, vnni, suppressed):
+def measure(pool, name, service, prompt, concurrency, cpus, vnni, suppressed):
     port, process = service
-    workers = check_affinity(process, cpu)
+    workers = check_affinity(process, cpus)
     initial = counters(port) if name == "quantinfer" else None
     streams = []
-    before = cpu_counters([cpu])
+    before = cpu_counters(cpus)
     start = time.perf_counter()
     for _ in range(REQUESTS // concurrency):
         ready = threading.Barrier(concurrency)
         tasks = [pool.submit(stream, name, port, prompt, ready, suppressed) for _ in range(concurrency)]
         streams.extend(task.result() for task in tasks)
     seconds = time.perf_counter() - start
-    steal = steal_fraction(before, cpu_counters([cpu]))
+    steal = steal_fraction(before, cpu_counters(cpus))
     metrics = check_counts(initial, counters(port), concurrency, vnni) if initial is not None else None
     return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
-                workers_after=check_affinity(process, cpu))
+                workers_after=check_affinity(process, cpus, name == "quantinfer" and len(cpus) > 1))
 
 
 def assess(samples):
@@ -273,16 +299,16 @@ def main():
     for key in (*NAMES, "model", "output"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--vnni-quality", type=Path, help="paired calibrated Q4_0 quality evidence")
+    parser.add_argument("--profile", choices=PROFILES, default="short")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=False)
-    cpus = physical_cpus()[:2]
-    if len(cpus) != 2:
-        raise ValueError("need one service core and a separate load-generator core")
-    cpu, driver = cpus
+    cpus, driver = placement(args.profile, physical_cpus())
+    context, prompts = workload(args.profile)
     report = dict(source_commit=os.environ.get("GITHUB_SHA"), llama_revision=LLAMA,
                   gguf_sha256=digest(args.model), driver_sha256=digest(__file__),
                   binary_sha256={k: digest(getattr(args, k)) for k in NAMES},
-                  host=host_report(cpus), server_cpu=cpu, client_cpu=driver,
+                  host=host_report([*cpus, driver]), server_cpu=cpus[0] if len(cpus) == 1 else None,
+                  server_cpus=cpus, client_cpu=driver, profile=args.profile, context_per_slot=context,
                   measured_pairs=PAIRS, cases=[], accepted=False)
     path = args.output / "service.json"
     original = os.sched_getaffinity(0)
@@ -293,16 +319,16 @@ def main():
         if report["activation"].get("online_attention"):
             raise ValueError("online attention evidence cannot qualify a service using ordered attention")
         with ExitStack() as stack:
-            services = {key: stack.enter_context(launch(args, key, cpu)) for key in NAMES}
+            services = {key: stack.enter_context(launch(args, key, cpus, context)) for key in NAMES}
             os.sched_setaffinity(0, [driver])
             pool = stack.enter_context(ThreadPoolExecutor(max_workers=REQUESTS))
             suppressed = None
-            for prompt in (FIXTURE["SHORT"], FIXTURE["LONG_PATTERN"] * 32):
+            for prompt in prompts:
                 for concurrency in (1, 4):
                     samples = {key: [] for key in NAMES}
                     for pair in range(PAIRS + 1):
                         for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
-                            samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpu,
+                            samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpus,
                                                          bool(args.vnni_quality), suppressed))
                             if suppressed is None:
                                 # First batch is the reference warm-up, before any timed pairs.

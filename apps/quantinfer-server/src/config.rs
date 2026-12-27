@@ -14,6 +14,7 @@ pub(crate) struct Settings {
     pub(crate) model_registry: Option<PathBuf>,
     pub(crate) studio: Option<StudioSettings>,
     pub(crate) context_length: usize,
+    pub(crate) threads: NonZeroUsize,
     pub(crate) maximum_requests: usize,
     pub(crate) batch: engine::BatchLimits,
     pub(crate) kv_budget_bytes: usize,
@@ -39,6 +40,7 @@ impl Settings {
             q8_activation_model: None,
             studio: None,
             context_length: 512,
+            threads: NonZeroUsize::MIN,
             maximum_requests: 8,
             batch: engine::BatchLimits {
                 sequences: NonZeroUsize::new(8).unwrap(),
@@ -68,6 +70,10 @@ impl Settings {
             };
             match flag.as_str() {
                 "--bind" => settings.bind = value,
+                "--threads" => {
+                    settings.threads = NonZeroUsize::new(number()?)
+                        .ok_or_else(|| "--threads must be positive".to_owned())?;
+                }
                 "--context-length" => settings.context_length = number()?,
                 "--max-requests" => settings.maximum_requests = number()?,
                 "--max-batch-sequences" | "--max-batch-tokens" => {

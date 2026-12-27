@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -80,7 +81,12 @@ fn verify_q4_panels(model: &CpuModel) -> Result<(), String> {
 }
 
 impl ServedModel {
-    fn load(entry: ModelEntry, managed: bool, q8: bool) -> Result<Self, String> {
+    fn load(
+        entry: ModelEntry,
+        managed: bool,
+        q8: bool,
+        threads: NonZeroUsize,
+    ) -> Result<Self, String> {
         if let Some(expected) = &entry.profile_artifact_sha256 {
             if &artifact_sha256(&entry.path)? != expected {
                 return Err("stored inference profile is bound to a different artifact".into());
@@ -127,18 +133,29 @@ impl ServedModel {
                 })
             })
             .transpose()?;
+        // Profiles bind their own execution and memory plans. Only override
+        // the default for models without an applied profile.
         let mut decoder = if q8 {
             if managed || entry.profile.is_some() || entry.lora.is_some() {
                 return Err("Q8 activations require a fixed, unprofiled model without LoRA".into());
             }
             let cpu = quantinfer::cpu::resolve_backend(&reader, manifest)
-                .and_then(|cpu| cpu.with_q8_activations().map_err(Into::into))
+                .and_then(|cpu| {
+                    cpu.with_threads(threads.get())
+                        .with_q8_activations()
+                        .map_err(Into::into)
+                })
                 .map_err(|e| e.to_string())?;
             let model =
                 CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?;
             verify_q4_panels(&model)?;
             eprintln!("warning: experimental Q4_0 × Q8 changes logits. Validate quality on the exact calibrated weights before deployment.");
             model
+        } else if entry.profile.is_none() && threads.get() > 1 {
+            let cpu = quantinfer::cpu::resolve_backend(&reader, manifest)
+                .map_err(|e| e.to_string())?
+                .with_threads(threads.get());
+            CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?
         } else {
             CpuModel::from_gguf(
                 &reader,
@@ -230,6 +247,7 @@ pub(crate) fn validated_profile(
 pub struct ModelRegistry {
     fixed: BTreeMap<String, PathBuf>,
     q8_activation_model: Option<String>,
+    threads: NonZeroUsize,
     config: Option<PathBuf>,
     managed: Option<PathBuf>,
     changes: Mutex<()>,
@@ -240,12 +258,14 @@ impl ModelRegistry {
     pub fn new(
         fixed: BTreeMap<String, PathBuf>,
         q8_activation_model: Option<String>,
+        threads: NonZeroUsize,
         config: Option<PathBuf>,
         managed: Option<PathBuf>,
     ) -> Result<Self, String> {
         let registry = Self {
             fixed,
             q8_activation_model,
+            threads,
             config,
             managed,
             changes: Mutex::default(),
@@ -417,6 +437,7 @@ impl ModelRegistry {
                         entry,
                         is_managed,
                         self.q8_activation_model.as_ref() == Some(&name),
+                        self.threads,
                     )
                     .map_err(|error| format!("cannot load {name}: {error}"))?,
                 )

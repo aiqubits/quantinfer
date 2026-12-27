@@ -30,6 +30,11 @@ on:
         description: Run five HTTP service pairs after calibrated VNNI quality passes on main
         type: boolean
         default: false
+      service_profile:
+        description: HTTP workload with compare_service (long uses 2048 tokens, dual uses two service cores)
+        type: choice
+        options: [short, long, dual, dual-long]
+        default: short
       compare_cpu:
         description: Run five same-GGUF CPU pairs after integer or calibrated VNNI quality passes on main
         type: boolean
@@ -93,6 +98,7 @@ jobs:
           python-version: '3.12'
       - name: Require a manual main activation pair for performance comparisons
         if: >-
+          inputs.service_profile && inputs.service_profile != 'short' && !inputs.compare_service ||
           inputs.k_imatrix && inputs.integer_only != 'q4_k' && inputs.integer_only != 'q5_k' ||
           (inputs.max_prompt == '4096' || inputs.max_prompt == '8192') && !inputs.compare_cpu ||
           inputs.online_attention && (github.ref != 'refs/heads/main' || !inputs.vnni_imatrix ||
@@ -356,5 +362,6 @@ jobs:
       dtype: q4_0
       paired_quality: true
       service_only: true
+      service_profile: ${{ inputs.service_profile }}
       accept: true
       trace: false

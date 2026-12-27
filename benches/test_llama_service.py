@@ -1,8 +1,10 @@
 import copy
 import json
 import unittest
+from unittest.mock import Mock, patch
 
-from llama_service import COUNT, NAMES, PAIRS, REQUESTS, assess, check_counts, command, consume, payload
+from llama_service import (COUNT, NAMES, PAIRS, REQUESTS, assess, check_affinity, check_counts,
+                           command, consume, payload, placement, workload)
 
 
 def stream_lines(name):
@@ -36,6 +38,52 @@ def samples():
 
 
 class ServiceComparison(unittest.TestCase):
+    def test_isolated_cpu_placement_and_profile_sizes(self):
+        for profile in ("short", "long", "dual", "dual-long"):
+            cpus, driver = placement(profile, [2, 5, 9, 13])
+            dual = profile.startswith("dual")
+            self.assertEqual(cpus, [2, 5] if dual else [2])
+            self.assertEqual(driver, 9 if dual else 5)
+            context, prompts = workload(profile)
+            self.assertEqual([len(v) for v in prompts], [2048] if "long" in profile else [26, 256])
+            self.assertGreaterEqual(context, max(map(len, prompts)) + COUNT)
+            llama, qi = [command(name, "bin", "model", 1234, True, len(cpus), context)
+                         for name in NAMES]
+            def option(cmd, flag):
+                return int(cmd[cmd.index(flag) + 1])
+            self.assertEqual(option(llama, "--ctx-size"), REQUESTS * option(qi, "--context-length"))
+            for cmd in [llama, qi]:
+                self.assertEqual(option(cmd, "--threads"), len(cpus))
+            self.assertEqual(option(llama, "--threads-batch"), len(cpus))
+            if "long" in profile:
+                self.assertGreaterEqual(option(qi, "--kv-budget-bytes"), REQUESTS * context * 28 * 8 * 128 * 8)
+            else:
+                self.assertNotIn("--kv-budget-bytes", qi)
+        for cores in [[0], [0, 1], [0, 1, 1]]:
+            with self.assertRaises(ValueError):
+                placement("dual", cores)
+        with self.assertRaises(ValueError):
+            placement("unknown", [0, 1, 2])
+
+    def test_reject_escaped_workers_or_silent_single_thread_fallback(self):
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        with patch("llama_service.Path") as path, patch("llama_service.os.sched_getaffinity") as mask:
+            workers = [path.return_value / str(i) for i in range(2)]
+            for i, worker in enumerate(workers):
+                worker.name = str(i)
+                (worker / "comm").read_text.return_value = "quantinfer-cpu-"
+            path.return_value.iterdir.return_value = workers
+            mask.return_value = {2, 5}
+            self.assertEqual(check_affinity(process, [2, 5], True), 2)
+            mask.return_value = {2, 5, 9}
+            with self.assertRaisesRegex(ValueError, "escaped"):
+                check_affinity(process, [2, 5])
+            mask.return_value = {2, 5}
+            path.return_value.iterdir.return_value = workers[:1]
+            with self.assertRaisesRegex(ValueError, "inference workers"):
+                check_affinity(process, [2, 5], True)
+
     def test_matching_greedy_protocol_and_cpu_only_options(self):
         _, left = payload("llama", list(range(26)))
         _, right = payload("quantinfer", list(range(26)), [17])

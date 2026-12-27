@@ -29,7 +29,7 @@ use state::AppState;
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME] [--model-registry FILE] [--context-length N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME] [--model-registry FILE] [--context-length N] [--threads N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
@@ -62,6 +62,7 @@ async fn run(settings: Settings) -> Result<(), String> {
     let models = Arc::new(ModelRegistry::new(
         settings.models,
         settings.q8_activation_model,
+        settings.threads,
         settings.model_registry,
         jobs.as_deref().map(studio::Jobs::registry_path),
     )?);
@@ -152,6 +153,30 @@ mod tests {
         assert!(parse(&args).is_err());
         assert!(parse(&["--model-registry", "models.json", "--q4-activation-q8", "a"]).is_err());
         assert!(parse(&["--q4-activation-q8", "missing", "--model", "b=x"]).is_err());
+    }
+
+    #[test]
+    fn cpu_thread_limit_is_positive_and_explicit() {
+        let parse = |args: &[&str]| Settings::parse(args.iter().map(|s| s.to_string()));
+        assert_eq!(parse(&["--model", "a=a.gguf"]).unwrap().threads.get(), 1);
+        assert_eq!(
+            parse(&[
+                "--model",
+                "a=a.gguf",
+                "--threads",
+                "2",
+                "--q4-activation-q8",
+                "a"
+            ])
+            .unwrap()
+            .threads
+            .get(),
+            2
+        );
+        for value in ["0", "-1", "auto"] {
+            assert!(parse(&["--model", "a=a.gguf", "--threads", value]).is_err());
+        }
+        assert!(parse(&["--model", "a=a.gguf", "--threads", "2", "--threads", "1"]).is_err());
     }
 
     #[test]
