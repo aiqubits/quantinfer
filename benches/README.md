@@ -383,3 +383,16 @@ and peak RSS. The CLI times the intervals between emitted tokens (7 or 127),
 while the profile updates KV after every non-EOS token (8 or 128 forwards).
 The checker validates actual decode calls separately from prefill, compares
 all generated IDs and replays eight steps for full logits and KV hashes.
+
+### Native Q4 and tied-head projections
+
+`cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib decode_projection_probe -- --ignored --nocapture`
+compares the previous unpacked-block and four-output reductions with the
+single-row kernels. It allocates a 593.5 MiB F32 embedding once. The AVX2
+output-row transpose works on eight rows at a time without a second table.
+
+`gh workflow run q4-prefill.yml --ref main -f mode=gemv -f baseline=5765666ac8f94bbd074995e09778b8ca312b4eec`
+checks short decode throughput (+15%), 2K decode (at least 95% of baseline),
+TTFT and peak RSS (at most 105%). Profile fields `packed_q4_decode` and
+`shared_f32_decode` record actual calls during decode, overriding the general
+layout kernels in `matmul_dispatch` for those operations.

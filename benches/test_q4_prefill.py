@@ -148,6 +148,26 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'post-GQA baseline'):
             verify(self.root, CURRENT, REFERENCE, 'decode')
 
+    def test_gemv_checks_each_projection_and_short_goal(self):
+        from q4_prefill import check_dispatch, decode_gate
+        cpu = dict(requested_threads=2, effective_threads=2, requested_isa='Avx512', effective_isa='Avx512',
+                   matmul_dispatch=[dict(isa='Avx512')],
+                   gqa_decode=dict(isa='Avx512', kernel='gqa_1x2', calls=224, query_rows=224),
+                   packed_q4_prefill=dict(kernel='q4_0_native_packed_4x32', rows=4, columns=32, tiles=6*10752))
+        current = dict(cpu, packed_q4_decode=dict(isa='Avx512', kernel='q4_0_gemv', calls=1568),
+                       shared_f32_decode=dict(isa='Avx2', kernel='shared_f32_gemv', calls=8))
+        case = dict(case=dict(tokens=[1]*26), raw=[dict(label='reference-1', cpu_execution=cpu),
+                                                   dict(label='current-1', cpu_execution=current)])
+        check_dispatch(case, 'gemv')
+        current['shared_f32_decode']['calls'] -= 1
+        with self.assertRaisesRegex(ValueError, 'shared GEMV'):
+            check_dispatch(case, 'gemv')
+        ratios = dict(profile_decode_tokens_per_sec=1.15, ttft_ms=1.05, peak_rss_kib=1.05)
+        decode_gate(dict(name='short', ratios=ratios), 'gemv')
+        ratios['profile_decode_tokens_per_sec'] = 1.149
+        with self.assertRaisesRegex(ValueError, 'decode ratio'):
+            decode_gate(dict(name='short', ratios=ratios), 'gemv')
+
     def test_incremental_gqa_requires_post_q4_baseline_and_actual_dispatch(self):
         with self.assertRaisesRegex(ValueError, 'post-Q4 baseline'):
             verify(self.root, CURRENT, REFERENCE, 'gqa')

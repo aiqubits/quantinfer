@@ -37,10 +37,17 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static F32_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_TILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 impl CpuScalar {
+    /// Successful single-row SIMD calls (native Q4, shared F32).
+    pub fn gemv_calls() -> (u64, u64) {
+        (Q4_GEMV.get(), F32_GEMV.get())
+    }
+
     /// Number of native packed Q4_0 SIMD 4x32 tiles completed on this caller
     /// thread, including work delegated to the pool. Use deltas for profiling.
     pub fn packed_q4_tile_count() -> u64 {
@@ -59,6 +66,36 @@ impl CpuScalar {
             KernelError::InvalidInput("matmul output size overflows usize".into())
         })?;
         let mut result = vec![0.0; elements];
+        #[cfg(feature = "simd")]
+        if rows == 1
+            && inner >= 128
+            && inner.is_multiple_of(8)
+            && outputs >= 8
+            && outputs.is_multiple_of(8)
+            && matches!(
+                self.config.isa.effective(),
+                super::CpuIsa::Avx2 | super::CpuIsa::Avx512
+            )
+            && super::CpuIsa::Avx2.effective() == super::CpuIsa::Avx2
+        {
+            let chunk = outputs.div_ceil(self.effective_threads()).div_ceil(8) * 8;
+            let compute = |(group, dst): (usize, &mut [f32])| {
+                let start = group * chunk * inner;
+                assert!(quantinfer_backend_cpu_simd::shared_f32_gemv(
+                    lhs,
+                    &rhs[start..start + dst.len() * inner],
+                    dst
+                ));
+            };
+            if chunk < outputs && rhs.len() >= 32768 {
+                self.worker_pool()?
+                    .install(|| result.par_chunks_mut(chunk).enumerate().for_each(compute));
+            } else {
+                compute((0, &mut result));
+            }
+            F32_GEMV.set(F32_GEMV.get().wrapping_add(1));
+            return Ok(Tensor::from_f32(vec![rows, outputs], result)?);
+        }
         let compute = |start: usize, result: &mut [f32]| {
             let mut local = 0;
             while local < result.len() {
@@ -161,6 +198,29 @@ impl CpuScalar {
         };
         #[cfg(feature = "simd")]
         if let Some(kernel) = self.config.isa.quantized_add() {
+            if rows == 1 && inner > 0 && columns > 0 && columns.is_multiple_of(32) {
+                use quantinfer_backend_cpu_simd::{PackedQ4Gemv, SimdIsa};
+                let isa = match self.config.isa {
+                    super::CpuIsa::Avx512 => SimdIsa::Avx512,
+                    _ => SimdIsa::Avx2,
+                };
+                if let Some(gemv) = PackedQ4Gemv::for_isa(isa) {
+                    let mut result = vec![0.; columns];
+                    let threads = self.effective_threads();
+                    let tile = columns.div_ceil(threads).div_ceil(32).min(32) * 32;
+                    let compute = |(group, dst): (usize, &mut [f32])| {
+                        gemv.apply(left, blocks, columns / 32, group * (tile / 32), dst)
+                    };
+                    if threads > 1 && tile < columns && blocks.len() >= 1024 {
+                        self.worker_pool()?
+                            .install(|| result.par_chunks_mut(tile).enumerate().for_each(compute));
+                    } else {
+                        compute((0, &mut result));
+                    }
+                    Q4_GEMV.set(Q4_GEMV.get().wrapping_add(1));
+                    return Ok(Tensor::from_f32(vec![1, columns], result)?);
+                }
+            }
             if rows >= 4 && columns.is_multiple_of(32) && inner > 0 && columns > 0 {
                 if let Some(tile) = self.config.isa.packed_q4_rows() {
                     return self.packed_q4_tiles(left, rhs, rows, kernel, tile);

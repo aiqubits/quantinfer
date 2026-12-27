@@ -146,7 +146,7 @@ fn k_prefill_reuses_decoding_without_changing_order_or_worker_tails() {
 
 #[test]
 fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head() {
-    for (inner, columns) in [(17, 37), (256, 1033)] {
+    for (inner, columns) in [(17, 37), (256, 1033), (256, 1040), (1024, 1032)] {
         let values: Vec<_> = (0..inner * columns)
             .map(|i| (i % 43) as f32 / 19.0 - 1.1)
             .collect();
@@ -174,7 +174,24 @@ fn shared_transpose_matmul_preserves_reductions_without_materializing_the_head()
                     threads: 4,
                     workspace_reuse: true,
                 });
-                assert_eq!(backend.matmul(&lhs, &transpose).unwrap(), expected);
+                let before = CpuScalar::gemv_calls().1;
+                let actual = backend.matmul(&lhs, &transpose).unwrap();
+                assert_eq!(actual, expected);
+                assert!(actual
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .zip(expected.as_f32().unwrap())
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                let hit = rows == 1
+                    && columns % 8 == 0
+                    && isa != CpuIsa::Scalar
+                    && isa.effective() == isa
+                    && CpuIsa::Avx2.effective() == CpuIsa::Avx2;
+                assert_eq!(
+                    CpuScalar::gemv_calls().1.wrapping_sub(before),
+                    u64::from(hit)
+                );
                 assert!(transpose.shared_transpose_source_f32().is_some());
             }
         }
@@ -1093,11 +1110,16 @@ fn native_packed_q4_tiles_match_every_scalar_bit_and_report_only_full_tiles() {
                         threads,
                         workspace_reuse: true,
                     });
+                    let gemvs = CpuScalar::gemv_calls().0;
                     let before = CpuScalar::packed_q4_tile_count();
                     let actual = backend.matmul_q4_0_packed(&input, &weight).unwrap();
                     let count = CpuScalar::packed_q4_tile_count().wrapping_sub(before);
                     let tiled = matches!(isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512)
                         && columns % 32 == 0;
+                    assert_eq!(
+                        CpuScalar::gemv_calls().0.wrapping_sub(gemvs),
+                        u64::from(tiled && rows == 1)
+                    );
                     assert_eq!(
                         count,
                         if tiled {
@@ -1169,5 +1191,107 @@ fn gqa_dispatch_only_counts_completed_supported_tokens() {
             .iter()
             .all(|x| *x > 0.99 && *x < 1.01));
         assert!(output[expected * 2048..].iter().all(|x| x.to_bits() == 0));
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "paired x86 projection microbenchmark with full tied head"]
+fn decode_projection_probe() {
+    use quantinfer_core::{PackedQ4_0Block, PackedQuantizedTensor4};
+    use std::{hint::black_box, time::Instant};
+    fn measure(name: &str, reference: impl Fn() -> Tensor, candidate: impl Fn() -> Tensor) {
+        let expected = reference();
+        let mut times = [[0.; 5]; 2];
+        for i in 0..6 {
+            for j in [i % 2, 1 - i % 2] {
+                let now = Instant::now();
+                let output = black_box(if j == 0 { reference() } else { candidate() });
+                let elapsed = now.elapsed().as_secs_f64() * 1e6;
+                assert!(expected
+                    .as_f32()
+                    .unwrap()
+                    .iter()
+                    .zip(output.as_f32().unwrap())
+                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                if i > 0 {
+                    times[j][i - 1] = elapsed;
+                }
+            }
+        }
+        for x in &mut times {
+            x.sort_by(f64::total_cmp);
+        }
+        println!(
+            "{name}: reference_us={:.2} candidate_us={:.2} ratio={:.3}",
+            times[0][2],
+            times[1][2],
+            times[1][2] / times[0][2]
+        );
+    }
+
+    let inner = 1024;
+    let lhs = Tensor::from_f32(
+        vec![1, inner],
+        (0..inner).map(|i| (i % 29) as f32 / 17. - 0.7).collect(),
+    )
+    .unwrap();
+    let weights = PackedQuantizedTensor4::from_blocks(
+        vec![inner, 3072],
+        (0..inner * 96)
+            .map(|i| PackedQ4_0Block {
+                scale: (i % 11) as f32 * 0.0032,
+                values: std::array::from_fn(|j| (i * 13 + j * 21) as u8),
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut table = Tensor::from_f32(
+        vec![151936, inner],
+        (0..151936 * inner)
+            .map(|i| (i % 43) as f32 / 19. - 1.1)
+            .collect(),
+    )
+    .unwrap();
+    let transpose = table.shared_transpose_f32().unwrap();
+    for threads in [1, 2] {
+        let isa = CpuIsa::detect();
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads,
+            workspace_reuse: true,
+        });
+        let add = isa.quantized_add().unwrap();
+        let reference = || {
+            let y = cpu
+                .matmul_rows_blocks(
+                    lhs.as_f32().unwrap(),
+                    1,
+                    inner,
+                    3072,
+                    |dst, i, x| {
+                        let b = &weights.blocks()[i];
+                        add.q4(dst, x, b.scale, &b.unpack_values())
+                    },
+                    |_| unreachable!(),
+                )
+                .unwrap();
+            Tensor::from_f32(vec![1, 3072], y).unwrap()
+        };
+        measure(
+            &format!("gate/up 1024x3072 {isa:?} t{threads}"),
+            reference,
+            || cpu.matmul_q4_0_packed(&lhs, &weights).unwrap(),
+        );
+        measure(
+            &format!("head 1024x151936 {isa:?} t{threads}"),
+            || {
+                CpuScalar::new()
+                    .with_threads(threads)
+                    .matmul(&lhs, &transpose)
+                    .unwrap()
+            },
+            || cpu.matmul(&lhs, &transpose).unwrap(),
+        );
     }
 }

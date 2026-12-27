@@ -443,6 +443,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         trace.end("prefill", span);
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_gemv = cpu_execution
+        .as_ref()
+        .map(|_| quantinfer::cpu::CpuScalar::gemv_calls());
     let before_decode = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gqa_decode_rows());
@@ -466,6 +469,21 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
+    if let (Some(report), Some((q4, f32_head))) = (&mut cpu_execution, before_gemv) {
+        let after = quantinfer::cpu::CpuScalar::gemv_calls();
+        let packed = after.0.wrapping_sub(q4);
+        let shared = after.1.wrapping_sub(f32_head);
+        if packed > 0 {
+            report["packed_q4_decode"] = serde_json::json!({
+                "kernel": "q4_0_gemv", "isa":report["effective_isa"], "calls":packed
+            });
+        }
+        if shared > 0 {
+            report["shared_f32_decode"] = serde_json::json!({
+                "kernel":"shared_f32_gemv", "isa":"Avx2", "calls":shared
+            });
+        }
+    }
     if let (Some(report), Some(before)) = (&mut cpu_execution, before_decode) {
         let rows = quantinfer::cpu::CpuScalar::gqa_decode_rows().wrapping_sub(before);
         if rows != 0 {
