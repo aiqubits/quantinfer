@@ -470,6 +470,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut first_token_at = None;
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_amx = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::amx_panels());
@@ -497,6 +498,18 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
+    if let Some(report) = &mut cpu_execution {
+        let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+        let (strict, vnni) = (
+            strict.wrapping_sub(before_panels.0),
+            vnni.wrapping_sub(before_panels.1),
+        );
+        if strict > 0 || vnni > 0 {
+            report["ggml_q4_prefill"] = serde_json::json!({
+              "output_channels":16,"strict_calls":strict,"vnni_calls":vnni,"isa":report["effective_isa"]
+            });
+        }
+    }
     if let (Some(report), Some(before)) = (&mut cpu_execution, before_amx) {
         let panels = quantinfer::cpu::CpuScalar::amx_panels().wrapping_sub(before);
         if panels > 0 {
@@ -513,6 +526,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         trace.end("prefill", span);
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
+    let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_gemv = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gemv_calls());
@@ -541,6 +555,18 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let decode_elapsed = decode_started.elapsed();
     if let (Some(trace), Some(cpu)) = (&mut operator_trace, &mut cpu_execution) {
         cpu["operator_timings"] = serde_json::json!({"prefill":prefill_ops,"decode":trace.take()});
+    }
+    if let Some(report) = &mut cpu_execution {
+        let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+        let (strict, vnni) = (
+            strict.wrapping_sub(before_panels.0),
+            vnni.wrapping_sub(before_panels.1),
+        );
+        if strict > 0 || vnni > 0 {
+            report["ggml_q4_decode"] = serde_json::json!({
+              "output_channels":16,"strict_calls":strict,"vnni_calls":vnni,"isa":report["effective_isa"]
+            });
+        }
     }
     if let (Some(report), Some((q4, f32_head))) = (&mut cpu_execution, before_gemv) {
         let after = quantinfer::cpu::CpuScalar::gemv_calls();

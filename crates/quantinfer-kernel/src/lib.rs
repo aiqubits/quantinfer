@@ -151,6 +151,18 @@ pub trait KernelBackend {
         false
     }
 
+    /// Request a persistent packed layout only for compatible GGML output rows.
+    fn supports_q4_panels(&self) -> bool {
+        false
+    }
+    fn matmul_q4_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q4OutputPanels,
+    ) -> Result<Tensor> {
+        self.matmul_q4_0_packed_output_rows(lhs, &rhs.output_rows()?)
+    }
+
     fn supports_shared_transposed_f32(&self) -> bool {
         false
     }

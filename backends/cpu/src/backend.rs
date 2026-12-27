@@ -82,6 +82,20 @@ impl CpuScalar {
 
 impl KernelBackend for CpuScalar {
     #[cfg(feature = "simd")]
+    fn supports_q4_panels(&self) -> bool {
+        self.panel_kernel().is_some()
+    }
+
+    #[cfg(feature = "simd")]
+    fn matmul_q4_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q4OutputPanels,
+    ) -> Result<Tensor> {
+        self.matmul_panels(lhs, rhs)
+    }
+
+    #[cfg(feature = "simd")]
     fn gqa_decode(
         &self,
         input: quantinfer_kernel::GqaPrefill<'_>,

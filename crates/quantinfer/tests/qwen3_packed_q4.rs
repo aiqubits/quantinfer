@@ -93,6 +93,7 @@ fn projection_bytes<B>(model: &DenseModel<B>, packed: bool) -> usize {
         ] {
             count += 1;
             bytes += match weight {
+                LinearWeight::PanelsQ4_0(p) if packed => p.allocated_bytes(),
                 LinearWeight::PackedQ4_0(t) | LinearWeight::PackedQ4_0OutputRows(t) if packed => {
                     t.allocated_bytes()
                 }

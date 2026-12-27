@@ -17,6 +17,7 @@ pub enum LinearWeight {
     Q4_0(QuantizedTensor4),
     PackedQ4_0(PackedQuantizedTensor4),
     PackedQ4_0OutputRows(PackedQuantizedTensor4),
+    PanelsQ4_0(quantinfer_core::Q4OutputPanels),
     Q4_K(QuantizedTensorQ4K),
     Q5_K(QuantizedTensorQ5K),
     Q6_K(QuantizedTensorQ6K),
@@ -34,6 +35,7 @@ pub enum LinearWeight {
 impl LinearWeight {
     pub fn shape(&self) -> &Shape {
         match self {
+            Self::PanelsQ4_0(p) => p.shape(),
             Self::F32(tensor) => tensor.shape(),
             Self::Q8_0(tensor) | Self::Q8_0OutputRows(tensor) => tensor.shape(),
             Self::Q4_0(tensor) | Self::Q4_0OutputRows(tensor) => tensor.shape(),
@@ -52,6 +54,7 @@ impl LinearWeight {
             Self::Q4_0(_)
             | Self::Q4_0OutputRows(_)
             | Self::PackedQ4_0(_)
+            | Self::PanelsQ4_0(_)
             | Self::PackedQ4_0OutputRows(_) => DType::Q4_0,
             Self::Q4_K(_) | Self::Q4_KOutputRows(_) => DType::Q4_K,
             Self::Q5_K(_) | Self::Q5_KOutputRows(_) => DType::Q5_K,
@@ -66,6 +69,7 @@ impl LinearWeight {
             Self::Q8_0(weight) => Ok(backend.matmul_q8_0(input, weight)?),
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
             Self::PackedQ4_0(weight) => Ok(backend.matmul_q4_0_packed(input, weight)?),
+            Self::PanelsQ4_0(p) => Ok(backend.matmul_q4_panels(input, p)?),
             Self::PackedQ4_0OutputRows(weight) => {
                 Ok(backend.matmul_q4_0_packed_output_rows(input, weight)?)
             }
@@ -92,7 +96,18 @@ pub(crate) fn load_linear_for_backend(
 ) -> Result<LinearWeight> {
     if backend.supports_packed_q4_0() && reader.tensor_info(name)?.dtype == GgmlType::Q4_0 {
         return if reader.matrix_uses_output_rows(name)? {
-            crate::ggml::load_ggml_packed_q4(reader, name, rope_heads)
+            // Q/K permutation must run before interleaving output channels.
+            let loaded = crate::ggml::load_ggml_packed_q4(reader, name, rope_heads)?;
+            if backend.supports_q4_panels() {
+                if let LinearWeight::PackedQ4_0OutputRows(weight) = &loaded {
+                    if weight.shape().dims()[1].is_multiple_of(16) {
+                        return Ok(LinearWeight::PanelsQ4_0(
+                            quantinfer_core::Q4OutputPanels::pack(weight)?,
+                        ));
+                    }
+                }
+            }
+            Ok(loaded)
         } else {
             Ok(LinearWeight::PackedQ4_0(reader.tensor_q4_0_packed(name)?))
         };

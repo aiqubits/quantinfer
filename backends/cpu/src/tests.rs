@@ -1468,3 +1468,129 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
         }
     }
 }
+
+#[cfg(feature = "simd")]
+mod output_panels {
+    use super::*;
+    use quantinfer_core::{PackedQ4_0Block, PackedQuantizedTensor4, Q4OutputPanels};
+    fn fixture(m: usize, k: usize, n: usize) -> (Tensor, PackedQuantizedTensor4, Q4OutputPanels) {
+        let x = Tensor::from_f32(
+            vec![m, k],
+            (0..m * k)
+                .map(|i| ((i * 77 % 101) as f32 - 51.) / 37.)
+                .collect(),
+        )
+        .unwrap();
+        let q = PackedQuantizedTensor4::from_blocks(
+            vec![k, n],
+            (0..k * n / 32)
+                .map(|i| PackedQ4_0Block {
+                    values: std::array::from_fn(|j| (i * 13 + j * 39) as u8),
+                    scale: ((i % 17) as f32 - 8.) / 113.,
+                })
+                .collect(),
+        )
+        .unwrap();
+        let panels = Q4OutputPanels::pack(&q).unwrap();
+        (x, q, panels)
+    }
+    fn check(cpu: CpuScalar, x: &Tensor, q: &PackedQuantizedTensor4, p: &Q4OutputPanels) {
+        let a = cpu.matmul_q4_0_packed_output_rows(x, q).unwrap();
+        let b = cpu.matmul_q4_panels(x, p).unwrap();
+        assert_eq!(a.shape(), b.shape());
+        for (i, (a, b)) in a
+            .as_f32()
+            .unwrap()
+            .iter()
+            .zip(b.as_f32().unwrap())
+            .enumerate()
+        {
+            assert_eq!(a.to_bits(), b.to_bits(), "output {i}: {a} vs {b}");
+        }
+    }
+    #[test]
+    fn exact_for_rows_tails_and_fallback() {
+        for (m, k, n) in [
+            (1, 32, 16),
+            (2, 96, 48),
+            (4, 96, 16),
+            (5, 96, 48),
+            (17, 256, 64),
+            (1, 1024, 1024),
+        ] {
+            let (x, q, p) = fixture(m, k, n);
+            check(CpuScalar::new(), &x, &q, &p);
+            for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+                for threads in [1, 2] {
+                    let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                        isa,
+                        threads,
+                        workspace_reuse: true,
+                    });
+                    if !cpu.supports_q4_panels() {
+                        continue;
+                    }
+                    let before = CpuScalar::ggml_panel_calls();
+                    check(cpu, &x, &q, &p);
+                    assert_eq!(CpuScalar::ggml_panel_calls().0, before.0 + 1);
+                    if let Ok(dot) = cpu.with_q8_activations() {
+                        check(dot, &x, &q, &p);
+                        if dot.supports_q4_panels() {
+                            assert_eq!(CpuScalar::ggml_panel_calls().1, before.1 + 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    #[ignore = "paired release microbenchmark on the local host"]
+    fn ggml_panel_probe() {
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                for backend in [Some(cpu), cpu.with_q8_activations().ok()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if !backend.supports_q4_panels() {
+                        continue;
+                    }
+                    for m in [1, 26, 128] {
+                        let (x, q, p) = fixture(m, 1024, 1024);
+                        check(backend, &x, &q, &p);
+                        let mut timings = [[0.; 5]; 2];
+                        let [old, new] = &mut timings;
+                        for (i, (a, b)) in old.iter_mut().zip(new).enumerate() {
+                            let pair = [a, b];
+                            for j in [i % 2, 1 - i % 2] {
+                                let start = std::time::Instant::now();
+                                let repeat = if m == 1 { 16 } else { 1 };
+                                for _ in 0..repeat {
+                                    std::hint::black_box(
+                                        if j == 0 {
+                                            backend.matmul_q4_0_packed_output_rows(&x, &q)
+                                        } else {
+                                            backend.matmul_q4_panels(&x, &p)
+                                        }
+                                        .unwrap(),
+                                    );
+                                }
+                                *pair[j] = start.elapsed().as_secs_f64() * 1000. / repeat as f64;
+                            }
+                        }
+                        for samples in &mut timings {
+                            samples.sort_by(f64::total_cmp)
+                        }
+                        let [a, b] = timings.map(|s| s[2]);
+                        eprintln!("probe {isa:?} vnni={} t={threads} m={m} old={a:.3} new={b:.3} ms speedup={:.3}",backend.q8_dot.is_some(),a/b);
+                    }
+                }
+            }
+        }
+    }
+}

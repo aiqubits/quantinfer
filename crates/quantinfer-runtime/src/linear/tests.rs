@@ -246,3 +246,26 @@ fn native_output_rows_reject_unaligned_packed_inner_width() {
     let error = load_linear(&reader, "weight").unwrap_err().to_string();
     assert!(error.contains("input width 31"), "{error}");
 }
+
+#[test]
+fn prepared_panels_respect_logical_axes_and_output_tail() {
+    let cpu = CpuScalar::with_config(quantinfer_backend_cpu::CpuRuntimeConfig::default());
+    for n in [16, 17, 48] {
+        let k = 64;
+        let values: Vec<_> = (0..k * n)
+            .map(|i| ((i * 17 % 71) as f32 - 30.) / 13.)
+            .collect();
+        let (reader, _) = fixture(DType::Q4_0, &[k, n], &values, true, true);
+        let p = load_linear_for_backend(&reader, "weight", &cpu, None).unwrap();
+        assert_eq!(
+            matches!(p, LinearWeight::PanelsQ4_0(_)),
+            cpu.supports_q4_panels() && n % 16 == 0
+        );
+        let x = Tensor::from_f32(vec![5, k], values[..5 * k].to_vec()).unwrap();
+        let expected = load_linear_for_backend(&reader, "weight", &CpuScalar::new(), None)
+            .unwrap()
+            .matmul(&CpuScalar::new(), &x)
+            .unwrap();
+        assert_eq!(p.matmul(&cpu, &x).unwrap(), expected);
+    }
+}

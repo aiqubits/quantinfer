@@ -19,6 +19,9 @@ pub use vnni::{ActivationQ8, VnniDot};
 mod gemv;
 pub use gemv::{shared_f32_gemv, PackedQ4Gemv};
 
+mod panels;
+pub use panels::PanelKernel;
+
 mod packed_q4;
 pub use packed_q4::PackedQ4Rows;
 

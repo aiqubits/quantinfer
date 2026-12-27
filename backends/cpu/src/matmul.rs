@@ -37,6 +37,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static F32_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -155,6 +156,119 @@ impl CpuScalar {
         Ok(Tensor::from_f32(vec![rows, outputs], result)?)
     }
 
+    /// Successful strict and VNNI output-panel calls on this submitting thread.
+    pub fn ggml_panel_calls() -> (u64, u64) {
+        GGML_PANELS.get()
+    }
+
+    #[cfg(feature = "simd")]
+    fn quantize_q8(left: &[f32]) -> Result<Vec<quantinfer_backend_cpu_simd::ActivationQ8>> {
+        use quantinfer_backend_cpu_simd::ActivationQ8;
+        left.as_chunks::<32>()
+            .0
+            .iter()
+            .map(ActivationQ8::quantize)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                KernelError::InvalidInput("invalid or unrepresentable Q8 activation".into())
+            })
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn panel_kernel(&self) -> Option<quantinfer_backend_cpu_simd::PanelKernel> {
+        use super::config::CpuIsa;
+        use quantinfer_backend_cpu_simd::{PanelKernel, SimdIsa};
+        // The tile backend consumes output rows in its original order.
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        if self.q8_dot.is_some() {
+            return None;
+        }
+        let isa = match self.config.isa.effective() {
+            CpuIsa::Avx2 => SimdIsa::Avx2,
+            CpuIsa::Avx512 => SimdIsa::Avx512,
+            _ => return None,
+        };
+        PanelKernel::select(isa, self.q8_dot.is_some())
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn matmul_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q4OutputPanels,
+    ) -> Result<Tensor> {
+        let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
+        let [input, columns] = rhs
+            .shape()
+            .dims()
+            .try_into()
+            .expect("validated Q4 panel shape");
+        if inner != input {
+            return Err(KernelError::InvalidInput(
+                "Q4 panel dimensions do not align".into(),
+            ));
+        }
+        let Some(kernel) = self.panel_kernel() else {
+            return self.matmul_packed_q4(lhs, &rhs.output_rows()?, true);
+        };
+        let left = self.f32_values(lhs, "lhs")?;
+        let activations = if self.q8_dot.is_some() {
+            Self::quantize_q8(left)?
+        } else {
+            vec![]
+        };
+        let elements = rows.checked_mul(columns).ok_or_else(|| {
+            KernelError::InvalidInput("matmul output size overflows usize".into())
+        })?;
+        let mut result = vec![0.; elements];
+        let blocks = inner / 32;
+        let panels = rhs.panels();
+        let threads = self.effective_threads();
+        if rows == 1 && threads > 1 && columns >= 32 && blocks * columns >= 1024 {
+            let chunk = columns.div_ceil(threads).div_ceil(16) * 16;
+            self.worker_pool()?.install(|| {
+                result
+                    .par_chunks_mut(chunk)
+                    .enumerate()
+                    .for_each(|(i, dst)| {
+                        let first = i * (chunk / 16) * blocks;
+                        let end = first + dst.len() / 16 * blocks;
+                        kernel.apply(left, &activations, &panels[first..end], dst, 1)
+                    })
+            });
+        } else {
+            let compute = |(i, dst): (usize, &mut [f32])| {
+                let r = dst.len() / columns;
+                let first = i * 4;
+                let x = &left[first * inner..(first + r) * inner];
+                let a = if activations.is_empty() {
+                    &[][..]
+                } else {
+                    &activations[first * blocks..(first + r) * blocks]
+                };
+                kernel.apply(x, a, panels, dst, r);
+            };
+            if threads > 1 && rows > 4 && elements.saturating_mul(inner) >= 32768 {
+                self.worker_pool()?.install(|| {
+                    result
+                        .par_chunks_mut(4 * columns)
+                        .enumerate()
+                        .for_each(compute)
+                });
+            } else {
+                result.chunks_mut(4 * columns).enumerate().for_each(compute);
+            }
+        }
+        let output = Tensor::from_f32(vec![rows, columns], result)?;
+        let (strict, vnni) = GGML_PANELS.get();
+        GGML_PANELS.set(if activations.is_empty() {
+            (strict.wrapping_add(1), vnni)
+        } else {
+            (strict, vnni.wrapping_add(1))
+        });
+        Ok(output)
+    }
+
     pub(crate) fn matmul_packed_q4(
         &self,
         lhs: &Tensor,
@@ -178,16 +292,7 @@ impl CpuScalar {
             let row_blocks = inner / 32;
             #[cfg(feature = "simd")]
             if let Some(dot) = self.q8_dot {
-                use quantinfer_backend_cpu_simd::ActivationQ8;
-                let activations = left
-                    .as_chunks::<32>()
-                    .0
-                    .iter()
-                    .map(ActivationQ8::quantize)
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(|| {
-                        KernelError::InvalidInput("invalid or unrepresentable Q8 activation".into())
-                    })?;
+                let activations = Self::quantize_q8(left)?;
                 #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
                 if rows >= 16
                     && rows.is_multiple_of(16)
