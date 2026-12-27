@@ -47,13 +47,21 @@ def verified_vnni(directory, revision, model_sha, dtype):
         raise ValueError('quality evidence does not cover this source and GGUF')
     if not (directory / 'imatrix.sha256').is_file():
         raise ValueError('calibrated imatrix identity is missing')
-    return dict(mode='q8_vnni', control_sha256=digest(directory / 'control.json'),
+    return dict(mode='q8_vnni', online_attention=candidate.get('online_attention', False),
+                control_sha256=digest(directory / 'control.json'),
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'],
                 imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
 
 
-def verify_dispatch(cpu, dynamic, integer_dtype=None):
+def verify_dispatch(cpu, dynamic, integer_dtype=None, *, online_rows=0):
+    if online_rows:
+        expected = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=online_rows)
+        if (not dynamic or cpu.get('gqa_online') != expected
+                or cpu.get('gqa_prefill') or cpu.get('gqa_prefill_wide')):
+            raise ValueError('online prefill did not cover the expected Qwen3 query rows')
+    elif 'gqa_online' in cpu:
+        raise ValueError('unexpected online attention')
     if integer_dtype is not None and (dynamic or integer_dtype not in INTEGER_DTYPES):
         raise ValueError('invalid integer dispatch mode')
     for phase in ('prefill', 'decode'):
@@ -90,6 +98,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
                 command.append('--q4-activation-q8')
             elif args.integer_quality:
                 command.append('--integer-activations')
+            if args.online_attention:
+                command.append('--online-attention')
             if trace:
                 command.append('--trace-cpu-operators')
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=log, text=True, timeout=3600)
@@ -99,7 +109,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             row = report['metrics']
             row['tokens'] = generated_tokens(result.stdout)
             verify_dispatch(row['cpu_execution'], args.vnni_quality is not None,
-                            args.dtype if args.integer_quality else None)
+                            args.dtype if args.integer_quality else None,
+                            online_rows=len(prompt) // 8 * 8 * 28 if args.online_attention else 0)
             if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
                     or row['prefill_chunk_size'] != min(128, len(prompt)) or report['cli_sha256'] != args.cli_hash
                     or report['artifact_sha256'] != args.hash):
@@ -157,11 +168,20 @@ def assess(summary, length, dtype):
                 minimum_decode_ratio=target, passed=not failures)
 
 
+def workloads(max_prompt):
+    if max_prompt not in (2048, 4096, 8192):
+        raise ValueError('unsupported maximum prompt')
+    cases = [(26, 1, 8), (26, 2, 8), (256, 1, 8), (256, 2, 8),
+             (2048, 2, 8), (2048, 2, 128)]
+    return cases + [(n, 2, 8) for n in (4096, 8192) if n <= max_prompt]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('cli', 'llama', 'model', 'output'):
         parser.add_argument('--' + key, type=Path, required=True)
     parser.add_argument('--dtype', choices=('q4_0','q8_0','q4_k','q5_k','q6_k','f32'), default='q4_0')
+    parser.add_argument('--max-prompt', type=int, choices=(2048, 4096, 8192), default=2048)
     quality = parser.add_mutually_exclusive_group()
     quality.add_argument('--integer-quality', type=Path, help='paired GGML K or Q8_0 quality evidence')
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
@@ -176,7 +196,7 @@ def main():
     if len(cpus) != 2:
         raise ValueError('two physical cores on one NUMA node required')
     report = dict(source_commit=os.environ.get('GITHUB_SHA'), dtype=args.dtype,
-                  mode='accept' if args.accept else 'diagnostic', measured_pairs=pairs,
+                  max_prompt=args.max_prompt, mode='accept' if args.accept else 'diagnostic', measured_pairs=pairs,
                   host=host_report(cpus), gguf_sha256=args.hash, llama_revision=LLAMA,
                   binary_sha256={k: digest(getattr(args, k)) for k in ('cli', 'llama')}, cases=[])
     report['activation'] = dict(mode='strict')
@@ -185,11 +205,13 @@ def main():
         report['activation'] = verify(args.vnni_quality or args.integer_quality,
                                       report['source_commit'], args.hash, args.dtype)
         report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
-    for n, threads, count in [(26, 1, 8), (26, 2, 8), (256, 1, 8), (256, 2, 8),
-                              (2048, 2, 8), (2048, 2, 128)]:
+    args.online_attention = report['activation'].get('online_attention', False)
+    for n, threads, count in workloads(args.max_prompt):
         selected = cpus[:threads]
         os.sched_setaffinity(0, selected)
         prompt = FIXTURE['SHORT'] if n == 26 else FIXTURE['LONG_PATTERN'] * (n//8)
+        if len(prompt) != n:
+            raise ValueError('unexpected fixed prompt length')
         samples = {'llama': [], 'quantinfer': []}
         before = cpu_counters(selected)
         for i in range(pairs + 1):

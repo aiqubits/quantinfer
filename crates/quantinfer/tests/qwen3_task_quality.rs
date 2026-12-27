@@ -330,6 +330,15 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         backend
     };
+    let online = variant == "q4_vnni"
+        && env::var("QUANTINFER_QWEN3_ONLINE_ATTENTION").as_deref() == Ok("true");
+    let backend = if online {
+        backend
+            .with_online_attention()
+            .expect("online prefill requires AVX-512F")
+    } else {
+        backend
+    };
     let model = CpuModel::with_backend(backend, &reader, None).unwrap();
     drop(reader);
     let storage = if variant == "q4_q8_kv" {
@@ -337,7 +346,26 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         KvStorage::F32
     };
+    let before = quantinfer::cpu::CpuScalar::gqa_online_rows();
     let scores = score(&model, &reference, storage);
+    let online_rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(before);
+    let expected_rows = if online {
+        let tiles = |n: usize| n / 8 * 8;
+        let mut rows = reference["perplexity_windows"].as_array().unwrap().len() * 128;
+        for task in reference["tasks"].as_array().unwrap() {
+            rows += tiles(task["context_tokens"].as_array().unwrap().len());
+            for choice in task["choices"].as_array().unwrap() {
+                rows += tiles(choice.as_array().unwrap().len() - 1);
+            }
+        }
+        rows * 28
+    } else {
+        0
+    };
+    assert_eq!(
+        online_rows, expected_rows as u64,
+        "unexpected online attention coverage"
+    );
     drop(model);
     let actual = metrics(&scores, &reference);
     assert_eq!(
@@ -413,6 +441,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
+        "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
         "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});
     fs::write(&report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();

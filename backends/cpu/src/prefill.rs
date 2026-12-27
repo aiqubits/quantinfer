@@ -5,7 +5,61 @@ use quantinfer_kernel::{GqaPrefill, KernelError, Result};
 
 use crate::CpuScalar;
 
+fn split_rows(start: usize, complete: usize, tile: usize) -> usize {
+    let a = start as f64;
+    let b = (start + complete) as f64;
+    let midpoint = (((a * a + b * b) * 0.5).sqrt() - a) / tile as f64;
+    (midpoint.round() as usize * tile).clamp(tile, complete - tile)
+}
+
+fn validate_views<T: KvElement>(
+    input: &GqaPrefill<'_, T>,
+    output: &[f32],
+) -> Result<(usize, usize)> {
+    let invalid = || KernelError::InvalidInput("inconsistent GQA prefill buffers".into());
+    let rows = input.queries.len() / 2048;
+    let end = input.start_position.checked_add(rows).ok_or_else(invalid)?;
+    if !input.queries.len().is_multiple_of(2048)
+        || output.len() != input.queries.len()
+        || input.keys.len() != input.values.len()
+        || !input.keys.len().is_multiple_of(T::ROW)
+        || end > input.keys.len() / T::ROW
+    {
+        return Err(invalid());
+    }
+
+    Ok((rows, end))
+}
+
 impl CpuScalar {
+    pub(crate) fn online_prefill(
+        &self,
+        input: GqaPrefill<'_>,
+        output: &mut [f32],
+    ) -> Result<usize> {
+        let invalid = || KernelError::InvalidInput("incomplete online GQA dispatch".into());
+        let (rows, end) = validate_views(&input, output)?;
+        let start = input.start_position;
+        let threads = self.effective_threads();
+        let run = |q: &[f32], pos, out: &mut [f32]| {
+            quantinfer_backend_cpu_simd::gqa_online(q, input.keys, input.values, pos, out)
+        };
+        if rows < 16 || end < 128 || threads == 1 {
+            return run(input.queries, start, output).ok_or_else(invalid);
+        }
+        let complete = rows / 8 * 8;
+        let split = split_rows(start, complete, 8);
+        let (qa, qb) = input.queries[..complete * 2048].split_at(split * 2048);
+        let (oa, ob) = output[..complete * 2048].split_at_mut(split * 2048);
+        let (first, second) = Self::pool_for(threads)?
+            .install(|| rayon::join(|| run(qa, start, oa), || run(qb, start + split, ob)));
+        if first == Some(split) && second == Some(complete - split) {
+            Ok(complete)
+        } else {
+            Err(invalid())
+        }
+    }
+
     pub(crate) fn tiled_prefill<T: KvElement>(
         &self,
         input: GqaPrefill<'_, T>,
@@ -14,16 +68,7 @@ impl CpuScalar {
         wide: bool,
     ) -> Result<usize> {
         let invalid = || KernelError::InvalidInput("inconsistent GQA prefill buffers".into());
-        let rows = input.queries.len() / 2048;
-        let end = input.start_position.checked_add(rows).ok_or_else(invalid)?;
-        if !input.queries.len().is_multiple_of(2048)
-            || output.len() != input.queries.len()
-            || input.keys.len() != input.values.len()
-            || !input.keys.len().is_multiple_of(T::ROW)
-            || end > input.keys.len() / T::ROW
-        {
-            return Err(invalid());
-        }
+        let (rows, end) = validate_views(&input, output)?;
         let threads = self.effective_threads();
         let (tile, lanes) = if wide { (8, 16) } else { (4, 8) };
         let run = if wide {
@@ -60,10 +105,7 @@ impl CpuScalar {
         // median of the cumulative visible KV lengths, aligned to complete tiles.
         let complete = rows / tile * tile;
         let start = input.start_position;
-        let a = start as f64;
-        let b = (start + complete) as f64;
-        let midpoint = (((a * a + b * b) * 0.5).sqrt() - a) / tile as f64;
-        let split = (midpoint.round() as usize * tile).clamp(tile, complete - tile);
+        let split = split_rows(start, complete, tile);
         let first_len = (start + split).checked_mul(lanes).ok_or_else(invalid)?;
         let count = end
             .checked_mul(lanes)

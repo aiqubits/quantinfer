@@ -6,6 +6,9 @@ on:
       dtype:
         type: string
         required: true
+      max_prompt:
+        type: string
+        default: '2048'
       service_only:
         type: boolean
         default: false
@@ -29,6 +32,11 @@ on:
         description: Run five HTTP service pairs for Q4_0, excluding CLI timings
         type: boolean
         default: false
+      max_prompt:
+        description: Include two-thread prompts through the selected length (CLI only)
+        type: choice
+        options: ['2048', '4096', '8192']
+        default: '2048'
       vnni_quality_run:
         description: Optional passing calibrated Q4 VNNI quality run on this exact main commit
         type: string
@@ -52,6 +60,7 @@ jobs:
       QUALITY_RUN: ${{ inputs.paired_quality && github.run_id || inputs.vnni_quality_run }}
       INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' || false }}
       DTYPE: ${{ inputs.dtype }}
+      MAX_PROMPT: ${{ inputs.max_prompt }}
       SERVICE: ${{ inputs.service_only || false }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -101,14 +110,16 @@ jobs:
           python3 benches/paired_quality.py quality/control.json quality/task-quality.json
           test "$(sha256sum reference/reference.json | cut -d' ' -f1)" = "$(jq -r .reference_sha256 quality/control.json)"
           if [[ "$DTYPE" == q4_0 ]]; then
-            python3 benches/paired_quality.py --check-host
+            online=$(jq -r '.online_attention // false' quality/task-quality.json)
+            [[ "$SERVICE" != true || "$online" == false ]]
+            QUANTINFER_QWEN3_ONLINE_ATTENTION="$online" python3 benches/paired_quality.py --check-host
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
           fi
       - name: Validate service protocol
         if: inputs.service_only
         run: |
           set -euo pipefail
-          [[ "$DTYPE" == q4_0 && "$INTEGER" == false ]]
+          [[ "$DTYPE" == q4_0 && "$INTEGER" == false && "$MAX_PROMPT" == 2048 ]]
           python3 -m unittest discover -s benches -p test_llama_service.py
       - name: Build both CPU executables
         run: |
@@ -149,7 +160,7 @@ jobs:
           sha256sum --check qwen3.sha256
           convert=(target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors
             --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json)
-          options=(--dtype "$DTYPE")
+          options=(--dtype "$DTYPE" --max-prompt "$MAX_PROMPT")
           extra=()
           if [[ "$INTEGER" == true ]]; then
             options+=(--integer-quality quality)

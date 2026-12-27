@@ -47,6 +47,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--profile-report", true),
             ("--trace-phase-resources", false),
             ("--trace-cpu-operators", false),
+            ("--online-attention", false),
             ("--q4-activation-q8", false),
             ("--integer-activations", false),
             ("--inference-profile", true),
@@ -312,7 +313,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     let setup_span = phase_resources.as_ref().map(PhaseResources::begin);
     let model_load_started = Instant::now();
-    let spec = (memory_budget_bytes.is_some()
+    let online = options.has("--online-attention");
+    let spec = (online
+        || memory_budget_bytes.is_some()
         || inference_profile.is_some()
         || lora.is_some()
         || (profile && backend == Backend::Cpu))
@@ -418,6 +421,36 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         Some(cpu)
     } else {
         None
+    };
+    let dynamic = if online {
+        let spec = spec
+            .as_ref()
+            .expect("online attention requires a model spec");
+        let supported = spec.layers.iter().all(|layer| {
+            let a = &layer.attention;
+            (a.num_heads, a.num_key_value_heads, a.head_dim) == (16, 8, 128)
+        });
+        if backend != Backend::Cpu
+            || inference_profile.is_some()
+            || memory_budget_bytes.is_some()
+            || kv_storage != KvStorage::F32
+            || !supported
+            || prefill_chunk_size
+                .unwrap_or(prompt_tokens.len())
+                .min(prompt_tokens.len())
+                < 8
+        {
+            return Err("--online-attention requires CPU, F32 KV, 16/8/128 attention, at least eight tokens per full chunk and no inference profile or memory budget".into());
+        }
+        let cpu = match dynamic {
+            Some(cpu) => cpu,
+            None => crate::backend::resolve_cpu(&reader, manifest, None, threads)?,
+        };
+        let cpu = cpu.with_online_attention().map_err(|e| e.to_string())?;
+        eprintln!("warning: experimental online attention changes rounding and may change logits");
+        Some(cpu)
+    } else {
+        dynamic
     };
     let mut model: Box<dyn crate::backend::Generator> = if let Some(cpu) = dynamic {
         Box::new(CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?)
@@ -538,6 +571,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tiles = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::packed_q4_tile_count());
+    let before_online = quantinfer::cpu::CpuScalar::gqa_online_rows();
     let before_dense = quantinfer::cpu::CpuScalar::gqa_dense_rows();
     let before_wide = quantinfer::cpu::CpuScalar::gqa_wide_rows();
     let before_gqa = cpu_execution
@@ -561,6 +595,16 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
     let prefill_workspace_allocated_bytes = cache.workspace_allocated_bytes();
+    let online_rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(before_online);
+    if online {
+        let full = prompt_tokens
+            .chunks(prefill_chunk_size.unwrap_or(prompt_tokens.len()))
+            .map(|chunk| chunk.len() / 8 * 8)
+            .sum::<usize>();
+        if online_rows != (full * spec.as_ref().expect("online model spec").layers.len()) as u64 {
+            return Err("incomplete online attention dispatch".into());
+        }
+    }
     let after_dense = quantinfer::cpu::CpuScalar::gqa_dense_rows();
     let prefill_ops = operator_trace.as_mut().map(|trace| trace.take());
     if let Some(report) = &mut cpu_execution {
@@ -700,6 +744,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
     }
     if let (Some(report), Some(rows)) = (&mut cpu_execution, gqa_rows) {
+        if online_rows > 0 {
+            report["gqa_online"] = serde_json::json!({"kernel":"gqa_online_8x2","isa":"Avx512","query_rows":online_rows});
+        }
         let prefill = after_dense.wrapping_sub(before_dense);
         let decode = quantinfer::cpu::CpuScalar::gqa_dense_rows().wrapping_sub(after_dense);
         if prefill != 0 || decode != 0 {

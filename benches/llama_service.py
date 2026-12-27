@@ -261,6 +261,8 @@ def main():
         report["activation"] = (verified_vnni(args.vnni_quality, report["source_commit"],
                                               report["gguf_sha256"], "q4_0")
                                 if args.vnni_quality else {"mode": "strict"})
+        if report["activation"].get("online_attention"):
+            raise ValueError("online attention evidence cannot qualify a service using ordered attention")
         with ExitStack() as stack:
             services = {key: stack.enter_context(launch(args, key, cpu)) for key in NAMES}
             os.sched_setaffinity(0, [driver])

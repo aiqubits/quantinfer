@@ -834,3 +834,110 @@ fn dense_attention_probe() {
         }
     }
 }
+
+#[test]
+fn online_prefill_keeps_tail_strict_and_needs_no_score_workspace_for_complete_tiles() {
+    for isa in [CpuIsa::Scalar, CpuIsa::Avx2] {
+        assert!(backend(isa, true).with_online_attention().is_err());
+    }
+    let cpu = backend(CpuIsa::Avx512, true);
+    if CpuIsa::Avx512.effective() != CpuIsa::Avx512 {
+        assert!(cpu.with_online_attention().is_err());
+        return;
+    }
+    let online = cpu.with_online_attention().unwrap();
+    for (start, n) in [(0, 8), (0, 26), (117, 19), (1920, 128)] {
+        let q = tensor(n, 16, 134);
+        let mut kv = cache(start + n + 1, KvStorage::F32);
+        let before = CpuScalar::gqa_online_rows();
+        let strict = CpuScalar::gqa_prefill_rows();
+        let single = run(&q, &mut kv, start, &online);
+        let dual = run(&q, &mut kv, start, &online.with_threads(2));
+        equal_bits(&single, &dual);
+        if n % 8 == 0 {
+            assert_eq!(kv.workspace_allocated_bytes(), 0);
+        }
+        let done = n / 8 * 8;
+        assert_eq!(CpuScalar::gqa_prefill_rows(), strict);
+        assert_eq!(
+            CpuScalar::gqa_online_rows().wrapping_sub(before),
+            2 * done as u64
+        );
+        let expected = run(&q, &mut kv, start, &cpu);
+        assert_eq!(
+            CpuScalar::gqa_online_rows().wrapping_sub(before),
+            2 * done as u64
+        );
+        for (i, (a, b)) in expected
+            .as_f32()
+            .unwrap()
+            .iter()
+            .zip(single.as_f32().unwrap())
+            .enumerate()
+        {
+            if i < done * 2048 {
+                assert!((a - b).abs() < 2e-5, "{a} vs {b}");
+            } else {
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
+    }
+    for storage in [KvStorage::F16, KvStorage::Q8_0] {
+        let mut kv = cache(128, storage);
+        let q = tensor(16, 16, 134);
+        let before = CpuScalar::gqa_online_rows();
+        equal_bits(
+            &run(&q, &mut kv, 112, &cpu),
+            &run(&q, &mut kv, 112, &online),
+        );
+        assert_eq!(CpuScalar::gqa_online_rows(), before);
+    }
+}
+
+#[test]
+#[ignore = "AVX-512F, random F32 KV through 32K, no online heap score buffer"]
+fn long_online_prefill_4k_to_32k() {
+    let cpu = backend(CpuIsa::Avx512, true).with_threads(2);
+    let online = cpu.with_online_attention().unwrap();
+    let q = tensor(16, 16, 23);
+    let k = tensor(32768, 8, 46);
+    let v = tensor(32768, 8, 136);
+    for end in [4096, 8192, 16384, 32768] {
+        let input = || GqaPrefill {
+            queries: q.as_f32().unwrap(),
+            keys: k.as_f32().unwrap(),
+            values: v.as_f32().unwrap(),
+            query_heads: 16,
+            key_value_heads: 8,
+            head_dim: 128,
+            start_position: end - 16,
+        };
+        let mut output = vec![0.; 16 * 2048];
+        let mut reference = output.clone();
+        let mut scores = Vec::new();
+        let before = CpuScalar::gqa_online_rows();
+        assert_eq!(
+            online
+                .gqa_prefill_with_scratch(input(), &mut output, &mut scores)
+                .unwrap(),
+            16
+        );
+        assert_eq!(CpuScalar::gqa_online_rows().wrapping_sub(before), 16);
+        assert_eq!(scores.capacity(), 0);
+        assert_eq!(
+            cpu.gqa_prefill_with_scratch(input(), &mut reference, &mut scores)
+                .unwrap(),
+            16
+        );
+        let mut max = 0f32;
+        for (&a, &b) in output.iter().zip(&reference) {
+            let err = (a - b).abs();
+            assert!(err < 2e-5);
+            max = max.max(err);
+        }
+        eprintln!(
+            "end={end} max_abs={max:e} ordered_score_bytes={} online_score_bytes=0",
+            scores.len() * 4
+        );
+    }
+}

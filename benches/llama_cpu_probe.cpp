@@ -19,7 +19,7 @@ int main(int argc, char **argv) {
     std::vector<llama_token> prompt;
     for (llama_token id; std::cin >> id;) prompt.push_back(id);
     if (threads < 1 || threads > 2 || count < 2 || count > 128 ||
-        prompt.empty() || prompt.size() > 2048) return 2;
+        prompt.empty() || prompt.size() > 8192) return 2;
     llama_backend_init();
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;

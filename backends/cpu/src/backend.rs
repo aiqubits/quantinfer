@@ -13,6 +13,7 @@ thread_local! {
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
+    static ONLINE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DENSE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -44,6 +45,11 @@ impl CpuScalar {
     /// Completed AVX-512 8x2 rows, a subset of gqa_prefill_rows.
     pub fn gqa_wide_rows() -> u64 {
         GQA_WIDE.get()
+    }
+
+    /// Completed online softmax rows across all layers on this caller.
+    pub fn gqa_online_rows() -> u64 {
+        ONLINE_ROWS.get()
     }
 
     /// Dense variable-head SIMD query rows across prefill and decode.
@@ -280,6 +286,11 @@ impl KernelBackend for CpuScalar {
         use super::CpuIsa;
         if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128) {
             return self.dense_gqa(input, output, scores);
+        }
+        if self.online {
+            let rows = self.online_prefill(input, output)?;
+            ONLINE_ROWS.set(ONLINE_ROWS.get().wrapping_add(rows as u64));
+            return Ok(rows);
         }
         // Tiny chunks can still borrow the uncomputed output suffix.
         // For larger ones reserve scores so that every full tile uses SIMD.

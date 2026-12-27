@@ -7,6 +7,18 @@ from llama_compare import LLAMA, METRICS, summarize
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_long_context_extends_all_existing_gates(self):
+        from llama_compare import FIXTURE, workloads
+        base = workloads(2048)
+        self.assertEqual(len(base), 6)
+        self.assertEqual(workloads(4096), base + [(4096, 2, 8)])
+        self.assertEqual(workloads(8192), base + [(4096, 2, 8), (8192, 2, 8)])
+        with self.assertRaises(ValueError):
+            workloads(3072)
+        self.assertEqual(len(FIXTURE['LONG_PATTERN']), 8)
+        # One argument on Linux may occupy at most 32 pages, including NUL.
+        self.assertLess(len(','.join(map(str, FIXTURE['LONG_PATTERN'] * 1024))), 131072)
+
     def test_pinned_revision(self):
         root = Path(__file__).resolve().parents[1]
         for name in ('gguf-interop', 'llama-cpu'):
@@ -63,6 +75,21 @@ class VnniEvidenceTests(unittest.TestCase):
             del missing[f'ggml_q4_{phase}']
             with self.assertRaises(ValueError):
                 verify_dispatch(missing, True)
+
+    def test_online_must_match_completed_tiles_and_quality_mode(self):
+        from llama_compare import verify_dispatch
+        cpu = {f'ggml_q4_{phase}': dict(vnni_calls=196, strict_calls=0)
+               for phase in ('prefill', 'decode')}
+        rows = 24 * 28
+        hit = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=rows)
+        verify_dispatch(dict(cpu, gqa_online=hit), True, online_rows=rows)
+        for counters in [{}, dict(gqa_online=dict(hit, query_rows=rows-8)),
+                         dict(gqa_online=dict(hit, isa='Avx2')),
+                         dict(gqa_online=hit, gqa_prefill={'query_rows': 4})]:
+            with self.assertRaises(ValueError):
+                verify_dispatch({**cpu, **counters}, True, online_rows=rows)
+        with self.assertRaises(ValueError):
+            verify_dispatch(dict(cpu, gqa_online=hit), True)
 
     def test_requires_same_revision_model_and_calibration(self):
         import json

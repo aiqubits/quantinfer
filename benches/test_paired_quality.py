@@ -31,6 +31,20 @@ class QualityPair(unittest.TestCase):
             subprocess.run([sys.executable, root / 'benches/paired_quality.py', *paths],
                            cwd=root / 'crates/quantinfer', check=True, capture_output=True)
 
+    def test_online_attention_requires_real_candidate_dispatch(self):
+        self.assertFalse(host_has_vnni('flags : avx2 avx_vnni', online=True))
+        self.assertTrue(host_has_vnni('flags : avx2 avx512f avx512vl avx512_vnni', online=True))
+        actual = dict(self.test['actual'], predicted_perplexity_tokens=1024)
+        candidate = dict(self.test, online_attention=True, online_query_rows=1024*28, actual=actual)
+        compare(self.control, candidate)
+        for changes in [dict(online_attention=False), dict(online_attention='true'),
+                        dict(online_query_rows=True), dict(online_query_rows=1024*28+1),
+                        dict(online_query_rows=1016*28)]:
+            with self.assertRaises(ValueError):
+                compare(self.control, dict(candidate, **changes))
+        with self.assertRaises(ValueError):
+            compare(dict(candidate, variant='q4_ggml'), candidate)
+
     def test_incomplete_or_changed_pair_fails(self):
         for change in (dict(artifact_sha256='other'), dict(effective_threads=2),
                        dict(status='failed'), dict(quality_status='failed'),

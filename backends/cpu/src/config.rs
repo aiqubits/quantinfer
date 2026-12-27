@@ -110,6 +110,8 @@ impl Default for CpuRuntimeConfig {
 pub struct CpuScalar {
     pub(crate) config: CpuRuntimeConfig,
     #[cfg(feature = "simd")]
+    pub(crate) online: bool,
+    #[cfg(feature = "simd")]
     pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::VnniDot>,
     #[cfg(feature = "simd")]
     pub(crate) integer_dot: Option<quantinfer_backend_cpu_simd::IntegerDot>,
@@ -141,10 +143,27 @@ impl CpuScalar {
         Self {
             config,
             #[cfg(feature = "simd")]
+            online: false,
+            #[cfg(feature = "simd")]
             q8_dot: None,
             #[cfg(feature = "simd")]
             integer_dot: None,
         }
+    }
+
+    /// Opt into FMA and blockwise softmax for complete eight-row tiles
+    /// of dense F32 16/8/128 GQA. Changes rounding. Decode is unchanged.
+    pub fn with_online_attention(self) -> Result<Self> {
+        #[cfg(feature = "simd")]
+        if self.config.isa.effective() == CpuIsa::Avx512 {
+            return Ok(Self {
+                online: true,
+                ..self
+            });
+        }
+        Err(KernelError::Unsupported(
+            "online attention requires AVX-512F and cpu-simd".into(),
+        ))
     }
 
     /// Opt into lossy per-block activation quantization for packed GGML Q4_0
