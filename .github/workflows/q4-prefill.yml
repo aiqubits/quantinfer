@@ -1,8 +1,6 @@
 name: Qwen3 Q4 prefill pair
 
 on:
-  push:
-    branches: [codex/qwen3-q4-prefill]
   workflow_dispatch:
     inputs:
       baseline:
@@ -28,18 +26,13 @@ jobs:
       - name: Pin the base and build matching CPU binaries
         shell: bash
         env:
-          MANUAL_BASE: ${{ inputs.baseline }}
+          BASE: ${{ inputs.baseline }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            base="$MANUAL_BASE"
-          else
-            base=$(git rev-parse origin/main)
-          fi
-          [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$GITHUB_SHA" ]]
-          git merge-base --is-ancestor "$base" "$GITHUB_SHA"
-          echo "BASE=$base" >> "$GITHUB_ENV"
-          git worktree add --detach "$RUNNER_TEMP/ref" "$base"
+          [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != "$GITHUB_SHA" ]]
+          git merge-base --is-ancestor "$BASE" "$GITHUB_SHA"
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          git worktree add --detach "$RUNNER_TEMP/ref" "$BASE"
           ref="$RUNNER_TEMP/ref"
           probe=crates/quantinfer/examples/q4_prefill_state.rs
           mkdir -p "$ref/crates/quantinfer/examples"

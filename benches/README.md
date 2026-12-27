@@ -287,11 +287,15 @@ in-memory synthetic smoke measurement, labelled `synthetic_memory`.
 
 ### Q4 prefill candidate pair
 
-The **Qwen3 Q4 prefill pair** workflow measures the dedicated
-`codex/qwen3-q4-prefill` branch against the main commit present at checkout.
-Manual runs take an explicit ancestor SHA. Use the final candidate SHA and
-check that the paired base still matches main before merging. This comparison
-is separate from the 15-artifact matrix against the fixed historical baseline.
+Run **Qwen3 Q4 prefill pair** manually on `main` to compare the selected
+commit with an explicit ancestor SHA. The default baseline is the last main
+commit before the 4×32 optimization. To check another baseline, pass its
+full SHA as `baseline`. The 15% improvement gate is specific to this comparison
+and is separate from the 15-artifact matrix against the historical reference.
+
+```sh
+gh workflow run q4-prefill.yml --ref main -f baseline=e66076e8c08dcc5211f53375f40b98d536d5426d
+```
 
 For native row-major resident packed Q4_0, the x86 CPU backend shares decoded
 weights across four input rows. Each output accumulates in input-channel order.

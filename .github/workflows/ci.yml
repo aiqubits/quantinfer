@@ -198,8 +198,9 @@ jobs:
       - name: Compare optional SIMD kernels with the scalar reference
         shell: bash
         run: |
+          # Capture per-test stdout so parallel progress cannot prefix an ISA marker.
           cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd \
-            --features quantinfer-backend-cpu/simd -- --nocapture | tee simd.log
+            --features quantinfer-backend-cpu/simd -- --show-output | tee simd.log
           if [[ "$RUNNER_ARCH" == ARM64 ]]; then
             grep -Fx 'verified Neon' simd.log
           else
