@@ -212,13 +212,16 @@ jobs:
           cargo test --release --locked -p quantinfer-backend-cpu-simd --features amx --lib amx::tests::
           cargo test --release --locked -p quantinfer-backend-cpu --features amx --lib dynamic_q8
           cargo check --locked -p quantinfer-cli --features cpu-amx
-      - name: Compare causal prefill, scalar tails and F16 KV bit for bit
+      - name: Compare causal prefill, scalar tails and compact KV bit for bit
         run: |
           cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd \
             --lib attention::prefill_tests::
       - name: Verify the CPU profile for short and long prefill
         if: runner.arch == 'X64'
         run: |
+          set -euo pipefail
           cargo test --release --locked -p quantinfer-cli --features cpu-simd \
-            --test chat_generation gqa_profile_counts_only_the_optimized_prefill_prefix -- --exact
+            --test chat_generation -- --exact gqa_profile_counts_actual_tiles_and_separates_decode \
+            | tee gqa-profile.log
+          grep -F 'test result: ok. 1 passed; 0 failed;' gqa-profile.log
       - run: cargo check --locked -p quantinfer-cli --features cpu-simd

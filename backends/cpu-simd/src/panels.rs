@@ -72,52 +72,78 @@ mod x86 {
 
     macro_rules! strict {
         ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$seti:ident,
-         $shr:ident,$and:ident,$sub:ident,$cvt:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
+         $shr:ident,$and:ident,$or:ident,$cast:ident,$sub:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name(x:&[f32], _a:&[ActivationQ8], panels:&[Q4Panel], dst:&mut[f32], rows:usize) {
-                let columns=dst.len()/rows;
-                let blocks=x.len()/rows/32;
-                let mask=$seti(15);
-                let bias=$seti(8);
-                for (group, weights) in panels.chunks_exact(blocks).enumerate() {
-                    for lane in (0..16).step_by($width) {
-                        let mut sums=[$set(0.);4];
-                        for (k,w) in weights.iter().enumerate() {
-                            // SAFETY: each group spans sixteen 32-bit words. The
-                            // offset is 0 or 8 words for AVX2 and 0 for AVX512.
-                            let packed=w.groups.each_ref().map(|g|unsafe{$load(g.as_ptr().add(lane*4).cast())});
-                            let scale=unsafe{$loadf(w.scales.as_ptr().add(lane))};
-                            let mut partial=[[$set(0.);4];4];
-                            macro_rules! step {
-                                ($i:literal) => {{
-                                    // Avoid horizontal reductions: codes at offsets
-                                    // i and i+16 occupy the same packed byte.
-                                    let values=packed.map(|word|{
-                                        let lo=$cvt($sub($and($shr::<{$i*8}>(word),mask),bias));
-                                        let hi=$cvt($sub($and($shr::<{$i*8+4}>(word),mask),bias));
-                                        (lo,hi)
-                                    });
-                                    for (r,row) in partial[..rows].iter_mut().enumerate(){
-                                        let base=(r*blocks+k)*32+$i;
-                                        let term=|g:usize|{
-                                            $add($mul($set(x[base+g*4]),values[g].0),
-                                                 $mul($set(x[base+g*4+16]),values[g].1))
-                                        };
-                                        row[$i]=$add($add(term(0),term(2)),$add(term(1),term(3)));
-                                    }
-                                }}
+                // Fix the number of live accumulators and eliminate dynamic
+                // activation offsets inside each reduction tree.
+                #[target_feature(enable=$isa)]
+                fn tile<const M: usize>(x: &[f32], panels: &[Q4Panel], dst: &mut [f32]) {
+                    let columns = dst.len() / M;
+                    let x = x.as_chunks::<32>().0;
+                    let blocks = x.len() / M;
+                    let mask = $seti(15);
+                    // F32 has unit spacing at 2^23. Insert a 4-bit integer into
+                    // the low mantissa, then subtract 2^23 + 8 exactly.
+                    let exponent = $seti(0x4b00_0000);
+                    let bias = $set(8_388_616.0);
+                    for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+                        for lane in (0..16).step_by($width) {
+                            let mut sums = [$set(0.); M];
+                            for (k, w) in weights.iter().enumerate() {
+                                // SAFETY: each group spans sixteen 32-bit words. The
+                                // offset is 0 or 8 words for AVX2 and 0 for AVX512.
+                                let packed = w.groups.each_ref().map(|g| unsafe {
+                                    $load(g.as_ptr().add(lane * 4).cast())
+                                });
+                                let inputs: [&[f32; 32]; M] = std::array::from_fn(|r| &x[r * blocks + k]);
+                                // Fold offsets 0+2 and 1+3 early. Each lane uses
+                                // the same reduction tree as QuantizedDot.
+                                macro_rules! step {
+                                    ($i:literal) => {{
+                                        let values = packed.map(|word| {
+                                            let lo = $and($shr::<{ $i * 8 }>(word), mask);
+                                            let hi = $and($shr::<{ $i * 8 + 4 }>(word), mask);
+                                            (
+                                                $sub($cast($or(lo, exponent)), bias),
+                                                $sub($cast($or(hi, exponent)), bias),
+                                            )
+                                        });
+                                        inputs.map(|input| {
+                                            let term = |g: usize| {
+                                                $add(
+                                                    $mul($set(input[$i + g * 4]), values[g].0),
+                                                    $mul($set(input[$i + g * 4 + 16]), values[g].1),
+                                                )
+                                            };
+                                            $add($add(term(0), term(2)), $add(term(1), term(3)))
+                                        })
+                                    }}
+                                }
+                                let mut even = step!(0);
+                                for (acc, t) in even.iter_mut().zip(step!(2)) { *acc = $add(*acc, t); }
+                                let mut odd = step!(1);
+                                for (acc, t) in odd.iter_mut().zip(step!(3)) { *acc = $add(*acc, t); }
+                                // SAFETY: the sixteen scales cover both lane widths.
+                                let scale = unsafe { $loadf(w.scales.as_ptr().add(lane)) };
+                                for r in 0..M {
+                                    let dot = $add(even[r], odd[r]);
+                                    sums[r] = $add(sums[r], $mul(dot, scale));
+                                }
                             }
-                            step!(0);step!(1);step!(2);step!(3);
-                            for (sum,t) in sums[..rows].iter_mut().zip(partial) {
-                                let dot=$add($add(t[0],t[2]),$add(t[1],t[3]));
-                                *sum=$add(*sum,$mul(dot,scale));
+                            for (r, &sum) in sums.iter().enumerate() {
+                                // SAFETY: the caller validated all complete 16-column panels.
+                                unsafe { $store(dst.as_mut_ptr().add(r * columns + group * 16 + lane), sum) };
                             }
-                        }
-                        for (r,&sum) in sums[..rows].iter().enumerate() {
-                            // SAFETY: the caller validated all complete 16-column panels.
-                            unsafe{$store(dst.as_mut_ptr().add(r*columns+group*16+lane),sum)};
                         }
                     }
+                }
+                match rows {
+                    1 => tile::<1>(x, panels, dst),
+                    2 => tile::<2>(x, panels, dst),
+                    3 => tile::<3>(x, panels, dst),
+                    4 => tile::<4>(x, panels, dst),
+                    _ => unreachable!(),
                 }
             }
         }
@@ -131,8 +157,9 @@ mod x86 {
         _mm256_set1_epi32,
         _mm256_srli_epi32,
         _mm256_and_si256,
-        _mm256_sub_epi32,
-        _mm256_cvtepi32_ps,
+        _mm256_or_si256,
+        _mm256_castsi256_ps,
+        _mm256_sub_ps,
         _mm256_mul_ps,
         _mm256_add_ps,
         _mm256_loadu_ps,
@@ -147,8 +174,9 @@ mod x86 {
         _mm512_set1_epi32,
         _mm512_srli_epi32,
         _mm512_and_si512,
-        _mm512_sub_epi32,
-        _mm512_cvtepi32_ps,
+        _mm512_or_si512,
+        _mm512_castsi512_ps,
+        _mm512_sub_ps,
         _mm512_mul_ps,
         _mm512_add_ps,
         _mm512_loadu_ps,
@@ -235,4 +263,50 @@ mod x86 {
         _mm512_loadu_ps,
         _mm512_storeu_ps
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_nibbles_match_integer_subtraction_at_every_offset_and_tile_height() {
+        let panel = Q4Panel {
+            groups: std::array::from_fn(|g| {
+                std::array::from_fn(|i| {
+                    let code = ((i / 4 + g * 4 + i % 4) % 16) as u8;
+                    code | ((15 - code) << 4)
+                })
+            }),
+            scales: std::array::from_fn(|i| if i % 2 == 0 { -0.125 } else { 0.5 }),
+        };
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = PanelKernel::select(isa, false) else {
+                continue;
+            };
+            for rows in 1..=4 {
+                for start in 0..32 {
+                    let mut inputs = vec![0.; 32 * rows];
+                    for r in 0..rows {
+                        inputs[r * 32 + (start + r) % 32] = 1.;
+                    }
+                    let mut out = vec![f32::NAN; 16 * rows];
+                    kernel.apply(&inputs, &[], std::slice::from_ref(&panel), &mut out, rows);
+                    for (r, row) in out.as_chunks::<16>().0.iter().enumerate() {
+                        let d = (start + r) % 32;
+                        for (lane, actual) in row.iter().enumerate() {
+                            let raw = ((lane + d) % 16) as i32;
+                            let code = if d < 16 { raw } else { 15 - raw };
+                            let expected = 0.0 + (code - 8) as f32 * panel.scales[lane];
+                            assert_eq!(
+                                actual.to_bits(),
+                                expected.to_bits(),
+                                "{isa:?} {r} {lane} {d}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
