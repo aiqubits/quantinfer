@@ -222,20 +222,30 @@ def counters(port):
         client.close()
 
 
-def check_counts(before, after, concurrency, vnni=False, *, online_rows=0):
+def check_counts(before, after, concurrency, vnni=False, *, prompt_length, online_rows=0):
     delta = {k: after[k] - v for k, v in before.items()}
     if (online_rows and not vnni) or delta.get("online_gqa_rows_total") != online_rows:
         raise ValueError(f"unexpected online attention coverage (expected {online_rows} rows) {delta}")
     strict_calls = delta["q4_strict_calls_total"]
     vnni_calls = delta["q4_vnni_calls_total"]
     expected, other = (vnni_calls, strict_calls) if vnni else (strict_calls, vnni_calls)
-    if expected <= 0 or other != 0:
-        raise ValueError(f"unexpected Q4 activation dispatch {delta}")
+    # Each standalone request executes one forward per 128-token chunk,
+    # then COUNT-1 decode forwards. The final sampled token is not fed back.
+    # Each batch replaces N standalone forwards with one shared projection.
+    batches = delta["batched_forward_steps_total"]
+    sequences = delta.get("batched_sequences_total", -1)
+    chunks, tail = divmod(prompt_length, 128)
+    batchable = REQUESTS * (COUNT - 1 + bool(tail))
+    if (prompt_length <= 0 or concurrency not in (1, REQUESTS) or batches < 0
+            or (batches > 0) != (concurrency > 1)
+            or not 2 * batches <= sequences <= min(concurrency * batches, batchable)):
+        raise ValueError(f"unexpected batch participation {delta}")
+    forwards = chunks * REQUESTS + batchable - sequences + batches
+    if expected != forwards * 28 * 7 or other != 0:
+        raise ValueError(f"unexpected Q4 activation dispatch for {forwards} forwards {delta}")
     if (delta["requests_total"] != REQUESTS or delta["requests_finished_total"] != REQUESTS
-            or delta["requests_rejected_total"] or delta["generated_tokens_total"] != COUNT * REQUESTS
-            or delta["batched_forward_steps_total"] < 0
-            or (delta["batched_forward_steps_total"] > 0) != (concurrency > 1)):
-        raise ValueError(f"unexpected completion or batching counters {delta}")
+            or delta["requests_rejected_total"] or delta["generated_tokens_total"] != COUNT * REQUESTS):
+        raise ValueError(f"unexpected completion counters {delta}")
     return delta
 
 
@@ -255,7 +265,7 @@ def measure(pool, name, service, prompt, concurrency, cpus, vnni, suppressed, on
     # All 128-token chunks contain complete eight-row tiles. The tail
     # and single-token decode steps use ordered attention for each stream.
     rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
-    metrics = (check_counts(initial, counters(port), concurrency, vnni, online_rows=rows)
+    metrics = (check_counts(initial, counters(port), concurrency, vnni, prompt_length=len(prompt), online_rows=rows)
                if initial is not None else None)
     return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
                 workers_after=check_affinity(process, cpus, name == "quantinfer" and len(cpus) > 1))

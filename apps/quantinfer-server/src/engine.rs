@@ -16,6 +16,7 @@ pub struct Metrics {
     pub generated_tokens: AtomicU64,
     pub finished: AtomicU64,
     pub batched_steps: AtomicU64,
+    pub batched_sequences: AtomicU64,
     pub paged_gqa_rows: AtomicU64,
     pub online_gqa_rows: AtomicU64,
     pub strict_panels: AtomicU64,
@@ -106,6 +107,9 @@ fn run(
         }
         if events.len() > 1 {
             metrics.batched_steps.fetch_add(1, Ordering::Relaxed);
+            metrics
+                .batched_sequences
+                .fetch_add(events.len() as u64, Ordering::Relaxed);
         }
         for event in events {
             let (id, finished) = match &event {

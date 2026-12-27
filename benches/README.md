@@ -490,6 +490,12 @@ The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
 Use `-f accept=true` for five pairs with enforced speed and token gates.
+Check `acceptance_scope` before interpreting `accepted`. Q4_0 gates full
+requests. Other formats retain their decode throughput, output and stability
+gates. For all formats `full_request_accepted` also requires prefill, TTFT and
+total request time at most 1.10 times the reference on every case. Per-case
+`latency_over_limit` lists any missed latency targets. Diagnostics never
+receive either acceptance flag.
 
 For the pinned Qwen3-0.6B GGUF, every measured process and trace must
 report all seven projections in all 28 layers for every prefill chunk and
@@ -497,8 +503,8 @@ every profiled decode step. Profiling includes the last output token's
 forward pass. Both strict and dynamic Q4_0 must use the selected 16-column
 panels. F32 must report all prefill projections on the floating-point tile
 path and zero such calls for single-token decode. Integer runs must account
-for the selected format alone. A partial
-fallback or a missing counter invalidates the run.
+for the selected format alone. A partial fallback or a missing counter
+invalidates the run.
 
 For a strict HTTP comparison, select `-f service_only=true` instead. This
 measures 26 and 256 input tokens with one or four simultaneous streams on
@@ -539,6 +545,15 @@ strict execution. The two counters `quantinfer_q4_strict_calls_total` and
 `quantinfer_q4_vnni_calls_total` on `/metrics` aggregate across all models.
 This flag changes logits. The server does not verify calibration or public
 quality at startup.
+
+The HTTP driver requires exactly 196 projections per Qwen3 forward
+across all warm-up and timed requests. It accounts for one forward per
+128-token prompt chunk and seven more to generate eight tokens. Full
+chunks occupy the entire token budget. Each group of N sequences sharing a
+forward reduces the total by N minus one. The driver uses the changes in
+`quantinfer_batched_sequences_total` and `quantinfer_batched_forward_steps_total`
+to calculate this reduction independently of the projection counters.
+A missing sequence counter, a partial fallback or a mixed path fails the run.
 
 For measured comparisons run
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f compare_service=true`.

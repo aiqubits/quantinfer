@@ -96,6 +96,8 @@ def check(binary, model, golden, adapter=None):
         assert counters["quantinfer_requests_total"] == 4
         assert counters["quantinfer_generated_tokens_total"] == 4 * len(expected)
         assert counters["quantinfer_batched_forward_steps_total"] > 0
+        # Only two requests overlap in this fixture.
+        assert counters["quantinfer_batched_sequences_total"] == 2 * counters["quantinfer_batched_forward_steps_total"]
         first = expected[0]
         args = {"model": "primary", "prompt": prompt, "max_new_tokens": 1, "ignore_eos": True}
         excluded = json.loads(request(base, "/v1/generate",

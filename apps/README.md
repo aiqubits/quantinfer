@@ -45,3 +45,5 @@ new prompts and continuing decode steps. Each request keeps its own KV cache,
 position and deadline. `--max-batch-sequences` and `--max-batch-tokens` default
 to eight sequences and 512 input tokens. Larger prompts get an exclusive
 forward step. `quantinfer_batched_forward_steps_total` counts grouped steps.
+`quantinfer_batched_sequences_total` sums the number of sequences in
+those steps, including a sequence each time it participates in a batch.

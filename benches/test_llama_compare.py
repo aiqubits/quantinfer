@@ -40,6 +40,25 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(noisy, 0)
 
+    def test_decode_acceptance_does_not_certify_slow_prefill(self):
+        from llama_compare import assess, finalize
+        reference = dict.fromkeys((*METRICS, 'request_ms'), 100.)
+        for dtype in ('q6_k', 'q8_0', 'f32', 'q4_0'):
+            for mode in ('diagnostic', 'accept'):
+                for latency in (110., 110.01):
+                    summary = dict(stable=True, first_different_token=None, llama=reference,
+                                   quantinfer=dict(reference, prefill_ms=latency))
+                    gate = assess(summary, 26, dtype)
+                    report = dict(mode=mode, measured_pairs=5 if mode == 'accept' else 3,
+                                  dtype=dtype, cases=[dict(gate=gate)])
+                    finalize(report)
+                    self.assertEqual(report['acceptance_scope'], 'full_request' if dtype == 'q4_0' else 'decode')
+                    self.assertEqual(report['accepted'], mode == 'accept' and (dtype != 'q4_0' or latency == 110.))
+                    self.assertEqual(report['full_request_accepted'], mode == 'accept' and latency == 110.)
+                    self.assertEqual(gate['latency_over_limit'], [] if latency == 110. else ['prefill_ms'])
+        with self.assertRaises(ValueError):
+            finalize(dict(cases=[]))
+
     def test_total_latency_and_per_case_targets(self):
         from llama_compare import assess
         # Times are paired within each observation before taking the median.

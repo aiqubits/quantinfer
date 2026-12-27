@@ -185,14 +185,30 @@ def assess(summary, length, dtype):
     if summary['first_different_token'] is not None:
         failures.append('greedy token divergence')
     speed = 'profile_decode_tokens_per_sec'
+    # Older K, Q8 and float runs qualify decode only. Surface the latency
+    # gap for every format without reinterpreting those historical gates.
+    latency_failures = [k for k in ('ttft_ms', 'prefill_ms', 'request_ms') if ratios[k] > 1.1]
     target = .95
     if dtype == 'q4_0':
         target = 1.1 if length >= 2048 else 1.
-        failures.extend(k for k in ('ttft_ms', 'prefill_ms', 'request_ms') if ratios[k] > 1.1)
+        failures.extend(latency_failures)
     if ratios[speed] < target:
         failures.append(speed)
     return dict(quantinfer_over_llama=ratios, failures=failures,
-                minimum_decode_ratio=target, passed=not failures)
+                minimum_decode_ratio=target, passed=not failures,
+                maximum_latency_ratio=1.1, latency_over_limit=latency_failures)
+
+
+def finalize(report):
+    cases = report['cases']
+    if not cases:
+        raise ValueError('no measured cases')
+    report['acceptance_scope'] = 'full_request' if report['dtype'] == 'q4_0' else 'decode'
+    report['all_targets_met'] = all(c['gate']['passed'] for c in cases)
+    report['accepted'] = (report['mode'] == 'accept' and report['measured_pairs'] == 5
+                          and report['all_targets_met'])
+    report['full_request_accepted'] = report['accepted'] and all(
+        not c['gate']['latency_over_limit'] for c in cases)
 
 
 def workloads(max_prompt):
@@ -258,8 +274,7 @@ def main():
         (args.output/'comparison.json').write_text(json.dumps(report, indent=2, allow_nan=False))
     if digest(args.model) != args.hash:
         raise ValueError('GGUF modified during comparison')
-    report['all_targets_met'] = all(c['gate']['passed'] for c in report['cases'])
-    report['accepted'] = args.accept and report['all_targets_met']
+    finalize(report)
     (args.output/'comparison.json').write_text(json.dumps(report, indent=2, allow_nan=False))
     if args.accept and not report['accepted']:
         raise SystemExit('CPU comparison failed. See comparison.json for all samples and gates.')

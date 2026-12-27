@@ -144,17 +144,18 @@ class ServiceComparison(unittest.TestCase):
 
     def test_counters_require_real_batches_and_exact_completions(self):
         before = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
-                      generated_tokens_total=32, batched_forward_steps_total=1,
-                      q4_strict_calls_total=1, q4_vnni_calls_total=0, online_gqa_rows_total=0)
+                      generated_tokens_total=32, batched_forward_steps_total=1, batched_sequences_total=2,
+                      q4_strict_calls_total=31 * 196, q4_vnni_calls_total=0, online_gqa_rows_total=0)
         after = {k: v * 2 for k, v in before.items()}
-        self.assertEqual(check_counts(before, after, 4), before)
+        self.assertEqual(check_counts(before, after, 4, prompt_length=26), before)
         for key in after:
             with self.assertRaises(ValueError):
-                check_counts(before, {**after, key: after[key] - 1}, 4)
+                check_counts(before, {**after, key: after[key] - 1}, 4, prompt_length=26)
         with self.assertRaises(ValueError):
-            check_counts(before, after, 1)
-        after["batched_forward_steps_total"] = 1
-        self.assertEqual(check_counts(before, after, 1)["batched_forward_steps_total"], 0)
+            check_counts(before, after, 1, prompt_length=26)
+        after.update(batched_forward_steps_total=1, batched_sequences_total=2,
+                     q4_strict_calls_total=before["q4_strict_calls_total"] + 32 * 196)
+        self.assertEqual(check_counts(before, after, 1, prompt_length=26)["batched_forward_steps_total"], 0)
 
     def test_service_cannot_silently_fall_back_to_strict_q4(self):
         args = ("quantinfer", "server", "weights", 1234)
@@ -162,16 +163,16 @@ class ServiceComparison(unittest.TestCase):
         self.assertIn("--q4-activation-q8", command(*args, vnni=True))
         self.assertNotIn("--q4-activation-q8", command("llama", *args[1:], vnni=True))
         after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
-                     generated_tokens_total=32, batched_forward_steps_total=0,
-                     q4_strict_calls_total=0, q4_vnni_calls_total=28, online_gqa_rows_total=0)
+                     generated_tokens_total=32, batched_forward_steps_total=0, batched_sequences_total=0,
+                     q4_strict_calls_total=0, q4_vnni_calls_total=32 * 196, online_gqa_rows_total=0)
         before = dict.fromkeys(after, 0)
-        self.assertEqual(check_counts(before, after, 1, True), after)
+        self.assertEqual(check_counts(before, after, 1, True, prompt_length=26), after)
         with self.assertRaises(ValueError):
-            check_counts(before, after, 1, False)
+            check_counts(before, after, 1, False, prompt_length=26)
         for change in [dict(q4_vnni_calls_total=0), dict(q4_strict_calls_total=1),
                        dict(q4_vnni_calls_total=0, q4_strict_calls_total=28)]:
             with self.assertRaises(ValueError):
-                check_counts(before, {**after, **change}, 1, True)
+                check_counts(before, {**after, **change}, 1, True, prompt_length=26)
 
     def test_online_service_needs_paired_vnni_and_exact_row_counts(self):
         args = ("server", "weights", 1234)
@@ -183,16 +184,37 @@ class ServiceComparison(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--online-attention") + 1], "qwen3")
         rows = 24 * 28 * REQUESTS
         after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
-                     generated_tokens_total=32, batched_forward_steps_total=7,
-                     q4_strict_calls_total=0, q4_vnni_calls_total=28, online_gqa_rows_total=rows)
+                     generated_tokens_total=32, batched_forward_steps_total=7, batched_sequences_total=28,
+                     q4_strict_calls_total=0, q4_vnni_calls_total=11 * 196, online_gqa_rows_total=rows)
         before = dict.fromkeys(after, 0)
-        self.assertEqual(check_counts(before, after, 4, True, online_rows=rows), after)
+        self.assertEqual(check_counts(before, after, 4, True, prompt_length=26, online_rows=rows), after)
         for count in [0, rows - 8, rows + 8]:
             with self.assertRaises(ValueError):
-                check_counts(before, after, 4, True, online_rows=count)
+                check_counts(before, after, 4, True, prompt_length=26, online_rows=count)
         del before["online_gqa_rows_total"]
         with self.assertRaises(ValueError):
-            check_counts(before, after, 4, True)
+            check_counts(before, after, 4, True, prompt_length=26)
+
+    def test_long_prompts_require_every_chunk_and_decode_projection(self):
+        for length, batches, sequences, forwards in [
+                (256, 0, 0, 36), (2048, 0, 0, 92),
+                (2048, 7, 27, 72), (2048, 8, 28, 72)]:
+            concurrency = 4 if batches else 1
+            after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
+                         generated_tokens_total=32, batched_forward_steps_total=batches,
+                         batched_sequences_total=sequences, online_gqa_rows_total=0,
+                         q4_strict_calls_total=0, q4_vnni_calls_total=forwards * 196)
+            before = dict.fromkeys(after, 0)
+            self.assertEqual(check_counts(before, after, concurrency, True, prompt_length=length), after)
+            for change in [dict(q4_vnni_calls_total=196 * forwards - 1),
+                           dict(q4_vnni_calls_total=196 * (forwards - 1)),
+                           dict(batched_sequences_total=sequences + 1),
+                           dict(batched_sequences_total=29)]:
+                with self.assertRaises(ValueError):
+                    check_counts(before, {**after, **change}, concurrency, True, prompt_length=length)
+            del before["batched_sequences_total"]
+            with self.assertRaises(ValueError):
+                check_counts(before, after, concurrency, True, prompt_length=length)
 
     def test_enforces_p95_throughput_and_noise(self):
         rows = samples()
