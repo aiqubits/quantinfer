@@ -93,13 +93,15 @@ fn check_intermediate_chunk(
     let complete = middle.wrapping_sub(start);
     let optimized = counter().wrapping_sub(middle);
     let selected_queries = CpuScalar::gqa_decode_rows().wrapping_sub(queries);
-    assert_eq!(selected_queries, 1);
+    let single_query = backend.effective_threads() <= 2;
+    assert_eq!(selected_queries, u64::from(single_query));
     let after_prefill = pairs();
     let prefill_pairs = after_prefill.wrapping_sub(initial_pairs);
     assert_eq!(prefill_pairs, if paired { 5 } else { 0 });
     let counts_rows = matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K);
     let counts = if counts_rows {
-        (136 * 196, 136 * 191 + 5)
+        // Above two workers the final eight-row chunk keeps all Q rows.
+        (136 * 196, 136 * 191 + 5 + if single_query { 0 } else { 7 })
     } else {
         (2 * 196, 191 + 196)
     };
@@ -431,7 +433,8 @@ fn scored_batches(reference: &Value) -> Vec<usize> {
 }
 
 // Only a task context calls prefill_last. Earlier 128-row chunks skip
-// final Q, O and MLP. The last chunk keeps Q but uses one row for O/MLP.
+// final Q, O and MLP. The last chunk uses one row for O/MLP and, at
+// one or two workers, one row for Q.
 // Perplexity and continuation forwards consume every logit.
 fn context_cache_chunks(reference: &Value) -> u64 {
     reference["tasks"]
@@ -449,7 +452,7 @@ fn context_cache_chunks(reference: &Value) -> u64 {
         .sum::<usize>() as u64
 }
 
-fn strict_k_projection_rows(reference: &Value, batches: &[usize]) -> u64 {
+fn strict_k_projection_rows(reference: &Value, batches: &[usize], workers: usize) -> u64 {
     let extra = reference["tasks"]
         .as_array()
         .unwrap()
@@ -462,7 +465,12 @@ fn strict_k_projection_rows(reference: &Value, batches: &[usize]) -> u64 {
                 .saturating_sub(1)
         })
         .sum::<usize>();
-    (batches.iter().sum::<usize>() * 196 - extra * 4) as u64 - context_cache_chunks(reference) * 128
+    let skipped_queries = if workers <= 2 {
+        extra as u64
+    } else {
+        context_cache_chunks(reference) * 128
+    };
+    (batches.iter().sum::<usize>() * 196 - extra * 4) as u64 - skipped_queries
 }
 
 // Count real rows in actual forwards, excluding panel padding and decode.
@@ -497,11 +505,19 @@ fn scored_batch_counts_keep_short_tails_and_skip_empty_continuations() {
         scored_batches(&reference),
         [128, 128, 128, 128, 3, 2, 128, 8, 7]
     );
-    // Two intermediate chunks drop 128 Q rows each, and the contexts
-    // discard all but one O and MLP row each.
+    // Full forwards retain all seven projections at all 28 layers.
+    // Only the last token of each context needs final Q/O/MLP at <=2 workers.
+    let batches = scored_batches(&reference);
     assert_eq!(context_cache_chunks(&reference), 2);
+    for workers in [1, 2] {
+        assert_eq!(
+            strict_k_projection_rows(&reference, &batches, workers),
+            (256 + 2 + 8 + 7) * 196 + (259 + 128) * 191 + 2 * 5
+        );
+    }
+    // More workers still skip Q in the two intermediate chunks.
     assert_eq!(
-        strict_k_projection_rows(&reference, &scored_batches(&reference)),
+        strict_k_projection_rows(&reference, &batches, 3),
         660 * 196 - (258 + 127) * 4 - 256
     );
 }
@@ -670,7 +686,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         ("q6_k_ggml", q6_panel_rows, backend.supports_q6_k_panels()),
     ] {
         let expected = if variant == name && supported {
-            strict_k_projection_rows(&reference, &batches)
+            strict_k_projection_rows(&reference, &batches, backend.effective_threads())
         } else {
             0
         };
