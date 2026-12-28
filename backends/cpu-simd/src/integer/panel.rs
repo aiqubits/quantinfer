@@ -344,23 +344,43 @@ fn q6<const LOCAL: bool, const SPLIT: bool>(
     x: &[Vec<Packed>; 2],
     weights: &[Q6KBlock],
 ) -> [f32; 32] {
+    // Four blocks cover the 1024-wide Qwen3 projections. Retain the
+    // streaming decoder for other widths, including the wider FFN input.
+    if weights.len() == 4 {
+        q6_panel::<true>(x, weights)
+    } else {
+        q6_panel::<false>(x, weights)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,avx512f,avx512vnni")]
+fn q6_panel<const EXPAND: bool>(x: &[Vec<Packed>; 2], weights: &[Q6KBlock]) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
         let mut dots = [_mm512_setzero_si512(); 2];
+        // A temporary 256-byte block supplies four-code broadcasts
+        // directly. Both paths keep four independent VNNI accumulators.
+        let words = if EXPAND { q6_words(b) } else { [[0; 16]; 4] };
         for i in 0..8 {
-            // Decode 32 adjacent codes once, feeding two 16-input scales.
-            let codes = _mm512_castsi256_si512(super::x86::q6_codes(b, i));
-            // Interleave both halves so four independent VNNI chains
-            // consume all eight low dwords of the decoded vector.
+            let codes = if EXPAND {
+                _mm512_setzero_si512()
+            } else {
+                _mm512_castsi256_si512(super::x86::q6_codes(b, i))
+            };
             // SAFETY: each aligned vector holds sixteen signed corrections.
             let mut dots16 = [0, 1].map(|h| {
                 a.map(|p| unsafe { _mm512_load_si512(p.sums[2 * i + h].as_ptr().cast()) })
             });
             for j in 0..4 {
                 for (half, dot) in dots16.iter_mut().enumerate() {
-                    let w =
-                        _mm512_permutexvar_epi32(_mm512_set1_epi32((4 * half + j) as i32), codes);
+                    let word = 4 * half + j;
+                    let w = if EXPAND {
+                        _mm512_set1_epi32(words[i / 2][8 * (i % 2) + word])
+                    } else {
+                        _mm512_permutexvar_epi32(_mm512_set1_epi32(word as i32), codes)
+                    };
                     for r in 0..2 {
                         // SAFETY: this aligned row contains sixteen four-byte words.
                         let input = unsafe {
@@ -392,4 +412,108 @@ fn q6<const LOCAL: bool, const SPLIT: bool>(
     // SAFETY: two consecutive 16-lane F32 vectors contain exactly
     // 32 ordered F32 values. All bit patterns are valid.
     unsafe { std::mem::transmute::<[__m512; 2], [f32; 32]>(acc) }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,avx512f")]
+fn q6_words(b: &Q6KBlock) -> [[i32; 16]; 4] {
+    let mut table = [[0i32; 16]; 4];
+    for j in 0..2 {
+        // SAFETY: each 128-code half spans 64 low bytes and 32 high bytes.
+        let low = unsafe { _mm512_loadu_si512(b.low_bits.as_ptr().add(j * 64).cast()) };
+        let high = unsafe { _mm256_loadu_si256(b.high_bits.as_ptr().add(j * 32).cast()) };
+        // Pair adjacent 32-code planes. Bits 0..1 and 4..5 then
+        // contain the high bits of the low and high nibbles. Masks
+        // discard any neighbours shifted across byte boundaries.
+        let pair =
+            _mm512_inserti64x4::<1>(_mm512_castsi256_si512(high), _mm256_srli_epi32::<2>(high));
+        let first = _mm512_or_si512(
+            _mm512_and_si512(low, _mm512_set1_epi8(15)),
+            _mm512_and_si512(_mm512_slli_epi32::<4>(pair), _mm512_set1_epi8(48)),
+        );
+        let second = _mm512_or_si512(
+            _mm512_and_si512(_mm512_srli_epi32::<4>(low), _mm512_set1_epi8(15)),
+            _mm512_and_si512(pair, _mm512_set1_epi8(48)),
+        );
+        // SAFETY: a vector consists of exactly sixteen initialized i32 words.
+        table[j * 2] = unsafe { std::mem::transmute::<__m512i, [i32; 16]>(first) };
+        table[j * 2 + 1] = unsafe { std::mem::transmute::<__m512i, [i32; 16]>(second) };
+    }
+    table
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[test]
+fn q6_broadcast_words_preserve_every_plane_and_byte() {
+    if !std::arch::is_x86_feature_detected!("avx2")
+        || !std::arch::is_x86_feature_detected!("avx512f")
+    {
+        return;
+    }
+    // Every position takes every unsigned code. Successive planes
+    // differ, exposing swapped halves and cross-byte shift leaks.
+    for seed in 0..64 {
+        let mut b = Q6KBlock {
+            low_bits: [0; 128],
+            high_bits: [0; 64],
+            scales: [1; 16],
+            scale: 1.,
+        };
+        let expected = std::array::from_fn::<_, 256, _>(|i| {
+            let value = ((seed + 37 * i + 13 * (i / 32)) % 64) as u8;
+            let plane = i / 32 % 4;
+            b.low_bits[i / 128 * 64 + i % 64] |= (value & 15) << (4 * (plane / 2));
+            b.high_bits[i / 128 * 32 + i % 32] |= (value >> 4) << (2 * plane);
+            value
+        });
+        // SAFETY: both features were detected and b is a full block.
+        let actual = unsafe { q6_words(&b) };
+        for (&word, chunk) in actual
+            .as_flattened()
+            .iter()
+            .zip(expected.as_chunks::<4>().0)
+        {
+            assert_eq!(word.to_le_bytes(), *chunk);
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+#[test]
+fn q6_panels_match_single_row_products_across_four_block_boundary() {
+    let Some(dot) = IntegerDot::for_isa(crate::SimdIsa::Avx512) else {
+        return;
+    };
+    if dot.k_isa() != crate::SimdIsa::Avx512 {
+        return;
+    }
+    let weights: [Q6KBlock; 5] = std::array::from_fn(|i| Q6KBlock {
+        scale: (i as f32 - 1.5) * 0.00071,
+        scales: std::array::from_fn(|j| [-128, 1, 127, -1, 0][(i + j) % 5]),
+        low_bits: std::array::from_fn(|j| (73 * i + 57 * j) as u8),
+        high_bits: std::array::from_fn(|j| (51 * i + 29 * j) as u8),
+    });
+    for stride in [3, 4, 5] {
+        for rows in [17, 26, 32] {
+            let x: Vec<_> = (0..stride * rows)
+                .map(|i| {
+                    ActivationQ8K::<0>::pack(
+                        std::array::from_fn(|j| match i % 5 {
+                            0 => -127,
+                            1 => 127,
+                            _ => ((i * 17 + j * 29) as i8).max(-127),
+                        }),
+                        0.0021 * (1 + i % 7) as f32,
+                    )
+                })
+                .collect();
+            let packed = KRows32::pack_rows(dot, &x, stride).unwrap();
+            let w = &weights[..stride];
+            let result = packed.q6(w);
+            for (v, row) in result.iter().zip(x.chunks_exact(stride)) {
+                assert_eq!(v.to_bits(), dot.q6(row, w).to_bits());
+            }
+            assert!(result[rows..].iter().all(|&v| v == 0.));
+        }
+    }
 }
