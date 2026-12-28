@@ -706,3 +706,17 @@ candidate must use the panel once in prefill and eight times in decode.
 `comparison.json` retains the samples. Treat timing as diagnostic if
 `summary.stable_cold_samples` is false. Residual pages, CPU steal over
 1% or any measured metric with maximum/minimum over 1.25 disqualify a run.
+
+### Strict AVX2 Q4_0 quality
+
+Run `gh workflow run qwen3-task-quality.yml --ref main -f avx2_only=true`
+with the other selectors left at their defaults to score calibrated GGML
+Q4_0 using strict floating activations on AVX2. Add `-f cohort=extended`
+for 256 PIQA questions. The scorer verifies the effective ISA and every
+strict Q4_0 projection for the actual context chunks and continuations.
+This selection does not request a timing comparison.
+
+For the isolated strict kernel comparison on AVX2, run
+`cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib strict_avx2_panel_probe -- --ignored --nocapture --test-threads=1`.
+Each pair compares the same packed weights and input against the original
+four-row traversal, includes activation reordering, and checks all output bits.

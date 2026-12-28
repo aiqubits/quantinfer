@@ -1683,6 +1683,10 @@ mod output_panels {
             (16, 96, 48),
             (24, 256, 64),
             (17, 256, 64),
+            (15, 3072, 48),
+            (16, 3104, 32),
+            (23, 4096, 16),
+            (33, 512, 32),
             (26, 1024, 64),
             (128, 1024, 64),
             (1, 1024, 1024),
@@ -1738,6 +1742,41 @@ mod output_panels {
                         .unwrap();
                     assert_eq!(y, expected);
                 }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "compare the AVX2 block-major input and four-row strict Q4 tiles"]
+    fn strict_avx2_panel_probe() {
+        use quantinfer_backend_cpu_simd::{PanelKernel, SimdIsa};
+        let kernel = PanelKernel::select(SimdIsa::Avx2, false).unwrap();
+        for (k, n) in [(1024, 1024), (1024, 3072), (2048, 1024), (3072, 1024)] {
+            for m in [8, 13, 16] {
+                let (x, _, w) = fixture(m, k, n);
+                let x = x.as_f32().unwrap();
+                let mut out = [vec![0.; m * n], vec![0.; m * n]];
+                let mut ratios = Vec::new();
+                for round in 0..20 {
+                    let mut pair = [0.; 2];
+                    for i in [round % 2, 1 - round % 2] {
+                        let start = std::time::Instant::now();
+                        let tile = if i == 0 { 4 } else { m };
+                        for (input, output) in x.chunks(tile * k).zip(out[i].chunks_mut(tile * n)) {
+                            kernel.apply(input, &[], w.panels(), output, input.len() / k);
+                        }
+                        pair[i] = start.elapsed().as_secs_f64();
+                    }
+                    assert!(out[0]
+                        .iter()
+                        .zip(&out[1])
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                    if round > 0 {
+                        ratios.push(pair[1] / pair[0]);
+                    }
+                }
+                ratios.sort_by(f64::total_cmp);
+                eprintln!("AVX2 strict m={m} k={k} n={n} ratio={:.4}", ratios[9]);
             }
         }
     }

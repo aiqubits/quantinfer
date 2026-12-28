@@ -9,7 +9,7 @@ on:
         options: [standard, extended]
         default: standard
       avx2_only:
-        description: Limit both quality runs to AVX2 for integer or fused F32 pairs (quality only)
+        description: Limit quality to AVX2 for strict calibrated Q4_0, integer pairs or fused F32 pairs
         type: boolean
         default: false
       fused_prefill:
@@ -107,7 +107,7 @@ jobs:
       - name: Require a manual main activation pair for performance comparisons
         if: >-
           inputs.avx2_only && (inputs.compare_cpu || inputs.compare_service ||
-          (inputs.integer_only == 'none' && !inputs.fused_prefill)) ||
+          inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8) ||
           inputs.fused_prefill && (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' ||
           inputs.kv_q8 || inputs.vnni_only || inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.service_profile && inputs.service_profile != 'short' && !inputs.compare_service ||
@@ -167,7 +167,7 @@ jobs:
           || (inputs.integer_only && inputs.integer_only != 'none') && format('["{0}_integer"]', inputs.integer_only)
           || (inputs.vnni_only || inputs.vnni_imatrix) && '["q4_vnni"]'
           || inputs.kv_q8 && '["q4_q8_kv"]'
-          || inputs.cohort == 'extended' && '["q4_ggml"]'
+          || (inputs.avx2_only || inputs.cohort == 'extended') && '["q4_ggml"]'
           || '["f32","q8_0","q4_0","q4_k","q5_k","q6_k","mixed"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -185,8 +185,8 @@ jobs:
       - name: Reject conflicting activation modes
         if: endsWith(matrix.variant, '_integer') && (inputs.vnni_only || inputs.vnni_imatrix)
         run: exit 1
-      - name: Check integer or fused projection and attention support before building
-        if: endsWith(matrix.variant, '_integer') || matrix.variant == 'f32_fma'
+      - name: Check required SIMD projection and attention support before building
+        if: inputs.avx2_only || endsWith(matrix.variant, '_integer') || matrix.variant == 'f32_fma'
         env:
           QUANTINFER_QWEN3_ONLINE_ATTENTION: ${{ inputs.online_attention || false }}
           QUANTINFER_QWEN3_AVX2_ONLY: ${{ inputs.avx2_only || false }}

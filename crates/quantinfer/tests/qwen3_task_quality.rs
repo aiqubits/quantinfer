@@ -278,6 +278,41 @@ fn metrics(scores: &Scores, reference: &Value) -> Value {
         "token_normalized_correct":normalized_correct,"questions":predictions})
 }
 
+// A perplexity window predicts 128 tokens. The context is chunked by
+// prefill_last, and each continuation scores its first target directly
+// from the cached context logits, then performs at most one forward.
+fn scored_batches(reference: &Value) -> Vec<usize> {
+    let mut rows = vec![128; reference["perplexity_windows"].as_array().unwrap().len()];
+    for task in reference["tasks"].as_array().unwrap() {
+        rows.extend(
+            task["context_tokens"]
+                .as_array()
+                .unwrap()
+                .chunks(128)
+                .map(<[Value]>::len),
+        );
+        for choice in task["choices"].as_array().unwrap() {
+            let n = choice.as_array().unwrap().len() - 1;
+            if n > 0 {
+                rows.push(n);
+            }
+        }
+    }
+    rows
+}
+
+#[test]
+fn scored_batch_counts_keep_short_tails_and_skip_empty_continuations() {
+    let reference = json!({"perplexity_windows":[[],[]],"tasks":[
+        {"context_tokens":vec![0;259],"choices":[[1],[2,3,4]]},
+        {"context_tokens":vec![0;128],"choices":[vec![0;9],vec![0;8]]}
+    ]});
+    assert_eq!(
+        scored_batches(&reference),
+        [128, 128, 128, 128, 3, 2, 128, 8, 7]
+    );
+}
+
 #[test]
 #[ignore = "requires pinned Qwen3 artifact and public-data independent reference"]
 fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
@@ -320,7 +355,8 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let source = ModelSource::open(&path).unwrap();
     let reader = source.open_reader(None).unwrap();
     let backend = resolve_backend(&reader, None).unwrap();
-    let backend = if env::var("QUANTINFER_QWEN3_AVX2_ONLY").as_deref() == Ok("true") {
+    let avx2_only = env::var("QUANTINFER_QWEN3_AVX2_ONLY").as_deref() == Ok("true");
+    let backend = if avx2_only {
         use quantinfer::cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
         let config = backend.config();
         assert!(matches!(
@@ -369,21 +405,27 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     };
     let before = quantinfer::cpu::CpuScalar::gqa_online_rows();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
+    let before_strict = quantinfer::cpu::CpuScalar::ggml_panel_calls().0;
     let scores = score(&model, &reference, storage);
+    let batches = scored_batches(&reference);
+    let strict_calls = quantinfer::cpu::CpuScalar::ggml_panel_calls()
+        .0
+        .wrapping_sub(before_strict);
+    if avx2_only && variant == "q4_ggml" {
+        assert_eq!(
+            backend.config().isa.effective(),
+            quantinfer::cpu::CpuIsa::Avx2
+        );
+        assert_eq!(
+            strict_calls,
+            batches.len() as u64 * 28 * 7,
+            "incomplete forced AVX2 Q4_0 projections"
+        );
+    }
     let fused_calls =
         quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
     let expected_fused = if fused {
-        // Each perplexity window is one 128-token forward. Context uses
-        // 128-row chunks. Each choice has one independent continuation.
-        let mut inputs = reference["perplexity_windows"].as_array().unwrap().len();
-        for task in reference["tasks"].as_array().unwrap() {
-            let n = task["context_tokens"].as_array().unwrap().len();
-            inputs += n / 128 + usize::from(n % 128 >= 8);
-            for choice in task["choices"].as_array().unwrap() {
-                inputs += usize::from(choice.as_array().unwrap().len() > 8);
-            }
-        }
-        inputs * 28 * 7
+        batches.iter().filter(|&&n| n >= 8).count() * 28 * 7
     } else {
         0
     };
@@ -393,15 +435,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     );
     let online_rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(before);
     let expected_rows = if online {
-        let tiles = |n: usize| n / 8 * 8;
-        let mut rows = reference["perplexity_windows"].as_array().unwrap().len() * 128;
-        for task in reference["tasks"].as_array().unwrap() {
-            rows += tiles(task["context_tokens"].as_array().unwrap().len());
-            for choice in task["choices"].as_array().unwrap() {
-                rows += tiles(choice.as_array().unwrap().len() - 1);
-            }
-        }
-        rows * 28
+        batches.iter().map(|&n| n / 8 * 8).sum::<usize>() * 28
     } else {
         0
     };
@@ -484,7 +518,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
-        "fused_float_calls":fused_calls,
+        "fused_float_calls":fused_calls,"strict_q4_panel_calls":strict_calls,
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
         "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});

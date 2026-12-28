@@ -33,7 +33,7 @@ impl PanelKernel {
             } else if wide {
                 (x86::strict512, 16)
             } else {
-                (x86::strict256, 8)
+                (x86::strict256_rows, 8)
             };
             return Some(Self {
                 run,
@@ -80,7 +80,21 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
     /// Number of input rows that can share one panel traversal without
     /// reducing the number of independent row tiles below the thread count.
     pub fn tile_rows(&self, rows: usize, threads: usize) -> usize {
-        if self.quantized && self.lanes == 16 && rows.is_multiple_of(8) && rows / 8 >= threads {
+        if !self.quantized && self.lanes == 8 && rows / threads.max(1) >= 8 {
+            // Keep each worker busy. Balance the last two tiles instead
+            // of leaving a short row tail on a separate worker.
+            let per_worker = rows.div_ceil(threads.max(1));
+            let tile = per_worker.div_ceil(per_worker.div_ceil(16));
+            if rows.div_ceil(tile) < threads {
+                rows / threads
+            } else {
+                tile
+            }
+        } else if self.quantized
+            && self.lanes == 16
+            && rows.is_multiple_of(8)
+            && rows / 8 >= threads
+        {
             8
         } else {
             4
@@ -97,7 +111,9 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         rows: usize,
     ) {
         assert!(
-            ((1..=4).contains(&rows) || (rows == 8 && self.quantized && self.lanes == 16))
+            ((1..=4).contains(&rows)
+                || (!self.quantized && self.lanes == 8 && (5..=16).contains(&rows))
+                || (rows == 8 && self.quantized && self.lanes == 16))
                 && !dst.is_empty()
                 && dst.len().is_multiple_of(16 * rows)
         );
@@ -372,6 +388,111 @@ mod x86 {
         _mm512_storeu_ps
     );
 
+    // AVX2 only has 16 vector registers. Put the bit-reversal
+    // tree in memory order so a row can consume its inputs sequentially.
+    // With five index bits, reversing them puts indices 0,16,8,24,...
+    // next to one another without changing any floating-point operation.
+    const fn tree_index(j: usize) -> usize {
+        j.reverse_bits() >> (usize::BITS - 5)
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn strict256_rows(
+        x: &[f32],
+        a: &[ActivationQ8],
+        panels: &[Q4Panel],
+        dst: &mut [f32],
+        rows: usize,
+    ) {
+        if rows <= 4 {
+            return strict256(x, a, panels, dst, rows);
+        }
+        let inner = x.len() / rows;
+        let cols = dst.len() / rows;
+        let blocks = inner / 32;
+        let values = x.as_chunks::<32>().0;
+        let mut reordered = Vec::new();
+        // At most 16 x 3072 x 4 bytes of scratch per active worker.
+        // Larger shapes and allocation failures reuse the small kernel.
+        if blocks > 96 || reordered.try_reserve_exact(values.len()).is_err() {
+            for (inputs, out) in x.chunks(4 * inner).zip(dst.chunks_mut(4 * cols)) {
+                strict256(inputs, a, panels, out, inputs.len() / inner);
+            }
+            return;
+        }
+        for k in 0..blocks {
+            for r in 0..rows {
+                let b = &values[r * blocks + k];
+                reordered.push(std::array::from_fn::<_, 32, _>(|j| b[tree_index(j)]));
+            }
+        }
+        for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+            for lane in [0, 8] {
+                let mut sums = [_mm256_setzero_ps(); 16];
+                for (k, w) in weights.iter().enumerate() {
+                    let mut codes = [_mm256_setzero_ps(); 32];
+                    for (g, part) in w.groups.iter().enumerate() {
+                        // SAFETY: each group has sixteen packed words and
+                        // lane selects exactly one of its two halves.
+                        let packed =
+                            unsafe { _mm256_loadu_si256(part.as_ptr().add(lane * 4).cast()) };
+                        macro_rules! unpack {
+                            ($i:literal) => {{
+                                codes[$i + 4 * g] =
+                                    decode256(_mm256_srli_epi32::<{ $i * 8 }>(packed));
+                                codes[$i + 4 * g + 16] =
+                                    decode256(_mm256_srli_epi32::<{ $i * 8 + 4 }>(packed));
+                            }};
+                        }
+                        unpack!(0);
+                        unpack!(1);
+                        unpack!(2);
+                        unpack!(3);
+                    }
+                    // SAFETY: lane selects eight of the sixteen scales.
+                    let scale = unsafe { _mm256_loadu_ps(w.scales.as_ptr().add(lane)) };
+                    for r in 0..rows {
+                        let input = &reordered[k * rows + r];
+                        macro_rules! step {
+                            ($i:literal) => {{
+                                macro_rules! term {
+                                    ($g:literal) => {{
+                                        const J: usize = $i + 4 * $g;
+                                        _mm256_add_ps(
+                                            _mm256_mul_ps(
+                                                _mm256_set1_ps(input[tree_index(J)]),
+                                                codes[J],
+                                            ),
+                                            _mm256_mul_ps(
+                                                _mm256_set1_ps(input[tree_index(J + 16)]),
+                                                codes[J + 16],
+                                            ),
+                                        )
+                                    }};
+                                }
+                                _mm256_add_ps(
+                                    _mm256_add_ps(term!(0), term!(2)),
+                                    _mm256_add_ps(term!(1), term!(3)),
+                                )
+                            }};
+                        }
+                        let dot = _mm256_add_ps(
+                            _mm256_add_ps(step!(0), step!(2)),
+                            _mm256_add_ps(step!(1), step!(3)),
+                        );
+                        sums[r] = _mm256_add_ps(sums[r], _mm256_mul_ps(dot, scale));
+                    }
+                }
+                for (r, &sum) in sums[..rows].iter().enumerate() {
+                    // SAFETY: apply validates rows and all full 16-column panels.
+                    unsafe {
+                        _mm256_storeu_ps(dst.as_mut_ptr().add(r * cols + 16 * group + lane), sum)
+                    };
+                }
+            }
+        }
+    }
+
     macro_rules! vnni {
         ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$seti:ident,
          $shr:ident,$and:ident,$dot:ident,$addi:ident,$cvt:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
@@ -567,6 +688,39 @@ mod tests {
     }
 
     #[test]
+    fn strict_avx2_balances_full_tiles_without_changing_decode_or_vnni() {
+        let Some(kernel) = PanelKernel::select(SimdIsa::Avx2, false) else {
+            return;
+        };
+        for (rows, threads, tile) in [
+            (1, 1, 4),
+            (7, 1, 4),
+            (8, 1, 8),
+            (8, 2, 4),
+            (26, 2, 13),
+            (26, 1, 13),
+            (128, 2, 16),
+        ] {
+            assert_eq!(kernel.tile_rows(rows, threads), tile);
+        }
+        for rows in 1..=256 {
+            for threads in 1..=16 {
+                let tile = kernel.tile_rows(rows, threads);
+                assert!((4..=16).contains(&tile));
+                assert!(tile == 4 || rows.div_ceil(tile) >= threads);
+            }
+        }
+        if let Some(wide) = PanelKernel::select(SimdIsa::Avx512, false) {
+            if wide.lanes == 16 {
+                assert_eq!(wide.tile_rows(128, 2), 4);
+            }
+        }
+        if let Some(dynamic) = PanelKernel::select(SimdIsa::Avx2, true) {
+            assert_eq!(dynamic.tile_rows(128, 2), 4);
+        }
+    }
+
+    #[test]
     fn strict_panels_keep_the_ordered_tree_with_cancellation_across_blocks() {
         const BLOCKS: usize = 5;
         let mut seed = 571u32;
@@ -580,7 +734,7 @@ mod tests {
                 scales: std::array::from_fn(|_| next() as i32 as f32 / 1.7e10),
             })
             .collect::<Vec<_>>();
-        let input: [f32; 4 * 32 * BLOCKS] =
+        let input: [f32; 16 * 32 * BLOCKS] =
             std::array::from_fn(|i| next() as i32 as f32 * [1e-10, 1e-14, 1e-6, 1e-11][i % 4]);
         let mut expected = Vec::new();
         for row in input.as_chunks::<{ 32 * BLOCKS }>().0 {
@@ -608,7 +762,7 @@ mod tests {
             let Some(kernel) = PanelKernel::select(isa, false) else {
                 continue;
             };
-            for rows in 1..=4 {
+            for rows in 1..=if kernel.lanes == 8 { 16 } else { 4 } {
                 let mut out = vec![f32::NAN; rows * 48];
                 kernel.apply(&input[..rows * BLOCKS * 32], &[], &panels, &mut out, rows);
                 for (i, v) in out.into_iter().enumerate() {
@@ -633,7 +787,7 @@ mod tests {
             let Some(kernel) = PanelKernel::select(isa, false) else {
                 continue;
             };
-            for rows in 1..=4 {
+            for rows in 1..=if kernel.lanes == 8 { 16 } else { 4 } {
                 for start in 0..32 {
                     let mut inputs = vec![0.; 32 * rows];
                     for r in 0..rows {
