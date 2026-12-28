@@ -1,5 +1,6 @@
 """Measure concurrent service replicas on distinct, locally available Linux NUMA nodes."""
 import concurrent.futures
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import threading
@@ -21,6 +22,54 @@ def placements(nodes, root=Path("/sys/devices/system/node"), allowed=None):
     return result
 
 
+def isolate_cores(plan, threads, root=Path("/sys/devices/system/cpu")):
+    """Use one logical CPU per physical core, including a separate local driver."""
+    if threads <= 0:
+        raise ValueError("NUMA thread count must be positive")
+    services, clients, owners = {}, {}, {}
+    for node, cpus in plan.items():
+        cores = {}
+        for cpu in sorted(cpus):
+            topology = root / f"cpu{cpu}/topology"
+            # Linux emits the same canonical CPU list for both SMT siblings.
+            siblings = (topology / "thread_siblings_list").read_text().strip()
+            if not siblings or owners.setdefault(siblings, node) != node:
+                raise ValueError(f"invalid or shared physical core on node {node}")
+            cores.setdefault(siblings, cpu)
+        if len(cores) <= threads:
+            raise ValueError(f"node {node} needs {threads} physical service cores and a client core")
+        chosen = list(cores.values())
+        services[node] = set(chosen[:threads])
+        clients[node] = chosen[threads]
+    return services, clients
+
+
+@contextmanager
+def launch_isolated(service, cpus, client):
+    """The new server inherits the worker's mask before any model allocations."""
+    if client is None:
+        with service as process:
+            yield process
+        return
+    original = os.sched_getaffinity(0)
+    if client not in original or client in cpus or not cpus or not cpus <= original:
+        raise ValueError("service and driver must use separate allowed CPUs")
+
+    def bind(mask):
+        # PID zero refers to this Linux thread, not the whole driver process.
+        os.sched_setaffinity(0, mask)
+        if os.sched_getaffinity(0) != mask:
+            raise ValueError("replica CPU mask changed")
+
+    try:
+        bind(cpus)
+        with service as process:
+            bind({client})
+            yield process
+    finally:
+        bind(original)
+
+
 def resident_kib(numa_maps):
     # Include file-backed mappings. Shared pages can appear in several
     # replicas, so never sum these per-process observations into host RSS.
@@ -38,15 +87,18 @@ def resident_kib(numa_maps):
     return totals
 
 
-def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None):
+def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None):
     task = proc / str(pid)
     affinity = os.sched_getaffinity if affinity is None else affinity
     masks = {}
+    pool = []
     for thread in (task / "task").iterdir():
         tid = int(thread.name)
         try:
             mask = affinity(tid)
-        except ProcessLookupError:
+            if workers is not None and (thread / "comm").read_text().startswith("quantinfer-cpu-"):
+                pool.append(tid)
+        except (ProcessLookupError, FileNotFoundError):
             # A short-lived request task may have exited since enumeration.
             continue
         if not mask or not mask <= cpus:
@@ -54,10 +106,13 @@ def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None):
         masks[tid] = sorted(mask)
     if pid not in masks or len(masks) < 2:
         raise ValueError("service leader and worker affinity required")
+    if workers is not None and len(pool) != workers:
+        raise ValueError(f"node {node} expected {workers} CPU pool workers, found {len(pool)}")
     memory = resident_kib((task / "numa_maps").read_text())
     if not memory.get(node):
         raise ValueError(f"no resident memory on selected node {node}")
-    return {"thread_affinity": masks, "mapped_kib_by_node": memory,
+    return {**({"cpu_pool_tids": sorted(pool)} if workers is not None else {}),
+            "thread_affinity": masks, "mapped_kib_by_node": memory,
             "local_mapped_fraction": memory[node] / sum(memory.values())}
 
 

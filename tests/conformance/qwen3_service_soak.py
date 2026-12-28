@@ -113,20 +113,28 @@ def check_dispatch(state, page_tokens):
         raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")
 
 
-def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters=None):
+def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters=None, client=None):
     rows, seen, completed = [], set(), 0
     streams = []
     bind = ("--numa-node", str(placement[0])) if placement else ()
+    cpus = placement[1] if placement else set()
     evidence = {}
-    with server(args.server, "--model", f"qwen3={args.model}", "--max-requests", "4",
-                "--max-batch-sequences", "4", "--max-batch-tokens", "256",
-                "--requests-per-second", "10000", "--request-timeout-ms", "120000",
-                *page_options(page_tokens), *bind) as (base, process, log):
+    workers = None
+    if client is not None:
+        bind += ("--threads", str(len(cpus)))
+        workers = len(cpus) if len(cpus) > 1 else 0
+    service = server(args.server, "--model", f"qwen3={args.model}", "--max-requests", "4",
+                     "--max-batch-sequences", "4", "--max-batch-tokens", "256",
+                     "--requests-per-second", "10000", "--request-timeout-ms", "120000",
+                     *page_options(page_tokens), *bind)
+    with numa_service.launch_isolated(service, cpus, client) as (base, process, log):
         try:
             if placement:
                 node, cpus, barrier = placement
                 evidence = {"node": node, "allowed_cpus": sorted(cpus),
                             "startup": numa_service.snapshot(process.pid, node, cpus)}
+                if client is not None:
+                    evidence.update(client_cpu=client, service_threads=len(cpus))
                 barrier.wait()
             if counters:
                 before = numa_imc.snapshot(counters)
@@ -170,7 +178,7 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
                 evidence["imc"] = numa_imc.bandwidth(before, numa_imc.snapshot(counters), active_seconds)
             if placement:
                 evidence.update(start_monotonic=start, end_monotonic=end,
-                                loaded=numa_service.snapshot(process.pid, node, cpus))
+                                loaded=numa_service.snapshot(process.pid, node, cpus, workers=workers))
         finally:
             (samples / "soak-server.log").write_text(log.read_text())
     warm = statistics.median(row["memory"]["VmRSS"] for row in rows[:5])
@@ -300,9 +308,13 @@ def main():
     parser.add_argument("--reload-tokens", type=int, default=512)
     parser.add_argument("--numa-nodes", nargs="+", type=int,
                         help="add concurrent bound service replicas on two or more Linux NUMA nodes")
+    parser.add_argument("--numa-threads", type=int,
+                        help="pin N physical service cores and one separate client core per selected node")
     parser.add_argument("--numa-imc-bandwidth", action="store_true",
                         help="require Intel socket-wide DRAM counters during bound replica measurements")
     args = parser.parse_args()
+    if args.numa_threads is not None and not args.numa_nodes:
+        parser.error("--numa-threads requires --numa-nodes")
     if args.numa_imc_bandwidth and not args.numa_nodes:
         parser.error("--numa-imc-bandwidth requires --numa-nodes")
     if args.numa_nodes:
@@ -310,6 +322,9 @@ def main():
             parser.error("NUMA service probes require Linux")
         try:
             numa_plan = numa_service.placements(args.numa_nodes)
+            clients = {}
+            if args.numa_threads is not None:
+                numa_plan, clients = numa_service.isolate_cores(numa_plan, args.numa_threads)
             if args.numa_imc_bandwidth:
                 events = numa_imc.discover(numa_plan)
                 # Probe permissions and all PMUs before starting the long soak.
@@ -365,7 +380,7 @@ def main():
                 report["numa_diagnostic"] = numa_service.run_replicas(
                     numa_plan, samples, lambda root, placement: soak(
                         args, chosen, expected, root, args.kv_page_tokens, placement,
-                        counters.get(placement[0])))
+                        counters.get(placement[0]), clients.get(placement[0])))
         report["passed"] = True
         print("qwen3_service_soak_ok", flush=True)
     except Exception:

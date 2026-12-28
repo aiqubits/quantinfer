@@ -83,6 +83,52 @@ class NumaServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 placements([0, 1], root, {2})
 
+    def test_distinct_service_and_client_cores_skip_smt(self):
+        from pathlib import Path
+        from numa_service import isolate_cores
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for cpu, siblings in enumerate(["0,1", "0,1", "2", "3", "4,5", "4,5", "6", "7"]):
+                path = root / f"cpu{cpu}/topology"
+                path.mkdir(parents=True)
+                (path / "thread_siblings_list").write_text(siblings)
+            plan = {0: {0, 1, 2, 3}, 1: {5, 6, 7}}
+            self.assertEqual(isolate_cores(plan, 2, root), ({0: {0, 2}, 1: {5, 6}}, {0: 3, 1: 7}))
+            for threads in (0, -1, 3):
+                with self.assertRaises(ValueError):
+                    isolate_cores(plan, threads, root)
+            with self.assertRaises(ValueError):
+                isolate_cores({0: {0, 2}, 1: {1, 3}}, 1, root)
+
+    def test_driver_affinity_restored_on_failure(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from numa_service import launch_isolated
+
+        current = {1, 2, 3}
+        def set_mask(pid, mask):
+            self.assertEqual(pid, 0)
+            nonlocal current
+            current = mask
+
+        @contextmanager
+        def service():
+            self.assertEqual(current, {1, 2})
+            yield 42
+
+        with patch('os.sched_getaffinity', create=True, side_effect=lambda _: current), \
+             patch('os.sched_setaffinity', create=True, side_effect=set_mask):
+            with self.assertRaisesRegex(RuntimeError, 'abort'):
+                with launch_isolated(service(), {1, 2}, 3) as pid:
+                    self.assertEqual((pid, current), (42, {3}))
+                    raise RuntimeError('abort')
+            self.assertEqual(current, {1, 2, 3})
+            for mask, client in [({1}, 1), ({1}, 4), ({4}, 1), (set(), 1)]:
+                with self.assertRaises(ValueError):
+                    with launch_isolated(service(), mask, client):
+                        self.fail('invalid placement admitted')
+
     def test_thread_masks_and_mixed_page_sizes(self):
         from pathlib import Path
         from numa_service import snapshot, resident_kib
@@ -94,7 +140,13 @@ class NumaServiceTests(unittest.TestCase):
             (root / "11/numa_maps").write_text(
                 "0 default N0=2 N1=2 kernelpagesize_kB=4\n1 default N0=1 kernelpagesize_kB=2048\n")
             masks = {11: {2}, 12: {2, 3}}
-            result = snapshot(11, 0, {2, 3}, root, masks.get)
+            (root / "11/task/11/comm").write_text("server")
+            (root / "11/task/12/comm").write_text("quantinfer-cpu-")
+            result = snapshot(11, 0, {2, 3}, root, masks.get, workers=1)
+            self.assertEqual(result["cpu_pool_tids"], [12])
+            for wrong in (0, 2):
+                with self.assertRaises(ValueError):
+                    snapshot(11, 0, {2, 3}, root, masks.get, workers=wrong)
             self.assertEqual(result["mapped_kib_by_node"], {0: 2056, 1: 8})
             self.assertAlmostEqual(result["local_mapped_fraction"], 2056 / 2064)
             for node, allowed in [(2, {2, 3}), (0, {2})]:
