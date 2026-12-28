@@ -21,6 +21,9 @@ on:
       require_amx:
         type: boolean
         default: false
+      avx2_only:
+        type: boolean
+        default: false
       q4_avx2:
         type: boolean
         default: false
@@ -89,9 +92,19 @@ jobs:
       DTYPE: ${{ inputs.dtype }}
       MAX_PROMPT: ${{ inputs.max_prompt }}
       SERVICE: ${{ inputs.service_only || false }}
+      QUANTINFER_QWEN3_AVX2_ONLY: ${{ inputs.avx2_only || false }}
       REQUIRE_AMX: ${{ inputs.require_amx || false }}
       SERVICE_PROFILE: ${{ inputs.service_profile }}
     steps:
+      - name: Check AVX2 reference build requirements
+        if: inputs.avx2_only
+        run: |
+          set -euo pipefail
+          [[ -n "$QUALITY_RUN" && "$SERVICE" != true && "$REQUIRE_AMX" != true ]]
+          [[ "$INTEGER" == true || "$FUSED" == true || "$COMPACT_PREFILL" == *_fma ]]
+          for flag in avx2 fma f16c bmi2; do
+            grep -qw "$flag" /proc/cpuinfo || { echo "::error::Missing $flag for AVX2 comparison"; exit 1; }
+          done
       - name: Require calibrated Q4_0 CLI acceptance on an AMX host
         if: inputs.require_amx
         env:
@@ -203,7 +216,12 @@ jobs:
           out="$RUNNER_TEMP/llama"
           tools=OFF
           if [[ "$SERVICE" == true ]]; then tools=ON; fi
-          cmake -S "$src" -B "$out" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON \
+          cpu=(-DGGML_NATIVE=ON)
+          if [[ "$QUANTINFER_QWEN3_AVX2_ONLY" == true ]]; then
+            cpu=(-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_F16C=ON -DGGML_FMA=ON
+                 -DGGML_BMI2=ON -DGGML_AVX_VNNI=OFF -DGGML_AVX512=OFF -DGGML_CPU_ALL_VARIANTS=OFF)
+          fi
+          cmake -S "$src" -B "$out" -DCMAKE_BUILD_TYPE=Release "${cpu[@]}" \
             -DGGML_CUDA=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_BUILD_TOOLS="$tools" \
             -DLLAMA_BUILD_SERVER="$tools" -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF
@@ -271,6 +289,7 @@ jobs:
               --quantinfer target/release/quantinfer-server --output results
             exit 0
           fi
+          if [[ "$QUANTINFER_QWEN3_AVX2_ONLY" == true ]]; then options+=(--avx2-only); fi
           if [[ "$REQUIRE_AMX" == true ]]; then options+=(--require-amx); fi
           if [[ "$ACCEPT" == true ]]; then options+=(--accept); fi
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi

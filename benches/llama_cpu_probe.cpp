@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using Clock = std::chrono::steady_clock;
@@ -14,6 +15,12 @@ static double ms(Clock::time_point from, Clock::time_point to) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && std::string(argv[1]) == "--cpu-features") {
+        llama_backend_init();
+        std::cout << llama_print_system_info() << '\n';
+        llama_backend_free();
+        return 0;
+    }
     if (argc != 4) return 2;
     int threads = std::stoi(argv[2]), count = std::stoi(argv[3]);
     std::vector<llama_token> prompt;

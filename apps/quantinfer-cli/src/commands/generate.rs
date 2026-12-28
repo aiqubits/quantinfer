@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use quantinfer::cpu::{
     load_chat_template, load_gguf_tokenizer, validate_generation_memory_budget_with_kv_storage,
-    CpuModel, ModelSource,
+    CpuIsa, CpuModel, CpuRuntimeConfig, CpuScalar, ModelSource,
 };
 use quantinfer::model::ModelSpec;
 use quantinfer_format::GgufReader;
@@ -42,6 +42,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--prefill-chunk-size", true),
             ("--kv-cache-dtype", true),
             ("--threads", true),
+            ("--cpu-isa", true),
             ("--memory-budget-bytes", true),
             ("--profile", false),
             ("--profile-report", true),
@@ -170,6 +171,24 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     if threads.is_some() && (backend != Backend::Cpu || options.has("--inference-profile")) {
         return Err("--threads requires --backend cpu without --inference-profile".into());
+    }
+    let cpu_isa = match options.value("--cpu-isa") {
+        None => None,
+        Some(_) if backend != Backend::Cpu || options.has("--inference-profile") => {
+            return Err("--cpu-isa requires --backend cpu without --inference-profile".into());
+        }
+        Some("avx2") => Some(CpuIsa::Avx2),
+        Some("avx512") => Some(CpuIsa::Avx512),
+        Some("neon") => Some(CpuIsa::Neon),
+        Some("scalar") => Some(CpuIsa::Scalar),
+        Some(_) => return Err("--cpu-isa expects scalar, avx2, avx512 or neon".into()),
+    };
+    if let Some(isa) = cpu_isa {
+        if isa.effective() != isa {
+            return Err(format!(
+                "--cpu-isa {isa:?} unavailable in this build or on this host"
+            ));
+        }
     }
     let profile_report = options.value("--profile-report").map(PathBuf::from);
     if profile_report.as_ref().is_some_and(|path| path.exists()) {
@@ -357,6 +376,18 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    // Resolve and validate the model before selecting the requested ISA.
+    // Configure it before creating any optional projection/attention kernels.
+    let resolve_cpu = || -> Result<CpuScalar, String> {
+        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?;
+        Ok(match cpu_isa {
+            Some(isa) => CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                ..cpu.config()
+            }),
+            None => cpu,
+        })
+    };
     let avx2_q4 = options.has("--q4-activation-q8-avx2");
     let vnni_q4 = options.has("--q4-activation-q8");
     if avx2_q4 && vnni_q4 {
@@ -394,7 +425,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 "--integer-activations requires GGML Q8_0, Q4_K, Q5_K or Q6_K projections".into(),
             );
         }
-        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?
+        let cpu = resolve_cpu()?
             .with_integer_activations()
             .map_err(|e| e.to_string())?;
         eprintln!("warning: experimental integer activations change logits and require separate quality validation");
@@ -427,7 +458,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if !found {
             return Err(format!("{mode} requires Q4_0 projections"));
         }
-        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?;
+        let cpu = resolve_cpu()?;
         let cpu = if avx2_q4 {
             cpu.with_avx2_q8_activations()
         } else {
@@ -436,6 +467,8 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         eprintln!("warning: experimental Q8 activations change logits. Uncalibrated Qwen3 GGML Q4 × Q8 failed the PIQA quality gates.");
         Some(cpu)
+    } else if cpu_isa.is_some() {
+        Some(resolve_cpu()?)
     } else {
         None
     };
@@ -461,7 +494,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
         let cpu = match dynamic {
             Some(cpu) => cpu,
-            None => crate::backend::resolve_cpu(&reader, manifest, None, threads)?,
+            None => resolve_cpu()?,
         };
         let cpu = cpu.with_online_attention().map_err(|e| e.to_string())?;
         eprintln!("warning: experimental online attention changes rounding and may change logits");
@@ -508,7 +541,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
         let cpu = match dynamic {
             Some(cpu) => cpu,
-            None => crate::backend::resolve_cpu(&reader, manifest, None, threads)?,
+            None => resolve_cpu()?,
         };
         if native_bf16 {
             let cpu = cpu.with_bf16_prefill().map_err(|e| e.to_string())?;

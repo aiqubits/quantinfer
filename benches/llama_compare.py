@@ -4,6 +4,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import runpy
 import statistics
 import subprocess
@@ -79,6 +80,20 @@ def verified_vnni(directory, revision, model_sha, dtype):
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'],
                 imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
+
+
+def require_avx2_backend(cpu):
+    if cpu.get('requested_isa') != 'Avx2' or cpu.get('effective_isa') != 'Avx2':
+        raise ValueError('AVX2 comparison requires requested and effective Avx2 dispatch')
+
+
+def verify_avx2_reference(info):
+    # The pinned GGML backend reports compiled CPU features. Host CPUID
+    # alone cannot tell whether the reference was built with -march=native.
+    enabled = set(re.findall(r'\b([A-Z0-9_]+)\s*=\s*1\b', info))
+    if (not {'AVX2', 'FMA', 'F16C', 'BMI2'} <= enabled
+            or any(key.startswith(('AVX512', 'AMX', 'AVX_VNNI')) for key in enabled)):
+        raise ValueError(f'expected an AVX2 llama.cpp CPU build, got {info!r}')
 
 
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False,
@@ -258,6 +273,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
                        '--max-new-tokens', str(count), '--max-sequence-length', str(len(prompt)+count+8),
                        '--kv-cache-dtype', 'f32', '--temperature', '0', '--ignore-eos',
                        '--prefill-chunk-size', '128', '--profile-report', dest.with_suffix('.json')]
+            if args.avx2_only:
+                command.extend(['--cpu-isa', 'avx2'])
             if args.fused_quality:
                 command.append('--bf16-prefill' if args.activation_mode == 'bf16_dot' else '--fused-prefill')
             elif args.vnni_quality:
@@ -275,6 +292,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             report = json.loads(dest.with_suffix('.json').read_text())
             row = report['metrics']
             row['tokens'] = generated_tokens(result.stdout)
+            if args.avx2_only:
+                require_avx2_backend(row['cpu_execution'])
             verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
                             len(prompt), count, online=args.online_attention, require_amx=args.require_amx)
             if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
@@ -369,6 +388,8 @@ def main():
     quality.add_argument('--fused-quality', type=Path, help='paired floating prefill quality evidence')
     parser.add_argument('--compact-prefill', choices=tuple(COMPACT_MODES))
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
+    parser.add_argument('--avx2-only', action='store_true',
+                        help='require AVX2 quality, CPU dispatch and an AVX2 llama.cpp build')
     parser.add_argument('--require-amx', action='store_true',
                         help='require native AMX for every aligned Q4_0 prefill chunk')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
@@ -379,6 +400,9 @@ def main():
         parser.error('compact comparison requires matching --dtype, --compact-prefill and --fused-quality')
     if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
+    if args.avx2_only and (not (args.integer_quality or args.fused_quality)
+                           or args.compact_prefill == 'bf16_dot' or args.require_amx):
+        parser.error('--avx2-only requires an integer or FMA quality pair without AMX')
     args.cli_hash = digest(args.cli)
     pairs = 5 if args.accept else 3
     args.output.mkdir(exist_ok=False)
@@ -401,6 +425,13 @@ def main():
             report['activation'] = verify(args.vnni_quality or args.integer_quality,
                                           report['source_commit'], args.hash, args.dtype)
         report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
+    if args.avx2_only:
+        quality_dir = args.integer_quality or args.fused_quality
+        for name in ('control.json', 'task-quality.json'):
+            require_avx2_backend(json.loads((quality_dir / name).read_text()))
+        info = subprocess.check_output([args.llama, '--cpu-features'], text=True, timeout=30).strip()
+        verify_avx2_reference(info)
+        report.update(avx2_only=True, llama_cpu_features=info)
     args.activation_mode = report['activation']['mode']
     args.online_attention = report['activation'].get('online_attention', False)
     for n, threads, count in workloads(args.max_prompt):

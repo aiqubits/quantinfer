@@ -216,6 +216,87 @@ fn compact_online_profile_requires_both_projection_and_attention_hits() {
     }
 }
 
+#[test]
+fn explicit_cpu_isa_validates_availability_and_profiles_the_selected_backend() {
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("isa.gguf");
+    fixture(&model, false);
+    for (isa, reason) in [("bad", "expects"), ("neon", "unavailable")] {
+        if isa == "neon" && cfg!(target_arch = "aarch64") {
+            continue;
+        }
+        let out = run(
+            &model,
+            &["--backend", "cpu", "--cpu-isa", isa, "--tokens", "1"],
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains("--cpu-isa") && err.contains(reason),
+            "{err}"
+        );
+    }
+    let report = root.path().join("scalar.json");
+    let out = run(
+        &model,
+        &[
+            "--backend",
+            "cpu",
+            "--threads",
+            "1",
+            "--cpu-isa",
+            "scalar",
+            "--tokens",
+            "1",
+            "--profile-report",
+            report.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tokens(&out, "generated_tokens=").len(), 1);
+    let profile: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let cpu = &profile["metrics"]["cpu_execution"];
+    assert_eq!(cpu["requested_isa"], "Scalar");
+    assert_eq!(cpu["effective_isa"], "Scalar");
+    assert_eq!(cpu["requested_threads"], 1);
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn avx2_cpu_isa_applies_before_online_attention_selection() {
+    if !std::arch::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("avx2.gguf");
+    let report = root.path().join("profile.json");
+    fixture_with_attention(&model, false, 64, 16, 128, false);
+    let out = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+        .args(["generate", "--input"])
+        .arg(&model)
+        .args([
+            "--backend",
+            "cpu",
+            "--cpu-isa",
+            "avx2",
+            "--online-attention",
+            "--tokens",
+        ])
+        .arg(["1"; 26].join(","))
+        .args(["--max-new-tokens", "1", "--profile-report"])
+        .arg(&report)
+        .output()
+        .unwrap();
+    assert_eq!(tokens(&out, "generated_tokens=").len(), 1);
+    let profile: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let cpu = &profile["metrics"]["cpu_execution"];
+    assert_eq!(cpu["requested_isa"], "Avx2");
+    assert_eq!(cpu["effective_isa"], "Avx2");
+    assert_eq!(
+        cpu["gqa_online"],
+        serde_json::json!({"kernel":"gqa_online_4x2","isa":"Avx2","query_rows":24})
+    );
+    assert_eq!(cpu["gqa_decode"]["isa"], "Avx2");
+}
+
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
 fn gqa_profile_counts_actual_tiles_and_separates_decode() {

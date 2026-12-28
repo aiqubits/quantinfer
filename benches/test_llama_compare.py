@@ -7,6 +7,23 @@ from llama_compare import LLAMA, METRICS, summarize
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_avx2_pair_rejects_wider_builds_and_projection_only_dispatch(self):
+        from llama_compare import require_avx2_backend, verify_avx2_reference
+        features = 'CPU : AVX = 1 | AVX2 = 1 | FMA = 1 | F16C = 1 | BMI2 = 1 | '
+        verify_avx2_reference(features)
+        for extra in ('AVX512', 'AVX512_VNNI', 'AMX_INT8', 'AVX_VNNI'):
+            with self.assertRaises(ValueError):
+                verify_avx2_reference(features + extra + ' = 1 | ')
+        for missing in ('AVX2', 'FMA', 'F16C', 'BMI2'):
+            with self.assertRaises(ValueError):
+                verify_avx2_reference(features.replace(missing + ' = 1', ''))
+        cpu = dict(requested_isa='Avx2', effective_isa='Avx2')
+        require_avx2_backend(cpu)
+        for key in cpu:
+            for value in ('Avx512', 'Scalar', None):
+                with self.assertRaises(ValueError):
+                    require_avx2_backend({**cpu, key: value})
+
     def test_strict_affine_counts_rows_including_prompt_tail(self):
         from llama_compare import verify_dispatch
         for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:

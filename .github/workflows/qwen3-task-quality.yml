@@ -9,7 +9,7 @@ on:
         options: [standard, extended]
         default: standard
       avx2_only:
-        description: Limit quality to AVX2 for strict calibrated Q4_0, integer pairs or fused F32 pairs
+        description: Use AVX2 for quality and optional paired integer or FMA CPU comparisons
         type: boolean
         default: false
       compact_prefill:
@@ -120,7 +120,7 @@ jobs:
           inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8 ||
           inputs.compare_service || (inputs.compact_prefill == 'bf16_dot' && inputs.avx2_only)) ||
           inputs.require_amx && (!inputs.compare_cpu || !inputs.vnni_imatrix || inputs.compare_service) ||
-          inputs.avx2_only && (inputs.compare_cpu || inputs.compare_service ||
+          inputs.avx2_only && (inputs.compare_service ||
           inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8) ||
           inputs.fused_prefill && (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' ||
           inputs.kv_q8 || inputs.vnni_only || inputs.vnni_imatrix || inputs.compare_service) ||
@@ -392,6 +392,7 @@ jobs:
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: ${{ matrix.dtype }}
+      avx2_only: ${{ inputs.avx2_only }}
       q4_avx2: ${{ inputs.integer_only == 'q4_0' }}
       compact_prefill: ${{ inputs.compact_prefill }}
       require_amx: ${{ inputs.require_amx }}

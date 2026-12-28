@@ -595,6 +595,22 @@ without VNNI cannot satisfy this check. The first uncalibrated Q4 × Q8
 run failed both PIQA accuracy thresholds. See the [quality report](../docs/architecture/qwen3-public-quality.md)
 for results and the separate validation-only calibration command.
 
+### Selecting a CPU dispatch level for local measurements
+
+By default `generate --backend cpu` selects the host ISA. To measure
+AVX2 dispatch even on a wider machine, add `--cpu-isa avx2`. The option
+also accepts `scalar`, `avx512` and `neon`. Unavailable selections and
+combinations with an inference profile are rejected. This sets the CPU
+backend before projection and attention kernels are selected. Individual
+kernels still check extra features such as FMA or VNNI.
+
+For a calibrated GGML Q4_0 model, combine `--cpu-isa avx2` with
+`--q4-activation-q8-avx2 --online-attention` and record a fresh
+`--profile-report`. Verify both `requested_isa` and `effective_isa` in
+`metrics.cpu_execution`, along with Q4 prefill, decode, and the online
+attention kernel. The Q4 option alone only selects the byte products.
+A local dispatch override leaves the reference program and host unchanged.
+
 ### Experimental AVX2 Q4 × Q8
 
 On x86-64 with AVX2, use `generate --backend cpu --q4-activation-q8-avx2`
@@ -609,8 +625,13 @@ To evaluate calibrated Q4_0 and online attention, run
 This first scores a strict control on the same GGUF. Both prefill and
 decode must report exactly the expected `avx2_calls` on the candidate,
 zero VNNI and strict calls, and no AMX tiles. Only Q4 products are forced
-to AVX2. To also constrain the rest of the model to AVX2 in both quality
-runs, replace `-f compare_cpu=true` with `-f avx2_only=true`.
+to AVX2. For a separate comparison on AVX2, add `-f avx2_only=true`
+to the command above. Both quality runs and the profiled QuantInfer
+CLI must report Avx2 for requested and effective dispatch. The reference
+uses a separate AVX2, F16C, BMI2 and FMA build. The driver records
+its compiled features and rejects AVX-512, VNNI or AMX. This option
+also supports integer K and Q8_0 pairs and floating FMA pairs. Omit
+`-f compare_cpu=true` for quality only.
 The existing `integer_only=all` matrix continues to cover K and Q8_0.
 
 ### Calibrated Q4_0 HTTP comparison

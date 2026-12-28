@@ -1537,6 +1537,13 @@ Xeon 8370C 的四种 K×N 为 1024×1024、1024×3072、2048×1024、3072×1024�
 - 本地发布构建 219 项、服务 7 项、基准脚本 114 项、一致性脚本 25 项、Clippy、格式检查、工作流语法和无 SIMD 编译通过。原生 BF16 专项需另验。
 - `9ad50a4` 的[双核短输入](https://github.com/aiqubits/quantinfer/actions/runs/52252494560)和[双核长输入](https://github.com/aiqubits/quantinfer/actions/runs/52252500570) HTTP 验收，质量通过后均因独立物理核不足在预检退出。可用核分别为 `[0, 2]` 和 `[0, 1]`，没有产生服务计时。
 
+### 将 Q4 点积选择与整机 AVX2 对照分开
+
+- 新增 `generate --backend cpu --cpu-isa avx2`。在选择整数、浮点和注意力内核前配置 CPU 后端。默认继续自动检测。不可用的 ISA 或与推理配置文件混用会报错。CLI 单元测试 14 项、集成测试 9 项、无默认特性编译和 Clippy 通过，含 AVX2 在线注意力 4×2 与解码分派。
+- 手动质量配对的 `avx2_only=true` 可以和 `compare_cpu=true` 合用。质量两侧、每个计时及跟踪进程均要求 requested 和 effective 为 Avx2。参考端单独编译 AVX2、FMA、F16C、BMI2，通过固定 llama.cpp 的 `llama_print_system_info` 检查实际 CPU 库。只指定 Q4 字节点积的原协议仍保留。未改变自动触发条件、质量线和速度线。
+- 本地用工作流参数构建 GGML CPU 库，探针确认四项特性命中，旧的 AVX‑512/VNNI 库和六份混合后端原始记录均被拒绝。Q4_0、Q6_K、Q8_0、Q5_K 的四组真实 AVX2 质量报告通过 ISA 复查。115 项基准脚本及工作流语法检查通过。
+- [9ad50a4 的 Q4 点积限定对标](https://github.com/aiqubits/quantinfer/actions/runs/52251994183) 在 EPYC 9V45 上，质量阶段 Avx2，性能阶段 Avx512 后端及 AVX2 Q4 点积。核对含预热的 42 份报告，七组五对的解码吞吐比为 1.728～2.403。双线程 256 输入首字比 1.120，计时离散超限，该组失败。其余六组通过，2048 两组和 4096 的首字比分别为 0.959、0.979、0.848。该结果不计入全后端 AVX2 验收。
+
 ## 分阶段进度
 
 | 优先级与轮次 | 已有实现与剩余证据 |
