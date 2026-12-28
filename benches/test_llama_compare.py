@@ -12,9 +12,12 @@ class ComparisonTests(unittest.TestCase):
         for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
             cpu = {'effective_isa': 'Avx512', key + '_prefill': 129 * 196, key + '_decode': 8 * 196}
             verify_dispatch(cpu, dtype, 'strict', 129, 8)
-            verify_dispatch(dict(effective_isa='Avx2'), dtype, 'strict', 129, 8)
+            verify_dispatch({**cpu, 'effective_isa': 'Avx2'}, dtype, 'strict', 129, 8)
+            verify_dispatch(dict(effective_isa='Scalar'), dtype, 'strict', 129, 8)
+            with self.assertRaises(ValueError):
+                verify_dispatch(dict(effective_isa='Avx2'), dtype, 'strict', 129, 8)
             for change in ({key + '_prefill': 128 * 196}, {key + '_decode': 0},
-                           dict(effective_isa='Avx2')):
+                           dict(effective_isa='Scalar')):
                 with self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, dtype, 'strict', 129, 8)
             with self.assertRaises(ValueError):

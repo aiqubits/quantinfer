@@ -15,14 +15,26 @@ pub type StrictQ5K = StrictAffineK<32>;
 impl<const H: usize> StrictAffineK<H> {
     pub fn for_isa(isa: SimdIsa) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
-        if matches!(H, 0 | 32)
-            && isa == SimdIsa::Avx512
-            && std::arch::is_x86_feature_detected!("avx512f")
-        {
-            return Some(Self {
-                row: x86::row,
-                batch: x86::batch,
-            });
+        if matches!(H, 0 | 32) {
+            match isa {
+                SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
+                    return Some(Self {
+                        row: x86::row,
+                        batch: x86::batch,
+                    })
+                }
+                SimdIsa::Avx2
+                    if std::arch::is_x86_feature_detected!("avx2")
+                        && std::arch::is_x86_feature_detected!("fma")
+                        && std::arch::is_x86_feature_detected!("f16c") =>
+                {
+                    return Some(Self {
+                        row: x86::row256,
+                        batch: x86::batch256,
+                    })
+                }
+                _ => {}
+            }
         }
         let _ = isa;
         None
@@ -49,6 +61,48 @@ mod x86 {
     use super::AffineKPanel;
     use std::arch::x86_64::*;
 
+    // GEMV needs increasing K. Prefill can decode both nibbles of a
+    // byte together. Keep the per-pair scale vectors local to each ISA.
+    macro_rules! visit_codes {
+        ($b:ident, $pair:ident, $g:ident, $high:ident, $ordered:ident, $emit:expr) => {{
+            let masks = [$g, $g + 1].map(|i| _mm_set1_epi8((1u8 << i) as i8));
+            for pass in 0..if $ordered { 2 } else { 1 } {
+                for j in 0..32 {
+                    let low = _mm_loadu_si128($b.low[$pair * 32 + j].as_ptr().cast());
+                    let high = if $high == 32 {
+                        _mm_loadu_si128($b.high[j].as_ptr().cast())
+                    } else {
+                        _mm_setzero_si128()
+                    };
+                    let mut emit = |side: usize| {
+                        let nibble = if side == 0 {
+                            low
+                        } else {
+                            _mm_srli_epi16::<4>(low)
+                        };
+                        let mut codes = _mm_and_si128(nibble, _mm_set1_epi8(15));
+                        if $high == 32 {
+                            let mask = masks[side];
+                            let bit = _mm_cmpeq_epi8(_mm_and_si128(high, mask), mask);
+                            codes = _mm_or_si128(codes, _mm_and_si128(bit, _mm_set1_epi8(16)));
+                        }
+                        $emit(($g + side) * 32 + j, codes, side);
+                    };
+                    if ORDERED {
+                        emit(pass);
+                    } else {
+                        emit(0);
+                        emit(1);
+                    }
+                }
+            }
+        }};
+    }
+
+    // A scale has at most 11 significand bits (binary16), a
+    // multiplier six and a code five. Both products are exact in
+    // F32, so fmsub performs the same single rounding as subtract.
+    // The subsequent activation product and sum must stay separate.
     #[inline]
     #[target_feature(enable = "avx512f")]
     unsafe fn unpack<const H: usize, const ORDERED: bool>(
@@ -65,51 +119,52 @@ mod x86 {
                     b.params[j].as_ptr().cast(),
                 )))
             };
-            // A scale has at most 11 significand bits (binary16), a
-            // multiplier six and a code five. Both products are exact in
-            // F32, so fmsub performs the same single rounding as subtract.
-            // The subsequent activation product and sum must stay separate.
             for pair in 0..4 {
                 let g = pair * 2;
                 let scales = [g, g + 1].map(|i| _mm512_mul_ps(d, param(i)));
                 let mins = [g, g + 1].map(|i| _mm512_mul_ps(m, param(i + 8)));
-                let masks = [g, g + 1].map(|i| _mm_set1_epi8((1u8 << i) as i8));
-                // GEMV needs ascending K. The prefill scratch, on the
-                // other hand, can consume both nibbles of each byte now.
-                for pass in 0..if ORDERED { 2 } else { 1 } {
-                    for j in 0..32 {
-                        let low = _mm_loadu_si128(b.low[pair * 32 + j].as_ptr().cast());
-                        let high = if H == 32 {
-                            _mm_loadu_si128(b.high[j].as_ptr().cast())
-                        } else {
-                            _mm_setzero_si128()
-                        };
-                        let mut emit = |side: usize| {
-                            let nibble = if side == 0 {
-                                low
-                            } else {
-                                _mm_srli_epi16::<4>(low)
-                            };
-                            let mut codes = _mm_and_si128(nibble, _mm_set1_epi8(15));
-                            if H == 32 {
-                                let mask = masks[side];
-                                let bit = _mm_cmpeq_epi8(_mm_and_si128(high, mask), mask);
-                                codes = _mm_or_si128(codes, _mm_and_si128(bit, _mm_set1_epi8(16)));
-                            }
-                            let q = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(codes));
-                            consume(
-                                (g + side) * 32 + j,
-                                _mm512_fmsub_ps(scales[side], q, mins[side]),
-                            );
-                        };
-                        if ORDERED {
-                            emit(pass);
-                        } else {
-                            emit(0);
-                            emit(1);
-                        }
-                    }
-                }
+                visit_codes!(b, pair, g, H, ORDERED, |i, codes, side: usize| {
+                    let q = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(codes));
+                    consume(i, _mm512_fmsub_ps(scales[side], q, mins[side]));
+                });
+            }
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2,fma,f16c")]
+    unsafe fn unpack256<const H: usize, const ORDERED: bool>(
+        b: &AffineKPanel<H>,
+        mut consume: impl FnMut(usize, [__m256; 2]),
+    ) {
+        // SAFETY: two eight-lane loads cover one field of 16 binary16s.
+        // Each parameter row has 16 bytes and is split in register.
+        unsafe {
+            let read = |p: &[u16; 16]| {
+                [0, 8].map(|i| _mm256_cvtph_ps(_mm_loadu_si128(p[i..].as_ptr().cast())))
+            };
+            let d = read(&b.scale);
+            let m = read(&b.min);
+            let halves = |v: __m128i| {
+                [v, _mm_srli_si128::<8>(v)].map(|x| _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(x)))
+            };
+            let param = |j: usize| halves(_mm_loadu_si128(b.params[j].as_ptr().cast()));
+            let mul = |a: [__m256; 2], b: [__m256; 2]| {
+                [_mm256_mul_ps(a[0], b[0]), _mm256_mul_ps(a[1], b[1])]
+            };
+            for pair in 0..4 {
+                let g = pair * 2;
+                let scales = [g, g + 1].map(|i| mul(d, param(i)));
+                let mins = [g, g + 1].map(|i| mul(m, param(i + 8)));
+                visit_codes!(b, pair, g, H, ORDERED, |i, codes, side: usize| {
+                    let q = halves(codes);
+                    let [d0, d1] = scales[side];
+                    let [m0, m1] = mins[side];
+                    consume(
+                        i,
+                        [_mm256_fmsub_ps(d0, q[0], m0), _mm256_fmsub_ps(d1, q[1], m1)],
+                    );
+                });
             }
         }
     }
@@ -132,95 +187,167 @@ mod x86 {
         }
     }
 
-    #[target_feature(enable = "avx512f")]
-    unsafe fn step<const R: usize, const L: usize, const N: usize, const H: usize>(
-        x: &[[f32; R]; 256],
-        b: &AffineKPanel<H>,
-        out: &mut [[f32; R]; 16],
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub(super) unsafe fn row256<const H: usize>(
+        x: &[[f32; 256]],
+        panels: &[AffineKPanel<H>],
+        out: &mut [f32; 16],
     ) {
-        const {
-            assert!(R == 16 * L && N * L == 16);
-        }
-        let mut decoded = [[0.; 16]; 256];
-        // SAFETY: each of the L contiguous vectors fits a row of R
-        // elements. Each of the N sums belongs to a different output.
+        let mut sum = [_mm256_setzero_ps(); 2];
+        // SAFETY: AVX2, FMA and F16C are enabled, output has exactly sixteen lanes.
         unsafe {
-            unpack::<H, false>(b, |i, v| _mm512_storeu_ps(decoded[i].as_mut_ptr(), v));
-            for (group, dst) in out.as_chunks_mut::<N>().0.iter_mut().enumerate() {
-                let mut sums: [[_; L]; N] = std::array::from_fn(|r| {
-                    std::array::from_fn(|i| _mm512_loadu_ps(dst[r].as_ptr().add(16 * i)))
+            for (a, b) in x.iter().zip(panels) {
+                unpack256::<H, true>(b, |i, v| {
+                    let input = _mm256_set1_ps(a[i]);
+                    for (s, w) in sum.iter_mut().zip(v) {
+                        *s = _mm256_add_ps(*s, _mm256_mul_ps(w, input));
+                    }
                 });
-                for (w, a) in decoded.iter().zip(x) {
-                    let values: [_; L] =
-                        std::array::from_fn(|i| _mm512_loadu_ps(a.as_ptr().add(i * 16)));
-                    for (col, sum) in sums.iter_mut().enumerate() {
-                        let v = _mm512_set1_ps(w[group * N + col]);
-                        for (s, input) in sum.iter_mut().zip(values) {
-                            *s = _mm512_add_ps(*s, _mm512_mul_ps(input, v));
-                        }
-                    }
-                }
-                for (row, acc) in dst.iter_mut().zip(sums) {
-                    for (i, v) in acc.into_iter().enumerate() {
-                        _mm512_storeu_ps(row.as_mut_ptr().add(i * 16), v);
-                    }
-                }
+            }
+            for (dst, s) in out.as_chunks_mut::<8>().0.iter_mut().zip(sum) {
+                _mm256_storeu_ps(dst.as_mut_ptr(), s);
             }
         }
     }
 
-    #[target_feature(enable = "avx512f")]
-    unsafe fn tile<const R: usize, const L: usize, const N: usize, const H: usize>(
-        x: &[f32],
-        w: &[AffineKPanel<H>],
-        y: &mut [f32],
-        k: usize,
-        n: usize,
-    ) {
-        let mut a = [[0.; R]; 256];
-        let stride = k / 256;
-        for index in 0..stride {
-            for (r, src) in x.chunks_exact(k).enumerate() {
-                for (v, val) in a.iter_mut().zip(&src[index * 256..]) {
-                    v[r] = *val;
+    // AVX2 has 16 registers, AVX-512 has 32. Leave half for
+    // activations, broadcasts and temporaries in each specialization.
+    macro_rules! prefill {
+        ($name:ident,$isa:literal,$width:literal,$registers:literal,$unpack:ident,
+         $parts:expr, $load:ident, $store:ident, $set1:ident, $mul:ident, $add:ident) => {
+            #[target_feature(enable = $isa)]
+            unsafe fn $name<const R: usize, const L: usize, const N: usize, const H: usize>(
+                x: &[[f32; R]; 256],
+                b: &AffineKPanel<H>,
+                out: &mut [[f32; R]; 16],
+            ) {
+                const {
+                    assert!(R == $width * L && N * L == $registers && 16 % N == 0);
                 }
-            }
-            for (group, panels) in w.chunks_exact(stride).enumerate() {
-                let col = group * 16;
-                let mut sums = [[0.; R]; 16];
-                // Between K blocks a complete tile can live in the result
-                // in accumulation order. Transpose it just once at the end.
-                // Partial tiles must never store inactive lanes.
-                let full = y.len() / n == R;
-                if index != 0 {
-                    for (r, row) in y.chunks_exact(n).enumerate() {
-                        if full {
-                            sums.as_flattened_mut()[r * 16..][..16]
-                                .copy_from_slice(&row[col..col + 16]);
-                        } else {
-                            for (s, v) in sums.iter_mut().zip(&row[col..]) {
-                                s[r] = *v;
+                let mut decoded = [[0.; 16]; 256];
+                // SAFETY: each of the L contiguous vectors fits a row of R
+                // elements. Each of the N sums belongs to a different output.
+                unsafe {
+                    $unpack::<H, false>(b, |i, v| {
+                        let parts: [_; 16 / $width] = $parts(v);
+                        for (dst, part) in
+                            decoded[i].as_chunks_mut::<$width>().0.iter_mut().zip(parts)
+                        {
+                            $store(dst.as_mut_ptr(), part);
+                        }
+                    });
+                    for (group, dst) in out.as_chunks_mut::<N>().0.iter_mut().enumerate() {
+                        let mut sums: [[_; L]; N] = std::array::from_fn(|r| {
+                            std::array::from_fn(|i| $load(dst[r].as_ptr().add($width * i)))
+                        });
+                        for (w, a) in decoded.iter().zip(x) {
+                            let values: [_; L] =
+                                std::array::from_fn(|i| $load(a.as_ptr().add(i * $width)));
+                            for (col, sum) in sums.iter_mut().enumerate() {
+                                let v = $set1(w[group * N + col]);
+                                for (s, input) in sum.iter_mut().zip(values) {
+                                    *s = $add(*s, $mul(input, v));
+                                }
+                            }
+                        }
+                        for (row, acc) in dst.iter_mut().zip(sums) {
+                            for (i, v) in acc.into_iter().enumerate() {
+                                $store(row.as_mut_ptr().add(i * $width), v);
                             }
                         }
                     }
                 }
-                // SAFETY: AVX-512F enabled. Inactive token lanes are
-                // zero-filled and cannot contribute to active lanes.
-                unsafe {
-                    step::<R, L, N, H>(&a, &panels[index], &mut sums);
-                }
-                for (r, row) in y.chunks_exact_mut(n).enumerate() {
-                    if full && index + 1 < stride {
-                        row[col..col + 16].copy_from_slice(&sums.as_flattened()[r * 16..][..16]);
-                    } else {
-                        for (s, v) in sums.iter().zip(&mut row[col..]) {
-                            *v = s[r];
+            }
+        };
+    }
+
+    prefill!(
+        step,
+        "avx512f",
+        16,
+        16,
+        unpack,
+        |v| [v],
+        _mm512_loadu_ps,
+        _mm512_storeu_ps,
+        _mm512_set1_ps,
+        _mm512_mul_ps,
+        _mm512_add_ps
+    );
+    prefill!(
+        step256,
+        "avx2,fma,f16c",
+        8,
+        8,
+        unpack256,
+        std::convert::identity,
+        _mm256_loadu_ps,
+        _mm256_storeu_ps,
+        _mm256_set1_ps,
+        _mm256_mul_ps,
+        _mm256_add_ps
+    );
+
+    macro_rules! token_tile {
+        ($name:ident, $step:ident, $isa:literal) => {
+            #[target_feature(enable = $isa)]
+            unsafe fn $name<const R: usize, const L: usize, const N: usize, const H: usize>(
+                x: &[f32],
+                w: &[AffineKPanel<H>],
+                y: &mut [f32],
+                k: usize,
+                n: usize,
+            ) {
+                let mut a = [[0.; R]; 256];
+                let stride = k / 256;
+                for index in 0..stride {
+                    for (r, src) in x.chunks_exact(k).enumerate() {
+                        for (v, val) in a.iter_mut().zip(&src[index * 256..]) {
+                            v[r] = *val;
+                        }
+                    }
+                    for (group, panels) in w.chunks_exact(stride).enumerate() {
+                        let col = group * 16;
+                        let mut sums = [[0.; R]; 16];
+                        // Between K blocks a complete tile can live in the result
+                        // in accumulation order. Transpose it just once at the end.
+                        // Partial tiles must never store inactive lanes.
+                        let full = y.len() / n == R;
+                        if index != 0 {
+                            for (r, row) in y.chunks_exact(n).enumerate() {
+                                if full {
+                                    sums.as_flattened_mut()[r * 16..][..16]
+                                        .copy_from_slice(&row[col..col + 16]);
+                                } else {
+                                    for (s, v) in sums.iter_mut().zip(&row[col..]) {
+                                        s[r] = *v;
+                                    }
+                                }
+                            }
+                        }
+                        // SAFETY: Same ISA as the step kernel. Inactive token lanes are
+                        // zero-filled and cannot contribute to active lanes.
+                        unsafe {
+                            $step::<R, L, N, H>(&a, &panels[index], &mut sums);
+                        }
+                        for (r, row) in y.chunks_exact_mut(n).enumerate() {
+                            if full && index + 1 < stride {
+                                row[col..col + 16]
+                                    .copy_from_slice(&sums.as_flattened()[r * 16..][..16]);
+                            } else {
+                                for (s, v) in sums.iter().zip(&mut row[col..]) {
+                                    *v = s[r];
+                                }
+                            }
                         }
                     }
                 }
             }
-        }
+        };
     }
+
+    token_tile!(tile, step, "avx512f");
+    token_tile!(tile256, step256, "avx2,fma,f16c");
 
     #[target_feature(enable = "avx512f")]
     pub(super) unsafe fn batch<const H: usize>(
@@ -247,15 +374,39 @@ mod x86 {
             y = rest;
         }
     }
+
+    #[target_feature(enable = "avx2,fma,f16c")]
+    pub(super) unsafe fn batch256<const H: usize>(
+        mut x: &[f32],
+        w: &[AffineKPanel<H>],
+        mut y: &mut [f32],
+        k: usize,
+        n: usize,
+    ) {
+        while !x.is_empty() {
+            let count = (x.len() / k).min(32);
+            let (src, tail) = x.split_at(count * k);
+            let (dst, rest) = y.split_at_mut(count * n);
+            // SAFETY: all specializations use the same checked AVX2/FMA/F16C
+            // feature set and cover every active row.
+            unsafe {
+                match count {
+                    1..=16 => tile256::<16, 2, 4, H>(src, w, dst, k, n),
+                    _ => tile256::<32, 4, 2, H>(src, w, dst, k, n),
+                }
+            }
+            x = tail;
+            y = rest;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn extreme_scales<const H: usize>() {
-        assert!(StrictAffineK::<H>::for_isa(SimdIsa::Avx2).is_none());
-        let Some(kernel) = StrictAffineK::<H>::for_isa(SimdIsa::Avx512) else {
+    fn extreme_scales<const H: usize>(isa: SimdIsa) {
+        let Some(kernel) = StrictAffineK::<H>::for_isa(isa) else {
             return;
         };
         let bits = [
@@ -304,7 +455,23 @@ mod tests {
 
     #[test]
     fn affine_scale_products_are_exact_for_finite_half_extremes() {
-        extreme_scales::<0>();
-        extreme_scales::<32>();
+        assert!(StrictAffineK::<0>::for_isa(SimdIsa::Neon).is_none());
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            #[cfg(target_arch = "x86_64")]
+            {
+                let available = if isa == SimdIsa::Avx2 {
+                    std::arch::is_x86_feature_detected!("avx2")
+                        && std::arch::is_x86_feature_detected!("fma")
+                        && std::arch::is_x86_feature_detected!("f16c")
+                } else {
+                    std::arch::is_x86_feature_detected!("avx512f")
+                };
+                assert_eq!(StrictAffineK::<0>::for_isa(isa).is_some(), available);
+                assert_eq!(StrictAffineK::<32>::for_isa(isa).is_some(), available);
+            }
+            assert!(StrictAffineK::<1>::for_isa(isa).is_none());
+            extreme_scales::<0>(isa);
+            extreme_scales::<32>(isa);
+        }
     }
 }

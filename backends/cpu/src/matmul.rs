@@ -1562,7 +1562,9 @@ impl CpuScalar {
         rhs: &quantinfer_core::AffineKOutputPanels<H>,
     ) -> Result<Tensor> {
         let kernel = self.strict_affine_kernel::<H>().ok_or_else(|| {
-            KernelError::Unsupported("affine K panels require strict AVX-512".into())
+            KernelError::Unsupported(
+                "affine K panels require strict AVX-512F or AVX2 with FMA and F16C".into(),
+            )
         })?;
         let (rows, k) = self.expect_matrix(lhs, "lhs")?;
         if rhs.shape().dims()[0] != k {

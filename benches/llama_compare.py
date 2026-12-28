@@ -209,7 +209,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         # Count rows, including any partial prefill chunk, in each phase.
         rows = (prompt_length if phase == 'prefill' else output_count) * 196
         for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
-            active_panel = dtype == fmt and mode == 'strict' and isa == 'Avx512'
+            active_panel = dtype == fmt and mode == 'strict' and isa in ('Avx512', 'Avx2')
             if cpu.get(f'{key}_{phase}', 0) != (rows if active_panel else 0):
                 raise ValueError(f'unexpected strict {fmt} panel rows in {phase}')
         if w8_panels:

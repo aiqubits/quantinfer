@@ -651,7 +651,15 @@ fn lut4_streaming_matches_ggml_decode_before_and_after_rotary_permutation() {
 #[test]
 fn strict_affine_panels_match_rotary_output_rows_at_tile_boundaries() {
     use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
-    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        check_strict_affine_panels(CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            ..Default::default()
+        }));
+    }
+}
+
+fn check_strict_affine_panels(cpu: CpuScalar) {
     let k = 512;
     for dtype in [DType::Q4_K, DType::Q5_K] {
         let (supports, count) = if dtype == DType::Q4_K {
@@ -683,12 +691,8 @@ fn strict_affine_panels_match_rotary_output_rows_at_tile_boundaries() {
             );
             assert_eq!(prepared.dtype(), dtype);
             assert_eq!(prepared.shape(), raw.shape());
-            let avx2 = CpuScalar::with_config(CpuRuntimeConfig {
-                isa: CpuIsa::Avx2,
-                ..Default::default()
-            });
             assert!(matches!(
-                load_linear_for_backend(&reader, "weight", &avx2, heads).unwrap(),
+                load_linear_for_backend(&reader, "weight", &CpuScalar::new(), heads).unwrap(),
                 LinearWeight::Q4_KOutputRows(_) | LinearWeight::Q5_KOutputRows(_)
             ));
             if let Ok(integer) = cpu.with_integer_activations() {
@@ -717,7 +721,7 @@ fn strict_affine_panels_match_rotary_output_rows_at_tile_boundaries() {
                 _ => panic!("wrong affine panel format"),
             }
             let check = Tensor::from_f32(vec![2, k], values[..2 * k].to_vec()).unwrap();
-            for fallback in [CpuScalar::new(), avx2] {
+            for fallback in [CpuScalar::new(), cpu] {
                 assert_eq!(
                     prepared.matmul(&fallback, &check).unwrap(),
                     raw.matmul(&fallback, &check).unwrap()

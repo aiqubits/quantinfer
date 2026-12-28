@@ -457,10 +457,12 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     assert_eq!(k_batches, expected_k, "unexpected K activation batches");
     let q4_k_panel_rows = quantinfer::cpu::CpuScalar::q4_k_panel_rows().wrapping_sub(before_q4_k);
     let q5_panel_rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5);
-    for (name, actual) in [("q4_k_ggml", q4_k_panel_rows), ("q5_k_ggml", q5_panel_rows)] {
-        let expected = if variant == name
-            && backend.config().isa.effective() == quantinfer::cpu::CpuIsa::Avx512
-        {
+    use quantinfer::kernel::KernelBackend;
+    for (name, actual, supported) in [
+        ("q4_k_ggml", q4_k_panel_rows, backend.supports_q4_k_panels()),
+        ("q5_k_ggml", q5_panel_rows, backend.supports_q5_k_panels()),
+    ] {
+        let expected = if variant == name && supported {
             batches.iter().sum::<usize>() as u64 * 28 * 7
         } else {
             0
