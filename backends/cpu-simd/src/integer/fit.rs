@@ -72,7 +72,7 @@ pub(super) fn batch(rows: &[[f32; 256]]) -> Option<Vec<AffineQ8K>> {
 /// Accumulate scale corrections while the rounded values are still in
 /// registers. Pack only the final pass. Each code is in [-127, 127].
 #[target_feature(enable = "avx2")]
-pub(super) fn halves(row: &[f32; 256], mut base: f32, factors: [i16; 16]) -> AffineQ8K {
+pub(super) fn halves(row: &[f32; 256], mut base: f32, factors: [i16; 16]) -> ([i8; 256], f32) {
     let mut bytes = [0; 256];
     for pass in 0..2 {
         let mut numerator = _mm256_setzero_ps();
@@ -98,7 +98,7 @@ pub(super) fn halves(row: &[f32; 256], mut base: f32, factors: [i16; 16]) -> Aff
         let norm = unsafe { std::mem::transmute::<__m256i, [i32; 8]>(denominator) };
         base = AffineQ8K::refit_scale(base, lanes(numerator), norm);
     }
-    AffineQ8K::pack_grouped(bytes, base, factors)
+    (bytes, base)
 }
 
 #[cfg(test)]

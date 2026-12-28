@@ -101,8 +101,8 @@ mod avx2;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-// Keep the original 5184 bytes per panel. Sixteen signed inputs times
-// the largest local factor fit in i16. Each 16-value half has its own factor.
+// Keep the original 5184 bytes per panel. The encoder checks each scaled
+// 16-value correction before storing it in a signed word.
 // Before Q6 bias correction 256 * 127 * 63 * 128 * 8 still fits in i32.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(64))]
@@ -231,7 +231,7 @@ fn affine<const LOCAL: bool, const SPLIT: bool>(
                 let factors = unsafe { _mm512_load_si512(x[r].sums[8 + g].as_ptr().cast()) };
                 dots[r] = if !SPLIT {
                     // A u6 broadcast leaves the high word zero. Its low
-                    // word holds the full product, at most 16 * 63.
+                    // word holds the full product, at most 32 * 63.
                     let scale = _mm512_mullo_epi16(factors, _mm512_set1_epi32(sc.into()));
                     let both = _mm512_add_epi32(dot[r], partial[r]);
                     _mm512_add_epi32(dots[r], _mm512_mullo_epi32(both, scale))
