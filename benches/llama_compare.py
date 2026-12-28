@@ -10,8 +10,8 @@ import statistics
 import subprocess
 
 from paired_quality import INTEGER_DTYPES, compare
-from workload import (cpu_counters, digest, generated_tokens, grouped_gqa_rows, host_report, physical_cpus,
-                      steal_fraction)
+from workload import (cpu_counters, digest, generated_tokens, gqa_dispatch, grouped_gqa_rows, host_report,
+                      physical_cpus, steal_fraction)
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("qwen3-workload.py")))
 METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
@@ -267,6 +267,15 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError(f'unexpected Q4 projections in {phase}')
 
 
+def verify_attention(cpu, prompt_length, decoded, threads, *, online):
+    # The CLI uses 128-row chunks and F32 KV for every comparison. In
+    # particular a short prompt still uses AVX2 on an AVX-512 host.
+    expected = gqa_dispatch(cpu.get('effective_isa'), prompt_length, 128, decoded, threads, online=online)
+    observed = {k: v for k, v in cpu.items() if k.startswith('gqa_') or k == 'grouped_gqa_rows'}
+    if observed != expected:
+        raise ValueError(f'incomplete Qwen3 GQA dispatch: {observed}, expected {expected}')
+
+
 def measure(args, name, prompt, threads, count, label, *, trace=False):
     dest = args.output / label
     with dest.with_suffix('.log').open('w') as log:
@@ -304,6 +313,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             row['tokens'] = generated_tokens(result.stdout)
             if args.avx2_only:
                 require_avx2_backend(row['cpu_execution'])
+            verify_attention(row['cpu_execution'], len(prompt), count, threads, online=args.online_attention)
             verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
                             len(prompt), count, online=args.online_attention, require_amx=args.require_amx,
                             require_avx512=args.require_avx512)

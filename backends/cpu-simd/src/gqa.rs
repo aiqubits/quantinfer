@@ -336,8 +336,8 @@ mod x86 {
                             &mut scores[k..k + 1],
                         );
                     }
-                    let denominators = softmax(scores);
-                    weighted_sum(&values[..end], offset, scores, denominators, out);
+                    normalize(scores);
+                    weighted_sum(&values[..end], offset, scores, out);
                 }
             }
         }
@@ -368,24 +368,55 @@ mod x86 {
         }
     }
 
-    // Keep exp, max, and denominator in the reference order. Never include a
-    // masked key, even if its score is infinite or NaN.
-    fn softmax(scores: &mut [[f32; LANES]]) -> [f32; LANES] {
-        std::array::from_fn(|lane| {
-            let count = scores.len() - (ROWS - 1 - lane / 2);
-            let visible = &mut scores[..count];
-            let maximum = visible
-                .iter()
-                .map(|row| row[lane])
-                .fold(f32::NEG_INFINITY, f32::max);
-            visible
-                .iter_mut()
-                .map(|row| {
-                    row[lane] = (row[lane] - maximum).exp();
-                    row[lane]
-                })
-                .sum()
-        })
+    // Keep scalar exp separate from vector operations to avoid spilling
+    // live vector accumulators across every libm call.
+    #[inline(never)]
+    fn exponentiate(values: &mut [f32]) {
+        for v in values {
+            *v = v.exp();
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn normalize(scores: &mut [[f32; LANES]]) {
+        // One tile holds two heads for each of four causal positions.
+        // Keep every visible lane's exp and denominator in key order.
+        debug_assert!(scores.len() >= ROWS);
+        let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
+        let mut peaks = _mm256_set1_ps(f32::NEG_INFINITY);
+        for row in visible.iter() {
+            // MAXPS returns its second operand on NaN, so each lane
+            // keeps its non-NaN running maximum like f32::max.
+            peaks = _mm256_max_ps(load(row), peaks);
+        }
+        let mut maximum = [0.; LANES];
+        store(&mut maximum, peaks);
+        for (i, row) in tail.iter().enumerate() {
+            for j in (i + 1) * 2..LANES {
+                maximum[j] = maximum[j].max(row[j]);
+            }
+        }
+        let peak = load(&maximum);
+        for row in visible.iter_mut() {
+            store(row, _mm256_sub_ps(load(row), peak));
+        }
+        exponentiate(visible.as_flattened_mut());
+        let mut totals = _mm256_setzero_ps();
+        for row in visible {
+            totals = _mm256_add_ps(totals, load(row));
+        }
+        let mut denominator = [0.; LANES];
+        store(&mut denominator, totals);
+        for (i, row) in tail.iter_mut().enumerate() {
+            for j in (i + 1) * 2..LANES {
+                row[j] = (row[j] - maximum[j]).exp();
+                denominator[j] += row[j];
+            }
+        }
+        let denom = load(&denominator);
+        for score in scores {
+            store(score, _mm256_div_ps(load(score), denom));
+        }
     }
 
     #[target_feature(enable = "avx2")]
@@ -393,14 +424,10 @@ mod x86 {
         values: &[[T; STRIDE]],
         offset: usize,
         scores: &[[f32; LANES]],
-        denominators: [f32; LANES],
         out: &mut [[f32; Q]],
     ) {
         let mut sums = [[_mm256_setzero_ps(); DIM / LANES]; LANES];
-        let denom = load(&denominators);
-        for (k, (row, score)) in values.iter().zip(scores).enumerate() {
-            let mut weights = [0.0; LANES];
-            store(&mut weights, _mm256_div_ps(load(score), denom));
+        for (k, (row, weights)) in values.iter().zip(scores).enumerate() {
             let mut decoded = [0.; DIM];
             let cols = T::head(row, offset, &mut decoded).as_chunks::<LANES>().0;
             // Mask the future values as well as the scores. Multiplication by
@@ -426,6 +453,56 @@ mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    pub(super) fn check_causal_softmax<const WIDTH: usize>(
+        normalize: impl Fn(&mut [[f32; WIDTH]]),
+    ) {
+        let rows = WIDTH / 2;
+        for n in [rows, rows + 1, 26, 31, 128, 2048, 4099] {
+            let mut scores = vec![[f32::NAN; WIDTH]; n];
+            for lane in 0..WIDTH {
+                let count = n - (rows - 1) + lane / 2;
+                for (i, row) in scores[..count].iter_mut().enumerate() {
+                    row[lane] = match i % 11 {
+                        0 => -0.,
+                        1 => 0.,
+                        2 => -106.,
+                        3 => f32::NEG_INFINITY,
+                        4 => -90.,
+                        _ => ((i * 13 + lane) % 89) as f32 / 21. - 2.,
+                    };
+                }
+            }
+            let original = scores.clone();
+            normalize(&mut scores);
+            for lane in 0..WIDTH {
+                let count = n - (rows - 1) + lane / 2;
+                let visible = &original[..count];
+                let max = visible
+                    .iter()
+                    .map(|r| r[lane])
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let denom = visible.iter().map(|r| (r[lane] - max).exp()).sum::<f32>();
+                for (row, expected) in scores.iter().zip(visible) {
+                    assert_eq!(
+                        row[lane].to_bits(),
+                        ((expected[lane] - max).exp() / denom).to_bits()
+                    );
+                }
+                assert!(scores[count..].iter().all(|r| r[lane].is_nan()));
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_softmax_preserves_visible_order_and_excludes_future_scores() {
+        if std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 is available and each tile contains at least four rows.
+            check_causal_softmax::<LANES>(|scores| unsafe { x86::normalize(scores) });
+        }
+    }
 
     #[test]
     #[cfg(target_arch = "x86_64")]

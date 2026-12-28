@@ -30,6 +30,38 @@ def grouped_gqa_rows(prompt, decoded, workers):
     return 28 * max(0, last - first + 1)
 
 
+def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=False):
+    """Derive the Qwen3-0.6B CLI's complete SIMD query tiles and decode calls."""
+    if isa not in ('Avx2', 'Avx512') or min(prompt, chunk, decoded, workers) < 1:
+        raise ValueError('expected an x86 SIMD workload with positive dimensions')
+    if storage not in ('f32', 'f16', 'q8_0') or (online and storage != 'f32'):
+        raise ValueError('unsupported attention storage')
+    dispatch = {}
+    narrow = wide = streamed = 0
+    for start in range(0, prompt, chunk):
+        n = min(chunk, prompt - start)
+        if online:
+            streamed += n // 8 * 8
+        elif isa == 'Avx512' and ((storage == 'f32' and n == 128)
+                                  or (storage != 'f32' and n >= 32 and n % 8 == 0)):
+            wide += n
+        else:
+            narrow += n // 4 * 4
+    if narrow:
+        dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow * 28)
+    if wide:
+        dispatch['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=wide * 28)
+    if streamed:
+        kernel = 'gqa_online_4x2' if isa == 'Avx2' else 'gqa_online_8x2'
+        dispatch['gqa_online'] = dict(kernel=kernel, isa=isa, query_rows=streamed * 28)
+    grouped = grouped_gqa_rows(prompt, decoded, workers)
+    if storage == 'f32' and grouped:
+        dispatch['grouped_gqa_rows'] = grouped
+    calls = decoded * 28
+    dispatch['gqa_decode'] = dict(kernel='gqa_1x2', isa=isa, calls=calls, query_rows=calls)
+    return dispatch
+
+
 def digest(path):
     with Path(path).open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()

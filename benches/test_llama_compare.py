@@ -7,6 +7,37 @@ from llama_compare import LLAMA, METRICS, summarize
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_ordered_attention_counts_short_avx2_tiles_and_wide_chunks(self):
+        from llama_compare import verify_attention
+        decode = dict(kernel='gqa_1x2', isa='Avx512', calls=224, query_rows=224)
+        small = dict(kernel='gqa_4x2', isa='Avx2', query_rows=24 * 28)
+        cpu = dict(effective_isa='Avx512', gqa_prefill=small, gqa_decode=decode)
+        verify_attention(cpu, 26, 8, 2, online=False)
+        wide = dict(kernel='gqa_8x2', isa='Avx512', query_rows=128 * 28)
+        mixed = dict(cpu, gqa_prefill_wide=wide)
+        verify_attention(mixed, 154, 8, 1, online=False)
+        for key in ('gqa_prefill', 'gqa_prefill_wide', 'gqa_decode'):
+            broken = copy.deepcopy(mixed)
+            broken[key]['query_rows'] -= 1
+            with self.assertRaises(ValueError):
+                verify_attention(broken, 154, 8, 1, online=False)
+            del broken[key]
+            with self.assertRaises(ValueError):
+                verify_attention(broken, 154, 8, 1, online=False)
+        with self.assertRaises(ValueError):
+            verify_attention(mixed, 154, 8, 1, online=True)
+
+    def test_online_attention_verifies_decode_calls_and_grouped_rows(self):
+        from llama_compare import verify_attention
+        cpu = dict(effective_isa='Avx2', grouped_gqa_rows=224,
+                   gqa_online=dict(kernel='gqa_online_4x2', isa='Avx2', query_rows=2048 * 28),
+                   gqa_decode=dict(kernel='gqa_1x2', isa='Avx2', calls=224, query_rows=224))
+        verify_attention(cpu, 2048, 8, 2, online=True)
+        for change in [dict(grouped_gqa_rows=0), dict(gqa_prefill={}),
+                       dict(gqa_decode=dict(cpu['gqa_decode'], calls=223))]:
+            with self.assertRaises(ValueError):
+                verify_attention(dict(cpu, **change), 2048, 8, 2, online=True)
+
     def test_avx2_pair_rejects_wider_builds_and_projection_only_dispatch(self):
         from llama_compare import require_avx2_backend, verify_avx2_reference
         features = 'CPU : AVX = 1 | AVX2 = 1 | FMA = 1 | F16C = 1 | BMI2 = 1 | '

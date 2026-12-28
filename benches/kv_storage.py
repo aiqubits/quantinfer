@@ -2,7 +2,7 @@
 import math
 import statistics
 
-from workload import grouped_gqa_rows
+from workload import gqa_dispatch
 
 TIMINGS = ('model_load_ms', 'prefill_ms', 'ttft_ms', 'profile_decode_ms')
 THROUGHPUT = 'profile_decode_tokens_per_sec'
@@ -29,31 +29,14 @@ def compare(rows, protocol):
     # Dedicated score buffers leave all complete query tiles available.
     # Derive both sides from the workload, never trust the observed counts.
     common = {k: v for k, v in execution.items() if k not in
-              ('gqa_prefill', 'gqa_prefill_wide', 'gqa_decode', 'grouped_gqa_rows')}
+              ('gqa_prefill', 'gqa_prefill_wide', 'gqa_decode', 'grouped_gqa_rows', 'gqa_online')}
     expected = {kind: dict(common) for kind in rows}
     if execution.get('effective_isa') in ('Avx2', 'Avx512'):
         chunk = protocol['prefill_chunk_tokens']
         length = protocol['long_prompt_tokens']
         for kind, dispatch in expected.items():
-            narrow = wide = 0
-            for start in range(0, length, chunk):
-                n = min(chunk, length - start)
-                full_tile = ((kind == 'f32' and n == 128) or
-                             (kind == compact and n >= 32 and n % 8 == 0))
-                if execution['effective_isa'] == 'Avx512' and full_tile:
-                    wide += n
-                else:
-                    narrow += n // 4 * 4
-            if narrow:
-                dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow * 28)
-            if wide:
-                dispatch['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=wide * 28)
-            grouped = grouped_gqa_rows(length, paired['decode_tokens'], paired['threads'])
-            if kind == 'f32' and grouped:
-                dispatch['grouped_gqa_rows'] = grouped
-            calls = paired['decode_tokens'] * 28
-            dispatch['gqa_decode'] = dict(kernel='gqa_1x2', isa=execution['effective_isa'],
-                                          calls=calls, query_rows=calls)
+            dispatch.update(gqa_dispatch(execution['effective_isa'], length, chunk, paired['decode_tokens'],
+                                         paired['threads'], storage=kind))
     for dtype, samples in rows.items():
         tokens = samples[0]['tokens']
         for sample in samples:

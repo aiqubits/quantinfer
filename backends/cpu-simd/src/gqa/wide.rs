@@ -267,41 +267,10 @@ mod tests {
         if !std::arch::is_x86_feature_detected!("avx512f") {
             return;
         }
-        for n in [8, 9, 31, 128, 2048, 4099] {
-            let mut scores = vec![[f32::NAN; WIDTH]; n];
-            for lane in 0..WIDTH {
-                let count = n - (ROWS - 1) + lane / 2;
-                for (i, row) in scores[..count].iter_mut().enumerate() {
-                    row[lane] = match i % 11 {
-                        0 => -0.,
-                        1 => 0.,
-                        2 => -106.,
-                        3 => f32::NEG_INFINITY,
-                        4 => -90.,
-                        _ => ((i * 13 + lane) % 89) as f32 / 21. - 2.,
-                    };
-                }
-            }
-            let original = scores.clone();
-            // SAFETY: AVX512F is available and every tile has at least eight rows.
-            unsafe { super::x86::normalize(&mut scores) };
-            for lane in 0..WIDTH {
-                let count = n - (ROWS - 1) + lane / 2;
-                let visible = &original[..count];
-                let max = visible
-                    .iter()
-                    .map(|r| r[lane])
-                    .fold(f32::NEG_INFINITY, f32::max);
-                let denom = visible.iter().map(|r| (r[lane] - max).exp()).sum::<f32>();
-                for (row, expected) in scores.iter().zip(visible) {
-                    assert_eq!(
-                        row[lane].to_bits(),
-                        ((expected[lane] - max).exp() / denom).to_bits()
-                    );
-                }
-                assert!(scores[count..].iter().all(|r| r[lane].is_nan()));
-            }
-        }
+        // SAFETY: AVX512F is available and each tile contains at least eight rows.
+        super::super::tests::check_causal_softmax::<WIDTH>(|scores| unsafe {
+            super::x86::normalize(scores)
+        });
     }
 
     #[test]

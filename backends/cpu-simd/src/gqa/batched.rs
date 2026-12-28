@@ -1,7 +1,7 @@
 //! Ordered AVX2 prefill. Each iteration reuses the same key and value
 //! panel across up to eight four-query tiles from one head.
 use super::{
-    x86::{dot, load, store},
+    x86::{dot, load, normalize, store},
     KvElement, DIM, LANES, Q, ROWS,
 };
 use std::arch::x86_64::*;
@@ -112,54 +112,6 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
                 }
             }
         }
-    }
-}
-
-// Keep scalar exp separate from vector operations to avoid spilling
-// live vector accumulators across every libm call.
-#[inline(never)]
-fn exponentiate(values: &mut [f32]) {
-    for v in values {
-        *v = v.exp();
-    }
-}
-
-#[target_feature(enable = "avx2")]
-fn normalize(scores: &mut [[f32; LANES]]) {
-    let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
-    let mut peaks = _mm256_set1_ps(f32::NEG_INFINITY);
-    for row in visible.iter() {
-        // MAXPS returns its second operand on NaN, so each lane
-        // keeps its non-NaN running maximum like f32::max.
-        peaks = _mm256_max_ps(load(row), peaks);
-    }
-    let mut maximum = [0.; LANES];
-    store(&mut maximum, peaks);
-    for (i, row) in tail.iter().enumerate() {
-        for j in (i + 1) * 2..LANES {
-            maximum[j] = maximum[j].max(row[j]);
-        }
-    }
-    let peak = load(&maximum);
-    for row in visible.iter_mut() {
-        store(row, _mm256_sub_ps(load(row), peak));
-    }
-    exponentiate(visible.as_flattened_mut());
-    let mut totals = _mm256_setzero_ps();
-    for row in visible {
-        totals = _mm256_add_ps(totals, load(row));
-    }
-    let mut denominator = [0.; LANES];
-    store(&mut denominator, totals);
-    for (i, row) in tail.iter_mut().enumerate() {
-        for j in (i + 1) * 2..LANES {
-            row[j] = (row[j] - maximum[j]).exp();
-            denominator[j] += row[j];
-        }
-    }
-    let denom = load(&denominator);
-    for score in scores {
-        store(score, _mm256_div_ps(load(score), denom));
     }
 }
 
