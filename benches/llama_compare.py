@@ -102,9 +102,13 @@ def verify_avx512_reference(info):
         raise ValueError(f'expected an AVX-512 llama.cpp CPU build, got {info!r}')
 
 
+def kv_only_prefill(dtype, mode, online):
+    return mode == 'strict' and not online and dtype in ('q4_0', 'q4_k', 'q5_k', 'q6_k')
+
+
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False,
                     require_avx512=False, require_avx2=False,
-                    require_amx=False, pre_grouped_reference=False):
+                    require_amx=False, pre_grouped_reference=False, pre_kv_reference=False):
     avx2_q4 = mode == 'q8_avx2'
     dynamic = mode == 'q8_vnni' or avx2_q4
     integer = mode == 'integer'
@@ -158,13 +162,16 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                 or (mode == 'bf16_dot' and isa != 'Avx512')
                 or cpu.get('compact_projection_bytes') != 2 * 28 * 15 * 1024**2):
             raise ValueError('incomplete compact residency or SIMD dispatch')
+    # Only the last chunk needs the final query, O and gate/up/down.
+    cached = ((prompt_length - 1) // 128 if kv_only_prefill(dtype, mode, online)
+              and not (pre_grouped_reference or pre_kv_reference) else 0)
     paired_rows = narrow_rows = 0
     if mode == 'strict' and dtype.endswith('_k') and isa in ('Avx2', 'Avx512'):
         workers = cpu.get('effective_threads')
         if workers not in (1, 2):
             raise ValueError('missing or invalid worker count for strict K panels')
-        # Only 192 projections process every token. Final O and the
-        # three MLP projections use one row per chunk, never a row tile.
+        # The last 4 projections use at most one row and never a row tile.
+        # Exclude the final query from intermediate 128-row tiles below.
         # A partial 128-token chunk can have only one eligible worker.
         full, tail = divmod(prompt_length, 128)
         span = (tail + workers - 1) // workers
@@ -174,7 +181,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         elif dtype in ('q4_k', 'q5_k'):
             narrow_rows = full * 128 + sum(r for r in active if dtype != 'q5_k' or r != 16)
     for key, rows in [('paired_k_rows', paired_rows), ('avx2_affine_rows', narrow_rows)]:
-        if cpu.get(key + '_prefill', 0) != rows * 192 or cpu.get(key + '_decode', 0) != 0:
+        expected = rows * 192 - 128 * cached if rows else 0
+        if cpu.get(key + '_prefill', 0) != expected or cpu.get(key + '_decode', 0) != 0:
             raise ValueError(f'unexpected strict K projection coverage: {key}')
     k_panel_rows = 0
     if integer and dtype.endswith('_k'):
@@ -237,7 +245,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     w8_panels = integer and dtype == 'q8_0'
     w8_isa = cpu.get('ggml_q8_prefill', {}).get('isa')
     for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
-        expected_calls = steps * 28 * 7
+        skipped = cached if phase == 'prefill' else 0
+        expected_calls = steps * 28 * 7 - 5 * skipped
         # A final prefill chunk below eight rows uses ordered F32 arithmetic.
         eligible = (steps - int(0 < prompt_length % 128 < 8)) * 196 if phase == 'prefill' else 0
         expected_fused = eligible if fused else 0
@@ -259,8 +268,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         strict_k = (mode == 'strict' and dtype in ('q4_k', 'q5_k', 'q6_k')
                     and isa in ('Avx2', 'Avx512') and cpu.get('effective_threads') == 2)
         # Each single-row step groups QKV and gate/up in every layer.
-        # Each other prompt step groups just the final gate/up.
-        k_groups = single_rows * 56 + (steps - single_rows)
+        # A multi-row final chunk groups just the final gate/up.
+        k_groups = single_rows * 56 + (steps - single_rows - skipped)
         if cpu.get(f'{phase}_k_panel_row_groups', 0) != (k_groups if strict_k else 0):
             raise ValueError(f'unexpected strict K row groups in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
@@ -286,7 +295,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         if cpu.get(f'k_input_batches_{phase}', 0) != batches:
             raise ValueError(f'incomplete K input sharing in {phase}')
         # Every decode step retains all 196 projections for one token.
-        rows = (prompt_length if phase == 'prefill' else output_count) * 192 + steps * 4
+        rows = (prompt_length if phase == 'prefill' else output_count) * 192 + steps * 4 - skipped * (128 + 4)
         for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
             active_panel = dtype == fmt and mode == 'strict' and isa in ('Avx512', 'Avx2')
             if cpu.get(f'{key}_{phase}', 0) != (rows if active_panel else 0):
@@ -339,10 +348,11 @@ def verify_tied_head(metrics, decoded):
             raise ValueError(f'incomplete Qwen3 BF16 head dispatch in {phase}: {hit}')
 
 
-def verify_attention(cpu, prompt_length, decoded, threads, *, online):
+def verify_attention(cpu, prompt_length, decoded, threads, *, online, kv_only=False):
     # The CLI uses 128-row chunks and F32 KV for every comparison. In
     # particular a short prompt still uses AVX2 on an AVX-512 host.
-    expected = gqa_dispatch(cpu.get('effective_isa'), prompt_length, 128, decoded, threads, online=online)
+    expected = gqa_dispatch(cpu.get('effective_isa'), prompt_length, 128, decoded, threads,
+                            online=online, kv_only=kv_only)
     observed = {k: v for k, v in cpu.items() if k.startswith('gqa_') or k == 'grouped_gqa_rows'}
     if observed != expected:
         raise ValueError(f'incomplete Qwen3 GQA dispatch: {observed}, expected {expected}')
@@ -366,7 +376,8 @@ def read_sample(dest, run, prompt, threads, count, *, reference=False, trace=Fal
         cpu = row['cpu_execution']
         online = run['activation'].get('online_attention', False)
         verify_tied_head(row, count)
-        verify_attention(cpu, len(prompt), count, threads, online=online)
+        verify_attention(cpu, len(prompt), count, threads, online=online,
+                         kv_only=kv_only_prefill(run['dtype'], run['activation']['mode'], online))
         verify_dispatch(cpu, run['dtype'], run['activation']['mode'], len(prompt), count,
                         online=online, require_amx=run['require_amx'],
                         require_avx512=run.get('require_avx512', False), require_avx2=run.get('avx2_only', False))

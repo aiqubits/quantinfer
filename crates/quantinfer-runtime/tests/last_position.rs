@@ -34,6 +34,10 @@ impl KernelBackend for RecordingCpu {
         }
         CpuScalar::new().matmul(lhs, rhs)
     }
+    fn supports_kv_only_prefill(&self, dtype: quantinfer_core::DType) -> bool {
+        dtype == quantinfer_core::DType::Q4_0
+    }
+
     fn supports_q4_panel_row_selection(&self) -> bool {
         true
     }
@@ -409,11 +413,11 @@ fn q4_last_layer_gathers_after_kv_for_chunks_and_ragged_batches() {
     let reference = model.forward(&prompt, &mut full).unwrap();
     assert_eq!(std::mem::take(&mut *rows.lock().unwrap()), [7; 15]);
     let logits = model.prefill_last(&prompt, &mut chunked, 4).unwrap();
-    // Layer zero and final QKV use every row. Final O, gate, up and down
-    // use one row per request. Only the second chunk needs a vocabulary.
+    // The first chunk needs only layer zero and final KV. The second
+    // needs layer zero, final QKV, four selected projections and logits.
     assert_eq!(
         std::mem::take(&mut *rows.lock().unwrap()),
-        [&[4; 10][..], &[1; 4], &[3; 10], &[1; 5]].concat()
+        [&[4; 9][..], &[3; 10], &[1; 5]].concat()
     );
     assert_eq!(
         logits.as_f32().unwrap(),
@@ -446,6 +450,49 @@ fn q4_last_layer_gathers_after_kv_for_chunks_and_ragged_batches() {
     );
     same_cache(&full, &chunked);
     same_cache(&other_full, &other);
+}
+
+#[test]
+fn q4_intermediate_chunks_preserve_offsets_and_fall_back_for_compact_kv_and_lora() {
+    use quantinfer_runtime::{KvStorage, LoraProjection};
+    let (mut model, rows) = panel_model();
+    let empty = || KvCache::new(2, 32, 1, 16).unwrap();
+    let (mut full, mut partial) = (empty(), empty());
+    for tokens in [&[2, 1, 7][..], &[9, 6], &[8], &[5, 3, 1, 4]] {
+        model.forward(tokens, &mut full).unwrap();
+        rows.lock().unwrap().clear();
+        model.prefill_cache(tokens, &mut partial).unwrap();
+        let expected = if tokens.len() == 1 { 14 } else { 9 };
+        assert_eq!(*rows.lock().unwrap(), vec![tokens.len(); expected]);
+        same_cache(&full, &partial);
+    }
+    assert_eq!(
+        model
+            .forward_last(&[4], &mut full)
+            .unwrap()
+            .as_f32()
+            .unwrap(),
+        model
+            .forward_last(&[4], &mut partial)
+            .unwrap()
+            .as_f32()
+            .unwrap()
+    );
+
+    let check_full_attention = |model: &Qwen3Model<RecordingCpu>, storage| {
+        let mut cache = empty();
+        cache.set_storage(storage).unwrap();
+        rows.lock().unwrap().clear();
+        model.prefill_cache(&[5, 6, 7], &mut cache).unwrap();
+        assert_eq!(*rows.lock().unwrap(), [&[3; 10][..], &[1; 4]].concat());
+    };
+    check_full_attention(&model, KvStorage::F16);
+    model.layers[1].k_proj = LinearWeight::Lora {
+        base: Box::new(model.layers[1].k_proj.clone()),
+        projection: LoraProjection::new(tensor(vec![32, 1], 2), tensor(vec![1, 16], 3), 0.5)
+            .unwrap(),
+    };
+    check_full_attention(&model, KvStorage::F32);
 }
 
 #[test]

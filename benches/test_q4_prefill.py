@@ -1,5 +1,8 @@
 """The prefill goal supplements the full matrix without changing its baseline."""
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -63,6 +66,15 @@ class PrefillTests(unittest.TestCase):
         write(self.path, doc)
         with self.assertRaisesRegex(ValueError, 'TTFT ratio'):
             verify(self.root, CURRENT, REFERENCE)
+        cli = subprocess.run([sys.executable, Path(__file__).with_name('q4_prefill.py'), self.root,
+                              '--current', CURRENT, '--reference', REFERENCE],
+                             text=True, capture_output=True, check=False)
+        self.assertNotEqual(cli.returncode, 0)
+        self.assertIn('TTFT ratio', cli.stderr)
+        failed = json.loads(cli.stdout)
+        self.assertFalse(failed['passed'])
+        self.assertAlmostEqual(failed['ttft_ratio'], 0.8501)
+        self.assertEqual(len(failed['cases']), 5)
 
     def gguf_fixture(self, *, ordered=False, narrow=False):
         doc = read(self.path)
@@ -86,9 +98,11 @@ class PrefillTests(unittest.TestCase):
                 if raw['label'].startswith('current-') and len(case['tokens']) == 2048:
                     cpu['grouped_gqa_rows'] = 28 * 8
                 chunks = (len(case['tokens']) + 127) // 128
+                cached = chunks - 1 if raw['label'].startswith('current-') else 0
                 for phase, steps in [('prefill', chunks), ('decode', 8)]:
                     cpu['ggml_q4_' + phase] = dict(isa=isa, output_channels=16,
-                                                   strict_calls=196 * steps, vnni_calls=0)
+                                                   strict_calls=196 * steps - (5 * cached if phase == 'prefill' else 0),
+                                                   vnni_calls=0)
                 path = self.root / case['name'] / raw['report']
                 sample = read(path)
                 sample['metrics']['cpu_execution'] = cpu
@@ -96,7 +110,7 @@ class PrefillTests(unittest.TestCase):
                     cpu.update(requested_isa=isa, effective_isa=isa,
                                matmul_dispatch=[dict(dtype='Q4_0', layout='output_rows', isa=isa,
                                                      kernel='q4_0_output_dot')])
-                    cpu.update(gqa_dispatch(isa, len(case['tokens']), 128, 8, case['threads']))
+                    cpu.update(gqa_dispatch(isa, len(case['tokens']), 128, 8, case['threads'], kv_only=bool(cached)))
                     sample['metrics']['shared_lm_head_bytes'] = 151936 * 1024 * 4
                     cpu['tied_bf16_bytes'] = 151936 * 1024 * 2
                     for phase, count in [('prefill', 1), ('decode', 8)]:

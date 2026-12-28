@@ -909,17 +909,21 @@ fn x86_q6_ggml_profile_counts_selected_rows_including_the_last_chunk() {
             isa != "scalar"
         );
         if paired > 0 {
-            assert_eq!(cpu["paired_k_rows_prefill"], paired * 3);
+            // An intermediate chunk writes only K and V in this one-layer model.
+            assert_eq!(
+                cpu["paired_k_rows_prefill"],
+                paired * if chunk == "128" { 2 } else { 3 }
+            );
         } else {
             assert!(cpu.get("paired_k_rows_prefill").is_none());
         }
         assert!(cpu.get("paired_k_rows_decode").is_none());
         let dual = isa != "scalar" && cpu["effective_threads"] == 2;
         if dual {
-            // Final gate/up in the first chunk, then both groups in a one-token tail.
+            // Only the last chunk needs gate/up. A one-token tail also groups QKV.
             assert_eq!(
                 cpu["prefill_k_panel_row_groups"],
-                if chunk == "128" { 3 } else { 1 }
+                if chunk == "128" { 2 } else { 1 }
             );
         } else {
             assert!(cpu.get("prefill_k_panel_row_groups").is_none());
@@ -929,8 +933,12 @@ fn x86_q6_ggml_profile_counts_selected_rows_including_the_last_chunk() {
         } else {
             assert!(cpu.get("decode_k_panel_row_groups").is_none());
         }
-        let chunks = if chunk == "128" { 2 } else { 1 };
-        for (phase, count) in [("prefill", 129 * 3 + chunks * 4), ("decode", 2 * 7)] {
+        let rows = if chunk == "128" {
+            128 * 2 + 7
+        } else {
+            129 * 3 + 4
+        };
+        for (phase, count) in [("prefill", rows), ("decode", 2 * 7)] {
             let key = format!("q6_panel_rows_{phase}");
             if isa != "scalar" {
                 assert_eq!(cpu[&key], count);

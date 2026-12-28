@@ -250,7 +250,10 @@ def check_counts(before, after, concurrency, mode="strict", *, prompt_length, on
         raise ValueError(f"expected {heads} shared vocabulary projections {delta}")
     forwards = chunks * REQUESTS + batchable - sequences + batches
     panels = {"strict": "q4_strict_calls_total", "q8_vnni": "q4_vnni_calls_total", "q8_avx2": "q4_avx2_calls_total"}
-    if mode not in panels or any(delta.get(field) != (forwards * 28 * 7 if key == mode else 0)
+    calls = forwards * 28 * 7
+    if mode == "strict":
+        calls -= 5 * REQUESTS * ((prompt_length - 1) // 128)
+    if mode not in panels or any(delta.get(field) != (calls if key == mode else 0)
                                  for key, field in panels.items()):
         raise ValueError(f"unexpected Q4 activation dispatch for {forwards} forwards {delta}")
     if (delta["requests_total"] != REQUESTS or delta["requests_finished_total"] != REQUESTS

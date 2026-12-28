@@ -91,11 +91,13 @@ def check_dispatch(case, mode, decode_tokens=8):
             # binary must report grouped rows in the eligible window.
             n = len(case['case']['tokens'])
             narrow = mode == 'ordered-exp' and cpu['effective_isa'] == 'Avx2'
+            reference = row['label'].startswith('reference-')
             verify_dispatch(cpu, 'q4_0', 'strict', n, decode_tokens, require_avx2=narrow,
                             require_avx512=mode in ORDERED_MODES and not narrow,
-                            pre_grouped_reference=mode == 'ggml' and row['label'].startswith('reference-'))
+                            pre_grouped_reference=mode == 'ggml' and reference, pre_kv_reference=reference)
             if mode in ORDERED_MODES:
-                verify_attention(cpu, n, decode_tokens, case['case']['threads'], online=False)
+                verify_attention(cpu, n, decode_tokens, case['case']['threads'], online=False,
+                                 kv_only=not reference)
             continue
         current = row['label'].startswith('current-')
         if current or mode in ('gqa', 'decode', 'gemv', 'head'):
@@ -205,6 +207,14 @@ def check_exp_scan(directory, host, entry):
     return digest(scan)
 
 
+class TtftGateFailure(ValueError):
+    """A fully replayed pair missed its target. Preserve its measured ratios."""
+
+    def __init__(self, report):
+        self.report = report
+        super().__init__(f"2K TTFT ratio {report['ttft_ratio']} exceeds {report['maximum_ratio']}")
+
+
 def verify(directory, current, reference, mode='q4'):
     check_mode(mode, reference)
     path = directory / 'summary.json'
@@ -241,10 +251,12 @@ def verify(directory, current, reference, mode='q4'):
             decode_gate(row, mode)
         return {**report, 'mode': mode, 'base': reference, 'candidate': current,
                 'minimum_target_ratio': 1.20 if mode == 'decode' else 1.15, 'passed': True}
-    require(ratio <= MAX_TTFT_RATIO, f'2K TTFT ratio {ratio} exceeds {MAX_TTFT_RATIO}')
-    return {**report, 'mode': mode, 'base': reference, 'candidate': current, 'ttft_ratio': ratio,
-            'maximum_ratio': MAX_TTFT_RATIO, 'probe_sha256': {p.name: digest(p) for p in probes},
-            'passed': True}
+    result = {**report, 'mode': mode, 'base': reference, 'candidate': current, 'ttft_ratio': ratio,
+              'maximum_ratio': MAX_TTFT_RATIO, 'probe_sha256': {p.name: digest(p) for p in probes},
+              'passed': ratio <= MAX_TTFT_RATIO}
+    if not result['passed']:
+        raise TtftGateFailure(result)
+    return result
 
 
 if __name__ == '__main__':
@@ -259,4 +271,9 @@ if __name__ == '__main__':
         check_mode(args.mode, args.reference)
         require(args.mode in ('decode', 'gemv', 'head'), 'expected a decode workload')
         steady_pair(args.directory, *args.steady_clis)
-    print(json.dumps(verify(args.directory, args.current, args.reference, args.mode), indent=2, allow_nan=False))
+    try:
+        result = verify(args.directory, args.current, args.reference, args.mode)
+    except TtftGateFailure as failure:
+        print(json.dumps(failure.report, indent=2, allow_nan=False))
+        raise SystemExit(str(failure)) from failure
+    print(json.dumps(result, indent=2, allow_nan=False))

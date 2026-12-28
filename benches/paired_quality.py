@@ -79,11 +79,17 @@ def compare(control, candidate, *, kv_q8=False):
     if avx2_q4:
         calls = control.get('strict_q4_panel_calls')
         tokens = control['actual'].get('predicted_perplexity_tokens')
-        if (control['effective_isa'] not in ('Avx2', 'Avx512') or type(calls) is not int or calls % 196
-                or type(tokens) is not int or tokens <= 0 or calls < 196 * math.ceil(tokens / 128)
+        chunks = control.get('context_cache_chunks')
+        if (type(chunks) is not int or chunks < 0 or type(calls) is not int
+                or type(candidate.get('context_cache_chunks')) is not int
+                or candidate['context_cache_chunks'] != chunks):
+            raise ValueError('inconsistent Q4_0 cache-only chunks')
+        full_calls = calls + 5 * chunks
+        if (control['effective_isa'] not in ('Avx2', 'Avx512') or full_calls % 196
+                or type(tokens) is not int or tokens <= 0 or full_calls < 196 * (math.ceil(tokens / 128) + chunks)
                 or candidate['actual'].get('predicted_perplexity_tokens') != tokens):
             raise ValueError('incomplete Q4_0 AVX2 quality control')
-        for row, strict, avx2 in ((control, calls, 0), (candidate, 0, calls)):
+        for row, strict, avx2 in ((control, calls, 0), (candidate, 0, full_calls)):
             for field, expected in [('strict_q4_panel_calls', strict), ('avx2_q4_panel_calls', avx2),
                                     ('vnni_q4_panel_calls', 0), ('amx_panels', 0)]:
                 if type(row.get(field)) is not int or row[field] != expected:

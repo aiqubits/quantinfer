@@ -339,6 +339,19 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_kv_only_prefill(&self, dtype: quantinfer_core::DType) -> bool {
+        use quantinfer_core::DType;
+        !self.online
+            && match dtype {
+                DType::Q4_0 => self.supports_q4_panel_row_selection(),
+                DType::Q4_K | DType::Q5_K | DType::Q6_K => {
+                    self.supports_k_panel_row_selection(dtype)
+                }
+                _ => false,
+            }
+    }
+
+    #[cfg(feature = "simd")]
     fn matmul_q4_panels(
         &self,
         lhs: &Tensor,

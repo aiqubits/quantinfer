@@ -303,20 +303,39 @@ fn scored_batches(reference: &Value) -> Vec<usize> {
     rows
 }
 
-// Each of the seven projections per layer has an eligible K dimension.
-// Only task contexts use prefill_last. Perplexity and choice continuations
-// consume every logit and keep the complete final layer.
-fn strict_k_projection_rows(reference: &Value, batches: &[usize]) -> u64 {
-    let discarded = reference["tasks"]
+// Only a task context calls prefill_last. Earlier 128-row chunks skip
+// final Q, O and MLP. The last chunk keeps Q but uses one row for O/MLP.
+// Perplexity and continuation forwards consume every logit.
+fn context_cache_chunks(reference: &Value) -> u64 {
+    reference["tasks"]
         .as_array()
         .unwrap()
         .iter()
         .map(|task| {
-            let rows = task["context_tokens"].as_array().unwrap().len();
-            rows - rows.div_ceil(128)
+            task["context_tokens"]
+                .as_array()
+                .unwrap()
+                .len()
+                .saturating_sub(1)
+                / 128
+        })
+        .sum::<usize>() as u64
+}
+
+fn strict_k_projection_rows(reference: &Value, batches: &[usize]) -> u64 {
+    let extra = reference["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| {
+            task["context_tokens"]
+                .as_array()
+                .unwrap()
+                .len()
+                .saturating_sub(1)
         })
         .sum::<usize>();
-    (batches.iter().sum::<usize>() * 196 - discarded * 4) as u64
+    (batches.iter().sum::<usize>() * 196 - extra * 4) as u64 - context_cache_chunks(reference) * 128
 }
 
 // Count real rows in actual forwards, excluding panel padding and decode.
@@ -351,11 +370,12 @@ fn scored_batch_counts_keep_short_tails_and_skip_empty_continuations() {
         scored_batches(&reference),
         [128, 128, 128, 128, 3, 2, 128, 8, 7]
     );
-    // Five full 128-token spans plus 20 other rows. Only the contexts
-    // (259 and 128) discard 256 and 127 final-layer rows respectively.
+    // Two intermediate chunks drop 128 Q rows each, and the contexts
+    // discard all but one O and MLP row each.
+    assert_eq!(context_cache_chunks(&reference), 2);
     assert_eq!(
         strict_k_projection_rows(&reference, &scored_batches(&reference)),
-        660 * 196 - (256 + 127) * 4
+        660 * 196 - (258 + 127) * 4 - 256
     );
 }
 
@@ -536,6 +556,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     // Quality is scored without AMX. Native AMX is verified separately against VNNI.
     assert_eq!(amx_panels, 0);
     let projection_calls = batches.len() as u64 * 28 * 7;
+    let cache_chunks = context_cache_chunks(&reference);
     assert_eq!(
         avx2_calls,
         if variant == "q4_0_integer" {
@@ -561,7 +582,11 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     ) {
         assert_eq!(
             strict_calls + avx2_calls + vnni_calls,
-            projection_calls,
+            if variant == "q4_ggml" {
+                projection_calls - 5 * cache_chunks
+            } else {
+                projection_calls
+            },
             "incomplete Q4_0 panel coverage"
         );
     }
@@ -685,7 +710,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
         "integer_projection_calls":integer_calls,"k_input_batches":k_batches,"k_panel_rows":k_panel_rows,
         "compact_projection_calls":compact_calls,"native_bf16_calls":native_calls,
-        "eligible_prefill_projections":eligible,
+        "eligible_prefill_projections":eligible, "context_cache_chunks":cache_chunks,
         "fused_float_calls":fused_calls,"strict_q4_panel_calls":strict_calls,
         "avx2_q4_panel_calls":avx2_calls,"vnni_q4_panel_calls":vnni_calls,"amx_panels":amx_panels,
         "online_attention":online,"online_query_rows":online_rows,

@@ -62,7 +62,8 @@ def report_for(profile):
                             generated_tokens_total=32, batched_forward_steps_total=steps,
                             batched_sequences_total=steps * REQUESTS, online_gqa_rows_total=0,
                             tied_head_calls_total=REQUESTS * (COUNT - steps) + steps,
-                            paged_gqa_rows_total=0, q4_strict_calls_total=forwards * 196,
+                            paged_gqa_rows_total=0,
+                            q4_strict_calls_total=forwards * 196 - (prefill - 1) * REQUESTS * 5,
                             q4_vnni_calls_total=0, q4_avx2_calls_total=0)
             report["cases"].append(dict(prompt=prompt[:], concurrency=concurrency,
                                         samples=paired, gate=assess(paired)))
@@ -324,6 +325,12 @@ class ServiceComparison(unittest.TestCase):
                          q4_avx2_calls_total=0, q4_strict_calls_total=0, q4_vnni_calls_total=forwards * 196)
             before = dict.fromkeys(after, 0)
             self.assertEqual(check_counts(before, after, concurrency, "q8_vnni", prompt_length=length), after)
+            strict = dict(after, q4_vnni_calls_total=0,
+                          q4_strict_calls_total=196 * forwards - 5 * 4 * (length // 128 - 1))
+            self.assertEqual(check_counts(before, strict, concurrency, prompt_length=length), strict)
+            with self.assertRaises(ValueError):
+                check_counts(before, dict(strict, q4_strict_calls_total=196 * forwards),
+                             concurrency, prompt_length=length)
             for change in [dict(tied_head_calls_total=forwards),
                            dict(tied_head_calls_total=31 - sequences + batches),
                            dict(q4_vnni_calls_total=196 * forwards - 1),

@@ -6,7 +6,9 @@ use crate::batch::{last_hidden_rows, DenseAttention, DenseBatchLimits};
 use crate::calibration::{ProjectionObserver, ProjectionTrace};
 use crate::linear::{add, LinearWeight};
 use crate::operators::timed;
-use crate::{DecodeBatchItem, KvCache, LoraAdapter, LoraProjection, Result, RuntimeError};
+use crate::{
+    DecodeBatchItem, KvCache, KvStorage, LoraAdapter, LoraProjection, Result, RuntimeError,
+};
 
 enum HiddenOutput<'a> {
     All,
@@ -127,15 +129,9 @@ impl Qwen3LayerWeights {
         }
     }
 
-    fn can_select_rows<B: KernelBackend>(&self, backend: &B) -> bool {
+    fn same_panel_type(&self, weights: &[&LinearWeight]) -> bool {
         let dtype = self.o_proj.dtype();
-        let panels = [
-            &self.o_proj,
-            &self.gate_proj,
-            &self.up_proj,
-            &self.down_proj,
-        ];
-        if !panels.iter().all(|w| {
+        weights.iter().all(|w| {
             matches!(
                 w,
                 LinearWeight::PanelsQ4_0(_)
@@ -143,13 +139,57 @@ impl Qwen3LayerWeights {
                     | LinearWeight::PanelsQ5_K(_)
                     | LinearWeight::PanelsQ6_K(_)
             ) && w.dtype() == dtype
-        }) {
+        })
+    }
+
+    fn can_select_rows<B: KernelBackend>(&self, backend: &B) -> bool {
+        let dtype = self.o_proj.dtype();
+        if !self.same_panel_type(&[
+            &self.o_proj,
+            &self.gate_proj,
+            &self.up_proj,
+            &self.down_proj,
+        ]) {
             return false;
         }
         match dtype {
             DType::Q4_0 => backend.supports_q4_panel_row_selection(),
             _ => backend.supports_k_panel_row_selection(dtype),
         }
+    }
+
+    /// The last layer cannot influence an earlier layer's cache. Without
+    /// requested logits its only observable outputs are the new K and V rows.
+    fn append_final_kv(
+        &self,
+        backend: &impl KernelBackend,
+        config: &Qwen3Config,
+        hidden: &Tensor,
+        tables: &(Vec<f32>, Vec<f32>),
+        layer: usize,
+        cache: &mut KvCache,
+    ) -> Result<()> {
+        let input = timed("input_rms", || {
+            backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)
+        })?;
+        let [key, value] = LinearWeight::project_group(
+            backend,
+            &input,
+            [&self.k_proj, &self.v_proj],
+            "kv_proj",
+            ["k_proj", "v_proj"],
+        )?;
+        let shape = Shape::from(vec![
+            hidden.shape().dims()[0],
+            config.num_key_value_heads,
+            config.effective_head_dim(),
+        ]);
+        let key = key.into_shape(shape.clone())?;
+        let value = value.into_shape(shape)?;
+        let key = timed("k_norm_rope", || {
+            backend.rms_norm_rope(key, &self.k_norm, config.rms_norm_eps, &tables.0, &tables.1)
+        })?;
+        timed("kv_append", || cache.append(layer, &key, &value))
     }
 
     fn forward<B: KernelBackend>(
@@ -465,6 +505,15 @@ impl<B: KernelBackend> Qwen3Model<B> {
                 .layers
                 .last()
                 .is_some_and(|layer| layer.can_select_rows(&self.backend));
+        // Keep mixed/adapted projections, compact cache balancing, observers
+        // and final prompt chunks on their existing complete attention paths.
+        let kv_only = select
+            && matches!(output, HiddenOutput::Cache)
+            && matches!(batch, [item] if item.cache.storage() == KvStorage::F32)
+            && self.layers.last().is_some_and(|layer| {
+                layer.same_panel_type(&[&layer.q_proj, &layer.k_proj, &layer.v_proj])
+                    && self.backend.supports_kv_only_prefill(layer.o_proj.dtype())
+            });
         let mut observer = match output {
             HiddenOutput::Observe(observer) => Some(observer),
             _ => None,
@@ -472,6 +521,20 @@ impl<B: KernelBackend> Qwen3Model<B> {
         self.backend.with_forward_backend(|backend| {
             let mut hidden = backend.embedding(&self.embedding, token_ids)?;
             for (index, layer) in self.layers.iter().enumerate() {
+                if kv_only && index + 1 == self.layers.len() {
+                    if let Some(tables) = &attention.prepared_rope {
+                        layer.append_final_kv(
+                            backend,
+                            &self.config,
+                            &hidden,
+                            tables,
+                            index,
+                            batch[0].cache,
+                        )?;
+                        // HiddenOutput::Cache discards the hidden state.
+                        break;
+                    }
+                }
                 hidden = layer.forward(
                     backend,
                     &self.config,

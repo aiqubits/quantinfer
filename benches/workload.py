@@ -30,27 +30,30 @@ def grouped_gqa_rows(prompt, decoded, workers):
     return 28 * max(0, last - first + 1)
 
 
-def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=False):
+def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=False, kv_only=False):
     """Derive the Qwen3-0.6B CLI's complete SIMD query tiles and decode calls."""
     if isa not in ('Avx2', 'Avx512') or min(prompt, chunk, decoded, workers) < 1:
         raise ValueError('expected an x86 SIMD workload with positive dimensions')
     if storage not in ('f32', 'f16', 'q8_0') or (online and storage != 'f32'):
         raise ValueError('unsupported attention storage')
+    if kv_only and (online or storage != 'f32'):
+        raise ValueError('cache-only final layer requires ordered F32 attention')
     dispatch = {}
     narrow = wide = streamed = 0
     for start in range(0, prompt, chunk):
         n = min(chunk, prompt - start)
+        layers = 27 if kv_only and n > 1 and start + n < prompt else 28
         if online:
             streamed += n // 8 * 8
         elif isa == 'Avx512' and ((storage == 'f32' and n == 128)
                                   or (storage != 'f32' and n >= 32 and n % 8 == 0)):
-            wide += n
+            wide += n * layers
         else:
-            narrow += n // 4 * 4
+            narrow += n // 4 * 4 * layers
     if narrow:
-        dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow * 28)
+        dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow)
     if wide:
-        dispatch['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=wide * 28)
+        dispatch['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=wide)
     if streamed:
         kernel = 'gqa_online_4x2' if isa == 'Avx2' else 'gqa_online_8x2'
         dispatch['gqa_online'] = dict(kernel=kernel, isa=isa, query_rows=streamed * 28)

@@ -345,6 +345,13 @@ pub trait KernelBackend {
         false
     }
 
+    /// Opt into projecting K and V alone for an intermediate prompt chunk
+    /// in the final layer. Both projections and their normalization must be
+    /// bit-identical to full QKV, and omitted work must have no side effects.
+    fn supports_kv_only_prefill(&self, _dtype: quantinfer_core::DType) -> bool {
+        false
+    }
+
     fn matmul_q4_panels(
         &self,
         lhs: &Tensor,

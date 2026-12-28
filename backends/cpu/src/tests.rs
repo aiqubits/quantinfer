@@ -2174,11 +2174,21 @@ mod output_panels {
                 cpu.supports_q4_panel_row_selection(),
                 cpu.supports_q4_panels()
             );
+            use quantinfer_core::DType;
+            assert_eq!(
+                cpu.supports_kv_only_prefill(DType::Q4_0),
+                cpu.supports_q4_panels()
+            );
+            assert!(!cpu.supports_kv_only_prefill(DType::F32));
+            if let Ok(online) = cpu.with_online_attention() {
+                assert!(!online.supports_kv_only_prefill(DType::Q4_0));
+            }
             for dynamic in [cpu.with_q8_activations(), cpu.with_avx2_q8_activations()]
                 .into_iter()
                 .flatten()
             {
                 assert!(!dynamic.supports_q4_panel_row_selection());
+                assert!(!dynamic.supports_kv_only_prefill(DType::Q4_0));
             }
         }
     }

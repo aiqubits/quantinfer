@@ -82,9 +82,9 @@ class ComparisonTests(unittest.TestCase):
         from llama_compare import verify_dispatch
         for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
             cpu = {'effective_isa': 'Avx512', 'effective_threads': 1,
-                   'paired_k_rows_prefill': 128 * 192, key + '_prefill': 129 * 192 + 8, key + '_decode': 8 * 196}
+                   'paired_k_rows_prefill': 128 * 191, key + '_prefill': 128 * 191 + 196, key + '_decode': 8 * 196}
             verify_dispatch(cpu, dtype, 'strict', 129, 8)
-            verify_dispatch(dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0, avx2_affine_rows_prefill=128 * 192), dtype, 'strict', 129, 8)
+            verify_dispatch(dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0, avx2_affine_rows_prefill=128 * 191), dtype, 'strict', 129, 8)
             verify_dispatch(dict(effective_isa='Scalar'), dtype, 'strict', 129, 8)
             with self.assertRaises(ValueError):
                 verify_dispatch(dict(effective_isa='Avx2'), dtype, 'strict', 129, 8)
@@ -259,10 +259,10 @@ class ComparisonTests(unittest.TestCase):
             key = f'{len(prompt)}-{threads}-{count}'
             capacity = len(prompt) + count + 8
             head = dict(isa='Avx2', kernel='tied_bf16_128', calls=1)
-            cpu = VnniEvidenceTests.panels('Avx2', 'strict', ((len(prompt)+127)//128)*196, 196*count)
+            cpu = VnniEvidenceTests.panels('Avx2', 'strict', 196 + (len(prompt)-1)//128 * 191, 196*count)
             cpu.update(requested_threads=threads, effective_threads=threads, tied_bf16_bytes=311164928,
                        tied_bf16_prefill=head, tied_bf16_decode=dict(head, calls=count))
-            cpu.update(gqa_dispatch('Avx2', len(prompt), 128, count, threads, online=False))
+            cpu.update(gqa_dispatch('Avx2', len(prompt), 128, count, threads, kv_only=True))
             for name, samples in case['samples'].items():
                 for i, row in enumerate(samples):
                     raw = dict(row, profile_decode_ms=(count - 1) * 1000 / row['profile_decode_tokens_per_sec'])
@@ -411,6 +411,25 @@ class VnniEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_dispatch({**cpu, **bad}, 'q4_0', 'strict', 26, 8, require_avx2=True)
 
+    def test_strict_cache_only_chunks_require_exact_coverage(self):
+        from llama_compare import verify_dispatch, verify_attention
+        from workload import gqa_dispatch
+        for isa in ('Avx2', 'Avx512'):
+            for tokens, calls in [(128, 196), (129, 387), (256, 387), (2048, 3061)]:
+                cpu = self.panels(isa, 'strict', calls, 8 * 196)
+                cpu.update(gqa_dispatch(isa, tokens, 128, 8, 1, kv_only=True))
+                verify_dispatch(cpu, 'q4_0', 'strict', tokens, 8)
+                verify_attention(cpu, tokens, 8, 1, online=False, kv_only=True)
+                if tokens > 128:
+                    with self.assertRaises(ValueError):
+                        verify_attention(cpu, tokens, 8, 1, online=False)
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(cpu, 'q4_0', 'strict', tokens, 8, pre_kv_reference=True)
+                for delta in [-5, -1, 1, 5]:
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(self.panels(isa, 'strict', calls + delta, 8 * 196),
+                                        'q4_0', 'strict', tokens, 8)
+
     def test_strict_avx2_k_requires_real_panel_rows_and_matching_kernel(self):
         from llama_compare import verify_dispatch
         for dtype, panel in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
@@ -422,12 +441,13 @@ class VnniEvidenceTests(unittest.TestCase):
                            matmul_dispatch=[kernel])
                 if threads == 2:
                     cpu['decode_k_panel_row_groups'] = 8 * 56
-                    cpu['prefill_k_panel_row_groups'] = {26: 1, 129: 57, 141: 2}[tokens]
-                cpu[panel + '_prefill'] = tokens * 196 - 4 * (tokens - (tokens + 127) // 128)
+                    cpu['prefill_k_panel_row_groups'] = {26: 1, 129: 56, 141: 1}[tokens]
+                cached = (tokens - 1) // 128
+                cpu[panel + '_prefill'] = tokens * 192 + 4 - cached * 128
                 cpu[panel + '_decode'] = 8 * 196
                 if dtype != 'q6_k':
                     active = 128 if tokens == 129 or (tokens == 141 and threads == 2) else tokens
-                    cpu['avx2_affine_rows_prefill'] = active * 192
+                    cpu['avx2_affine_rows_prefill'] = active * 192 - cached * 128
                 verify_dispatch(cpu, dtype, 'strict', tokens, 8, require_avx2=True)
                 for bad in (dict(requested_isa='Auto'), dict(effective_isa='Avx512'),
                             dict(matmul_dispatch=[]), dict(matmul_dispatch=[dict(kernel, kernel='k_q8_k_avx2')]),
@@ -442,10 +462,10 @@ class VnniEvidenceTests(unittest.TestCase):
             for workers, tail, q4, q5 in [(1, 16, 16, 0), (2, 15, 8, 8), (2, 26, 26, 26),
                                           (2, 31, 31, 15), (2, 32, 32, 0), (2, 33, 33, 17)]:
                 rows = 128 + (q4 if dtype == 'q4_k' else q5)
-                cpu = dict(effective_isa='Avx2', effective_threads=workers, avx2_affine_rows_prefill=rows * 192,
-                           prefill_k_panel_row_groups=2 if workers == 2 else 0)
+                cpu = dict(effective_isa='Avx2', effective_threads=workers, avx2_affine_rows_prefill=rows * 192 - 128,
+                           prefill_k_panel_row_groups=1 if workers == 2 else 0)
                 cpu['decode_k_panel_row_groups'] = 8 * 56 if workers == 2 else 0
-                cpu[key + '_prefill'] = (128 + tail) * 192 + 8
+                cpu[key + '_prefill'] = 128 * 191 + tail * 192 + 4
                 cpu[key + '_decode'] = 8 * 196
                 verify_dispatch(cpu, dtype, 'strict', 128 + tail, 8)
                 for change in (dict(avx2_affine_rows_prefill=0), dict(avx2_affine_rows_prefill=rows * 192 + 1),
@@ -463,15 +483,15 @@ class VnniEvidenceTests(unittest.TestCase):
             if dtype == 'q6_k':
                 kernel.update(layout='output_panels_16', kernel='q6_k_panel_tokens_16')
             cpu = dict(effective_isa='Avx512', effective_threads=2, matmul_dispatch=[kernel])
-            cpu['paired_k_rows_prefill'] = 128 * 192
-            cpu.update(prefill_k_panel_row_groups=57, decode_k_panel_row_groups=8 * 56)
-            cpu[key + '_prefill'] = 129 * 192 + 8
+            cpu['paired_k_rows_prefill'] = 128 * 191
+            cpu.update(prefill_k_panel_row_groups=56, decode_k_panel_row_groups=8 * 56)
+            cpu[key + '_prefill'] = 128 * 191 + 196
             cpu[key + '_decode'] = 8 * 196
             verify_dispatch(cpu, dtype, 'strict', 129, 8, require_avx512=True)
             for change in (dict(effective_isa='Avx2'), dict(ordered_k_tile_rows_prefill=1),
                            dict(paired_k_rows_prefill=129 * 196), dict(paired_k_rows_decode=1),
                            {key + '_decode': 0}, {key + '_prefill': 129 * 196},
-                           {key + '_prefill': 129 * 192 + 7},
+                           {key + '_prefill': 128 * 191 + 195},
                            dict(matmul_dispatch=[dict(kernel, kernel='q6_k_panel_6x16')])):
                 with self.subTest(dtype=dtype, change=change), self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, dtype, 'strict', 129, 8, require_avx512=True)
@@ -480,10 +500,10 @@ class VnniEvidenceTests(unittest.TestCase):
         from llama_compare import verify_dispatch
         for threads, tail in [(1, 1), (2, 1), (2, 2), (2, 0)]:
             cpu = dict(effective_isa='Avx512', effective_threads=threads,
-                       paired_k_rows_prefill=128 * 192,
-                       q6_panel_rows_prefill=(128 + tail) * 192 + (8 if tail else 4),
+                       paired_k_rows_prefill=128 * (191 if tail else 192),
+                       q6_panel_rows_prefill=(128 + tail) * 192 + 4 - (128 if tail else 0),
                        q6_panel_rows_decode=8 * 196, decode_k_panel_row_groups=8 * 56 if threads == 2 else 0,
-                       prefill_k_panel_row_groups={0: 1, 1: 57, 2: 2}[tail] if threads == 2 else 0)
+                       prefill_k_panel_row_groups={0: 1, 1: 56, 2: 1}[tail] if threads == 2 else 0)
             verify_dispatch(cpu, 'q6_k', 'strict', 128 + tail, 8)
             for key in ('prefill_k_panel_row_groups', 'decode_k_panel_row_groups'):
                 for wrong in [0, cpu[key] + 1]:
@@ -496,10 +516,10 @@ class VnniEvidenceTests(unittest.TestCase):
         for workers, tail, active in [(1, 7, 0), (1, 8, 8), (2, 8, 0), (2, 14, 0),
                                       (2, 15, 8), (2, 16, 16), (2, 26, 26), (2, 0, 0)]:
             cpu = dict(effective_isa='Avx512', effective_threads=workers,
-                       paired_k_rows_prefill=(128 + active) * 192,
-                       prefill_k_panel_row_groups=(2 if tail else 1) if workers == 2 else 0,
+                       paired_k_rows_prefill=(128 + active) * 192 - (128 if tail else 0),
+                       prefill_k_panel_row_groups=1 if workers == 2 else 0,
                        decode_k_panel_row_groups=8 * 56 if workers == 2 else 0,
-                       q6_panel_rows_prefill=(128 + tail) * 192 + (8 if tail else 4), q6_panel_rows_decode=8 * 196)
+                       q6_panel_rows_prefill=(128 + tail) * 192 + 4 - (128 if tail else 0), q6_panel_rows_decode=8 * 196)
             verify_dispatch(cpu, 'q6_k', 'strict', 128 + tail, 8)
             for change in (dict(paired_k_rows_prefill=0), dict(effective_threads=3),
                            dict(effective_isa='Avx2'), dict(paired_k_rows_decode=1)):
@@ -545,7 +565,7 @@ class VnniEvidenceTests(unittest.TestCase):
         from llama_compare import verify_dispatch
         for mode in ('strict', 'q8_vnni'):
             for isa in ('Avx512', 'Avx2'):
-                cpu = self.panels(isa, mode, 3136, 25088)
+                cpu = self.panels(isa, mode, 3061 if mode == 'strict' else 3136, 25088)
                 with self.assertRaisesRegex(ValueError, 'grouped F32'):
                     verify_dispatch(cpu, 'q4_0', mode, 2048, 128)
                 cpu['grouped_gqa_rows'] = 28 * 128

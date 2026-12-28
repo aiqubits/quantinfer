@@ -21,11 +21,18 @@ class QualityPair(unittest.TestCase):
 
     def test_q4_avx2_needs_calibration_and_complete_disjoint_coverage(self):
         from llama_compare import verified_integer, verified_vnni
-        control = dict(self.control, strict_q4_panel_calls=392, avx2_q4_panel_calls=0,
+        control = dict(self.control, context_cache_chunks=0, strict_q4_panel_calls=392, avx2_q4_panel_calls=0,
                        vnni_q4_panel_calls=0, amx_panels=0,
                        actual=dict(self.control['actual'], predicted_perplexity_tokens=256))
         candidate = dict(control, variant='q4_0_integer', strict_q4_panel_calls=0, avx2_q4_panel_calls=392)
         compare(control, candidate)
+        long_control = dict(control, context_cache_chunks=2, strict_q4_panel_calls=4*196 - 10)
+        long_candidate = dict(candidate, context_cache_chunks=2, avx2_q4_panel_calls=4*196)
+        compare(long_control, long_candidate)
+        for change in [dict(context_cache_chunks=1), dict(context_cache_chunks=True),
+                       dict(avx2_q4_panel_calls=4*196 - 10)]:
+            with self.assertRaises(ValueError):
+                compare(long_control, {**long_candidate, **change})
         for field in ('strict_q4_panel_calls', 'avx2_q4_panel_calls', 'vnni_q4_panel_calls', 'amx_panels'):
             with self.assertRaises(ValueError):
                 compare(control, dict(candidate, **{field: 1}))
