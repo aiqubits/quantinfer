@@ -112,8 +112,22 @@ mod x86 {
         }
     }
 
+    // A 32-row lookahead covers the same half of the next 8 KiB block.
+    pub(super) const PREFETCH_ROWS: usize = 32;
+
     #[target_feature(enable = "avx2")]
     pub(super) fn run256(x: &[f32], panels: &[u16], y: &mut [f32]) {
+        // Streaming heads read two cache lines per half-row. Avoid
+        // software prefetches on small worker slices or shallow panels.
+        if panels.len() >= 32 * 1024 * 1024 && x.len() >= 128 {
+            stream256::<PREFETCH_ROWS>(x, panels, y);
+        } else {
+            stream256::<0>(x, panels, y);
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn stream256<const AHEAD: usize>(x: &[f32], panels: &[u16], y: &mut [f32]) {
         for (dst, panel) in y
             .as_chunks_mut::<TIED_PANEL>()
             .0
@@ -124,17 +138,26 @@ mod x86 {
             // Store and resume partial sums without changing the K order.
             const BLOCK: usize = 32;
             dst.fill(0.);
-            for (xs, rows) in x
-                .chunks(BLOCK)
-                .zip(panel.as_chunks::<TIED_PANEL>().0.chunks(BLOCK))
-            {
+            let weights = panel.as_chunks::<TIED_PANEL>().0;
+            for (block, (xs, rows)) in x.chunks(BLOCK).zip(weights.chunks(BLOCK)).enumerate() {
                 for (half, dst) in dst.as_chunks_mut::<64>().0.iter_mut().enumerate() {
                     let mut sum = [_mm256_setzero_ps(); 8];
                     for (s, old) in sum.iter_mut().zip(dst.as_chunks::<8>().0) {
                         // SAFETY: old holds exactly one initialized vector.
                         *s = unsafe { _mm256_loadu_ps(old.as_ptr()) };
                     }
-                    for (&a, row) in xs.iter().zip(rows) {
+                    for (k, (&a, row)) in xs.iter().zip(rows).enumerate() {
+                        if AHEAD != 0 {
+                            if let Some(next) = weights.get(block * BLOCK + k + AHEAD) {
+                                // SAFETY: the selected future row is inside this panel.
+                                // Each half contains two complete 32-word spans.
+                                unsafe {
+                                    let ptr = next.as_ptr().add(half * 64);
+                                    _mm_prefetch::<_MM_HINT_T0>(ptr.cast());
+                                    _mm_prefetch::<_MM_HINT_T0>(ptr.add(32).cast());
+                                }
+                            }
+                        }
                         let a = _mm256_set1_ps(a);
                         for (i, s) in sum.iter_mut().enumerate() {
                             // SAFETY: each half has exactly eight 8-lane vectors.
@@ -164,17 +187,19 @@ fn tied_head_resumes_ordered_sums_on_block_edges_and_multiple_panels() {
         };
         check_head(kernel, isa);
         #[cfg(target_arch = "x86_64")]
-        if isa == SimdIsa::Avx512 {
-            // Exercise the large-matrix kernel with small test allocations.
-            // The constructor above verified AVX-512F on this machine.
-            check_head(TiedHead(x86::stream512), isa);
+        // The constructor verified the ISA. Exercise large-worker kernels
+        // on small allocations, including a partial final prefetch block.
+        match isa {
+            SimdIsa::Avx512 => check_head(TiedHead(x86::stream512), isa),
+            SimdIsa::Avx2 => check_head(TiedHead(x86::stream256::<{ x86::PREFETCH_ROWS }>), isa),
+            _ => unreachable!(),
         }
     }
 }
 
 #[cfg(test)]
 fn check_head(kernel: TiedHead, isa: SimdIsa) {
-    for k in [1, 31, 32, 33, 64, 97, 1024] {
+    for k in [1, 31, 32, 33, 64, 97, 127, 128, 129, 1024] {
         let x: Vec<_> = (0..k)
             .map(|i| ((i * 47 % 109) as f32 - 54.) / 51.)
             .collect();
