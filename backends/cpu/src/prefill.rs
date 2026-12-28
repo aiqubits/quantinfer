@@ -305,7 +305,11 @@ fn gqa_prefill_suffix_respects_stack_bounds_causality_and_phase_counters() {
             workspace_reuse: true,
         });
         for (start, count, tiles, expected) in [
-            (7, 8, 0, 0),
+            (0, 2, 0, 2),
+            (0, 7, 0, 7),
+            (0, 8, 0, 8),
+            (0, 15, 0, 15),
+            (7, 8, 0, 8),
             (8, 8, 0, 8),
             (0, 26, 24, 26),
             (256, 8, 4, 8),

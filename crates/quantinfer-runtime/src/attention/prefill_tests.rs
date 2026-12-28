@@ -95,6 +95,28 @@ fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
 }
 
 #[test]
+fn short_f32_prefill_matches_scalar_without_allocating_score_workspace() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    for count in 2..16 {
+        let q = tensor(count, 16, 13 + count as u32);
+        for start in [0, 15 - count] {
+            let mut kv = cache(start + count + 1, KvStorage::F32);
+            let expected = run(&q, &mut kv.clone(), start, &backend(CpuIsa::Scalar, true));
+            for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+                if isa.effective() != isa {
+                    continue;
+                }
+                let actual = run(&q, &mut kv, start, &backend(isa, true));
+                equal_bits(&expected, &actual);
+                assert_eq!(kv.workspace_allocated_bytes(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn gqa_prefill_rejects_missing_or_overflowing_causal_ranges() {
     let mut kv = cache(260, KvStorage::F32);
     let query = tensor(8, 16, 13);
