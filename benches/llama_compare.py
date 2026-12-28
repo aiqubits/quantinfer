@@ -102,8 +102,9 @@ def verify_avx512_reference(info):
         raise ValueError(f'expected an AVX-512 llama.cpp CPU build, got {info!r}')
 
 
-def kv_only_prefill(dtype, mode, online):
-    return mode == 'strict' and not online and dtype in ('q4_0', 'q4_k', 'q5_k', 'q6_k')
+def kv_only_prefill(dtype, mode, online, workers):
+    resident = dtype in ('q4_0', 'q4_k', 'q5_k', 'q6_k') or (dtype == 'f32' and workers in (1, 2))
+    return mode == 'strict' and not online and resident
 
 
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False,
@@ -163,8 +164,9 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                 or cpu.get('compact_projection_bytes') != 2 * 28 * 15 * 1024**2):
             raise ValueError('incomplete compact residency or SIMD dispatch')
     # Only the last chunk needs the final query, O and gate/up/down.
-    cached = ((prompt_length - 1) // 128 if kv_only_prefill(dtype, mode, online)
-              and not (pre_grouped_reference or pre_kv_reference) else 0)
+    ordered_rows = (kv_only_prefill(dtype, mode, online, cpu.get('effective_threads'))
+                    and not (pre_grouped_reference or pre_kv_reference))
+    cached = (prompt_length - 1) // 128 if ordered_rows else 0
     paired_rows = narrow_rows = 0
     if mode == 'strict' and dtype.endswith('_k') and isa in ('Avx2', 'Avx512'):
         workers = cpu.get('effective_threads')
@@ -276,9 +278,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':
             # Short F32 tails below eight rows retain ordered arithmetic.
-            # Only a single row uses the decode kernel.
-            tiles = eligible
-            gemv = single_rows * 196
+            # Each intermediate chunk skips five projections. A multi-row
+            # final chunk sends just its last O and MLP inputs through GEMV.
+            tail = (prompt_length - 1) % 128 + 1
+            selected = 4 if ordered_rows and phase == 'prefill' and tail > 1 else 0
+            tiles = eligible - 5 * skipped - (selected if tail >= 8 else 0)
+            gemv = single_rows * 196 + selected
             if (isa not in ('Avx512', 'Avx2') or cpu.get(f'{phase}_float_tile_calls', 0) != tiles
                     or cpu.get(f'{phase}_row_gemv_calls', 0) != gemv):
                 raise ValueError(f'unexpected F32 projection coverage in {phase}')
@@ -377,7 +382,7 @@ def read_sample(dest, run, prompt, threads, count, *, reference=False, trace=Fal
         online = run['activation'].get('online_attention', False)
         verify_tied_head(row, count)
         verify_attention(cpu, len(prompt), count, threads, online=online,
-                         kv_only=kv_only_prefill(run['dtype'], run['activation']['mode'], online))
+                         kv_only=kv_only_prefill(run['dtype'], run['activation']['mode'], online, threads))
         verify_dispatch(cpu, run['dtype'], run['activation']['mode'], len(prompt), count,
                         online=online, require_amx=run['require_amx'],
                         require_avx512=run.get('require_avx512', False), require_avx2=run.get('avx2_only', False))

@@ -134,7 +134,8 @@ impl Qwen3LayerWeights {
         weights.iter().all(|w| {
             matches!(
                 w,
-                LinearWeight::PanelsQ4_0(_)
+                LinearWeight::PanelsF32 { .. }
+                    | LinearWeight::PanelsQ4_0(_)
                     | LinearWeight::PanelsQ4_K(_)
                     | LinearWeight::PanelsQ5_K(_)
                     | LinearWeight::PanelsQ6_K(_)
@@ -153,6 +154,7 @@ impl Qwen3LayerWeights {
             return false;
         }
         match dtype {
+            DType::F32 => backend.supports_f32_panel_row_selection(),
             DType::Q4_0 => backend.supports_q4_panel_row_selection(),
             _ => backend.supports_k_panel_row_selection(dtype),
         }

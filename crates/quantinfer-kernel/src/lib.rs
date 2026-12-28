@@ -345,6 +345,12 @@ pub trait KernelBackend {
         false
     }
 
+    /// Select final rows only if resident F32 panels, normalization and
+    /// activation use identical arithmetic at every supported batch size.
+    fn supports_f32_panel_row_selection(&self) -> bool {
+        false
+    }
+
     /// Opt into projecting K and V alone for an intermediate prompt chunk
     /// in the final layer. Both projections and their normalization must be
     /// bit-identical to full QKV, and omitted work must have no side effects.

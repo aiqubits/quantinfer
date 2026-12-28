@@ -339,10 +339,21 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_f32_panel_row_selection(&self) -> bool {
+        // Fused prefill changes rounding at eight rows. Only ordered F32
+        // panels use the same multiply/add sequence as a single row.
+        self.float_prefill == super::config::FloatPrefill::Strict
+            && !self.online
+            && self.float_isa().is_some()
+            && self.effective_threads() <= 2
+    }
+
+    #[cfg(feature = "simd")]
     fn supports_kv_only_prefill(&self, dtype: quantinfer_core::DType) -> bool {
         use quantinfer_core::DType;
         !self.online
             && match dtype {
+                DType::F32 => self.supports_f32_panel_row_selection(),
                 DType::Q4_0 => self.supports_q4_panel_row_selection(),
                 DType::Q4_K | DType::Q5_K | DType::Q6_K => {
                     self.supports_k_panel_row_selection(dtype)

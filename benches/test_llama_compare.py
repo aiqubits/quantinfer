@@ -613,12 +613,25 @@ class VnniEvidenceTests(unittest.TestCase):
             verify_dispatch(self.panels('Avx512', 'strict', 196, 196), 'q4_0', 'strict', 26, 1,
                             require_amx=True)
 
+    def test_ordered_f32_final_gemv_depends_on_tail_width(self):
+        from llama_compare import verify_dispatch
+        for n, panels, tiles, gemv in [(1, 196, 0, 196), (7, 196, 0, 4), (8, 196, 192, 4),
+                                       (128, 196, 192, 4), (129, 387, 191, 196), (135, 387, 191, 4),
+                                       (136, 387, 383, 4), (257, 578, 382, 196)]:
+            cpu = dict(effective_isa='Avx512', effective_threads=2, prefill_f32_panel_calls=panels,
+                       prefill_float_tile_calls=tiles, prefill_row_gemv_calls=gemv,
+                       decode_row_gemv_calls=196, decode_f32_panel_calls=196)
+            verify_dispatch(cpu, 'f32', 'strict', n, 1)
+            for key in ('prefill_f32_panel_calls', 'prefill_float_tile_calls', 'prefill_row_gemv_calls'):
+                with self.assertRaises(ValueError):
+                    verify_dispatch({**cpu, key: cpu[key] + 1}, 'f32', 'strict', n, 1)
+
     def test_float_tiles_cover_every_prefill_chunk_and_skip_decode(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):
             cpu = dict(effective_isa=isa, effective_threads=1, grouped_gqa_rows=3584,
-                       prefill_float_tile_calls=3136, decode_row_gemv_calls=25088,
-                       prefill_f32_panel_calls=3136, decode_f32_panel_calls=25088)
+                       prefill_float_tile_calls=3057, prefill_row_gemv_calls=4, decode_row_gemv_calls=25088,
+                       prefill_f32_panel_calls=3061, decode_f32_panel_calls=25088)
             verify_dispatch(cpu, 'f32', 'strict', 2048, 128)
             for change in [dict(effective_isa='Scalar'), dict(prefill_float_tile_calls=0),
                            dict(prefill_float_tile_calls=3135), dict(decode_float_tile_calls=1),
@@ -633,8 +646,9 @@ class VnniEvidenceTests(unittest.TestCase):
         panel = dict(dtype='F32', layout='output_panels_16', isa='Avx2', kernel='f32_panel_6x16')
         for threads in (1, 2):
             cpu = dict(requested_isa='Avx2', effective_isa='Avx2', effective_threads=threads,
-                       matmul_dispatch=[panel, head], prefill_float_tile_calls=392, decode_row_gemv_calls=1568)
-            cpu.update(prefill_f32_panel_calls=392, decode_f32_panel_calls=1568)
+                       matmul_dispatch=[panel, head], prefill_float_tile_calls=383,
+                       prefill_row_gemv_calls=4, decode_row_gemv_calls=1568)
+            cpu.update(prefill_f32_panel_calls=387, decode_f32_panel_calls=1568)
             verify_dispatch(cpu, 'f32', 'strict', 256, 8, require_avx2=True)
             for change in (dict(matmul_dispatch=[row, head]), dict(matmul_dispatch=[panel, row]),
                            dict(matmul_dispatch=[head]), dict(prefill_fused_float_calls=392),
@@ -652,8 +666,8 @@ class VnniEvidenceTests(unittest.TestCase):
         panel = dict(dtype='F32', layout='output_panels_16', isa='Avx512', kernel='f32_panel_13x32')
         for threads in (1, 2):
             cpu = dict(effective_isa='Avx512', effective_threads=threads, matmul_dispatch=[panel, head],
-                       prefill_float_tile_calls=392, decode_row_gemv_calls=1568,
-                       prefill_f32_panel_calls=392, decode_f32_panel_calls=1568)
+                       prefill_float_tile_calls=383, prefill_row_gemv_calls=4, decode_row_gemv_calls=1568,
+                       prefill_f32_panel_calls=387, decode_f32_panel_calls=1568)
             verify_dispatch(cpu, 'f32', 'strict', 256, 8, require_avx512=True)
             for change in (dict(matmul_dispatch=[dict(panel, kernel='f32_panel_6x16'), head]),
                            dict(matmul_dispatch=[head]), dict(prefill_fused_float_calls=392),
@@ -661,7 +675,8 @@ class VnniEvidenceTests(unittest.TestCase):
                            dict(prefill_f32_panel_calls=391), dict(decode_f32_panel_calls=0)):
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, 'f32', 'strict', 256, 8, require_avx512=True)
-            fused = dict(cpu, prefill_fused_float_calls=392)
+            fused = dict(cpu, prefill_fused_float_calls=392, prefill_float_tile_calls=392,
+                         prefill_row_gemv_calls=0, prefill_f32_panel_calls=392)
             verify_dispatch(fused, 'f32', 'fused', 256, 8)
             del cpu['decode_f32_panel_calls'], fused['prefill_f32_panel_calls']
             with self.assertRaises(ValueError):

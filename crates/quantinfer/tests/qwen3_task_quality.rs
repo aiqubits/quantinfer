@@ -615,7 +615,13 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         && backend.supports_f32_panels(&[1024, 1024]);
     assert_eq!(
         f32_panel_calls,
-        if f32_panels { projection_calls } else { 0 },
+        if !f32_panels {
+            0
+        } else if backend.supports_kv_only_prefill(quantinfer::core::DType::F32) {
+            projection_calls - 5 * cache_chunks
+        } else {
+            projection_calls
+        },
         "unexpected resident F32 projection coverage"
     );
     let expected_fused = if fused { eligible } else { 0 };

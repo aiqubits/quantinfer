@@ -2179,9 +2179,17 @@ mod output_panels {
                 cpu.supports_kv_only_prefill(DType::Q4_0),
                 cpu.supports_q4_panels()
             );
-            assert!(!cpu.supports_kv_only_prefill(DType::F32));
+            assert_eq!(
+                cpu.supports_kv_only_prefill(DType::F32),
+                cpu.supports_f32_panels(&[1024, 1024])
+            );
+            if let Ok(fused) = cpu.with_fused_prefill() {
+                assert!(!fused.supports_f32_panel_row_selection());
+                assert!(!fused.supports_kv_only_prefill(DType::F32));
+            }
             if let Ok(online) = cpu.with_online_attention() {
                 assert!(!online.supports_kv_only_prefill(DType::Q4_0));
+                assert!(!online.supports_f32_panel_row_selection());
             }
             for dynamic in [cpu.with_q8_activations(), cpu.with_avx2_q8_activations()]
                 .into_iter()
