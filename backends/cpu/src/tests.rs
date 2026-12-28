@@ -2638,7 +2638,9 @@ fn integer_dot_matches_independent_block_decode() {
                     offset_error[candidate] += bias * bias;
                 }
             }
-            let use_trial = error[1] < error[0] && offset_error[1] < offset_error[0];
+            // Q4_K keeps the full-range grid. Only Q5_K can switch
+            // to the second grid when it improves both error measures.
+            let use_trial = kind == 1 && error[1] < error[0] && offset_error[1] < offset_error[0];
             chunk.copy_from_slice(&decoded[usize::from(use_trial)]);
         }
         for (i, &actual) in tensor.as_f32().unwrap().iter().enumerate() {
@@ -3488,7 +3490,10 @@ fn integer_tile_probe() {
         let input: Vec<_> = (0..4 * k)
             .map(|i| ((i * 433 % 271) as f32 - 123.) / 17.)
             .collect();
-        let a = quantinfer_backend_cpu_simd::AffineQ8K::quantize_affine(
+        let q4_input =
+            quantinfer_backend_cpu_simd::AffineQ8K::quantize_q4(SimdIsa::Avx2, input.as_chunks().0)
+                .unwrap();
+        let q5_input = quantinfer_backend_cpu_simd::AffineQ8K::quantize_affine(
             SimdIsa::Avx2,
             input.as_chunks().0,
         )
@@ -3538,8 +3543,8 @@ fn integer_tile_probe() {
                 );
             }};
         }
-        measure!(q4, a, local_q4, local_q4_four);
-        measure!(q5, a, local_q5, local_q5_four);
+        measure!(q4, q4_input, local_q4, local_q4_four);
+        measure!(q5, q5_input, local_q5, local_q5_four);
         measure!(q6, q6_input, q6, q6_four);
         measure!(q8, b, q8, q8_four);
     }
@@ -3902,7 +3907,7 @@ fn k_panel_probe() {
                         local_q4_four,
                         matmul_q4_k_output_rows,
                         AffineQ8K,
-                        quantize_affine
+                        quantize_q4
                     );
                     measure!(
                         q5,
