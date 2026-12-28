@@ -292,6 +292,42 @@ class NumaScalingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worker_ticks(42, 2, root)
 
+    def test_worker_scheduler_samples_use_enclosing_window_and_observed_cpus(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from numa_service import worker_activity, worker_ticks
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for tid, cpu in [(43, 5), (44, 7)]:
+                path = root / "42/task" / str(tid)
+                path.mkdir(parents=True)
+                fields = ["S"] + ["0"] * 36
+                fields[11], fields[19], fields[36] = "22", "3", str(cpu)
+                (path / "stat").write_text(f"{tid} (quantinfer-cpu-) " + " ".join(fields))
+                (path / "schedstat").write_text("900000000 600 2")
+            with patch("numa_service.time.monotonic_ns", side_effect=[3, 4, 5, 6]):
+                before = worker_ticks(42, 2, root, sample_scheduler=True)
+            self.assertEqual([v["last_cpu"] for v in before], [5, 7])
+            after = [dict(v, read_begin_ns=999999990, read_end_ns=1000000003, cpu_ticks=97,
+                          runtime_ns=1650000000) for v in before]
+            def measure(a, b):
+                return worker_activity(a, b, [43, 44], 3, 100, cpus=[5, 7])["scheduling"]
+            self.assertEqual(measure(before, after), dict(window_ns=10**9, runtime_ns=1500000000,
+                                                          average_running_workers=1.5))
+            for change in (dict(last_cpu=6), dict(last_cpu=True), dict(read_begin_ns=1),
+                           dict(read_end_ns=1), dict(runtime_ns=900000000), dict(runtime_ns=None),
+                           dict(runtime_ns=2000000000)):
+                with self.assertRaises(ValueError):
+                    measure(before, [dict(after[0], **change), after[1]])
+            for missing in (None, 0):
+                self.assertIsNone(measure([dict(v, runtime_ns=missing) for v in before],
+                                          [dict(v, runtime_ns=missing) for v in after])["average_running_workers"])
+            (path / "schedstat").write_text("123")
+            with self.assertRaisesRegex(ValueError, "schedstat"):
+                worker_ticks(42, 2, root, sample_scheduler=True)
+
     def test_scaling_recomputes_multithread_cpu_cost_from_each_phase(self):
         import json
         from numa_service import scaling_ratios, worker_activity
@@ -300,19 +336,47 @@ class NumaScalingTests(unittest.TestCase):
         for runs, scale in [(solo, 1), (both, 2)]:
             for node, row in runs.items():
                 tids = [100 * scale + node * 2 + i for i in (0, 1)]
-                before = [dict(tid=t, start_ticks=5, cpu_ticks=10) for t in tids]
-                after = [dict(v, cpu_ticks=10 + 30 * scale) for v in before]
-                activity = worker_activity(before, after, tids, row["rounds"], 100)
+                cpus = [node, node + 4]
+                before = [dict(tid=t, start_ticks=5, cpu_ticks=10, last_cpu=c, runtime_ns=1,
+                               read_begin_ns=1, read_end_ns=2) for t, c in zip(tids, cpus)]
+                after = [dict(v, cpu_ticks=10 + 30 * scale, runtime_ns=1 + 300000000 * scale,
+                              read_begin_ns=10**9, read_end_ns=10**9 + 1) for v in before]
+                activity = worker_activity(before, after, tids, row["rounds"], 100, cpus=cpus)
                 row["numa"].update(service_threads=2, allowed_cpus=[node, node + 4],
                                    loaded=dict(cpu_pool_tids=tids), worker_activity=activity)
         concurrent = dict(replicas=both, overlap_seconds=10, aggregate_delivered_tokens_per_second=50)
         result = scaling_ratios(solo, concurrent)
         self.assertEqual(result["per_node"][1]["worker_cpu_seconds_per_token"], 2.)
-        for key in ("seconds_per_delivered_token", "seconds_by_tid"):
+        self.assertEqual(result["per_node"][1]["average_running_workers"], 2.)
+        for key in ("seconds_per_delivered_token", "seconds_by_tid", "scheduling"):
             stale = json.loads(json.dumps(both[0]["numa"]))
             stale["worker_activity"][key] = 0
             with self.assertRaisesRegex(ValueError, "inconsistent"):
                 scaling_ratios(solo, dict(concurrent, replicas={**both, 0: dict(both[0], numa=stale)}))
+        from numa_service import median_ratios, pair_metrics, verify_scaling
+        sample = dict(order=["isolated", "concurrent"], isolated=solo, concurrent=concurrent,
+                      **pair_metrics(solo, concurrent))
+        report = dict(samples=[sample], median_ratios=median_ratios([sample]))
+        verify_scaling(json.loads(json.dumps(report)), 1)
+        stale = json.loads(json.dumps(report))
+        stats = stale["samples"][0]["isolated"]["1"]["numa"]["worker_activity"]
+        stats["after_last_round"][0]["runtime_ns"] -= 1
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            verify_scaling(stale, 1)
+        # Retain older tick-only evidence, without mixing it with new measurements.
+        for runs in [both, solo]:
+            for row in runs.values():
+                activity = row["numa"]["worker_activity"]
+                del activity["scheduling"]
+                for v in activity["after_first_round"] + activity["after_last_round"]:
+                    for key in ["last_cpu", "runtime_ns", "read_begin_ns", "read_end_ns"]:
+                        del v[key]
+            if runs is both:
+                with self.assertRaisesRegex(ValueError, "scheduler coverage"):
+                    scaling_ratios(solo, concurrent)
+        legacy = scaling_ratios(solo, concurrent)
+        self.assertNotIn("average_running_workers", legacy["per_node"][1])
+        self.assertEqual(legacy["per_node"][1]["worker_cpu_seconds_per_token"], 2.)
         del both[0]["numa"]["worker_activity"]
         with self.assertRaisesRegex(ValueError, "missing"):
             scaling_ratios(solo, concurrent)

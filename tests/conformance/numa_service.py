@@ -6,6 +6,7 @@ import os
 import statistics
 from pathlib import Path
 import threading
+import time
 
 
 def linux_indices(spec):
@@ -199,8 +200,8 @@ def delivered_tokens(row):
     return TOKENS_PER_ROUND * rounds
 
 
-def worker_ticks(pid, workers, proc=Path("/proc")):
-    """Read per-thread user + system CPU ticks and the Linux task start time."""
+def worker_ticks(pid, workers, proc=Path("/proc"), *, sample_scheduler=False):
+    """Read Linux task counters after a drained round, bracketing optional scheduler reads."""
     result = []
     for thread in (proc / str(pid) / "task").iterdir():
         try:
@@ -219,13 +220,57 @@ def worker_ticks(pid, workers, proc=Path("/proc")):
         user, system, start = (int(fields[i]) for i in (11, 12, 19))
         if min(user, system, start) < 0:
             raise ValueError("invalid CPU worker ticks")
-        result.append(dict(tid=int(tid), start_ticks=start, cpu_ticks=user + system))
+        row = dict(tid=int(tid), start_ticks=start, cpu_ticks=user + system)
+        if sample_scheduler:
+            # Field 39 records the processor on which the task last executed.
+            if len(fields) < 37:
+                raise ValueError("missing last processor in CPU worker stat")
+            row["last_cpu"] = int(fields[36])
+            row["read_begin_ns"] = time.monotonic_ns()
+            try:
+                sched = (thread / "schedstat").read_text().split()
+            except FileNotFoundError:
+                # CONFIG_SCHEDSTATS can be disabled. Keep the tick measurement.
+                row["runtime_ns"] = None
+            else:
+                if len(sched) != 3 or not all(v.isdecimal() for v in sched):
+                    raise ValueError("invalid CPU worker schedstat")
+                row["runtime_ns"] = int(sched[0])
+            row["read_end_ns"] = time.monotonic_ns()
+        result.append(row)
     if len(result) != workers:
         raise ValueError(f"expected CPU time from {workers} workers, found {len(result)}")
     return sorted(result, key=lambda v: v["tid"])
 
 
-def worker_activity(before, after, tids, rounds, hz):
+def worker_schedule(before, after, cpus):
+    """Estimate pool concurrency from independently bracketed per-thread counters."""
+    readings = before + after
+    if (len(cpus) != len(before) or len(set(cpus)) != len(cpus)
+            or any(type(cpu) is not int or cpu < 0 for cpu in cpus)
+            or any(type(v.get("last_cpu")) is not int or v["last_cpu"] not in cpus for v in readings)):
+        raise ValueError("worker sampled outside service CPUs")
+    if (any(type(v.get(k)) is not int or v[k] < 0 for v in readings
+            for k in ("read_begin_ns", "read_end_ns"))
+            or any(v["read_end_ns"] < v["read_begin_ns"] for v in readings)
+            or max(v["read_end_ns"] for v in before) >= min(v["read_begin_ns"] for v in after)):
+        raise ValueError("invalid worker scheduler measurement window")
+    # Enclose every read. The per-worker intervals can be slightly shorter.
+    span = max(v["read_end_ns"] for v in after) - min(v["read_begin_ns"] for v in before)
+    if (all("runtime_ns" in v and v["runtime_ns"] is None for v in readings)
+            or all(type(v.get("runtime_ns")) is int and v["runtime_ns"] == 0 for v in readings)):
+        return dict(window_ns=span, runtime_ns=None, average_running_workers=None)
+    if (any(type(v.get("runtime_ns")) is not int or v["runtime_ns"] < 0 for v in readings)
+            or any(b["runtime_ns"] <= a["runtime_ns"] for a, b in zip(before, after))):
+        raise ValueError("incomplete or non-increasing CPU worker schedstat")
+    durations = [b["runtime_ns"] - a["runtime_ns"] for a, b in zip(before, after)]
+    if max(durations) > span:
+        raise ValueError("CPU worker runtime exceeds measurement window")
+    runtime = sum(durations)
+    return dict(window_ns=span, runtime_ns=runtime, average_running_workers=runtime / span)
+
+
+def worker_activity(before, after, tids, rounds, hz, *, cpus=None):
     """Exclude the first round, which can create the inference pool lazily."""
     ordered = sorted(tids)
     if (type(hz) is not int or hz <= 0 or type(rounds) is not int or rounds < 2
@@ -240,7 +285,10 @@ def worker_activity(before, after, tids, rounds, hz):
                 or b["cpu_ticks"] <= a["cpu_ticks"]):
             raise ValueError("replaced or inactive CPU worker")
         elapsed.append((b["cpu_ticks"] - a["cpu_ticks"]) / hz)
-    return dict(after_first_round=before, after_last_round=after, ticks_per_second=hz,
+    schedule = {}
+    if cpus is not None:
+        schedule["scheduling"] = worker_schedule(before, after, cpus)
+    return dict(**schedule, after_first_round=before, after_last_round=after, ticks_per_second=hz,
                 seconds_by_tid=[dict(tid=t, seconds=s) for t, s in zip(ordered, elapsed)],
                 seconds_per_delivered_token=sum(elapsed) / (TOKENS_PER_ROUND * (rounds - 1)))
 
@@ -251,8 +299,13 @@ def worker_cost(row):
     tids = numa.get("loaded", {}).get("cpu_pool_tids", [])
     if not stats or len(tids) != numa["service_threads"]:
         raise ValueError("missing worker CPU evidence")
-    actual = worker_activity(stats["after_first_round"], stats["after_last_round"], tids,
-                             row["rounds"], stats["ticks_per_second"])
+    before, after = stats["after_first_round"], stats["after_last_round"]
+    # Older tick-only reports remain replayable. A partial scheduler trace
+    # must not silently turn into a tick-only report.
+    sampled = "scheduling" in stats or any(
+        v.keys() & {"last_cpu", "runtime_ns", "read_begin_ns", "read_end_ns"} for v in before + after)
+    actual = worker_activity(before, after, tids, row["rounds"], stats["ticks_per_second"],
+                             cpus=numa["allowed_cpus"] if sampled else None)
     if stats != actual:
         raise ValueError("inconsistent worker CPU evidence")
     return actual["seconds_per_delivered_token"]
@@ -376,6 +429,12 @@ def scaling_ratios(isolated, concurrent):
         metrics = {"delivered_tokens_per_second": ratio(rate(both), rate(solo))}
         if solo["numa"]["service_threads"] > 1:
             metrics["worker_cpu_seconds_per_token"] = ratio(worker_cost(both), worker_cost(solo))
+            activity = [r["numa"]["worker_activity"].get("scheduling", {}) for r in (solo, both)]
+            avg = [a.get("average_running_workers") for a in activity]
+            if bool(activity[0]) != bool(activity[1]) or (avg[0] is None) != (avg[1] is None):
+                raise ValueError("worker scheduler coverage changed between phases")
+            if avg[0] is not None:
+                metrics["average_running_workers"] = ratio(avg[1], avg[0])
         metrics.update(paired_latency(solo, both))
         first, baseline = imc_rates(solo["numa"], solo["seconds"])
         second, measured = imc_rates(both["numa"], both["seconds"])
@@ -456,8 +515,10 @@ def verify_scaling(report, pairs, *, require_imc=False):
         events, _ = imc_rates(placement, row["seconds"])
         if require_imc and not events:
             raise ValueError("missing requested IMC measurements")
+        schedule = placement.get("worker_activity", {}).get("scheduling", {})
         return (placement["allowed_cpus"], placement["client_cpu"], placement["service_threads"],
-                row["kv_page_tokens"], row["concurrency"], events)
+                row["kv_page_tokens"], row["concurrency"], events,
+                bool(schedule), schedule.get("runtime_ns") is not None)
 
     reference = {node: settings(row) for node, row in samples[0]["isolated"].items()}
     for index, sample in enumerate(samples):

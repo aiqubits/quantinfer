@@ -167,7 +167,7 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
                     elapsed = time.monotonic() - round_start
                     state = wait_finished(base, completed)
                     if workers and not rows:
-                        initial_ticks = numa_service.worker_ticks(process.pid, workers)
+                        initial_ticks = numa_service.worker_ticks(process.pid, workers, sample_scheduler=True)
                     assert state["quantinfer_requests_total"] == completed, state
                     assert state["quantinfer_requests_rejected_total"] == 0, state
                     rows.append({"round": len(rows) + 1, "elapsed_seconds": elapsed, "memory": memory(process), "metrics": state})
@@ -183,8 +183,8 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
                                 loaded=numa_service.snapshot(process.pid, node, cpus, workers=workers))
                 if workers:
                     evidence["worker_activity"] = numa_service.worker_activity(
-                        initial_ticks, numa_service.worker_ticks(process.pid, workers),
-                        evidence["loaded"]["cpu_pool_tids"], len(rows), os.sysconf("SC_CLK_TCK"))
+                        initial_ticks, numa_service.worker_ticks(process.pid, workers, sample_scheduler=True),
+                        evidence["loaded"]["cpu_pool_tids"], len(rows), os.sysconf("SC_CLK_TCK"), cpus=cpus)
         finally:
             (samples / "soak-server.log").write_text(log.read_text())
     warm = statistics.median(row["memory"]["VmRSS"] for row in rows[:5])

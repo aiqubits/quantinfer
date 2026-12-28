@@ -961,8 +961,20 @@ must accumulate CPU time. Each replica's `numa.worker_activity` includes
 both snapshots, the clock tick frequency and the CPU seconds per thread.
 The `worker_cpu_seconds_per_token` scaling ratio uses the sum of these
 seconds divided by the tokens delivered after round one (25 per round).
-This covers pool threads only. It cannot establish which cores ran them or
-how long their execution overlapped.
+For each pool thread, these snapshots also include the last CPU observed
+in Linux task stat field 39. Both samples must belong to the service CPU
+set. They do not trace migrations between samples.
+
+On kernels exposing task `schedstat`, each read records cumulative runtime
+in nanoseconds and the two monotonic timestamps bracketing the read.
+`worker_activity.scheduling.average_running_workers` divides the sum of
+the runtime deltas by the interval enclosing all reads. A value near two
+means the pool consumed about two CPU seconds per wall second. Individual
+task overlap requires a separate scheduler trace.
+When scheduler accounting is unavailable for all workers, this field is
+null and tick-based costs remain available. Replay rejects partial
+counters, inconsistent coverage and out-of-set CPU samples. Older
+tick-only reports remain replayable on their own.
 
 The optional `numa_scaling` report keeps each pair and the medians of
 its ratios. The aggregate rate counts delivered tokens over the entire
@@ -970,7 +982,9 @@ concurrent interval. Efficiency divides that rate by the sum of the
 isolated rates. Check the common overlap divided by the longest interval
 before interpreting efficiency. Per-node ratios compare concurrent with
 isolated throughput and P95/P99 first-token, subsequent-token and total
-latencies. Each node compares the same prefix of completed streams in
+latencies. With scheduler runtime available the per-node
+`average_running_workers` ratio also compares concurrent and isolated
+pool utilization. Each node compares the same prefix of completed streams in
 both phases. Each pair records the count per node in `paired_streams`.
 Throughput still covers the entire timed phase. When IMC measurement is
 enabled, per-node ratios also report socket read and write rates after
