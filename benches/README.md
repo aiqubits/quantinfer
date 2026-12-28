@@ -674,3 +674,35 @@ For standalone AVX2 quality coverage on a wider host, select `avx2_only=true`
 with either `fused_prefill=true` or `integer_only=q6_k` and omit performance
 comparisons. This limits both QuantInfer runs to AVX2. The independent
 reference still uses its own execution settings.
+
+### Independent BF16 vocabulary head on cold file pages
+
+Use two physical cores on one Linux NUMA node and a private, writable
+model file. The script asks Linux to evict only this file before each
+fresh process, then checks the file pages with `mincore`. No system-wide
+cache settings are changed. This does not control storage or hypervisor
+caches.
+
+For the TinyLlama diagnostic, build the CLI with
+`cargo build --release --locked -p quantinfer-cli --features cpu-simd` on
+`a0ee4fb` and the candidate, saving each binary separately. Use
+`TinyLlama/TinyLlama-1.1B-Chat-v1.0` at revision
+`fe8a4ea1ffedaf415f4da2f062534de366a451e6`. Check SHA-256 before conversion.
+
+```sh
+echo '486bedda3a6988332e60d9638a09ca4b260d34ebcf1b19e22cf3b140b63d8fe9  config.json
+6e6001da2106d4757498752a021df6c2bdc332c650aae4bae6b0c004dcf14933  model.safetensors' | sha256sum --check
+cargo run --release --locked -p quantinfer-convert -- --config config.json \
+  --weights model.safetensors --quantize q4_0 --output untied.qif
+GITHUB_SHA=$(git rev-parse HEAD) python3 benches/independent_head.py \
+  --baseline ./baseline --candidate ./candidate --model untied.qif --output cold-run
+```
+
+The script checks one warm-up and five alternating process pairs with
+26 fixed token IDs and eight greedy outputs. It requires matching hashes
+for the profiled file and executables, identical tokens and KV size, and
+a weight estimate reduced exactly by the independent panel size. Each
+candidate must use the panel once in prefill and eight times in decode.
+`comparison.json` retains the samples. Treat timing as diagnostic if
+`summary.stable_cold_samples` is false. Residual pages, CPU steal over
+1% or any measured metric with maximum/minimum over 1.25 disqualify a run.
