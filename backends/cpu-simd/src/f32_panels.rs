@@ -35,7 +35,7 @@ impl F32PanelKernel {
 }
 
 #[cfg(target_arch = "x86_64")]
-mod x86 {
+pub(crate) mod x86 {
     use std::arch::x86_64::*;
 
     const DEPTH: usize = 512;
@@ -90,44 +90,63 @@ mod x86 {
 
     #[target_feature(enable = "avx2,fma")]
     fn batch<const FUSED: bool>(x: &[f32], w: &[[f32; 16]], y: &mut [f32], k: usize, n: usize) {
-        let m = x.len() / k;
-        let full = m / 6 * 6;
         for (index, stripe) in w.chunks_exact(k).enumerate() {
             let col = index * 16;
             for (i, panel) in stripe.as_chunks::<DEPTH>().0.iter().enumerate() {
                 let base = i * DEPTH;
-                for r in (0..full).step_by(6) {
-                    tile::<6, FUSED>(&x[r * k..], &mut y[r * n..], panel, k, n, col, base);
-                }
-                let x = &x[full * k..];
-                let y = &mut y[full * n..];
-                match m - full {
-                    0 => (),
-                    1 => tile::<1, FUSED>(x, y, panel, k, n, col, base),
-                    2 => tile::<2, FUSED>(x, y, panel, k, n, col, base),
-                    3 => tile::<3, FUSED>(x, y, panel, k, n, col, base),
-                    4 => tile::<4, FUSED>(x, y, panel, k, n, col, base),
-                    5 => tile::<5, FUSED>(x, y, panel, k, n, col, base),
-                    _ => unreachable!(),
-                }
+                update::<FUSED, DEPTH>(x, y, panel, k, n, col, base);
             }
+        }
+    }
+
+    /// Accumulate one decoded stripe across the worker's input rows.
+    /// Only the first depth slice initializes the output accumulators.
+    #[target_feature(enable = "avx2,fma")]
+    #[inline]
+    pub(crate) fn update<const FUSED: bool, const D: usize>(
+        x: &[f32],
+        y: &mut [f32],
+        panel: &[[f32; 16]; D],
+        k: usize,
+        n: usize,
+        col: usize,
+        base: usize,
+    ) {
+        assert!(k > 0 && n > 0 && x.len().is_multiple_of(k));
+        let m = x.len() / k;
+        assert_eq!(m.checked_mul(n), Some(y.len()));
+        assert!(col <= n && n - col >= 16 && base <= k && k - base >= D);
+        let full = m / 6 * 6;
+        for r in (0..full).step_by(6) {
+            tile::<6, FUSED, D>(&x[r * k..], &mut y[r * n..], panel, k, n, col, base);
+        }
+        let x = &x[full * k..];
+        let y = &mut y[full * n..];
+        match m - full {
+            0 => (),
+            1 => tile::<1, FUSED, D>(x, y, panel, k, n, col, base),
+            2 => tile::<2, FUSED, D>(x, y, panel, k, n, col, base),
+            3 => tile::<3, FUSED, D>(x, y, panel, k, n, col, base),
+            4 => tile::<4, FUSED, D>(x, y, panel, k, n, col, base),
+            5 => tile::<5, FUSED, D>(x, y, panel, k, n, col, base),
+            _ => unreachable!(),
         }
     }
 
     #[target_feature(enable = "avx2,fma")]
     #[inline]
-    fn tile<const M: usize, const FUSED: bool>(
+    fn tile<const M: usize, const FUSED: bool, const D: usize>(
         x: &[f32],
         y: &mut [f32],
-        panel: &[[f32; 16]; DEPTH],
+        panel: &[[f32; 16]; D],
         k: usize,
         n: usize,
         col: usize,
         base: usize,
     ) {
         let mut sums = [[_mm256_setzero_ps(); 2]; M];
-        // SAFETY: apply passes at least M rows, col + 16 <= n and
-        // base + DEPTH <= k. Both weight loads cover half of one row.
+        // SAFETY: update passes at least M rows, col + 16 <= n and
+        // base + D <= k. Both weight loads cover half of one row.
         unsafe {
             if base != 0 {
                 for (r, pair) in sums.iter_mut().enumerate() {

@@ -1,3 +1,4 @@
+use quantinfer_core::DType;
 use quantinfer_format::{sha256_hex, GgufValue, GgufWriter};
 use quantinfer_tokenizer::{TOKENIZER_CONFIG_METADATA_KEY, TOKENIZER_CONFIG_SHA256_KEY};
 use std::{fs, process::Command};
@@ -14,7 +15,15 @@ fn fixture_with_attention(
     dim: u32,
     bf16: bool,
 ) {
-    write_fixture(path, with_template, context, heads, dim, bf16, None);
+    write_fixture(
+        path,
+        with_template,
+        context,
+        heads,
+        dim,
+        if bf16 { DType::BF16 } else { DType::F32 },
+        None,
+    );
 }
 
 fn write_fixture(
@@ -23,10 +32,10 @@ fn write_fixture(
     context: u32,
     heads: u32,
     dim: u32,
-    bf16: bool,
+    dtype: DType,
     ggml_hidden: Option<usize>,
 ) {
-    let hidden = ggml_hidden.unwrap_or(if bf16 { 64 } else { 8 });
+    let hidden = ggml_hidden.unwrap_or(if dtype == DType::BF16 { 64 } else { 8 });
     let ffn = 2 * hidden;
     let mut writer = GgufWriter::new();
     writer.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
@@ -95,7 +104,12 @@ fn write_fixture(
                 }
             })
             .collect();
-        if bf16 && name.starts_with("blk.") && shape.len() == 2 {
+        let projection = name.starts_with("blk.") && shape.len() == 2;
+        if dtype == DType::Q6_K && projection {
+            let tensor = quantinfer_core::Tensor::from_f32(shape, values).unwrap();
+            let w = quantinfer::quant::quantize_q6_k(&tensor).unwrap();
+            writer.add_q6_k_tensor(name, &w);
+        } else if dtype == DType::BF16 && projection {
             writer.add_bf16_tensor(name, shape, &values).unwrap();
         } else {
             writer.add_f32_tensor(name, shape, &values).unwrap();
@@ -753,7 +767,7 @@ fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_only_on_two_workers() {
     }
     let root = tempfile::tempdir().unwrap();
     let model = root.path().join("stripe.gguf");
-    write_fixture(&model, false, 64, 16, 128, false, Some(1024));
+    write_fixture(&model, false, 64, 16, 128, DType::F32, Some(1024));
     for fused in [false, true] {
         let mut expected = None;
         for workers in ["1", "2"] {
@@ -816,6 +830,69 @@ fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_only_on_two_workers() {
                     assert!(cpu.get(key).is_none());
                 }
             }
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn avx2_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
+    if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("q6.gguf");
+    write_fixture(&model, false, 160, 4, 128, DType::Q6_K, Some(256));
+    let mut expected = None;
+    for (isa, workers) in [("scalar", "1"), ("avx2", "1"), ("avx2", "2")] {
+        let report = root.path().join(format!("{isa}-{workers}.json"));
+        let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+            .args(["generate", "--input"])
+            .arg(&model)
+            .args([
+                "--backend",
+                "cpu",
+                "--cpu-isa",
+                isa,
+                "--threads",
+                workers,
+                "--tokens",
+            ])
+            .arg(["1"; 129].join(","))
+            .args(["--max-new-tokens", "2", "--profile-report"])
+            .arg(&report)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let generated = tokens(&output, "generated_tokens=");
+        assert_eq!(generated.len(), 2);
+        assert_eq!(
+            expected.get_or_insert_with(|| generated.clone()),
+            &generated
+        );
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        let cpu = &profile["metrics"]["cpu_execution"];
+        assert_eq!(
+            cpu["matmul_dispatch"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kernel"] == "q6_k_panel_6x16" && e["layout"] == "output_panels_16"),
+            isa == "avx2"
+        );
+        for (phase, count) in [("prefill", 129 * 7), ("decode", 2 * 7)] {
+            let key = format!("q6_panel_rows_{phase}");
+            if isa == "avx2" {
+                assert_eq!(cpu[&key], count);
+            } else {
+                assert!(cpu.get(&key).is_none());
+            }
+            assert!(cpu.get(format!("ordered_k_tile_rows_{phase}")).is_none());
         }
     }
 }

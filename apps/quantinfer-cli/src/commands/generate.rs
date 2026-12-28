@@ -680,6 +680,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q4_k_panels = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
+    let before_q6_panels = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_amx = cpu_execution
         .as_ref()
@@ -793,6 +794,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if rows != 0 {
             report["q5_panel_rows_prefill"] = rows.into();
         }
+        let rows = quantinfer::cpu::CpuScalar::q6_panel_rows().wrapping_sub(before_q6_panels);
+        if rows != 0 {
+            report["q6_panel_rows_prefill"] = rows.into();
+        }
         report_q8_panels(report, "ggml_q8_prefill", before_q8_panels);
         report_q4_panels(report, "ggml_q4_prefill", before_panels);
     }
@@ -825,6 +830,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q4_k_panels = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
+    let before_q6_panels = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_gemv = cpu_execution
         .as_ref()
@@ -934,6 +940,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5_panels);
         if rows != 0 {
             report["q5_panel_rows_decode"] = rows.into();
+        }
+        let rows = quantinfer::cpu::CpuScalar::q6_panel_rows().wrapping_sub(before_q6_panels);
+        if rows != 0 {
+            report["q6_panel_rows_decode"] = rows.into();
         }
         report_q8_panels(report, "ggml_q8_decode", before_q8_panels);
         report_q4_panels(report, "ggml_q4_decode", before_panels);

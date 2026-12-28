@@ -134,6 +134,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         allowed = ('q4_0',) if require_avx512 else STRICT_AVX2
         expected = dict(dtype=dtype.upper(), layout='output_rows', isa=target,
                         kernel='decoded_k_output_dot' if dtype.endswith('_k') else 'q4_0_output_dot')
+        if require_avx2 and dtype == 'q6_k':
+            expected.update(layout='output_panels_16', kernel='q6_k_panel_6x16')
+            if cpu.get('effective_threads') not in (1, 2):
+                raise ValueError('missing or invalid worker count for Q6_K')
         kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
         if dtype not in allowed or mode != 'strict' or isa != target or kernels != [expected]:
             raise ValueError(f'strict {target} {dtype} projection dispatch required')
@@ -177,18 +181,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     if cpu.get('k_panel_rows_prefill', 0) != k_panel_rows or cpu.get('k_panel_rows_decode', 0) != 0:
         raise ValueError('unexpected interleaved K row coverage')
     if require_avx2 and mode == 'strict':
-        # Q4_K and Q5_K use resident affine panels. Q6_K shards each
-        # 128-token chunk in multiples of four and tiles shards of 8+.
-        tiled = 0
-        if dtype == 'q6_k':
-            workers = cpu.get('effective_threads')
-            if workers not in (1, 2):
-                raise ValueError('missing or invalid worker count for Q6_K')
-            full, tail = divmod(prompt_length, 128)
-            chunk = max(4, math.ceil(tail / (4 * workers)) * 4)
-            groups = (min(chunk, tail - i) for i in range(0, tail, chunk))
-            tiled = full * 128 + sum(size for size in groups if size >= 8)
-        if (cpu.get('ordered_k_tile_rows_prefill', 0) != tiled * 196
+        # All 196 K projections have complete resident panels, including tails.
+        if (cpu.get('ordered_k_tile_rows_prefill', 0) != 0
                 or cpu.get('ordered_k_tile_rows_decode', 0) != 0):
             raise ValueError('unexpected strict AVX2 K tile coverage')
     if online:
@@ -271,8 +265,9 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         # All 196 Qwen3 projections have complete groups of 16 outputs.
         # Count rows, including any partial prefill chunk, in each phase.
         rows = (prompt_length if phase == 'prefill' else output_count) * 196
-        for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
-            active_panel = dtype == fmt and mode == 'strict' and isa in ('Avx512', 'Avx2')
+        for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
+            panel_isas = ('Avx2',) if fmt == 'q6_k' else ('Avx512', 'Avx2')
+            active_panel = dtype == fmt and mode == 'strict' and isa in panel_isas
             if cpu.get(f'{key}_{phase}', 0) != (rows if active_panel else 0):
                 raise ValueError(f'unexpected strict {fmt} panel rows in {phase}')
         if w8_panels:

@@ -1759,19 +1759,63 @@ impl CpuScalar {
                 "affine K panels require strict AVX-512F or AVX2 with FMA and F16C".into(),
             )
         })?;
+        self.strict_k_panels(
+            lhs,
+            rhs.shape(),
+            rhs.panels(),
+            |x, w, y| kernel.row(x, w, y),
+            |x, w, y, k, n| kernel.batch(x, w, y, k, n),
+        )
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn strict_q6_kernel(&self) -> Option<quantinfer_backend_cpu_simd::StrictQ6K> {
+        if self.integer_dot.is_some() {
+            return None;
+        }
+        self.float_isa()
+            .and_then(quantinfer_backend_cpu_simd::StrictQ6K::for_isa)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn strict_q6_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q6KOutputPanels,
+    ) -> Result<Tensor> {
+        let kernel = self.strict_q6_kernel().ok_or_else(|| {
+            KernelError::Unsupported("Q6_K panels require strict AVX2 with FMA".into())
+        })?;
+        self.strict_k_panels(
+            lhs,
+            rhs.shape(),
+            rhs.panels(),
+            |x, w, y| kernel.row(x, w, y),
+            |x, w, y, k, n| kernel.batch(x, w, y, k, n),
+        )
+    }
+
+    #[cfg(feature = "simd")]
+    fn strict_k_panels<P: Sync>(
+        &self,
+        lhs: &Tensor,
+        shape: &Shape,
+        w: &[P],
+        row: impl Fn(&[[f32; 256]], &[P], &mut [f32; 16]) + Sync,
+        batch: impl Fn(&[f32], &[P], &mut [f32], usize, usize) + Sync,
+    ) -> Result<Tensor> {
         let (rows, k) = self.expect_matrix(lhs, "lhs")?;
-        if rhs.shape().dims()[0] != k {
+        if shape.dims()[0] != k {
             return Err(KernelError::InvalidInput(
-                "affine K panel input width mismatch".into(),
+                "K panel input width mismatch".into(),
             ));
         }
-        let n = rhs.shape().dims()[1];
+        let n = shape.dims()[1];
         let x = self.f32_values(lhs, "lhs")?;
-        let w = rhs.panels();
         if rows == 1 {
             return self.ordered_k_decode(x, n, |start, blocks, sums| {
                 let index = start / 16;
-                kernel.row(blocks, &w[index..index + blocks.len()], sums);
+                row(blocks, &w[index..index + blocks.len()], sums);
             });
         }
         let len = rows.checked_mul(n).ok_or_else(|| {
@@ -1785,10 +1829,10 @@ impl CpuScalar {
                 result
                     .par_chunks_mut(span * n)
                     .zip(x.par_chunks(span * k))
-                    .for_each(|(out, src)| kernel.batch(src, w, out, k, n));
+                    .for_each(|(out, src)| batch(src, w, out, k, n));
             });
         } else {
-            kernel.batch(x, w, &mut result, k, n);
+            batch(x, w, &mut result, k, n);
         }
         Ok(Tensor::from_f32(vec![rows, n], result)?)
     }

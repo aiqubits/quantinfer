@@ -4,10 +4,12 @@ mod descriptor;
 mod k;
 mod packed_q4;
 mod panels;
+mod q6_panels;
 pub use panels::{
     AffineKOutputPanels, AffineKPanel, OutputPanel, OutputPanels, Q4KOutputPanels, Q4KPanel,
     Q4OutputPanels, Q4Panel, Q5KOutputPanels, Q5KPanel, Q8OutputPanels, Q8Panel,
 };
+pub use q6_panels::{Q6KOutputPanels, Q6KPanel};
 mod q4;
 mod q8;
 

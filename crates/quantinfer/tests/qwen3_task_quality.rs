@@ -447,6 +447,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let before_amx = quantinfer::cpu::CpuScalar::amx_panels();
     let before_q4_k = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5 = quantinfer::cpu::CpuScalar::q5_panel_rows();
+    let before_q6 = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -491,10 +492,12 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     );
     let q4_k_panel_rows = quantinfer::cpu::CpuScalar::q4_k_panel_rows().wrapping_sub(before_q4_k);
     let q5_panel_rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5);
+    let q6_panel_rows = quantinfer::cpu::CpuScalar::q6_panel_rows().wrapping_sub(before_q6);
     use quantinfer::kernel::KernelBackend;
     for (name, actual, supported) in [
         ("q4_k_ggml", q4_k_panel_rows, backend.supports_q4_k_panels()),
         ("q5_k_ggml", q5_panel_rows, backend.supports_q5_k_panels()),
+        ("q6_k_ggml", q6_panel_rows, backend.supports_q6_k_panels()),
     ] {
         let expected = if variant == name && supported {
             batches.iter().sum::<usize>() as u64 * 28 * 7
@@ -650,7 +653,6 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
-        "q4_k_panel_rows":q4_k_panel_rows,"q5_panel_rows":q5_panel_rows,
         "integer_projection_calls":integer_calls,"k_input_batches":k_batches,"k_panel_rows":k_panel_rows,
         "compact_projection_calls":compact_calls,"native_bf16_calls":native_calls,
         "eligible_prefill_projections":eligible,
@@ -659,6 +661,9 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
         "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});
+    report["q4_k_panel_rows"] = q4_k_panel_rows.into();
+    report["q5_panel_rows"] = q5_panel_rows.into();
+    report["q6_panel_rows"] = q6_panel_rows.into();
     fs::write(&report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     if variant == "mixed" {
         let selection: Value = serde_json::from_slice(

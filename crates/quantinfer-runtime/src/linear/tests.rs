@@ -649,28 +649,33 @@ fn lut4_streaming_matches_ggml_decode_before_and_after_rotary_permutation() {
 }
 
 #[test]
-fn strict_affine_panels_match_rotary_output_rows_at_tile_boundaries() {
+fn strict_k_panels_match_rotary_output_rows_at_tile_boundaries() {
     use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
     for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
-        check_strict_affine_panels(CpuScalar::with_config(CpuRuntimeConfig {
+        check_strict_k_panels(CpuScalar::with_config(CpuRuntimeConfig {
             isa,
             ..Default::default()
         }));
     }
 }
 
-fn check_strict_affine_panels(cpu: CpuScalar) {
+fn check_strict_k_panels(cpu: CpuScalar) {
     let k = 512;
-    for dtype in [DType::Q4_K, DType::Q5_K] {
+    for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K] {
         let (supports, count) = if dtype == DType::Q4_K {
             (
                 cpu.supports_q4_k_panels(),
                 CpuScalar::q4_k_panel_rows as fn() -> u64,
             )
-        } else {
+        } else if dtype == DType::Q5_K {
             (
                 cpu.supports_q5_k_panels(),
                 CpuScalar::q5_panel_rows as fn() -> u64,
+            )
+        } else {
+            (
+                cpu.supports_q6_k_panels(),
+                CpuScalar::q6_panel_rows as fn() -> u64,
             )
         };
         for n in [16, 17, 32] {
@@ -685,7 +690,9 @@ fn check_strict_affine_panels(cpu: CpuScalar) {
             assert_eq!(
                 matches!(
                     prepared,
-                    LinearWeight::PanelsQ4_K(_) | LinearWeight::PanelsQ5_K(_)
+                    LinearWeight::PanelsQ4_K(_)
+                        | LinearWeight::PanelsQ5_K(_)
+                        | LinearWeight::PanelsQ6_K(_)
                 ),
                 active
             );
@@ -693,19 +700,23 @@ fn check_strict_affine_panels(cpu: CpuScalar) {
             assert_eq!(prepared.shape(), raw.shape());
             assert!(matches!(
                 load_linear_for_backend(&reader, "weight", &CpuScalar::new(), heads).unwrap(),
-                LinearWeight::Q4_KOutputRows(_) | LinearWeight::Q5_KOutputRows(_)
+                LinearWeight::Q4_KOutputRows(_)
+                    | LinearWeight::Q5_KOutputRows(_)
+                    | LinearWeight::Q6_KOutputRows(_)
             ));
             if let Ok(integer) = cpu.with_integer_activations() {
                 assert!(matches!(
                     load_linear_for_backend(&reader, "weight", &integer, heads).unwrap(),
-                    LinearWeight::Q4_KOutputRows(_) | LinearWeight::Q5_KOutputRows(_)
+                    LinearWeight::Q4_KOutputRows(_)
+                        | LinearWeight::Q5_KOutputRows(_)
+                        | LinearWeight::Q6_KOutputRows(_)
                 ));
             }
             if n.is_multiple_of(16) {
                 let (native, _) = fixture(dtype, &[k, n], &values, false, false);
                 assert!(matches!(
                     load_linear_for_backend(&native, "weight", &cpu, None).unwrap(),
-                    LinearWeight::Q4_K(_) | LinearWeight::Q5_K(_)
+                    LinearWeight::Q4_K(_) | LinearWeight::Q5_K(_) | LinearWeight::Q6_K(_)
                 ));
             }
             if !active {
@@ -718,10 +729,16 @@ fn check_strict_affine_panels(cpu: CpuScalar) {
                 (LinearWeight::Q5_KOutputRows(original), LinearWeight::PanelsQ5_K(p)) => {
                     assert_eq!(&quantinfer_kernel::q5_k_output_rows(p).unwrap(), original)
                 }
-                _ => panic!("wrong affine panel format"),
+                (LinearWeight::Q6_KOutputRows(original), LinearWeight::PanelsQ6_K(p)) => {
+                    assert_eq!(&p.to_output_rows().unwrap(), original)
+                }
+                _ => panic!("wrong K panel format"),
             }
             let check = Tensor::from_f32(vec![2, k], values[..2 * k].to_vec()).unwrap();
-            for fallback in [CpuScalar::new(), cpu] {
+            for fallback in [CpuScalar::new(), cpu]
+                .into_iter()
+                .chain(cpu.with_integer_activations().ok())
+            {
                 assert_eq!(
                     prepared.matmul(&fallback, &check).unwrap(),
                     raw.matmul(&fallback, &check).unwrap()

@@ -365,6 +365,19 @@ pub trait KernelBackend {
         self.matmul_q5_k_output_rows(lhs, &q5_k_output_rows(rhs)?)
     }
 
+    /// Directly interleaved GGML Q6_K blocks for strict projections.
+    fn supports_q6_k_panels(&self) -> bool {
+        false
+    }
+
+    fn matmul_q6_k_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q6KOutputPanels,
+    ) -> Result<Tensor> {
+        self.matmul_q6_k_output_rows(lhs, &rhs.to_output_rows()?)
+    }
+
     /// Persistent Q8_0 panels are independent of the GGML Q4_0 panel path.
     fn supports_q8_panels(&self) -> bool {
         false

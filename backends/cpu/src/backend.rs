@@ -13,6 +13,7 @@ thread_local! {
     static BF16_PREFILL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_K_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static Q5_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
+    static Q6_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static K_INPUT_BATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
     static Q8_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
@@ -35,6 +36,11 @@ impl CpuScalar {
     /// Successful strict GGML Q5_K projection rows on this thread.
     pub fn q5_panel_rows() -> u64 {
         Q5_PANEL_ROWS.get()
+    }
+
+    /// Successful strict GGML Q6_K projection rows on this thread.
+    pub fn q6_panel_rows() -> u64 {
+        Q6_PANEL_ROWS.get()
     }
 
     /// Successful F16 or BF16 projections retaining compact weights.
@@ -377,6 +383,24 @@ impl KernelBackend for CpuScalar {
         }
         let y = self.strict_affine_panels(lhs, rhs)?;
         Q5_PANEL_ROWS.set(Q5_PANEL_ROWS.get().wrapping_add(y.shape().dims()[0] as u64));
+        Ok(y)
+    }
+
+    #[cfg(feature = "simd")]
+    fn supports_q6_k_panels(&self) -> bool {
+        self.strict_q6_kernel().is_some()
+    }
+    #[cfg(feature = "simd")]
+    fn matmul_q6_k_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q6KOutputPanels,
+    ) -> Result<Tensor> {
+        if !self.supports_q6_k_panels() {
+            return self.matmul_q6_k_output_rows(lhs, &rhs.to_output_rows()?);
+        }
+        let y = self.strict_q6_panels(lhs, rhs)?;
+        Q6_PANEL_ROWS.set(Q6_PANEL_ROWS.get().wrapping_add(y.shape().dims()[0] as u64));
         Ok(y)
     }
 

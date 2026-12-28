@@ -83,32 +83,27 @@ pub(crate) fn load_ggml_lut4(
     Ok(LinearWeight::Lut4OutputRows(lut))
 }
 
-pub(crate) fn load_ggml_affine_k_panels(
+pub(crate) fn load_ggml_k_panels(
     reader: &GgufReader,
     name: &str,
     rope_heads: Option<usize>,
 ) -> Result<LinearWeight> {
-    use quantinfer_core::{Q4KOutputPanels, Q5KOutputPanels};
+    use quantinfer_core::{Q4KOutputPanels, Q5KOutputPanels, Q6KBlock, Q6KOutputPanels};
     let info = reader.tensor_info(name)?;
-    let invalid =
-        || RuntimeError::InvalidInput(format!("invalid GGML affine K panel matrix {name}"));
+    let invalid = || RuntimeError::InvalidInput(format!("invalid GGML K panel matrix {name}"));
     let &[k, n] = info.shape.as_slice() else {
         return Err(invalid());
     };
-    if !matches!(info.dtype, GgmlType::Q4_K | GgmlType::Q5_K)
-        || k == 0
-        || !k.is_multiple_of(256)
-        || n == 0
-        || !n.is_multiple_of(16)
-    {
+    if k == 0 || !k.is_multiple_of(256) || n == 0 || !n.is_multiple_of(16) {
         return Err(invalid());
     }
     let data = reader.tensor_data(name)?;
     let stride = k / 256;
-    let size = if info.dtype == GgmlType::Q4_K {
-        144
-    } else {
-        176
+    let size = match info.dtype {
+        GgmlType::Q4_K => 144,
+        GgmlType::Q5_K => 176,
+        GgmlType::Q6_K if !reader.uses_legacy_quant_block_layout()? => 210,
+        _ => return Err(invalid()),
     };
     if stride
         .checked_mul(n)
@@ -127,12 +122,25 @@ pub(crate) fn load_ggml_affine_k_panels(
             &shape,
             |row, i| &blocks[offset(row, i)],
         )?))
-    } else {
+    } else if info.dtype == GgmlType::Q5_K {
         let blocks = data.as_chunks::<176>().0;
         Ok(LinearWeight::PanelsQ5_K(Q5KOutputPanels::from_ggml_blocks(
             &shape,
             |row, i| &blocks[offset(row, i)],
         )?))
+    } else {
+        let blocks = data.as_chunks::<210>().0;
+        Ok(LinearWeight::PanelsQ6_K(
+            Q6KOutputPanels::from_output_blocks(&shape, |row, i| {
+                let b = &blocks[offset(row, i)];
+                Q6KBlock {
+                    scale: half::f16::from_le_bytes([b[208], b[209]]).to_f32(),
+                    scales: std::array::from_fn(|j| b[192 + j] as i8),
+                    low_bits: b[..128].try_into().unwrap(),
+                    high_bits: b[128..192].try_into().unwrap(),
+                }
+            })?,
+        ))
     }
 }
 

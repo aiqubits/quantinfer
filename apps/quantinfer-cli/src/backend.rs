@@ -256,6 +256,21 @@ pub fn cpu_execution_report(
             && reader
                 .matrix_uses_output_rows(&tensor.name)
                 .map_err(|error| error.to_string())?;
+        if dtype == DType::Q6_K
+            && output_rows
+            && backend.supports_q6_k_panels()
+            && matches!(tensor.shape.as_slice(), [k,n] if *k > 0 && k.is_multiple_of(256) && *n > 0 && n.is_multiple_of(16))
+            && reader.uses_ggml_output_rows().map_err(|e| e.to_string())?
+            && !reader
+                .uses_legacy_quant_block_layout()
+                .map_err(|e| e.to_string())?
+        {
+            kernels.insert("Q6_K:panels".into(), serde_json::json!({
+                "dtype":"Q6_K","layout":"output_panels_16",
+                "isa":format!("{:?}", backend.config().isa.effective()),"kernel":"q6_k_panel_6x16",
+            }));
+            continue;
+        }
         let kernel = backend.kernel_info(dtype, output_rows);
         kernels.insert(format!("{dtype:?}:{output_rows}"), serde_json::json!({
             "dtype":format!("{dtype:?}"),"layout":if output_rows {"output_rows"} else {"row_major"},

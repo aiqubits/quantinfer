@@ -22,6 +22,9 @@ pub use lora::LoraTile;
 mod affine_panels;
 pub use affine_panels::{StrictAffineK, StrictQ5K};
 
+mod q6_panels;
+pub use q6_panels::StrictQ6K;
+
 mod ordered_k;
 pub use ordered_k::{OrderedKRow, OrderedKTile};
 
