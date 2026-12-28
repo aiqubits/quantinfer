@@ -430,7 +430,10 @@ Q4_K, Q5_K, Q6_K, Q8_0 order and checks the strict control for zero calls.
 
 With integer activations, Q4_K and Q5_K use one signed byte per input
 and a local multiplier from 1 through 16. Q4_K chooses its multiplier
-per 16 inputs. Q5_K uses one per 32 inputs and can select a second
+per 16 inputs. It fits the common scale over all 256 inputs by least
+squares, rounds the codes again and fits the final scale with those
+codes. Both passes use the same local multipliers. Q5_K uses one
+multiplier per 32 inputs and can select a second
 block step if it lowers squared errors for both individual values and
 group sums. The scale and minimum correction both use the multiplier.
 Q6_K retains the uniform block step. The GGUF file, strict arithmetic

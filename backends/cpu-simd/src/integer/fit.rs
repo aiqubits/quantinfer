@@ -69,6 +69,38 @@ pub(super) fn batch(rows: &[[f32; 256]]) -> Option<Vec<AffineQ8K>> {
     Some(out)
 }
 
+/// Accumulate scale corrections while the rounded values are still in
+/// registers. Pack only the final pass. Each code is in [-127, 127].
+#[target_feature(enable = "avx2")]
+pub(super) fn halves(row: &[f32; 256], mut base: f32, factors: [i16; 16]) -> AffineQ8K {
+    let mut bytes = [0; 256];
+    for pass in 0..2 {
+        let mut numerator = _mm256_setzero_ps();
+        let mut denominator = _mm256_setzero_si256();
+        for (j, src) in row.as_chunks::<32>().0.iter().enumerate() {
+            let codes = std::array::from_fn(|i| {
+                let f = _mm256_set1_epi32(i32::from(factors[2 * j + i / 2]));
+                let step = _mm256_mul_ps(_mm256_set1_ps(base), _mm256_cvtepi32_ps(f));
+                // SAFETY: four complete, potentially unaligned eight-float slices.
+                let x = unsafe { _mm256_loadu_ps(src.as_ptr().add(i * 8)) };
+                let code = crate::activation::signed_codes_avx2(x, step);
+                let err = _mm256_sub_ps(x, _mm256_mul_ps(_mm256_cvtepi32_ps(code), step));
+                let q = _mm256_mullo_epi32(code, f);
+                numerator = _mm256_add_ps(numerator, _mm256_mul_ps(err, _mm256_cvtepi32_ps(q)));
+                denominator = _mm256_add_epi32(denominator, _mm256_mullo_epi32(q, q));
+                code
+            });
+            if pass == 1 {
+                bytes.as_chunks_mut::<32>().0[j] = crate::activation::pack_avx2(codes);
+            }
+        }
+        // SAFETY: all eight lanes are initialized signed 32-bit integers.
+        let norm = unsafe { std::mem::transmute::<__m256i, [i32; 8]>(denominator) };
+        base = AffineQ8K::refit_scale(base, lanes(numerator), norm);
+    }
+    AffineQ8K::pack_grouped(bytes, base, factors)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

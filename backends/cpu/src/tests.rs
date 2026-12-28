@@ -2631,17 +2631,34 @@ fn integer_dot_matches_independent_block_decode() {
                 continue;
             }
             if kind == 0 {
-                // The Q4_K grid is selected independently for every 16
-                // inputs. Enumerate the ranges without using the encoder.
-                for half in chunk.as_chunks_mut::<16>().0 {
-                    let peak = half.iter().map(|v| v.abs()).fold(0., f32::max);
-                    let factor = (1..=16)
+                // Enumerate the Q4_K ranges independently. Solve the normal
+                // equation in f64 with the effective signed codes, without
+                // using the encoder's residual update or its lane order.
+                let factors: [f32; 16] = std::array::from_fn(|i| {
+                    let peak = chunk[16 * i..][..16]
+                        .iter()
+                        .map(|v| v.abs())
+                        .fold(0., f32::max);
+                    (1..=16)
                         .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
-                        .unwrap_or(16) as f32;
-                    let step = scale / 16. * factor;
-                    for v in half {
-                        *v = (*v / step).round().clamp(-127., 127.) * step;
+                        .unwrap_or(16) as f32
+                });
+                let mut base = scale / 16.;
+                let mut codes = [0.; 256];
+                for _ in 0..2 {
+                    let mut xy = 0.;
+                    let mut yy = 0.;
+                    for (i, &v) in chunk.iter().enumerate() {
+                        let f = factors[i / 16];
+                        codes[i] = (v / (base * f)).round().clamp(-127., 127.) * f;
+                        let q = f64::from(codes[i]);
+                        xy += f64::from(v) * q;
+                        yy += q * q;
                     }
+                    base = (xy / yy) as f32;
+                }
+                for (value, q) in chunk.iter_mut().zip(codes) {
+                    *value = base * q;
                 }
                 continue;
             }
