@@ -37,7 +37,58 @@ mod x86 {
     use std::arch::x86_64::*;
 
     #[target_feature(enable = "avx512f")]
+    pub(super) fn stream512(x: &[f32], panels: &[u16], y: &mut [f32]) {
+        for (dst, panel) in y
+            .as_chunks_mut::<TIED_PANEL>()
+            .0
+            .iter_mut()
+            .zip(panels.chunks_exact(x.len() * TIED_PANEL))
+        {
+            let mut sum = [_mm512_setzero_ps(); TIED_PANEL / 16];
+            for (&a, row) in x.iter().zip(panel.as_chunks::<TIED_PANEL>().0) {
+                let a = _mm512_set1_ps(a);
+                // Each dword contains two BF16 values. Place their bits
+                // directly in the upper halves of two F32 lanes.
+                for (i, pair) in sum.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    // SAFETY: each complete 128-column row holds four vectors
+                    // of 32 adjacent BF16 values.
+                    let packed = unsafe { _mm512_loadu_si512(row.as_ptr().add(32 * i).cast()) };
+                    let even = _mm512_castsi512_ps(_mm512_slli_epi32::<16>(packed));
+                    let odd =
+                        _mm512_castsi512_ps(_mm512_and_si512(packed, _mm512_set1_epi32(-65536)));
+                    pair[0] = _mm512_add_ps(pair[0], _mm512_mul_ps(a, even));
+                    pair[1] = _mm512_add_ps(pair[1], _mm512_mul_ps(a, odd));
+                }
+            }
+            // Each reduction kept the original K order. Interleave adjacent
+            // vocabulary columns only once, after the complete dot products.
+            let first = _mm512_setr_epi32(0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23);
+            let last = _mm512_add_epi32(first, _mm512_set1_epi32(8));
+            for (d, &[even, odd]) in dst
+                .as_chunks_mut::<32>()
+                .0
+                .iter_mut()
+                .zip(sum.as_chunks::<2>().0)
+            {
+                // SAFETY: the two stores fill one 32-column output group.
+                unsafe {
+                    _mm512_storeu_ps(d.as_mut_ptr(), _mm512_permutex2var_ps(even, first, odd));
+                    _mm512_storeu_ps(
+                        d.as_mut_ptr().add(16),
+                        _mm512_permutex2var_ps(even, last, odd),
+                    );
+                }
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
     pub(super) fn run512(x: &[f32], panels: &[u16], y: &mut [f32]) {
+        // Select per worker, after splitting the vocabulary. Keep the
+        // consecutive-column kernel for smaller projections.
+        if panels.len() >= 32 * 1024 * 1024 {
+            return stream512(x, panels, y);
+        }
         for (dst, panel) in y
             .as_chunks_mut::<TIED_PANEL>()
             .0
@@ -111,32 +162,45 @@ fn tied_head_resumes_ordered_sums_on_block_edges_and_multiple_panels() {
         let Some(kernel) = TiedHead::for_isa(isa) else {
             continue;
         };
-        for k in [1, 31, 32, 33, 64, 97, 1024] {
-            let x: Vec<_> = (0..k)
-                .map(|i| ((i * 47 % 109) as f32 - 54.) / 51.)
-                .collect();
-            let n = 3 * TIED_PANEL;
-            let packed: Vec<_> = (0..n * k)
-                .map(|i| {
-                    let v = ((i * 113 % 151) as f32 - 72.) / 121.;
-                    (v.to_bits() >> 16) as u16
-                })
-                .collect();
-            let mut out = vec![f32::NAN; n];
-            kernel.apply(&x, &packed, &mut out);
-            for (index, value) in out.into_iter().enumerate() {
-                let mut expected = 0.;
-                let base = index / TIED_PANEL * k * TIED_PANEL + index % TIED_PANEL;
-                for (d, &v) in x.iter().enumerate() {
-                    let bits = packed[base + d * TIED_PANEL];
-                    expected += v * f32::from_bits(u32::from(bits) << 16);
-                }
-                assert_eq!(
-                    value.to_bits(),
-                    expected.to_bits(),
-                    "{isa:?} k={k} output={index}"
-                );
+        check_head(kernel, isa);
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512 {
+            // Exercise the large-matrix kernel with small test allocations.
+            // The constructor above verified AVX-512F on this machine.
+            check_head(TiedHead(x86::stream512), isa);
+        }
+    }
+}
+
+#[cfg(test)]
+fn check_head(kernel: TiedHead, isa: SimdIsa) {
+    for k in [1, 31, 32, 33, 64, 97, 1024] {
+        let x: Vec<_> = (0..k)
+            .map(|i| ((i * 47 % 109) as f32 - 54.) / 51.)
+            .collect();
+        let n = 3 * TIED_PANEL;
+        let packed: Vec<_> = (0..=n * k)
+            .map(|i| {
+                let v = ((i * 113 % 151) as f32 - 72.) / 121.;
+                (v.to_bits() >> 16) as u16
+            })
+            .collect();
+        // A one-element offset exercises unaligned panel reads.
+        let packed = &packed[1..];
+        let mut out = vec![f32::NAN; n];
+        kernel.apply(&x, packed, &mut out);
+        for (index, value) in out.into_iter().enumerate() {
+            let mut expected = 0.;
+            let base = index / TIED_PANEL * k * TIED_PANEL + index % TIED_PANEL;
+            for (d, &v) in x.iter().enumerate() {
+                let bits = packed[base + d * TIED_PANEL];
+                expected += v * f32::from_bits(u32::from(bits) << 16);
             }
+            assert_eq!(
+                value.to_bits(),
+                expected.to_bits(),
+                "{isa:?} k={k} output={index}"
+            );
         }
     }
 }

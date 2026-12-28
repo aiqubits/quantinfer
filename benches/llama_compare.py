@@ -279,7 +279,7 @@ def verify_tied_head(metrics, decoded):
     elements = 151936 * 1024
     if (isa not in ('Avx2', 'Avx512') or metrics.get('shared_lm_head_bytes') != elements * 4
             or cpu.get('tied_bf16_bytes') != elements * 2
-            or any(k.startswith('independent_bf16_') for k in cpu)):
+            or 'shared_f32_decode' in cpu or any(k.startswith('independent_bf16_') for k in cpu)):
         raise ValueError('expected a shared Qwen3 BF16 vocabulary panel')
     for phase, calls in [('prefill', 1), ('decode', decoded)]:
         hit = cpu.get('tied_bf16_' + phase)

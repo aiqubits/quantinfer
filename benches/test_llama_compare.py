@@ -20,6 +20,7 @@ class ComparisonTests(unittest.TestCase):
                     verify_tied_head(dict(row, shared_lm_head_bytes=0), count)
                 for change in [dict(effective_isa='Scalar'), dict(tied_bf16_bytes=0),
                                dict(tied_bf16_prefill=None), dict(independent_bf16_decode=head),
+                               dict(shared_f32_decode=dict(calls=1)),
                                dict(tied_bf16_prefill=dict(head, calls=True)),
                                dict(tied_bf16_prefill=dict(head, isa='Scalar')),
                                dict(tied_bf16_decode=dict(head, calls=count - 1)),
