@@ -18,6 +18,7 @@ METRICS = ('model_load_ms', 'resident_rss_kib_after_load', 'peak_rss_kib', 'ttft
 PROMPT = [1, 15043, 29892, 920, 526, 366, 29973, 13, 450, 7483, 310, 278, 3186, 338, 263,
           2218, 322, 2562, 3057, 29889, 13, 512, 437, 591, 306, 451]
 PAIRS = 5
+TINY_QIF_SHA256 = '016d8ec91f8006204a0b5241eff96c594a0f43eee9cc23f1bd2836f25aee4a4f'
 
 
 def evict_model(path):
@@ -90,10 +91,25 @@ def summarize(samples):
                     k: medians['candidate'][k] / medians['baseline'][k] for k in METRICS})
 
 
+def require_tinyllama(report):
+    """Apply the cold-file requirements only to the pinned TinyLlama pair."""
+    if report['model_sha256'] != TINY_QIF_SHA256:
+        raise ValueError('unexpected TinyLlama QIF digest')
+    summary = report['summary']
+    if summary['saved_weight_bytes'] != 32000 * 2048 * 2:
+        raise ValueError('unexpected TinyLlama independent head size')
+    if not summary['stable_cold_samples']:
+        raise ValueError('unstable cold-file samples: ' + ', '.join(summary['noise']))
+    if summary['candidate_over_baseline']['resident_rss_kib_after_load'] >= 1:
+        raise ValueError('TinyLlama resident RSS did not decrease')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('baseline', 'candidate', 'model', 'output'):
         parser.add_argument('--' + key, type=Path, required=True)
+    parser.add_argument('--tinyllama', action='store_true',
+                        help='Require the pinned QIF, stable cold measurements and lower resident RSS')
     args = parser.parse_args()
     if sys.platform != 'linux':
         parser.error('Linux mincore is required')
@@ -105,6 +121,10 @@ def main():
     report = dict(source_commit=os.getenv('GITHUB_SHA'), host=host_report(cores), prompt=PROMPT,
                   model_sha256=digest(args.model), binary_sha256={k: digest(v) for k, v in binaries.items()},
                   samples={key: [] for key in binaries})
+    if args.tinyllama:
+        report['reference_commit'] = os.getenv('REFERENCE')
+        if report['model_sha256'] != TINY_QIF_SHA256:
+            parser.error('expected the pinned TinyLlama QIF')
     original = os.sched_getaffinity(0)
     try:
         os.sched_setaffinity(0, cores)
@@ -130,6 +150,8 @@ def main():
                 print(pair, role, cached, steal, row['metrics']['model_load_ms'], flush=True)
         report['summary'] = summarize(report['samples'])
         print(json.dumps(report['summary'], indent=2))
+        if args.tinyllama:
+            require_tinyllama(report)
     finally:
         os.sched_setaffinity(0, original)
         (args.output / 'comparison.json').write_text(json.dumps(report, allow_nan=False, indent=2))

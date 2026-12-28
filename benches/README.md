@@ -791,6 +791,29 @@ candidate must use the panel once in prefill and eight times in decode.
 `summary.stable_cold_samples` is false. Residual pages, CPU steal over
 1% or any measured metric with maximum/minimum over 1.25 disqualify a run.
 
+### TinyLlama CPU acceptance
+
+These manual runs on main use a separate machine for each comparison.
+Both binaries in one comparison run on the same machine with the same
+features. Only reports, hashes, revisions and generation logs are archived.
+
+```sh
+gh workflow run tinyllama-cpu.yml --ref main -f workload=independent-head
+gh workflow run tinyllama-cpu.yml --ref main -f workload=tmac
+```
+
+The first run applies the cold-file checks above. The pinned QIF must
+save exactly 125 MiB of resident weights. Measured resident RSS must also
+decrease. A noisy run still archives its samples and fails acceptance.
+
+The second run compares with `3896189` using TheBloke's TinyLlama 1.1B
+Chat v1.0 Q4_0 GGUF at `52e7645ba7c309695bec7ac98f4f005b139cf465`.
+The driver repeats the 26 input IDs to form 256 and 1920 token prompts.
+It checks all seven LUT4 projections in each of 22 layers, requires an
+untied output, and rejects Qwen3 grouped decode counts. The same spread,
+steal, memory, latency and throughput limits apply as in the Qwen3 T-MAC
+driver. Run the existing Qwen3 comparison without `--tinyllama`.
+
 ### Strict AVX2 Q4_0 quality
 
 Run `gh workflow run qwen3-task-quality.yml --ref main -f avx2_only=true`

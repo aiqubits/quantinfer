@@ -21,6 +21,25 @@ def fixture():
 
 
 class TmacTests(unittest.TestCase):
+    def test_tinyllama_requires_all_22_layers_without_grouped_decode_or_sharing(self):
+        samples = fixture()
+        for rows in samples.values():
+            for row in rows:
+                m = row["metrics"]
+                m.update(shared_lm_head_bytes=0, prefill_chunk_size=128, max_sequence_length=1960)
+                if "tmac_execution" in m:
+                    m["tmac_execution"] = dict(prefill=phase(2310, 295680, 756940800),
+                                               decode=phase(4928, 4928, 12615680))
+        self.assertTrue(assess(samples, 1920, True, tiny=True)["accepted"])
+        trace = samples["current"][2]["metrics"]["tmac_execution"]
+        trace["decode"]["grouped_gqa_rows"] = 896
+        with self.assertRaisesRegex(ValueError, "decode"):
+            assess(samples, 1920, True, tiny=True)
+        del trace["decode"]["grouped_gqa_rows"]
+        samples["reference"][0]["metrics"]["shared_lm_head_bytes"] = 622329856
+        with self.assertRaisesRegex(ValueError, "workload"):
+            assess(samples, 1920, True, tiny=True)
+
     def test_warmup_excluded_from_latency_only(self):
         samples = fixture()
         samples["current"][0]["metrics"]["ttft_ms"] = 50

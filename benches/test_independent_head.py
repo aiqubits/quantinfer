@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from independent_head import METRICS, PAIRS, summarize
+from independent_head import METRICS, PAIRS, TINY_QIF_SHA256, require_tinyllama, summarize
 
 
 def pair():
@@ -22,6 +22,19 @@ def pair():
 
 
 class HeadTests(unittest.TestCase):
+    def test_pinned_head_requires_exact_panel_size_and_stable_resident_reduction(self):
+        summary = summarize(pair())
+        summary['saved_weight_bytes'] = 131072000
+        summary['candidate_over_baseline']['resident_rss_kib_after_load'] = .90
+        report = dict(model_sha256=TINY_QIF_SHA256, summary=summary)
+        require_tinyllama(report)
+        for patch in [dict(saved_weight_bytes=0), dict(stable_cold_samples=False),
+                      dict(candidate_over_baseline=dict(resident_rss_kib_after_load=1.0))]:
+            with self.assertRaises(ValueError):
+                require_tinyllama(dict(report, summary=dict(summary, **patch)))
+        with self.assertRaisesRegex(ValueError, 'digest'):
+            require_tinyllama(dict(report, model_sha256='bad'))
+
     def test_noisy_or_cached_samples_do_not_qualify_as_cold(self):
         data = pair()
         data['candidate'][0]['metrics']['model_load_ms'] = 1000

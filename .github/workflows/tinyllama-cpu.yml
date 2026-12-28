@@ -1,0 +1,92 @@
+name: TinyLlama CPU acceptance
+run-name: TinyLlama CPU • ${{ inputs.workload }} • ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      workload:
+        description: Measure cold QIF head loading or GGUF LUT4 projection
+        type: choice
+        options: [independent-head, tmac]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      REFERENCE: ${{ inputs.workload == 'tmac' && '38961892fa0b12aa75ebc8fa31248e6c9320f72f' || 'a0ee4fb755e8e5001c0066ac7f877c2cc3254b54' }}
+      WORKLOAD: ${{ inputs.workload }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.REFERENCE }}
+          path: reference
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - name: Build matching release binaries on one host
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C reference rev-parse HEAD)" = "$REFERENCE"
+          grep -qw avx2 /proc/cpuinfo
+          features=cpu-simd
+          if [[ "$WORKLOAD" == tmac ]]; then
+            features+=,tmac
+          else
+            cargo build --locked --release -p quantinfer-convert
+          fi
+          cargo build --locked --release -p quantinfer-cli --features "$features"
+          cargo build --locked --release -p quantinfer-cli --features "$features" \
+            --manifest-path reference/Cargo.toml --target-dir "$RUNNER_TEMP/reference-target"
+          printf '%s\n' "$GITHUB_SHA" "$REFERENCE" > revisions.txt
+      - name: Measure the independent BF16 head on two cores
+        if: inputs.workload == 'independent-head'
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_url=https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0/resolve/fe8a4ea1ffedaf415f4da2f062534de366a451e6
+          for file in config.json model.safetensors; do
+            curl --fail --location --retry 3 --output "$file" "$source_url/$file"
+          done
+          cat > source.sha256 <<'HASH'
+          486bedda3a6988332e60d9638a09ca4b260d34ebcf1b19e22cf3b140b63d8fe9  config.json
+          6e6001da2106d4757498752a021df6c2bdc332c650aae4bae6b0c004dcf14933  model.safetensors
+          HASH
+          sha256sum --check source.sha256
+          target/release/quantinfer-convert --config config.json --weights model.safetensors \
+            --quantize q4_0 --output untied.qif
+          python3 benches/independent_head.py --tinyllama --model untied.qif --output paired \
+            --baseline "$RUNNER_TEMP/reference-target/release/quantinfer-cli" --candidate target/release/quantinfer-cli
+      - name: Measure T-MAC on one core at 26, 256 and 1920 tokens
+        if: inputs.workload == 'tmac'
+        env:
+          TMAC_REFERENCE: ${{ env.REFERENCE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_url=https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/52e7645ba7c309695bec7ac98f4f005b139cf465
+          curl --fail --location --retry 3 --output model.gguf "$source_url/tinyllama-1.1b-chat-v1.0.Q4_0.gguf"
+          echo 'da3087fb14aede55fde6eb81a0e55e886810e43509ec82ecdc7aa5d62a03b556  model.gguf' > source.sha256
+          sha256sum --check source.sha256
+          python3 benches/tmac_pair.py --tinyllama --model model.gguf --output paired \
+            --reference "$RUNNER_TEMP/reference-target/release/quantinfer-cli" --current target/release/quantinfer-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: tinyllama-${{ inputs.workload }}
+          path: |
+            paired/*.json
+            paired/*.log
+            source.sha256
+            revisions.txt
