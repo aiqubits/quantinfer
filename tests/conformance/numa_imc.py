@@ -7,16 +7,7 @@ import platform
 import re
 import struct
 
-
-def _indices(spec):
-    for field in spec.split(","):
-        first, dash, last = field.strip().partition("-")
-        if not first.isdigit() or (dash and not last.isdigit()):
-            raise ValueError(f"invalid sysfs range {field}")
-        lo, hi = int(first), int(last or first)
-        if hi < lo:
-            raise ValueError(f"descending sysfs range {field}")
-        yield from range(lo, hi + 1)
+from numa_service import linux_indices
 
 
 def _event(pmu, direction):
@@ -37,7 +28,7 @@ def _event(pmu, direction):
         number = int(value, 0)
         if register != "config" or number < 0:
             raise ValueError(f"unsupported event format for {name}")
-        for bit in _indices(bits):
+        for bit in linux_indices(bits):
             if bit >= 64 or occupied & (1 << bit):
                 raise ValueError("overlapping or invalid event fields")
             occupied |= 1 << bit
@@ -70,7 +61,7 @@ def discover(plan, root=Path("/sys")):
     events = {node: [] for node in plan}
     for pmu in pmus:
         kind = int((pmu / "type").read_text())
-        representatives = list(_indices((pmu / "cpumask").read_text()))
+        representatives = list(linux_indices((pmu / "cpumask").read_text()))
         for socket, node in sockets.items():
             candidates = [cpu for cpu in representatives if package(cpu) == socket]
             if len(candidates) != 1 or candidates[0] not in plan[node]:

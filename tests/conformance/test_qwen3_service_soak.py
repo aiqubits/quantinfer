@@ -76,12 +76,26 @@ class NumaServiceTests(unittest.TestCase):
             root = Path(tmp)
             for node, cpu in [(0, 1), (0, 2), (1, 3), (2, 2)]:
                 (root / f"node{node}/cpu{cpu}").mkdir(parents=True)
-            self.assertEqual(placements([0, 1], root, {2, 3}), {0: {2}, 1: {3}})
+            (root / "has_memory").write_text("0-2,5")
+            status = root / "status"
+            status.write_text("Mems_allowed_list:\t0-2,5\n")
+            self.assertEqual(placements([0, 1], root, {2, 3}, status), {0: {2}, 1: {3}})
             for plan in ([], [1], [0, 0], [0, 2], [0, 5], [0, -1]):
                 with self.assertRaises(ValueError):
-                    placements(plan, root, {2, 3})
+                    placements(plan, root, {2, 3}, status)
             with self.assertRaises(ValueError):
-                placements([0, 1], root, {2})
+                placements([0, 1], root, {2}, status)
+            (root / "has_memory").write_text("0,2")
+            with self.assertRaisesRegex(ValueError, "no allowed local memory"):
+                placements([0, 1], root, {2, 3}, status)
+            (root / "has_memory").write_text("0-2")
+            for spec in ("0,2", "1", "", "0-1,2-1", "0-1,", "0-1,x"):
+                status.write_text("Mems_allowed_list: " + spec)
+                with self.assertRaises(ValueError):
+                    placements([0, 1], root, {2, 3}, status)
+            status.write_text("Cpus_allowed_list: 0-3")
+            with self.assertRaisesRegex(ValueError, "missing Mems_allowed_list"):
+                placements([0, 1], root, {2, 3}, status)
 
     def test_distinct_service_and_client_cores_skip_smt(self):
         from pathlib import Path
@@ -137,8 +151,9 @@ class NumaServiceTests(unittest.TestCase):
             root = Path(tmp)
             for tid in [11, 12]:
                 (root / f"11/task/{tid}").mkdir(parents=True)
+                (root / f"11/task/{tid}/status").write_text("Mems_allowed_list: 0-2,5\n")
             (root / "11/numa_maps").write_text(
-                "0 default N0=2 N1=2 kernelpagesize_kB=4\n1 default N0=1 kernelpagesize_kB=2048\n")
+                "0 default anon=4 N0=2 N1=2 kernelpagesize_kB=4\n1 default file=/model N0=1 kernelpagesize_kB=2048\n")
             masks = {11: {2}, 12: {2, 3}}
             (root / "11/task/11/comm").write_text("server")
             (root / "11/task/12/comm").write_text("quantinfer-cpu-")
@@ -149,6 +164,9 @@ class NumaServiceTests(unittest.TestCase):
                     snapshot(11, 0, {2, 3}, root, masks.get, workers=wrong)
             self.assertEqual(result["mapped_kib_by_node"], {0: 2056, 1: 8})
             self.assertAlmostEqual(result["local_mapped_fraction"], 2056 / 2064)
+            self.assertEqual(result["thread_mems_allowed"], {11: [0, 1, 2, 5], 12: [0, 1, 2, 5]})
+            self.assertEqual(result["anonymous_kib_by_node"], {0: 8, 1: 8})
+            self.assertEqual(result["local_anonymous_fraction"], 0.5)
             for node, allowed in [(2, {2, 3}), (0, {2})]:
                 with self.assertRaises(ValueError):
                     snapshot(11, node, allowed, root, masks.get)
@@ -158,6 +176,17 @@ class NumaServiceTests(unittest.TestCase):
                 return masks[tid]
             with self.assertRaises(ValueError):
                 snapshot(11, 0, {2, 3}, root, vanished)
+            (root / "11/task/12/status").write_text("Mems_allowed_list: 1-2")
+            with self.assertRaisesRegex(ValueError, "thread 12 cannot allocate"):
+                snapshot(11, 0, {2, 3}, root, masks.get)
+            (root / "11/task/12/status").write_text("Mems_allowed_list: 0-1")
+            (root / "11/numa_maps").write_text(
+                "0 default file=/model anon=2 N0=2 kernelpagesize_kB=4\n"
+                "1 default anon=1 N0=1 N1=2 kernelpagesize_kB=4\n"
+                "2 default anon=42 N1=42 kernelpagesize_kB=4\n")
+            with self.assertRaisesRegex(ValueError, "no resident anonymous"):
+                snapshot(11, 0, {2, 3}, root, masks.get)
+            self.assertEqual(snapshot(11, 1, {2, 3}, root, masks.get)["anonymous_kib_by_node"], {1: 168})
         for invalid in ["", "0 N0=42", "1 N1=-1 kernelpagesize_kB=4"]:
             with self.assertRaises(ValueError):
                 resident_kib(invalid)

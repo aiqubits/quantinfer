@@ -8,13 +8,35 @@ from pathlib import Path
 import threading
 
 
-def placements(nodes, root=Path("/sys/devices/system/node"), allowed=None):
+def linux_indices(spec):
+    for field in spec.split(","):
+        first, dash, last = field.strip().partition("-")
+        if not first.isdigit() or (dash and not last.isdigit()):
+            raise ValueError(f"invalid Linux range {field}")
+        lo, hi = int(first), int(last or first)
+        if hi < lo:
+            raise ValueError(f"descending Linux range {field}")
+        yield from range(lo, hi + 1)
+
+
+def memory_nodes(status):
+    for line in status.read_text().splitlines():
+        if line.startswith("Mems_allowed_list:"):
+            return set(linux_indices(line.partition(":")[2]))
+    raise ValueError(f"missing Mems_allowed_list in {status}")
+
+
+def placements(nodes, root=Path("/sys/devices/system/node"), allowed=None,
+               status=Path("/proc/thread-self/status")):
     if len(nodes) < 2 or len(set(nodes)) != len(nodes) or min(nodes) < 0:
         raise ValueError("select at least two distinct NUMA nodes")
     allowed = os.sched_getaffinity(0) if allowed is None else allowed
+    available = set(linux_indices((root / "has_memory").read_text())) & memory_nodes(status)
     result = {}
     used = set()
     for node in nodes:
+        if node not in available:
+            raise ValueError(f"NUMA node {node} has no allowed local memory")
         path = root / f"node{node}"
         cpus = {cpu for cpu in allowed if (path / f"cpu{cpu}").exists()}
         if not cpus or cpus & used:
@@ -75,29 +97,36 @@ def launch_isolated(service, cpus, client):
 def resident_kib(numa_maps):
     # Include file-backed mappings. Shared pages can appear in several
     # replicas, so never sum these per-process observations into host RSS.
-    totals = {}
+    totals, anonymous = {}, {}
     for line in numa_maps.splitlines():
         fields = dict(field.split("=", 1) for field in line.split() if "=" in field)
-        for key, count in fields.items():
-            if key.startswith("N") and key[1:].isdigit():
-                size = int(fields.get("kernelpagesize_kB", 0))
-                if size <= 0 or int(count) < 0:
-                    raise ValueError("invalid NUMA page accounting")
-                totals[int(key[1:])] = totals.get(int(key[1:]), 0) + int(count) * size
+        pages = {int(k[1:]): int(v) for k, v in fields.items() if k.startswith("N") and k[1:].isdigit()}
+        if not pages:
+            continue
+        size = int(fields.get("kernelpagesize_kB", 0))
+        if size <= 0 or min(pages.values()) < 0:
+            raise ValueError("invalid NUMA page accounting")
+        # numa_maps cannot break down a mixed VMA's anonymous pages by node.
+        pure_anon = "file" not in fields and int(fields.get("anon", 0)) == sum(pages.values())
+        for node, count in pages.items():
+            totals[node] = totals.get(node, 0) + count * size
+            if pure_anon:
+                anonymous[node] = anonymous.get(node, 0) + count * size
     if not sum(totals.values()):
         raise ValueError("no resident page information")
-    return totals
+    return totals, anonymous
 
 
 def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None):
     task = proc / str(pid)
     affinity = os.sched_getaffinity if affinity is None else affinity
-    masks = {}
+    masks, allowed_memory = {}, {}
     pool = []
     for thread in (task / "task").iterdir():
         tid = int(thread.name)
         try:
             mask = affinity(tid)
+            nodes = memory_nodes(thread / "status")
             if workers is not None and (thread / "comm").read_text().startswith("quantinfer-cpu-"):
                 pool.append(tid)
         except (ProcessLookupError, FileNotFoundError):
@@ -105,16 +134,22 @@ def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None
             continue
         if not mask or not mask <= cpus:
             raise ValueError(f"thread {tid} escaped node {node} with CPUs {sorted(mask)}")
+        if node not in nodes:
+            raise ValueError(f"thread {tid} cannot allocate on node {node}")
+        allowed_memory[tid] = sorted(nodes)
         masks[tid] = sorted(mask)
     if pid not in masks or len(masks) < 2:
         raise ValueError("service leader and worker affinity required")
     if workers is not None and len(pool) != workers:
         raise ValueError(f"node {node} expected {workers} CPU pool workers, found {len(pool)}")
-    memory = resident_kib((task / "numa_maps").read_text())
-    if not memory.get(node):
-        raise ValueError(f"no resident memory on selected node {node}")
+    memory, anonymous = resident_kib((task / "numa_maps").read_text())
+    if not anonymous.get(node):
+        raise ValueError(f"no resident anonymous memory on selected node {node}")
     return {**({"cpu_pool_tids": sorted(pool)} if workers is not None else {}),
-            "thread_affinity": masks, "mapped_kib_by_node": memory,
+            "thread_affinity": masks, "thread_mems_allowed": allowed_memory,
+            "anonymous_kib_by_node": anonymous,
+            "local_anonymous_fraction": anonymous[node] / sum(anonymous.values()),
+            "mapped_kib_by_node": memory,
             "local_mapped_fraction": memory[node] / sum(memory.values())}
 
 
