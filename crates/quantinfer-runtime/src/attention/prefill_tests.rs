@@ -166,7 +166,7 @@ fn gqa_prefill_paired_measurements() {
 #[test]
 fn gqa_decode_ordered_pairs_and_causal_tails() {
     let q = tensor(1, 16, 193);
-    for n in [1, 7, 8, 9, 26, 255, 256, 257, 2048, 4097] {
+    for n in [1, 7, 8, 9, 26, 255, 256, 257, 2048, 4095, 4096, 4097] {
         for storage in [KvStorage::F32, KvStorage::F16, KvStorage::Q8_0] {
             let mut kv = cache(n + 3, storage);
             let expected = run(&q, &mut kv, n - 1, &CpuScalar::new());

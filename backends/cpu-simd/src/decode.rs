@@ -153,7 +153,7 @@ impl GqaDecode {
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod x86 {
-    use super::D;
+    use super::{D, KV};
     use std::arch::x86_64::*;
 
     /// Transpose an in-bounds 8x8 patch without gathering strided scalars.
@@ -256,8 +256,46 @@ pub(crate) mod x86 {
         sums
     }
 
+    const STREAM_ROWS: usize = 4096;
+
+    // At 32 MiB or more, the K and V walks with a 4 KiB stride can miss
+    // cache on each token. Only prefetch direct F32 storage. Compact
+    // heads would spend cycles decoding the same data twice. All
+    // reads, including lookahead, go through the element accessor.
+    fn direct_f32<T: crate::KvElement>() -> bool {
+        T::ROW == KV && size_of::<T>() == size_of::<f32>()
+    }
+
+    #[inline]
+    #[target_feature(enable = "sse")]
+    fn ahead<T: crate::KvElement, const N: usize>(rows: &[T], start: usize, offset: usize) {
+        let Some(block) = rows.get(start * T::ROW..).and_then(|r| r.get(..N * T::ROW)) else {
+            return;
+        };
+        for row in block.chunks_exact(T::ROW) {
+            let mut scratch = [0.; D];
+            for line in T::head(row, offset, &mut scratch).as_chunks::<16>().0 {
+                _mm_prefetch::<_MM_HINT_T0>(line.as_ptr().cast());
+            }
+        }
+    }
+
     #[target_feature(enable = "avx2")]
     pub(super) fn dots<T: crate::KvElement>(
+        q: &[f32],
+        k: &[T],
+        offset: usize,
+        scores: &mut [&mut [f32]; 2],
+    ) {
+        if direct_f32::<T>() && k.len() / T::ROW >= STREAM_ROWS {
+            dot_rows::<T, true>(q, k, offset, scores);
+        } else {
+            dot_rows::<T, false>(q, k, offset, scores);
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn dot_rows<T: crate::KvElement, const STREAM: bool>(
         q: &[f32],
         k: &[T],
         offset: usize,
@@ -267,6 +305,9 @@ pub(crate) mod x86 {
         let chunks = k.chunks_exact(8 * T::ROW);
         let tail = chunks.remainder();
         for (i, rows) in chunks.enumerate() {
+            if STREAM {
+                ahead::<T, 8>(k, i * 8 + 8, offset);
+            }
             let sums = if let Some(blocks) = T::q8_panel(rows) {
                 q8_dots(q, blocks, offset)
             } else {
@@ -309,10 +350,94 @@ pub(crate) mod x86 {
         }
     }
 
+    // The full two-head accumulator requires 32 YMM registers. Keep
+    // 32 coordinates per head in eight registers for eight token rows
+    // and resume from the output. Page boundaries preserve the sums.
+    #[target_feature(enable = "avx2")]
+    fn values_tiled<T: crate::KvElement, const STREAM: bool>(
+        v: &[T],
+        offset: usize,
+        scores: [&mut [f32]; 2],
+        out: &mut [f32],
+        resume: bool,
+    ) {
+        if !resume {
+            out.fill(0.);
+        }
+        for (i, block) in v.chunks(8 * T::ROW).enumerate() {
+            if STREAM {
+                ahead::<T, 8>(v, i * 8 + 8, offset);
+            }
+            for j in (0..D).step_by(32) {
+                let mut sums: [[__m256; 4]; 2] = std::array::from_fn(|h| {
+                    std::array::from_fn(|u| {
+                        let part = &out[h * D + j + 8 * u..][..8];
+                        // SAFETY: each checked slice contains eight initialized floats.
+                        unsafe { _mm256_loadu_ps(part.as_ptr()) }
+                    })
+                });
+                for (r, row) in block.chunks_exact(T::ROW).enumerate() {
+                    let mut decoded = [0.; D];
+                    let cols = T::head(row, offset, &mut decoded);
+                    let weights = [
+                        _mm256_set1_ps(scores[0][8 * i + r]),
+                        _mm256_set1_ps(scores[1][8 * i + r]),
+                    ];
+                    for (u, part) in cols[j..j + 32].as_chunks::<8>().0.iter().enumerate() {
+                        // SAFETY: exactly eight values per chunk, no alignment required.
+                        let x = unsafe { _mm256_loadu_ps(part.as_ptr()) };
+                        for h in 0..2 {
+                            sums[h][u] = _mm256_add_ps(sums[h][u], _mm256_mul_ps(x, weights[h]))
+                        }
+                    }
+                }
+                for (h, group) in sums.iter().enumerate() {
+                    for (u, x) in group.iter().enumerate() {
+                        let part = &mut out[h * D + j + 8 * u..][..8];
+                        // SAFETY: one full output vector inside this head.
+                        unsafe { _mm256_storeu_ps(part.as_mut_ptr(), *x) }
+                    }
+                }
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn values256<T: crate::KvElement>(
+        v: &[T],
+        offset: usize,
+        scores: [&mut [f32]; 2],
+        out: &mut [f32],
+        resume: bool,
+    ) {
+        if !direct_f32::<T>() {
+            values256_full::<T, false>(v, offset, scores, out, resume);
+        } else if v.len() / T::ROW >= STREAM_ROWS {
+            values_tiled::<T, true>(v, offset, scores, out, resume);
+        } else {
+            values_tiled::<T, false>(v, offset, scores, out, resume);
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn values512<T: crate::KvElement>(
+        v: &[T],
+        offset: usize,
+        scores: [&mut [f32]; 2],
+        out: &mut [f32],
+        resume: bool,
+    ) {
+        if direct_f32::<T>() && v.len() / T::ROW >= STREAM_ROWS {
+            values512_full::<T, true>(v, offset, scores, out, resume);
+        } else {
+            values512_full::<T, false>(v, offset, scores, out, resume);
+        }
+    }
+
     macro_rules! weighted {
         ($name:ident,$isa:literal,$lanes:literal,$zero:ident,$set:ident,$load:ident,$mul:ident,$add:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
-            pub(super) fn $name<T: crate::KvElement>(
+            pub(super) fn $name<T: crate::KvElement, const STREAM: bool>(
                 v: &[T],
                 offset: usize,
                 scores: [&mut [f32]; 2],
@@ -327,6 +452,9 @@ pub(crate) mod x86 {
                     }
                 }
                 for (i, row) in v.chunks_exact(T::ROW).enumerate() {
+                    if STREAM {
+                        ahead::<T, 1>(v, i + 8, offset);
+                    }
                     let weights = [$set(scores[0][i]), $set(scores[1][i])];
                     let mut tile = [0.; D];
                     for (j, col) in T::head(row, offset, &mut tile)
@@ -348,7 +476,7 @@ pub(crate) mod x86 {
         };
     }
     weighted!(
-        values256,
+        values256_full,
         "avx2",
         8,
         _mm256_setzero_ps,
@@ -359,7 +487,7 @@ pub(crate) mod x86 {
         _mm256_storeu_ps
     );
     weighted!(
-        values512,
+        values512_full,
         "avx512f",
         16,
         _mm512_setzero_ps,
@@ -369,4 +497,149 @@ pub(crate) mod x86 {
         _mm512_add_ps,
         _mm512_storeu_ps
     );
+}
+
+#[cfg(all(test, target_arch = "x86_64"))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn data(n: usize, mut seed: u32) -> Vec<f32> {
+        (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f32 / (1u32 << 30) as f32
+            })
+            .collect()
+    }
+
+    fn equal_bits(a: &[f32], b: &[f32]) {
+        assert_eq!(a.len(), b.len());
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "element {i}");
+        }
+    }
+
+    #[test]
+    fn split_pages_resume_value_accumulators_and_skip_invisible_rows() {
+        let q = data(2 * D, 100);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = GqaDecode::for_isa(isa) else {
+                continue;
+            };
+            for split in 1..=9 {
+                let n = split + 13;
+                let mut keys = data((n + 3) * KV, 77);
+                let mut values = data((n + 3) * KV, 310);
+                keys[n * KV..].fill(f32::NAN);
+                values[n * KV..].fill(f32::INFINITY);
+                let pages = |x: &[f32]| {
+                    x.chunks(split * KV)
+                        .map(|s| Arc::new(s.to_vec()))
+                        .collect::<Vec<_>>()
+                };
+                let k = pages(&keys);
+                let v = pages(&values);
+                let mut out = [f32::NAN; 2 * D];
+                let mut expected = [0.; 2 * D];
+                let mut scores = vec![f32::NAN; 2 * n];
+                for head in [0, 7] {
+                    kernel.pair(head, &q, &keys[..n * KV], &values[..n * KV], &mut expected);
+                    kernel.paged_pair(head, &q, &k, &v, &mut out, &mut scores);
+                    assert!(out.iter().all(|x| x.is_finite()));
+                    equal_bits(&expected, &out);
+                }
+            }
+        }
+    }
+
+    // Measure both implementations with the same scratch layout. This also
+    // keeps the short AVX-512 case as an unchanged control.
+    fn layer(
+        isa: SimdIsa,
+        baseline: bool,
+        q: &[f32],
+        k: &[f32],
+        v: &[f32],
+        out: &mut [f32],
+        scratch: &mut [f32],
+    ) {
+        for (head, dst) in out.as_chunks_mut::<{ 2 * D }>().0.iter_mut().enumerate() {
+            let offset = head * D;
+            let (a, b) = scratch.split_at_mut(k.len() / KV);
+            let mut scores = [a, b];
+            let query = &q[2 * offset..][..2 * D];
+            // SAFETY: the probe checks AVX2 and the selected ISA. Each call
+            // has a full pair of heads and two score slices of visible length.
+            unsafe {
+                if baseline {
+                    x86::dot_rows::<_, false>(query, k, offset, &mut scores);
+                } else {
+                    x86::dots(query, k, offset, &mut scores);
+                }
+                GqaDecode::normalize(&mut scores);
+                match (isa, baseline) {
+                    (SimdIsa::Avx512, true) => {
+                        x86::values512_full::<_, false>(v, offset, scores, dst, false)
+                    }
+                    (SimdIsa::Avx512, false) => x86::values512(v, offset, scores, dst, false),
+                    (SimdIsa::Avx2, true) => {
+                        x86::values256_full::<_, false>(v, offset, scores, dst, false)
+                    }
+                    (SimdIsa::Avx2, false) => x86::values256(v, offset, scores, dst, false),
+                    _ => unreachable!(),
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "release only, nine paired contiguous decode measurements"]
+    fn decode_stream_probe() {
+        let q = data(2 * KV, 91);
+        let keys = data(16384 * KV, 77);
+        let values = data(keys.len(), 310);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            if GqaDecode::for_isa(isa).is_none() {
+                continue;
+            }
+            for n in [26, 256, 2048, 4096, 8193, 16384] {
+                let mut scores = vec![0.; 2 * n];
+                let mut out = [[0.; 2 * KV]; 2];
+                let mut times = [[0u128; 9]; 2];
+                let loops = (4096 / n).max(1);
+                for i in 0..10 {
+                    for j in [i % 2, 1 - i % 2] {
+                        let begin = std::time::Instant::now();
+                        for _ in 0..loops {
+                            layer(
+                                isa,
+                                j == 0,
+                                &q,
+                                &keys[..n * KV],
+                                &values[..n * KV],
+                                &mut out[j],
+                                &mut scores,
+                            );
+                            std::hint::black_box(&out[j]);
+                        }
+                        let elapsed = begin.elapsed().as_nanos();
+                        if i != 0 {
+                            times[j][i - 1] = elapsed / loops as u128;
+                        }
+                    }
+                    equal_bits(&out[0], &out[1]);
+                }
+                for t in &mut times {
+                    t.sort_unstable();
+                }
+                eprintln!(
+                    "decode {isa:?} n={n} full_ns={} candidate_ns={} ratio={:.4}",
+                    times[0][4],
+                    times[1][4],
+                    times[1][4] as f64 / times[0][4] as f64
+                );
+            }
+        }
+    }
 }
