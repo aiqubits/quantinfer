@@ -1307,6 +1307,57 @@ impl CpuScalar {
         Ok(y)
     }
 
+    // Two short row jobs would each stream the full F32 matrix. Instead,
+    // assign half the columns to each worker and reuse them across all rows.
+    #[cfg(feature = "simd")]
+    fn split_fma_rows(
+        &self,
+        lhs: &[f32],
+        rhs: &[f32],
+        rows: usize,
+        inner: usize,
+        columns: usize,
+    ) -> Result<Option<Vec<f32>>> {
+        if self.float_prefill != super::config::FloatPrefill::Fused
+            || !(24..32).contains(&rows)
+            || inner < 512
+            || !(512..=4096).contains(&columns)
+            || self.effective_threads() != 2
+        {
+            return Ok(None);
+        }
+        let Some(project) = self.float_isa().and_then(|isa| {
+            quantinfer_backend_cpu_simd::FloatTile::fma_halves(isa, lhs, rhs, inner, columns)
+        }) else {
+            return Ok(None);
+        };
+        let width = columns / 2;
+        let half = rows * width;
+        // Keep only the right half in temporary storage (at most 248 KiB).
+        let mut right = Vec::new();
+        if right.try_reserve_exact(half).is_err() {
+            return Ok(None);
+        }
+        right.resize(half, 0.);
+        let mut result = vec![0.; rows * columns];
+        Self::pool_for(2)?.install(|| {
+            rayon::join(
+                || project(false, &mut result[..half]),
+                || project(true, &mut right),
+            )
+        });
+        // Expand backwards so each source row is read before it is overwritten.
+        for row in (0..rows).rev() {
+            let start = row * width;
+            let dst = row * columns;
+            result.copy_within(start..start + width, dst);
+            result[dst + width..dst + columns].copy_from_slice(&right[start..start + width]);
+        }
+        FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
+        FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
+        Ok(Some(result))
+    }
+
     pub(crate) fn matmul_rows(
         &self,
         lhs_values: &[f32],
@@ -1331,6 +1382,11 @@ impl CpuScalar {
         }
         #[cfg(feature = "simd")]
         if rows >= 8 && inner >= 64 && columns >= 32 && columns.is_multiple_of(32) {
+            if let Some(result) =
+                self.split_fma_rows(lhs_values, rhs_values, rows, inner, columns)?
+            {
+                return Ok(result);
+            }
             if let Some(tile) = self.float_isa().and_then(
                 if self.float_prefill == super::config::FloatPrefill::Fused {
                     quantinfer_backend_cpu_simd::FloatTile::full_fma

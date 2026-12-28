@@ -81,6 +81,48 @@ impl FloatTile<f32> {
         None
     }
 
+    /// Prepare two disjoint column ranges of one FMA projection. The
+    /// weights keep their original stride. Each output has half that stride.
+    pub fn fma_halves<'a>(
+        isa: SimdIsa,
+        lhs: &'a [f32],
+        rhs: &'a [f32],
+        inner: usize,
+        columns: usize,
+    ) -> Option<impl Fn(bool, &mut [f32]) + Sync + 'a> {
+        let run = Self::half_kernel(isa)?;
+        if inner == 0
+            || columns == 0
+            || !columns.is_multiple_of(64)
+            || inner.checked_mul(columns)? != rhs.len()
+            || !lhs.len().is_multiple_of(inner)
+        {
+            return None;
+        }
+        let rows = lhs.len() / inner;
+        if !(8..=32).contains(&rows) {
+            return None;
+        }
+        let width = columns / 2;
+        let elements = rows.checked_mul(width)?;
+        Some(move |right: bool, dst: &mut [f32]| {
+            assert_eq!(dst.len(), elements);
+            let offset = usize::from(right) * width;
+            // SAFETY: the ISA was checked above. Both ranges have complete
+            // 32-column groups and end within each original weight row.
+            unsafe { run(lhs, &rhs[offset..], dst, inner, width) };
+        })
+    }
+
+    fn half_kernel(isa: SimdIsa) -> Option<Run<f32>> {
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
+            return Some(x86::fma32_half::<true>);
+        }
+        let _ = isa;
+        None
+    }
+
     /// Explicit one-rounding multiply-add for multi-row prefill.
     pub fn full_fma(isa: SimdIsa) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
@@ -202,7 +244,7 @@ pub(crate) mod x86 {
     }
 
     macro_rules! tile {
-        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)?) => {
+        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)? $(, prefetch_parts = $parts:literal)?) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name<const BLOCK: bool>(
                 x: &[f32],
@@ -241,9 +283,21 @@ pub(crate) mod x86 {
                                     }
                                 }
                                 for i in base..stop {
-                                    // SAFETY: i < k and col + 2*lanes <= n.
+                                    // SAFETY: i and the optional lookahead are
+                                    // below k. Each weight row has one or two
+                                    // n-wide ranges. Both loads fit this range.
                                     let (a, b) = unsafe {
-                                        let p = w.as_ptr().add(i * n + col);
+                                        let stride = n $(* $parts)?;
+                                        let p = w.as_ptr().add(i * stride + col);
+                                        $(
+                                            // The F32 AVX-512 tile spans two cache
+                                            // lines. Stay inside this depth block.
+                                            if i + 5 < stop {
+                                                let next = p.add(5 * n * $parts);
+                                                _mm_prefetch::<_MM_HINT_T0>(next.cast());
+                                                _mm_prefetch::<_MM_HINT_T0>(next.add($lanes).cast());
+                                            }
+                                        )?
                                         ($read(p), $read(p.add($lanes)))
                                     };
                                     for (r, s) in sums.iter_mut().enumerate() {
@@ -418,7 +472,20 @@ pub(crate) mod x86 {
         _mm512_loadu_ps,
         _mm512_set1_ps,
         _mm512_fmadd_ps,
-        _mm512_storeu_ps
+        _mm512_storeu_ps,
+        prefetch_parts = 1
+    );
+    tile!(
+        fma32_half,
+        "avx512f",
+        f32,
+        16,
+        _mm512_loadu_ps,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_fmadd_ps,
+        _mm512_storeu_ps,
+        prefetch_parts = 2
     );
     tile!(
         bf16_512,
@@ -469,6 +536,45 @@ pub(crate) mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fma_column_halves_validate_both_ranges_and_keep_the_full_weight_stride() {
+        let isa = SimdIsa::Avx512;
+        let (k, n) = (69, 192);
+        let sample = |i: usize| ((i * 997 + 71) % 2909) as f32 / 1307. - 1.;
+        let x: Vec<_> = (0..33 * k).map(sample).collect();
+        let w: Vec<_> = (0..k * n).map(|i| sample(i * 5)).collect();
+        for (a, b, inner, cols) in [
+            (8 * k, k * n, 0, n),
+            (8 * k, k * n, k, 0),
+            (8 * k, k * n - 1, k, n),
+            (8 * k - 1, k * n, k, n),
+            (7 * k, k * n, k, n),
+            (33 * k, k * n, k, n),
+            (8 * k, k * 96, k, 96),
+            (8 * k, k * n, usize::MAX, n),
+        ] {
+            assert!(FloatTile::fma_halves(isa, &x[..a], &w[..b], inner, cols).is_none());
+        }
+        assert!(FloatTile::fma_halves(SimdIsa::Avx2, &x[..8 * k], &w, k, n).is_none());
+        if FloatTile::full_fma(isa).is_none() {
+            return;
+        }
+        for m in [8, 13, 24, 25, 26, 29, 31, 32] {
+            let project = FloatTile::fma_halves(isa, &x[..m * k], &w, k, n).unwrap();
+            for right in [false, true] {
+                let mut out = vec![f32::NAN; m * n / 2];
+                project(right, &mut out);
+                for (idx, &v) in out.iter().enumerate() {
+                    let row = idx / (n / 2);
+                    let col = idx % (n / 2) + usize::from(right) * (n / 2);
+                    let expected =
+                        (0..k).fold(0f32, |sum, d| x[row * k + d].mul_add(w[d * n + col], sum));
+                    assert_eq!(v.to_bits(), expected.to_bits());
+                }
+            }
+        }
+    }
 
     #[test]
     fn incomplete_register_tiles_keep_partial_sums_across_depth_blocks() {

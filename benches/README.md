@@ -775,6 +775,13 @@ unsupported compact formats. Decode still uses ordered products. The change
 in rounding can affect logits. Inspect `prefill_fused_float_calls` in the
 CPU execution report for actual dispatch.
 
+For F32 projections on AVX-512F the fused kernel prefetches the next
+weight rows within each depth block. On two workers, 24–31 input rows,
+at least 512 input columns and 512–4096 output columns divisible by 64,
+each worker can process half the output columns. This uses up to 248 KiB
+of extra scratch per active projection. Allocation failure retains row
+partitioning. Both paths accumulate in identical depth order.
+
 For the same-GGUF F32 evaluation, run
 `gh workflow run qwen3-task-quality.yml --ref main -f fused_prefill=true -f online_attention=true -f compare_cpu=true`.
 Both sides must clear the independent F32 token likelihood gate. The
