@@ -673,6 +673,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_bf16 = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
     let before_panels = q4_panels();
+    let before_ordered_k = quantinfer::cpu::CpuScalar::ordered_k_tile_rows();
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -766,6 +767,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_row_gemv_calls"] = calls.into();
         }
+        let rows = quantinfer::cpu::CpuScalar::ordered_k_tile_rows().wrapping_sub(before_ordered_k);
+        if rows != 0 {
+            report["ordered_k_tile_rows_prefill"] = rows.into();
+        }
         let rows = quantinfer::cpu::CpuScalar::k_panel_rows().wrapping_sub(before_k_panels);
         if rows > 0 {
             report["k_panel_rows_prefill"] = rows.into();
@@ -808,6 +813,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_panels = q4_panels();
+    let before_ordered_k = quantinfer::cpu::CpuScalar::ordered_k_tile_rows();
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -897,6 +903,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {
             report["decode_row_gemv_calls"] = calls.into();
+        }
+        let rows = quantinfer::cpu::CpuScalar::ordered_k_tile_rows().wrapping_sub(before_ordered_k);
+        if rows != 0 {
+            report["ordered_k_tile_rows_decode"] = rows.into();
         }
         let rows = quantinfer::cpu::CpuScalar::k_panel_rows().wrapping_sub(before_k_panels);
         if rows > 0 {

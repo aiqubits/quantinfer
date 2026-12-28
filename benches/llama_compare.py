@@ -18,6 +18,7 @@ METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
+STRICT_AVX2 = ('q4_0', 'q4_k', 'q5_k', 'q6_k')
 COMPACT_MODES = {'f16_fma': 'f16', 'bf16_fma': 'bf16', 'bf16_dot': 'bf16'}
 
 
@@ -121,10 +122,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         require_avx2_backend(cpu)
     if require_avx512 or (require_avx2 and mode == 'strict'):
         target = 'Avx512' if require_avx512 else 'Avx2'
-        expected = dict(dtype='Q4_0', layout='output_rows', isa=target, kernel='q4_0_output_dot')
+        allowed = ('q4_0',) if require_avx512 else STRICT_AVX2
+        expected = dict(dtype=dtype.upper(), layout='output_rows', isa=target,
+                        kernel='decoded_k_output_dot' if dtype.endswith('_k') else 'q4_0_output_dot')
         kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
-        if dtype != 'q4_0' or mode != 'strict' or isa != target or kernels != [expected]:
-            raise ValueError(f'strict {target} Q4_0 projection dispatch required')
+        if dtype not in allowed or mode != 'strict' or isa != target or kernels != [expected]:
+            raise ValueError(f'strict {target} {dtype} projection dispatch required')
     grouped = (grouped_gqa_rows(prompt_length, output_count, cpu.get('effective_threads', 1))
                if not pre_grouped_reference and isa in ('Avx2', 'Avx512') else 0)
     if cpu.get('grouped_gqa_rows', 0) != grouped:
@@ -164,6 +167,21 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         k_panel_rows = (128 * full + tiled) * 28 * 7
     if cpu.get('k_panel_rows_prefill', 0) != k_panel_rows or cpu.get('k_panel_rows_decode', 0) != 0:
         raise ValueError('unexpected interleaved K row coverage')
+    if require_avx2 and mode == 'strict':
+        # Q4_K and Q5_K use resident affine panels. Q6_K shards each
+        # 128-token chunk in multiples of four and tiles shards of 8+.
+        tiled = 0
+        if dtype == 'q6_k':
+            workers = cpu.get('effective_threads')
+            if workers not in (1, 2):
+                raise ValueError('missing or invalid worker count for Q6_K')
+            full, tail = divmod(prompt_length, 128)
+            chunk = max(4, math.ceil(tail / (4 * workers)) * 4)
+            groups = (min(chunk, tail - i) for i in range(0, tail, chunk))
+            tiled = full * 128 + sum(size for size in groups if size >= 8)
+        if (cpu.get('ordered_k_tile_rows_prefill', 0) != tiled * 196
+                or cpu.get('ordered_k_tile_rows_decode', 0) != 0):
+            raise ValueError('unexpected strict AVX2 K tile coverage')
     if online:
         rows = prompt_length // 8 * 8 * 28
         kernels = {'Avx2': 'gqa_online_4x2', 'Avx512': 'gqa_online_8x2'}
@@ -430,7 +448,7 @@ def parse_args(argv=None):
     parser.add_argument('--compact-prefill', choices=tuple(COMPACT_MODES))
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
     parser.add_argument('--avx2-only', action='store_true',
-                        help='require AVX2 dispatch and reference for strict Q4_0 or a verified AVX2 quality pair')
+                        help='require AVX2 dispatch and reference for strict Q4_0/K or a verified AVX2 quality pair')
     parser.add_argument('--require-avx512', action='store_true',
                         help='require AVX-512 on both sides of a strict Q4_0 comparison')
     parser.add_argument('--require-amx', action='store_true',
@@ -447,8 +465,8 @@ def parse_args(argv=None):
     if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     if args.avx2_only and (args.require_amx or args.vnni_quality or args.compact_prefill == 'bf16_dot'
-                           or not (args.dtype == 'q4_0' or args.integer_quality or args.fused_quality)):
-        parser.error('--avx2-only requires strict Q4_0 or an integer or FMA quality pair without AMX')
+                           or not (args.dtype in STRICT_AVX2 or args.integer_quality or args.fused_quality)):
+        parser.error('--avx2-only requires strict Q4_0/K or an integer or FMA quality pair without AMX')
     return args
 
 

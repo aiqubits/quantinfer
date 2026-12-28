@@ -38,6 +38,20 @@ impl OrderedKTile<32> {
 }
 
 impl<const R: usize> OrderedKTile<R> {
+    /// Reuse one weight expansion across complete AVX2 vectors.
+    /// These heights cover the remaining rows of a 32-token batch.
+    pub fn avx2_for_isa(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx2
+            && matches!(R, 8 | 16 | 24 | 32)
+            && std::arch::is_x86_feature_detected!("avx2")
+        {
+            return Some(Self(x86::narrow::<R>));
+        }
+        let _ = isa;
+        None
+    }
+
     /// Advance R independent tokens by one K block for eight outputs.
     pub fn accumulate(self, x: &Inputs<R>, w: &Weights, y: &mut Sums<R>) {
         // SAFETY: the constructors check the ISA and select the matching height.
@@ -119,8 +133,9 @@ mod x86 {
         ($name:ident, $isa:literal, $width:literal, $load:ident, $set:ident,
          $add:ident, $mul:ident, $store:ident) => {
             #[target_feature(enable = $isa)]
-            pub(super) fn $name(x: &Inputs, w: &Weights, y: &mut Sums) {
-                for lane in (0..16).step_by($width) {
+            pub(super) fn $name<const R: usize>(x: &Inputs<R>, w: &Weights, y: &mut Sums<R>) {
+                debug_assert!(R.is_multiple_of($width));
+                for lane in (0..R).step_by($width) {
                     // SAFETY: 8 or 16 contiguous lanes fit in every input
                     // and output row. Unaligned moves require no padding.
                     unsafe {
@@ -159,4 +174,24 @@ mod x86 {
         _mm256_mul_ps,
         _mm256_storeu_ps
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordered_avx2_tiles_require_complete_vectors_and_the_selected_isa() {
+        let isa = SimdIsa::Avx2;
+        assert!(OrderedKTile::<0>::avx2_for_isa(isa).is_none());
+        assert!(OrderedKTile::<7>::avx2_for_isa(isa).is_none());
+        assert!(OrderedKTile::<17>::avx2_for_isa(isa).is_none());
+        assert!(OrderedKTile::<40>::avx2_for_isa(isa).is_none());
+        assert!(OrderedKTile::<32>::avx2_for_isa(SimdIsa::Neon).is_none());
+        assert!(OrderedKTile::<32>::avx2_for_isa(SimdIsa::Avx512).is_none());
+        let supported = OrderedKTile::for_isa(isa).is_some();
+        assert_eq!(OrderedKTile::<8>::avx2_for_isa(isa).is_some(), supported);
+        assert_eq!(OrderedKTile::<24>::avx2_for_isa(isa).is_some(), supported);
+        assert_eq!(OrderedKTile::<32>::avx2_for_isa(isa).is_some(), supported);
+    }
 }

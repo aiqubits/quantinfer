@@ -545,6 +545,10 @@ feature or dispatch mismatch leaves this configuration unmeasured.
 
 For strict Q4_0 on AVX2 use
 `gh workflow run llama-cpu.yml --ref main -f avx2_only=true -f accept=true`.
+Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
+Q4_K and Q5_K must hit their affine panels in both phases. Q6_K must
+report every eligible prefill row in all 196 projections and zero tiled
+decode rows. Worker groups below eight rows are excluded from that count.
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in

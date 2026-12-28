@@ -297,7 +297,8 @@ fn ordered_k_tiles_reuse_one_decode_per_group_and_match_scalar() {
         ]
     };
     for m in [
-        1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 23, 26, 31, 32, 33, 48, 67, 128,
+        1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 23, 24, 25, 26, 31, 32, 33, 40, 48, 49, 56, 57, 64, 67,
+        128,
     ] {
         let x = Tensor::from_f32(
             vec![m, k],
@@ -317,6 +318,7 @@ fn ordered_k_tiles_reuse_one_decode_per_group_and_match_scalar() {
                     threads,
                     workspace_reuse: true,
                 });
+                let before = CpuScalar::ordered_k_tile_rows();
                 for (got, want) in project(&cpu, &x).iter().zip(&expected) {
                     assert_eq!(got.shape(), want.shape());
                     assert!(
@@ -328,6 +330,17 @@ fn ordered_k_tiles_reuse_one_decode_per_group_and_match_scalar() {
                         "{m} rows, {isa:?}, {threads} threads"
                     );
                 }
+                let chunk = m.div_ceil(4).div_ceil(cpu.effective_threads()) * 4;
+                let tiled: usize = (0..m)
+                    .step_by(chunk)
+                    .map(|start| (m - start).min(chunk))
+                    .filter(|&count| count >= 8)
+                    .sum();
+                assert_eq!(
+                    CpuScalar::ordered_k_tile_rows().wrapping_sub(before),
+                    (3 * tiled) as u64,
+                    "{m} rows, {isa:?}, {threads} threads"
+                );
                 if threads == 1 && m >= 8 {
                     let calls = AtomicUsize::new(0);
                     cpu.matmul_output_rows_k(&x, &shape, a.blocks(), 256, None, |block, out| {
@@ -335,11 +348,7 @@ fn ordered_k_tiles_reuse_one_decode_per_group_and_match_scalar() {
                         super::k_blocks::q4(&a.blocks()[block], out);
                     })
                     .unwrap();
-                    let height = if isa == CpuIsa::Avx512 { 32 } else { 16 };
-                    assert_eq!(
-                        calls.load(Ordering::Relaxed),
-                        m.div_ceil(height) * n * k / 256
-                    );
+                    assert_eq!(calls.load(Ordering::Relaxed), m.div_ceil(32) * n * k / 256);
                 }
             }
         }

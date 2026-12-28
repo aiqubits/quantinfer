@@ -42,6 +42,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static ORDERED_K_TILE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static K_PANEL_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static COMPACT_GROUPS:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1118,6 +1119,11 @@ impl CpuScalar {
         })
     }
 
+    /// Strict K projection rows completed by SIMD tiles, excluding padding and scalar tails.
+    pub fn ordered_k_tile_rows() -> u64 {
+        ORDERED_K_TILE_ROWS.get()
+    }
+
     /// Completed real output rows across K panel projections, excluding padding.
     pub fn k_panel_rows() -> u64 {
         K_PANEL_ROWS.get()
@@ -1840,49 +1846,58 @@ impl CpuScalar {
             })?;
             let mut result = vec![0.0; elements];
             #[cfg(feature = "simd")]
-            let tile = self
-                .float_isa()
-                .and_then(quantinfer_backend_cpu_simd::OrderedKTile::for_isa);
-            #[cfg(feature = "simd")]
-            let paired = self
-                .float_isa()
-                .and_then(quantinfer_backend_cpu_simd::OrderedKTile::wide_for_isa);
+            let tiles = self.float_isa().and_then(|isa| {
+                use quantinfer_backend_cpu_simd::OrderedKTile;
+                let regular = OrderedKTile::for_isa(isa)?;
+                let full = OrderedKTile::wide_for_isa(isa)
+                    .or_else(|| OrderedKTile::<32>::avx2_for_isa(isa))?;
+                Some((
+                    regular,
+                    full,
+                    OrderedKTile::<8>::avx2_for_isa(isa),
+                    OrderedKTile::<24>::avx2_for_isa(isa),
+                ))
+            });
             let compute = |start_row: usize, result: &mut [f32]| {
                 let group_rows = result.len() / outputs;
                 #[cfg(feature = "simd")]
-                if let Some(tile) = tile.filter(|_| group_rows >= 8 && outputs.is_multiple_of(8)) {
+                if let Some((regular, full, small, medium)) =
+                    tiles.filter(|_| group_rows >= 8 && outputs.is_multiple_of(8))
+                {
                     let start = start_row * inner;
                     let input = &left[start..start + group_rows * inner];
-                    // A remainder of up to sixteen rows only needs one
-                    // vector. Keep that work on the original small tile.
-                    let mut full = 0;
-                    if let Some(wide) = paired.filter(|_| group_rows > 16) {
-                        let tail = group_rows % 32;
-                        full = if tail <= 16 {
-                            group_rows - tail
-                        } else {
-                            group_rows
-                        };
+                    // Decode each weight block once for up to 32 tokens.
+                    // Use the smallest complete vector tile for a short tail.
+                    let tail = group_rows % 32;
+                    let split = if tail <= 16 || (tail <= 24 && medium.is_some()) {
+                        group_rows - tail
+                    } else {
+                        group_rows
+                    };
+                    if split != 0 {
                         Self::ordered_k_rows(
-                            wide,
-                            &input[..full * inner],
-                            &mut result[..full * outputs],
+                            full,
+                            &input[..split * inner],
+                            &mut result[..split * outputs],
                             inner,
                             outputs,
                             &decode,
                         );
                     }
-                    if full < group_rows {
-                        Self::ordered_k_rows(
-                            tile,
-                            &input[full * inner..],
-                            &mut result[full * outputs..],
-                            inner,
-                            outputs,
-                            &decode,
-                        );
+                    if split < group_rows {
+                        let x = &input[split * inner..];
+                        let y = &mut result[split * outputs..];
+                        match (tail, small, medium) {
+                            (1..=8, Some(tile), _) => {
+                                Self::ordered_k_rows(tile, x, y, inner, outputs, &decode)
+                            }
+                            (17..=24, _, Some(tile)) => {
+                                Self::ordered_k_rows(tile, x, y, inner, outputs, &decode)
+                            }
+                            _ => Self::ordered_k_rows(regular, x, y, inner, outputs, &decode),
+                        }
                     }
-                    return;
+                    return group_rows;
                 }
                 for row in (0..group_rows).step_by(4) {
                     let count = (group_rows - row).min(4);
@@ -1931,18 +1946,23 @@ impl CpuScalar {
                         }
                     }
                 }
+                0
             };
             let threads = self.effective_threads();
-            if threads == 1 || elements.saturating_mul(inner) < 32_768 {
-                compute(0, &mut result);
+            let completed = if threads == 1 || elements.saturating_mul(inner) < 32_768 {
+                compute(0, &mut result)
             } else {
                 let chunk_rows = rows.div_ceil(4).div_ceil(threads) * 4;
                 Self::pool_for(threads)?.install(|| {
                     result
                         .par_chunks_mut(chunk_rows * outputs)
                         .enumerate()
-                        .for_each(|(group, result)| compute(group * chunk_rows, result))
-                });
+                        .map(|(group, result)| compute(group * chunk_rows, result))
+                        .sum::<usize>()
+                })
+            };
+            if completed > 0 {
+                ORDERED_K_TILE_ROWS.set(ORDERED_K_TILE_ROWS.get().wrapping_add(completed as u64));
             }
             return Ok(Tensor::from_f32(vec![rows, outputs], result)?);
         }

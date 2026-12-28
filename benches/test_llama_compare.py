@@ -243,12 +243,14 @@ class VnniEvidenceTests(unittest.TestCase):
         from llama_compare import parse_args
         fixed = ['--cli', 'cli', '--llama', 'probe', '--model', 'model', '--output', 'dir', '--avx2-only']
         self.assertEqual(parse_args(fixed).dtype, 'q4_0')
+        for dtype in ('q4_k', 'q5_k', 'q6_k'):
+            self.assertEqual(parse_args(fixed + ['--dtype', dtype]).dtype, dtype)
         self.assertEqual(parse_args(fixed + ['--dtype', 'q4_k', '--integer-quality', 'q']).integer_quality,
                          Path('q'))
         self.assertEqual(parse_args(fixed + ['--dtype', 'f32', '--fused-quality', 'q']).fused_quality,
                          Path('q'))
         for args in (['--require-avx512'], ['--vnni-quality', 'q'], ['--require-amx'],
-                     ['--dtype', 'q4_k'], ['--dtype', 'f32'], ['--dtype', 'q8_0'],
+                     ['--dtype', 'q4_k', '--require-avx512'], ['--dtype', 'f32'], ['--dtype', 'q8_0'],
                      ['--dtype', 'bf16', '--compact-prefill', 'bf16_dot', '--fused-quality', 'q']):
             with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 parse_args(fixed + args)
@@ -266,6 +268,27 @@ class VnniEvidenceTests(unittest.TestCase):
                     dict(ggml_q4_decode=dict(cpu['ggml_q4_decode'], strict_calls=0))):
             with self.assertRaises(ValueError):
                 verify_dispatch({**cpu, **bad}, 'q4_0', 'strict', 26, 8, require_avx2=True)
+
+    def test_strict_avx2_k_requires_real_tiled_rows_and_matching_kernel(self):
+        from llama_compare import verify_dispatch
+        for dtype, panel in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', None)]:
+            kernel = dict(dtype=dtype.upper(), layout='output_rows', isa='Avx2', kernel='decoded_k_output_dot')
+            for tokens, threads, tiled in [(26, 2, 26), (256, 1, 256), (129, 2, 128),
+                                           (141, 2, 136), (141, 1, 141)]:
+                cpu = dict(requested_isa='Avx2', effective_isa='Avx2', effective_threads=threads,
+                           matmul_dispatch=[kernel])
+                if panel:
+                    cpu[panel + '_prefill'] = tokens * 196
+                    cpu[panel + '_decode'] = 8 * 196
+                else:
+                    cpu['ordered_k_tile_rows_prefill'] = tiled * 196
+                verify_dispatch(cpu, dtype, 'strict', tokens, 8, require_avx2=True)
+                for bad in (dict(requested_isa='Auto'), dict(effective_isa='Avx512'),
+                            dict(matmul_dispatch=[]), dict(matmul_dispatch=[dict(kernel, kernel='k_q8_k_avx2')]),
+                            dict(ordered_k_tile_rows_prefill=tiled * 196 - 1), dict(ordered_k_tile_rows_decode=1),
+                            {(panel or 'ordered_k_tile_rows') + '_prefill': 0}):
+                    with self.subTest(dtype=dtype, bad=bad), self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, **bad}, dtype, 'strict', tokens, 8, require_avx2=True)
 
     def test_avx2_q4_requires_exclusive_kernel_and_panels(self):
         from llama_compare import verify_dispatch
