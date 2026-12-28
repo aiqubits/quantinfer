@@ -1,6 +1,8 @@
 //! Independent causal query ranges share immutable keys and values. Each
 //! range owns its output and score slice, preserving the per-query sum order.
-use quantinfer_backend_cpu_simd::{gqa_wide, gqa_with_buffer, gqa_with_scores, KvElement};
+use quantinfer_backend_cpu_simd::{
+    gqa_wide, gqa_with_buffer, gqa_with_scores, GqaDecode, KvElement,
+};
 use quantinfer_kernel::{GqaPrefill, KernelError, Result};
 
 use crate::CpuScalar;
@@ -181,7 +183,7 @@ impl CpuScalar {
         input: quantinfer_kernel::PagedGqa<'_>,
         output: &mut [f32],
         scores: &mut Vec<f32>,
-        kernel: quantinfer_backend_cpu_simd::GqaDecode,
+        kernel: GqaDecode,
     ) -> Result<()> {
         let invalid = || KernelError::InvalidInput("inconsistent paged GQA buffers".into());
         if input.queries.is_empty()
@@ -206,6 +208,66 @@ impl CpuScalar {
         if end > available {
             return Err(invalid());
         }
+        self.score_pairs(input.start_position, output, scores, |pair, _, dst, buf| {
+            kernel.paged_pair(
+                pair % 8,
+                &input.queries[pair * 256..(pair + 1) * 256],
+                input.keys,
+                input.values,
+                dst,
+                buf,
+            );
+        })
+    }
+
+    // Tiled prefill already validated the shape, the contiguous KV prefix,
+    // and the output length. Use at most two score rows per worker. A cold
+    // or undersized workspace leaves the suffix to the runtime fallback.
+    pub(crate) fn ordered_suffix(
+        &self,
+        input: GqaPrefill<'_>,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+        completed: usize,
+    ) -> Result<usize> {
+        let rows = output.len() / 2048;
+        let end = input.start_position + rows;
+        let workers = self.effective_threads().min(2);
+        if scores.capacity() < 2 * end * workers {
+            return Ok(completed);
+        }
+        let Some(kernel) = self.float_isa().and_then(GqaDecode::for_isa) else {
+            return Ok(completed);
+        };
+        let queries = &input.queries[completed * 2048..];
+        self.score_pairs(
+            input.start_position + completed,
+            &mut output[completed * 2048..],
+            scores,
+            |pair, visible, dst, buf| {
+                kernel.pair_with_scores(
+                    pair % 8,
+                    &queries[pair * 256..(pair + 1) * 256],
+                    &input.keys[..visible * 1024],
+                    &input.values[..visible * 1024],
+                    dst,
+                    buf,
+                );
+            },
+        )?;
+        Ok(rows)
+    }
+
+    fn score_pairs(
+        &self,
+        start: usize,
+        output: &mut [f32],
+        scores: &mut Vec<f32>,
+        run: impl Fn(usize, usize, &mut [f32], &mut [f32]) + Sync,
+    ) -> Result<()> {
+        let invalid = || KernelError::InvalidInput("GQA score size overflow".into());
+        let rows = output.len() / 2048;
+        let end = start.checked_add(rows).ok_or_else(invalid)?;
         let stride = end.checked_mul(2).ok_or_else(invalid)?;
         let parallel = self.effective_threads() > 1 && end.saturating_mul(rows) >= 512;
         let count = stride
@@ -215,19 +277,12 @@ impl CpuScalar {
         let compute = |base: usize, out: &mut [f32], buf: &mut [f32]| {
             for (i, dst) in out.as_chunks_mut::<256>().0.iter_mut().enumerate() {
                 let pair = base + i;
-                let visible = input.start_position + pair / 8 + 1;
-                kernel.paged_pair(
-                    pair % 8,
-                    &input.queries[pair * 256..(pair + 1) * 256],
-                    input.keys,
-                    input.values,
-                    dst,
-                    &mut buf[..visible * 2],
-                );
+                let visible = start + pair / 8 + 1;
+                run(pair, visible, dst, &mut buf[..visible * 2]);
             }
         };
         if parallel {
-            // Split whole head pairs. Both jobs share the KV page table and
+            // Split whole head pairs. Both jobs share the visible KV and
             // keep separate scoring buffers, even for single-token decode.
             let split = rows * 4;
             let (first, last) = output.split_at_mut(split * 256);
@@ -316,6 +371,7 @@ fn gqa_prefill_suffix_respects_stack_bounds_causality_and_phase_counters() {
             (1022, 3, 0, 3),
             (4094, 2, 0, 2),
             (4095, 2, 0, 0),
+            (4092, 5, 4, 5),
         ] {
             let end = start + count;
             // Even when the cache includes later rows, the last visible
@@ -344,6 +400,25 @@ fn gqa_prefill_suffix_respects_stack_bounds_causality_and_phase_counters() {
             assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before.0), tiles);
             assert_eq!(CpuScalar::gqa_decode_rows(), before.1);
             assert_eq!(CpuScalar::gqa_grouped_decode_rows(), before.2);
+            if expected == 0 {
+                // A previous chunk may have left sufficient capacity, but
+                // one float less than two score rows per worker must decline.
+                for (capacity, done) in [(4 * end - 1, 0), (4 * end, count)] {
+                    let mut scores = Vec::with_capacity(capacity);
+                    let ptr = scores.as_ptr();
+                    let mut long = vec![0.; count * 2048];
+                    assert_eq!(
+                        cpu.gqa_prefill_with_scratch(input, &mut long, &mut scores)
+                            .unwrap(),
+                        done
+                    );
+                    assert_eq!(scores.as_ptr(), ptr);
+                    assert_eq!(scores.capacity(), capacity);
+                    assert_eq!(CpuScalar::gqa_prefill_rows(), before.0);
+                    assert_eq!(CpuScalar::gqa_decode_rows(), before.1);
+                    assert_eq!(CpuScalar::gqa_grouped_decode_rows(), before.2);
+                }
+            }
             for (i, row) in out.as_chunks::<2048>().0.iter().enumerate() {
                 let value = if i >= done {
                     0.

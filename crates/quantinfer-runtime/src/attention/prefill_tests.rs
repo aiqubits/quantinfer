@@ -117,6 +117,35 @@ fn short_f32_prefill_matches_scalar_without_allocating_score_workspace() {
 }
 
 #[test]
+fn long_ordered_suffix_reuses_scores_and_matches_scalar_bits() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    let mut kv = cache(4104, KvStorage::F32);
+    kv.attention_scores.reserve_exact(8 * 4104);
+    let workspace = kv.workspace_allocated_bytes();
+    for count in [2, 5, 7] {
+        let q = tensor(count, 16, 101 + count as u32);
+        let expected = run(&q, &mut kv, 4096, &backend(CpuIsa::Scalar, true));
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            for threads in [1, 2] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let actual = run(&q, &mut kv, 4096, &cpu);
+                equal_bits(&expected, &actual);
+                assert_eq!(kv.workspace_allocated_bytes(), workspace);
+            }
+        }
+    }
+}
+
+#[test]
 fn gqa_prefill_rejects_missing_or_overflowing_causal_ranges() {
     let mut kv = cache(260, KvStorage::F32);
     let query = tensor(8, 16, 13);

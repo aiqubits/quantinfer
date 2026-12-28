@@ -29,6 +29,23 @@ impl GqaDecode {
         None
     }
 
+    fn pair_rows<T: crate::KvElement>(
+        head: usize,
+        q: &[f32],
+        k: &[T],
+        v: &[T],
+        out: &[f32],
+    ) -> usize {
+        assert!(head < 8 && q.len() == 2 * D && out.len() == 2 * D);
+        assert!(
+            !k.is_empty()
+                && matches!(T::ROW, 32 | KV)
+                && k.len().is_multiple_of(T::ROW)
+                && k.len() == v.len()
+        );
+        k.len() / T::ROW
+    }
+
     /// All KV rows supplied here must be visible to this query.
     pub fn pair<T: crate::KvElement>(
         self,
@@ -38,14 +55,7 @@ impl GqaDecode {
         v: &[T],
         out: &mut [f32],
     ) {
-        assert!(head < 8 && q.len() == 2 * D && out.len() == 2 * D);
-        assert!(
-            !k.is_empty()
-                && matches!(T::ROW, 32 | KV)
-                && k.len().is_multiple_of(T::ROW)
-                && k.len() == v.len()
-        );
-        let n = k.len() / T::ROW;
+        let n = Self::pair_rows(head, q, k, v, out);
         let mut stack;
         let mut heap;
         // Short contexts visit this path once per KV head. Initialize
@@ -61,6 +71,35 @@ impl GqaDecode {
             heap = vec![0.0; 2 * n];
             &mut heap[..]
         };
+        self.run_pair(head, q, k, v, out, scores);
+    }
+
+    /// Compute a visible key/value prefix in caller-owned storage. Each
+    /// query has exactly one writable score per key, with no padding.
+    pub fn pair_with_scores<T: crate::KvElement>(
+        self,
+        head: usize,
+        q: &[f32],
+        k: &[T],
+        v: &[T],
+        out: &mut [f32],
+        scores: &mut [f32],
+    ) {
+        let n = Self::pair_rows(head, q, k, v, out);
+        assert_eq!(scores.len(), 2 * n);
+        self.run_pair(head, q, k, v, out, scores);
+    }
+
+    fn run_pair<T: crate::KvElement>(
+        self,
+        head: usize,
+        q: &[f32],
+        k: &[T],
+        v: &[T],
+        out: &mut [f32],
+        scores: &mut [f32],
+    ) {
+        let n = scores.len() / 2;
         let (a, b) = scores.split_at_mut(n);
         let mut scores = [a, b];
         // SAFETY: construction requires AVX2. Buffers contain complete rows and

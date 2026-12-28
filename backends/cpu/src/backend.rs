@@ -650,10 +650,13 @@ impl KernelBackend for CpuScalar {
             GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
             rows
         };
-        // Short prompts use the small score array, even when no complete
-        // tile fits. Avoid per-head heap allocations past the stack limit.
-        if rows < count && end <= 4096 {
-            return self.gqa_tail(input, output, rows);
+        if rows < count {
+            if end <= 4096 {
+                return self.gqa_tail(input, output, rows);
+            }
+            if !self.online {
+                return self.ordered_suffix(input, output, scores, rows);
+            }
         }
         Ok(rows)
     }
