@@ -19,6 +19,12 @@ fn affine(
     for g in 0..8 {
         let (sc, m) = scale_and_min(s, g);
         let mut sums = [_mm256_setzero_si256(); 4];
+        let scales: [_; 4] = std::array::from_fn(|r| {
+            // SAFETY: each 64-byte row holds 16 pairs of identical factors.
+            let factors =
+                unsafe { _mm256_load_si256(a[r / 2].sums[8 + g].as_ptr().add(r % 2 * 8).cast()) };
+            _mm256_mullo_epi16(factors, _mm256_set1_epi16(sc.into()))
+        });
         let mut d = [_mm256_setzero_si256(); 4];
         for j in 0..8 {
             // Eight low plane words per group, with an optional fifth bit per byte.
@@ -38,26 +44,21 @@ fn affine(
                 // Q4: 8 * 2 * 15 * 127 = 30480. Q5 needs two halves
                 // of 4 * 2 * 31 * 127 = 31496. Widen before adding them.
                 if j == 3 && high.is_some() {
-                    d[r] = _mm256_madd_epi16(sums[r], _mm256_set1_epi16(sc.into()));
+                    d[r] = _mm256_madd_epi16(sums[r], scales[r]);
                     sums[r] = _mm256_setzero_si256();
                 }
             }
         }
         for r in 0..4 {
-            let dots = _mm256_add_epi32(
-                d[r],
-                _mm256_madd_epi16(sums[r], _mm256_set1_epi16(sc.into())),
-            );
-            // SAFETY: each 64-byte row holds 16 factors or 16 pairs of signed sums.
-            let factors =
-                unsafe { _mm256_load_si256(a[r / 2].sums[8 + g].as_ptr().add(r % 2 * 8).cast()) };
+            let dots = _mm256_add_epi32(d[r], _mm256_madd_epi16(sums[r], scales[r]));
+            // SAFETY: each row holds sixteen pairs of signed sums.
             let pair =
                 unsafe { _mm256_load_si256(a[r / 2].sums[g].as_ptr().add(r % 2 * 8).cast()) };
             mins[r] = _mm256_add_epi32(
                 mins[r],
                 _mm256_madd_epi16(pair, _mm256_set1_epi16(m.into())),
             );
-            sum[r] = _mm256_add_epi32(sum[r], _mm256_mullo_epi32(dots, factors));
+            sum[r] = _mm256_add_epi32(sum[r], dots);
         }
     }
     std::array::from_fn(|r| {

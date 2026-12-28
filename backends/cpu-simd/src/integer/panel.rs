@@ -117,7 +117,8 @@ fn pack<const N: usize>(x: &[ActivationQ8K<N>], blocks: usize) -> Option<Vec<Pac
             } else {
                 for (g, &[lo, hi]) in a.sums.as_chunks::<2>().0.iter().enumerate() {
                     block.sums[g][r] = i32::from(lo as u16) | (i32::from(hi) << 16);
-                    block.sums[8 + g][r] = i32::from(a.factors[2 * g]);
+                    // Both signed half-sums in each lane use the same local step.
+                    block.sums[8 + g][r] = i32::from(a.factors[2 * g]) * 0x0001_0001;
                 }
             }
             block.scales[r] = a.scale;
@@ -141,7 +142,7 @@ fn scale_and_min(p: &[u8; 12], g: usize) -> (u8, u8) {
 }
 #[cfg(target_arch = "x86_64")]
 #[inline]
-#[target_feature(enable = "avx512f,avx512vnni")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
 fn affine<const LOCAL: bool>(
     x: &[&Packed; 2],
     s: &[u8; 12],
@@ -156,6 +157,8 @@ fn affine<const LOCAL: bool>(
         // The group index selects the low or high nibble of eight
         // consecutive words. Bit g of each extra Q5 byte is the fifth bit.
         let (sc, min) = scale_and_min(s, g);
+        // Two independent chains of four words per row.
+        let mut partial = [_mm512_setzero_si512(); 2];
         let mut dot = [_mm512_setzero_si512(); 2];
         for j in 0..8 {
             let val = u32::from_le_bytes(low.as_chunks::<4>().0[(g / 2) * 8 + j]);
@@ -167,20 +170,24 @@ fn affine<const LOCAL: bool>(
             for r in 0..2 {
                 // SAFETY: each aligned row of the activation panel spans 64 bytes.
                 let a = unsafe { _mm512_load_si512(x[r].bytes[8 * g + j].as_ptr().cast()) };
-                dot[r] = _mm512_dpbusd_epi32(dot[r], _mm512_set1_epi32(w as i32), a);
+                let acc = if j < 4 { &mut partial[r] } else { &mut dot[r] };
+                *acc = _mm512_dpbusd_epi32(*acc, _mm512_set1_epi32(w as i32), a);
             }
         }
         for r in 0..2 {
+            dot[r] = _mm512_add_epi32(dot[r], partial[r]);
             if LOCAL {
                 // SAFETY: pairs of signed 16-element sums and factors each
                 // occupy one complete aligned vector per 32-element group.
                 let sums = unsafe { _mm512_load_si512(x[r].sums[g].as_ptr().cast()) };
                 let factors = unsafe { _mm512_load_si512(x[r].sums[8 + g].as_ptr().cast()) };
+                // The high word of the u6 broadcast is zero. The low
+                // word holds the entire product (at most 16 * 63).
                 dots[r] = _mm512_add_epi32(
                     dots[r],
                     _mm512_mullo_epi32(
-                        _mm512_mullo_epi32(dot[r], factors),
-                        _mm512_set1_epi32(sc.into()),
+                        dot[r],
+                        _mm512_mullo_epi16(factors, _mm512_set1_epi32(sc.into())),
                     ),
                 );
                 mins[r] = _mm512_dpwssd_epi32(mins[r], sums, _mm512_set1_epi16(min.into()));
@@ -216,7 +223,7 @@ fn affine<const LOCAL: bool>(
     })
 }
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f,avx512vnni")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
 fn q4<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
@@ -231,7 +238,7 @@ fn q4<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32
     unsafe { std::mem::transmute::<[__m512; 2], [f32; 32]>(acc) }
 }
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f,avx512vnni")]
+#[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
 fn q5<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q5KBlock]) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
