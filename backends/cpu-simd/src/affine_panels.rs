@@ -1,13 +1,16 @@
-//! Strict Q4_K and Q5_K. Decode across output channels, prefill across tokens.
+//! Strict Q4_K and Q5_K. Use paired output panels or token tiles for prefill.
 //! Keep separate multiplies and additions in ascending input order.
 
 use super::SimdIsa;
 use quantinfer_core::AffineKPanel;
 
+// True only if all rows in this worker slice used paired output panels.
+pub(crate) type KBatch<P> = unsafe fn(&[f32], &[P], &mut [f32], usize, usize) -> bool;
+
 #[derive(Clone, Copy)]
 pub struct StrictAffineK<const H: usize> {
     row: unsafe fn(&[[f32; 256]], &[AffineKPanel<H>], &mut [f32; 16]),
-    batch: unsafe fn(&[f32], &[AffineKPanel<H>], &mut [f32], usize, usize),
+    batch: KBatch<AffineKPanel<H>>,
 }
 
 pub type StrictQ5K = StrictAffineK<32>;
@@ -20,7 +23,7 @@ impl<const H: usize> StrictAffineK<H> {
                 SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
                     return Some(Self {
                         row: x86::row,
-                        batch: x86::batch,
+                        batch: x86::dispatch,
                     })
                 }
                 SimdIsa::Avx2
@@ -47,12 +50,29 @@ impl<const H: usize> StrictAffineK<H> {
     }
 
     pub fn batch(self, x: &[f32], panels: &[AffineKPanel<H>], out: &mut [f32], k: usize, n: usize) {
+        self.batch_paired_rows(x, panels, out, k, n);
+    }
+
+    /// Compute the same projection as batch and return the number of
+    /// input rows processed by paired 16-column AVX-512 panels.
+    pub fn batch_paired_rows(
+        self,
+        x: &[f32],
+        panels: &[AffineKPanel<H>],
+        out: &mut [f32],
+        k: usize,
+        n: usize,
+    ) -> usize {
         assert!(k > 0 && k.is_multiple_of(256) && n > 0 && n.is_multiple_of(16));
         assert_eq!((k / 256).checked_mul(n / 16), Some(panels.len()));
         assert!(x.len().is_multiple_of(k));
         assert_eq!((x.len() / k).checked_mul(n), Some(out.len()));
         // SAFETY: feature detection at construction. Dimensions checked above.
-        unsafe { (self.batch)(x, panels, out, k, n) }
+        if unsafe { (self.batch)(x, panels, out, k, n) } {
+            x.len() / k
+        } else {
+            0
+        }
     }
 }
 
@@ -394,6 +414,28 @@ pub(crate) mod x86 {
     pub(crate) use {batch512, prefill, token_tile};
     batch512!(batch, tile, AffineKPanel<H>, H);
 
+    #[target_feature(enable = "avx512f")]
+    pub(super) unsafe fn dispatch<const H: usize>(
+        x: &[f32],
+        w: &[AffineKPanel<H>],
+        y: &mut [f32],
+        k: usize,
+        n: usize,
+    ) -> bool {
+        let paired = crate::f32_panels::wide::paired_k(x, w, y, k, n, |panel, dst| {
+            // SAFETY: the unpacker visits all 256 complete output vectors.
+            unsafe {
+                unpack::<H, false>(panel, |i, v| _mm512_storeu_ps(dst[i].as_mut_ptr(), v));
+            }
+        });
+        if !paired {
+            // SAFETY: the public batch method checked the dimensions and ISA.
+            unsafe {
+                batch(x, w, y, k, n);
+            }
+        }
+        paired
+    }
     #[target_feature(enable = "avx2,fma,f16c")]
     pub(super) unsafe fn batch256<const H: usize>(
         mut x: &[f32],
@@ -401,7 +443,7 @@ pub(crate) mod x86 {
         mut y: &mut [f32],
         k: usize,
         n: usize,
-    ) {
+    ) -> bool {
         while !x.is_empty() {
             let count = (x.len() / k).min(32);
             let (src, tail) = x.split_at(count * k);
@@ -417,6 +459,7 @@ pub(crate) mod x86 {
             x = tail;
             y = rest;
         }
+        false
     }
 }
 

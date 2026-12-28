@@ -839,12 +839,17 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
     let model = root.path().join("q6.gguf");
     write_fixture(&model, false, 160, 4, 128, DType::Q6_K, Some(256));
     let mut expected = None;
-    for (isa, workers) in [
-        ("scalar", "1"),
-        ("avx2", "1"),
-        ("avx2", "2"),
-        ("avx512", "1"),
-        ("avx512", "2"),
+    // A full 129-row request exceeds a single worker's pairing limit.
+    // Two workers split it into 65 and 64 eligible rows. With a 128-row
+    // chunk the last token always uses the single-row kernel instead.
+    for (isa, workers, chunk, paired) in [
+        ("scalar", "1", "128", 0),
+        ("avx2", "1", "128", 0),
+        ("avx2", "2", "128", 0),
+        ("avx512", "1", "128", 128),
+        ("avx512", "2", "128", 128),
+        ("avx512", "1", "129", 0),
+        ("avx512", "2", "129", 129),
     ] {
         if isa == "avx512" && !std::arch::is_x86_feature_detected!("avx512f") {
             continue;
@@ -854,7 +859,7 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
         } else {
             "q6_k_panel_6x16"
         };
-        let report = root.path().join(format!("{isa}-{workers}.json"));
+        let report = root.path().join(format!("{isa}-{workers}-{chunk}.json"));
         let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
             .args(["generate", "--input"])
             .arg(&model)
@@ -865,6 +870,8 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
                 isa,
                 "--threads",
                 workers,
+                "--prefill-chunk-size",
+                chunk,
                 "--tokens",
             ])
             .arg(["1"; 129].join(","))
@@ -894,6 +901,12 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
                 .any(|e| e["kernel"] == expected_kernel && e["layout"] == "output_panels_16"),
             isa != "scalar"
         );
+        if paired > 0 {
+            assert_eq!(cpu["paired_k_rows_prefill"], paired * 7);
+        } else {
+            assert!(cpu.get("paired_k_rows_prefill").is_none());
+        }
+        assert!(cpu.get("paired_k_rows_decode").is_none());
         for (phase, count) in [("prefill", 129 * 7), ("decode", 2 * 7)] {
             let key = format!("q6_panel_rows_{phase}");
             if isa != "scalar" {

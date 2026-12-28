@@ -1,4 +1,4 @@
-//! Strict Q6_K. Decode in input order for GEMV, reuse a 16 KiB tile
+//! Strict Q6_K. Decode in input order for GEMV, reuse 16 or 32 KiB
 //! across rows for prefill without forming a full floating-point matrix.
 use super::SimdIsa;
 use quantinfer_core::Q6KPanel;
@@ -6,7 +6,7 @@ use quantinfer_core::Q6KPanel;
 #[derive(Clone, Copy)]
 pub struct StrictQ6K {
     row: unsafe fn(&[[f32; 256]], &[Q6KPanel], &mut [f32; 16]),
-    batch: unsafe fn(&[f32], &[Q6KPanel], &mut [f32], usize, usize),
+    batch: crate::affine_panels::KBatch<Q6KPanel>,
 }
 
 impl StrictQ6K {
@@ -15,7 +15,7 @@ impl StrictQ6K {
         if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
             return Some(Self {
                 row: x86::row512,
-                batch: x86::batch512,
+                batch: x86::dispatch,
             });
         }
         #[cfg(target_arch = "x86_64")]
@@ -39,12 +39,29 @@ impl StrictQ6K {
     }
 
     pub fn batch(self, x: &[f32], panels: &[Q6KPanel], out: &mut [f32], k: usize, n: usize) {
+        self.batch_paired_rows(x, panels, out, k, n);
+    }
+
+    /// Compute the same projection as batch and return the number of
+    /// input rows processed by paired 16-column AVX-512 panels.
+    pub fn batch_paired_rows(
+        self,
+        x: &[f32],
+        panels: &[Q6KPanel],
+        out: &mut [f32],
+        k: usize,
+        n: usize,
+    ) -> usize {
         assert!(k > 0 && k.is_multiple_of(256) && n > 0 && n.is_multiple_of(16));
         assert_eq!((k / 256).checked_mul(n / 16), Some(panels.len()));
         assert!(x.len().is_multiple_of(k));
         assert_eq!((x.len() / k).checked_mul(n), Some(out.len()));
         // SAFETY: feature detection at construction. Dimensions checked above.
-        unsafe { (self.batch)(x, panels, out, k, n) }
+        if unsafe { (self.batch)(x, panels, out, k, n) } {
+            x.len() / k
+        } else {
+            0
+        }
     }
 }
 
@@ -155,6 +172,28 @@ mod x86 {
     token_tile!(tile512, step512, "avx512f", Q6KPanel);
     batch512!(batch512, tile512, Q6KPanel);
 
+    #[target_feature(enable = "avx512f")]
+    pub(super) unsafe fn dispatch(
+        x: &[f32],
+        w: &[Q6KPanel],
+        y: &mut [f32],
+        k: usize,
+        n: usize,
+    ) -> bool {
+        let paired = crate::f32_panels::wide::paired_k(x, w, y, k, n, |panel, dst| {
+            // SAFETY: the unpacker visits all 256 complete output vectors.
+            unsafe {
+                unpack512(panel, |i, v| _mm512_storeu_ps(dst[i].as_mut_ptr(), v));
+            }
+        });
+        if !paired {
+            // SAFETY: the public batch method checked the dimensions and ISA.
+            unsafe {
+                batch512(x, w, y, k, n);
+            }
+        }
+        paired
+    }
     #[target_feature(enable = "avx2")]
     pub(super) fn row(x: &[[f32; 256]], panels: &[Q6KPanel], out: &mut [f32; 16]) {
         let mut sums = [_mm256_setzero_ps(); 2];
@@ -173,7 +212,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2,fma")]
-    pub(super) fn batch(x: &[f32], w: &[Q6KPanel], y: &mut [f32], k: usize, n: usize) {
+    pub(super) fn batch(x: &[f32], w: &[Q6KPanel], y: &mut [f32], k: usize, n: usize) -> bool {
         for (j, stripe) in w.chunks_exact(k / 256).enumerate() {
             for (d, b) in stripe.iter().enumerate() {
                 let mut data = [[0f32; 16]; 256];
@@ -186,6 +225,7 @@ mod x86 {
                 crate::f32_panels::x86::update::<false, 256>(x, y, &data, k, n, j * 16, d * 256);
             }
         }
+        false
     }
 }
 

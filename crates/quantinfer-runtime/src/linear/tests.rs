@@ -678,7 +678,7 @@ fn check_strict_k_panels(cpu: CpuScalar) {
                 CpuScalar::q6_panel_rows as fn() -> u64,
             )
         };
-        for n in [16, 17, 32] {
+        for n in [16, 17, 32, 48, 64] {
             let heads = (n != 17).then_some(2);
             let values: Vec<_> = (0..k * n)
                 .map(|i| ((i * 37 + i / 31) % 719) as f32 * 0.021 - 6.7)
@@ -746,7 +746,9 @@ fn check_strict_k_panels(cpu: CpuScalar) {
             }
             let mismatch = Tensor::from_f32(vec![1, 256], vec![0.; 256]).unwrap();
             assert!(prepared.matmul(&cpu, &mismatch).is_err());
-            for rows in [1, 2, 3, 4, 8, 13, 16, 17, 26, 32, 33, 64, 65, 128, 129] {
+            for rows in [
+                1, 2, 3, 4, 7, 8, 13, 15, 16, 17, 26, 32, 33, 64, 65, 128, 129,
+            ] {
                 let x = Tensor::from_f32(
                     vec![rows, k],
                     (0..rows * k)
@@ -757,7 +759,32 @@ fn check_strict_k_panels(cpu: CpuScalar) {
                 let reference = raw.matmul(&CpuScalar::new(), &x).unwrap();
                 for threads in [1, 2] {
                     let before = count();
-                    let y = prepared.matmul(&cpu.with_threads(threads), &x).unwrap();
+                    let paired = CpuScalar::paired_k_rows();
+                    let worker = cpu.with_threads(threads);
+                    let y = prepared.matmul(&worker, &x).unwrap();
+                    let split = if rows * k * n >= 32768 {
+                        worker.effective_threads()
+                    } else {
+                        1
+                    };
+                    let span = rows.div_ceil(split);
+                    let expected = if worker.config().isa.effective()
+                        == quantinfer_backend_cpu::CpuIsa::Avx512
+                        && n % 32 == 0
+                    {
+                        (0..rows)
+                            .step_by(span)
+                            .map(|i| span.min(rows - i))
+                            .filter(|r| (8..=128).contains(r))
+                            .sum::<usize>()
+                    } else {
+                        0
+                    };
+                    assert_eq!(
+                        CpuScalar::paired_k_rows() - paired,
+                        expected as u64,
+                        "{dtype:?} rows={rows} n={n} threads={threads}"
+                    );
                     assert_eq!(count() - before, rows as u64);
                     assert!(
                         y.as_f32()

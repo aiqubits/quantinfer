@@ -4,7 +4,7 @@
 use crate::SimdIsa;
 
 #[cfg(target_arch = "x86_64")]
-mod wide;
+pub(crate) mod wide;
 
 type Run = unsafe fn(&[f32], &[[f32; 16]], &mut [f32], usize, usize, bool);
 

@@ -552,9 +552,14 @@ Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
 On both ISAs Q4_K, Q5_K and Q6_K must use resident panels in all 196
 projections during both prefill and decode. This includes a final one-row
 chunk. The generic tiled row counters must remain zero. Q6_K stores four
-six-bit codes in three bytes and decodes a 16 KiB stripe per worker for
-prefill. AVX-512 vectorizes across tokens, AVX2 across channels. The
-integer activation path retains its own layout.
+six-bit codes in three bytes. On AVX-512 all three strict K formats pair
+adjacent 16-column panels for workers handling 8–128 rows and widths
+divisible by 32. The two 256-deep stripes occupy 32 KiB of worker stack.
+Other shapes keep the token kernel. The profile counts completed rows
+in `paired_k_rows_prefill` after each worker finishes. The comparison
+checks this count independently of total resident rows, including uneven
+prompt tails, and rejects any paired decode hits. AVX2 and integer
+activation paths retain their existing kernels.
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in

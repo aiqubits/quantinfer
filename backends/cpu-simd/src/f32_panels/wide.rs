@@ -53,7 +53,6 @@ fn decode<const STREAMS: usize>(x: &[f32], w: &[[f32; 16]], y: &mut [f32], k: us
 
 #[target_feature(enable = "avx512f")]
 fn batch<const FUSED: bool>(x: &[f32], w: &[[f32; 16]], y: &mut [f32], k: usize, n: usize) {
-    let rows = x.len() / k;
     for (index, stripe) in w.chunks_exact(2 * k).enumerate() {
         let col = index * 32;
         let (left, right) = stripe.split_at(k);
@@ -65,37 +64,81 @@ fn batch<const FUSED: bool>(x: &[f32], w: &[[f32; 16]], y: &mut [f32], k: usize,
             .enumerate()
         {
             let base = part * DEPTH;
-            let mut r = 0;
-            macro_rules! take {
-                ($m:literal) => {{
-                    // SAFETY: each call covers at most rows-r complete rows.
-                    // The current panel selects two valid output vectors and
-                    // a complete 256-element slice of each input row.
-                    unsafe {
-                        tile::<$m, FUSED>(&x[r * k..], &mut y[r * n..], panels, k, n, col, base)
-                    }
-                    r += $m;
-                }};
-            }
-            while r + 13 <= rows {
-                take!(13);
-            }
-            // Handle the last 0..12 rows without padded work or stores.
-            if rows - r >= 8 {
-                take!(8);
-            }
-            if rows - r >= 4 {
-                take!(4);
-            }
-            if rows - r >= 2 {
-                take!(2);
-            }
-            if rows - r == 1 {
-                take!(1);
-            }
-            debug_assert_eq!(r, rows);
+            update::<FUSED>(x, y, panels, k, n, col, base);
         }
     }
+}
+
+// Decode two adjacent output panels directly into a 32 KiB depth slice.
+// The caller has already checked the panel dimensions. Keep the token
+// kernel for odd panel counts and requests outside the measured range.
+#[target_feature(enable = "avx512f")]
+pub(crate) fn paired_k<P>(
+    x: &[f32],
+    weights: &[P],
+    y: &mut [f32],
+    k: usize,
+    n: usize,
+    mut unpack: impl FnMut(&P, &mut [[f32; 16]; DEPTH]),
+) -> bool {
+    if !n.is_multiple_of(32) || !(8..=128).contains(&(x.len() / k)) {
+        return false;
+    }
+    let blocks = k / DEPTH;
+    let mut lo = [[0.; 16]; DEPTH];
+    let mut hi = [[0.; 16]; DEPTH];
+    for (index, group) in weights.chunks_exact(2 * blocks).enumerate() {
+        let (left, right) = group.split_at(blocks);
+        for (d, (a, b)) in left.iter().zip(right).enumerate() {
+            unpack(a, &mut lo);
+            unpack(b, &mut hi);
+            update::<false>(x, y, (&lo, &hi), k, n, 32 * index, DEPTH * d);
+        }
+    }
+    true
+}
+
+#[target_feature(enable = "avx512f")]
+#[inline]
+fn update<const FUSED: bool>(
+    x: &[f32],
+    y: &mut [f32],
+    panels: (&[[f32; 16]; DEPTH], &[[f32; 16]; DEPTH]),
+    k: usize,
+    n: usize,
+    col: usize,
+    base: usize,
+) {
+    let rows = x.len() / k;
+    assert_eq!(rows.checked_mul(n), Some(y.len()));
+    assert!(col <= n && n - col >= 32 && base <= k && k - base >= DEPTH);
+    let mut r = 0;
+    macro_rules! take {
+        ($m:literal) => {{
+            // SAFETY: each call covers at most rows-r complete rows.
+            // The current panel selects two valid output vectors and
+            // a complete 256-element slice of each input row.
+            unsafe { tile::<$m, FUSED>(&x[r * k..], &mut y[r * n..], panels, k, n, col, base) }
+            r += $m;
+        }};
+    }
+    while r + 13 <= rows {
+        take!(13);
+    }
+    // Handle the last 0..12 rows without padded work or stores.
+    if rows - r >= 8 {
+        take!(8);
+    }
+    if rows - r >= 4 {
+        take!(4);
+    }
+    if rows - r >= 2 {
+        take!(2);
+    }
+    if rows - r == 1 {
+        take!(1);
+    }
+    debug_assert_eq!(r, rows);
 }
 
 #[target_feature(enable = "avx512f")]
