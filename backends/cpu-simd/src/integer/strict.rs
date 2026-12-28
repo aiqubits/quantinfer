@@ -3,6 +3,19 @@
 use crate::SimdIsa;
 use quantinfer_core::{Q4KBlock, Q5KBlock, Q6KBlock};
 
+#[cfg(target_arch = "x86_64")]
+mod rows;
+
+/// An ordered dot product across sixteen independent output rows.
+pub struct KDecode16<B>(unsafe fn(&[f32; 256], [&B; 16], &mut [f32; 16]));
+
+impl<B> KDecode16<B> {
+    pub fn accumulate(&self, input: &[f32; 256], weights: [&B; 16], sums: &mut [f32; 16]) {
+        // SAFETY: constructors check the ISA and the array types fix the bounds.
+        unsafe { (self.0)(input, weights, sums) }
+    }
+}
+
 type BlockOp<B> = unsafe fn(&B, &mut [f32; 256], f32);
 
 pub struct KDecoder<B> {
@@ -26,6 +39,22 @@ impl<B> KDecoder<B> {
 
 macro_rules! decoder {
     ($block:ty,$name:ident) => {
+        impl KDecode16<$block> {
+            pub fn $name(isa: SimdIsa) -> Option<Self> {
+                #[cfg(target_arch = "x86_64")]
+                if std::arch::is_x86_feature_detected!("avx2") {
+                    match isa {
+                        SimdIsa::Avx2 => return Some(Self(rows::narrow::$name)),
+                        SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
+                            return Some(Self(rows::wide::$name));
+                        }
+                        _ => {}
+                    }
+                }
+                let _ = isa;
+                None
+            }
+        }
         impl KDecoder<$block> {
             pub fn $name(isa: SimdIsa) -> Option<Self> {
                 #[cfg(target_arch = "x86_64")]

@@ -1530,30 +1530,23 @@ impl CpuScalar {
         Ok(block.scale * f32::from(block.scales[subblock]) * (i32::from(q) - 32) as f32)
     }
 
-    // A single token cannot fill a row tile. Keep eight independent
-    // column sums live so consecutive products never need a horizontal sum.
+    // A single token cannot fill a row tile. Each task owns a group of
+    // columns with independent sums in scalar input order.
     #[cfg(feature = "simd")]
-    fn ordered_k_decode(
+    fn ordered_k_decode<const N: usize>(
         &self,
-        kernel: quantinfer_backend_cpu_simd::OrderedKRow,
         input: &[f32],
         outputs: usize,
-        decode: &(impl Fn(usize, &mut [f32; 256]) + Sync),
+        accumulate: impl Fn(usize, &[[f32; 256]], &mut [f32; N]) + Sync,
     ) -> Result<Tensor> {
         let blocks = input.as_chunks::<256>().0;
         let mut result = vec![0.; outputs];
-        let compute = |(group, y): (usize, &mut [f32; 8])| {
-            let mut weights = [[0.; 256]; 8];
-            let mut sums = [0.; 8];
-            for (i, x) in blocks.iter().enumerate() {
-                for (col, w) in weights.iter_mut().enumerate() {
-                    decode((group * 8 + col) * blocks.len() + i, w);
-                }
-                kernel.accumulate(x, &weights, &mut sums);
-            }
+        let compute = |(group, y): (usize, &mut [f32; N])| {
+            let mut sums = [0.; N];
+            accumulate(group * N * blocks.len(), blocks, &mut sums);
             *y = sums;
         };
-        let slices = result.as_chunks_mut::<8>().0;
+        let slices = result.as_chunks_mut::<N>().0;
         let threads = self.effective_threads();
         if threads > 1 && input.len().saturating_mul(outputs) >= 32_768 {
             Self::pool_for(threads)?
@@ -1609,12 +1602,13 @@ impl CpuScalar {
         }
     }
 
-    pub(crate) fn matmul_output_rows_k<F>(
+    pub(crate) fn matmul_output_rows_k<B: Sync, F>(
         &self,
         lhs: &Tensor,
         rhs_shape: &Shape,
-        block_count: usize,
+        weights: &[B],
         block_size: usize,
+        #[cfg(feature = "simd")] direct: Option<quantinfer_backend_cpu_simd::KDecode16<B>>,
         decode: F,
     ) -> Result<Tensor>
     where
@@ -1638,7 +1632,7 @@ impl CpuScalar {
             || input == 0
             || outputs == 0
             || !input.is_multiple_of(block_size)
-            || block_count
+            || weights.len()
                 != outputs.checked_mul(row_blocks).ok_or_else(|| {
                     KernelError::InvalidInput("quantized output rows overflow usize".to_owned())
                 })?
@@ -1651,16 +1645,29 @@ impl CpuScalar {
         let dot = self.config.isa.decoded_k_dot();
         #[cfg(feature = "simd")]
         if rows == 1 && outputs.is_multiple_of(8) && dot.is_some() {
+            let x = self.f32_values(lhs, "lhs")?;
+            if let Some(kernel) = direct.filter(|_| outputs.is_multiple_of(16)) {
+                return self.ordered_k_decode(x, outputs, |start, blocks, sums| {
+                    for (i, x) in blocks.iter().enumerate() {
+                        let group =
+                            std::array::from_fn(|col| &weights[start + col * blocks.len() + i]);
+                        kernel.accumulate(x, group, sums);
+                    }
+                });
+            }
             if let Some(kernel) = self
                 .float_isa()
                 .and_then(quantinfer_backend_cpu_simd::OrderedKRow::for_isa)
             {
-                return self.ordered_k_decode(
-                    kernel,
-                    self.f32_values(lhs, "lhs")?,
-                    outputs,
-                    &decode,
-                );
+                return self.ordered_k_decode(x, outputs, |start, blocks, sums| {
+                    let mut expanded = [[0.; 256]; 8];
+                    for (i, x) in blocks.iter().enumerate() {
+                        for (col, w) in expanded.iter_mut().enumerate() {
+                            decode(start + col * blocks.len() + i, w);
+                        }
+                        kernel.accumulate(x, &expanded, sums);
+                    }
+                });
             }
         }
         if rows >= 4 {

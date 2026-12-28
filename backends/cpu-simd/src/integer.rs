@@ -5,7 +5,7 @@ mod strict;
 use super::ActivationQ8;
 pub use panel::KRows32;
 use quantinfer_core::{Q4KBlock, Q5KBlock, Q6KBlock, Q8_0Block};
-pub use strict::KDecoder;
+pub use strict::{KDecode16, KDecoder};
 
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 #[derive(Clone, Debug)]

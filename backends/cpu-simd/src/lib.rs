@@ -27,7 +27,7 @@ pub use float_tiles::FloatTile;
 
 mod activation;
 mod integer;
-pub use integer::{ActivationQ8K, AffineQ8K, IntegerDot, KDecoder, KRows32};
+pub use integer::{ActivationQ8K, AffineQ8K, IntegerDot, KDecode16, KDecoder, KRows32};
 
 mod vnni;
 pub use vnni::{ActivationQ8, Q4Q8Dot, VnniDot};

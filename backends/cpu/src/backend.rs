@@ -866,8 +866,11 @@ impl KernelBackend for CpuScalar {
         self.matmul_output_rows_k(
             lhs,
             rhs.shape(),
-            rhs.blocks().len(),
+            rhs.blocks(),
             Q4_K_BLOCK_SIZE,
+            #[cfg(feature = "simd")]
+            self.float_isa()
+                .and_then(quantinfer_backend_cpu_simd::KDecode16::q4),
             self.decode_q4_k(rhs.blocks()),
         )
     }
@@ -894,8 +897,11 @@ impl KernelBackend for CpuScalar {
         self.matmul_output_rows_k(
             lhs,
             rhs.shape(),
-            rhs.blocks().len(),
+            rhs.blocks(),
             Q4_K_BLOCK_SIZE,
+            #[cfg(feature = "simd")]
+            self.float_isa()
+                .and_then(quantinfer_backend_cpu_simd::KDecode16::q5),
             self.decode_q5_k(rhs.blocks()),
         )
     }
@@ -922,8 +928,11 @@ impl KernelBackend for CpuScalar {
         self.matmul_output_rows_k(
             lhs,
             rhs.shape(),
-            rhs.blocks().len(),
+            rhs.blocks(),
             Q4_K_BLOCK_SIZE,
+            #[cfg(feature = "simd")]
+            self.float_isa()
+                .and_then(quantinfer_backend_cpu_simd::KDecode16::q6),
             self.decode_q6_k(rhs.blocks()),
         )
     }

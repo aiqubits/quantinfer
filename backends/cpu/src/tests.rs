@@ -206,10 +206,18 @@ fn k_prefill_reuses_decoding_without_changing_order_or_worker_tails() {
                     workspace_reuse: true,
                 });
                 let actual = backend
-                    .matmul_output_rows_k(&lhs, &shape, outputs * inner / 256, 256, |b, decoded| {
-                        calls.fetch_add(1, Ordering::Relaxed);
-                        decoded.copy_from_slice(&weights[b * 256..(b + 1) * 256]);
-                    })
+                    .matmul_output_rows_k(
+                        &lhs,
+                        &shape,
+                        weights.as_chunks::<256>().0,
+                        256,
+                        #[cfg(feature = "simd")]
+                        None,
+                        |b, decoded| {
+                            calls.fetch_add(1, Ordering::Relaxed);
+                            decoded.copy_from_slice(&weights[b * 256..(b + 1) * 256]);
+                        },
+                    )
                     .unwrap();
                 let bits = |values: &[f32]| values.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
                 assert_eq!(bits(actual.as_f32().unwrap()), bits(&expected));
@@ -218,6 +226,56 @@ fn k_prefill_reuses_decoding_without_changing_order_or_worker_tails() {
                     (if rows < 4 { rows } else { rows.div_ceil(4) }) * outputs * inner / 256,
                     "rows={rows}, threads={threads}, isa={isa:?}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+fn ordered_k_decode_matches_scalar_for_full_groups_and_tails() {
+    for (k, n) in [(256, 16), (512, 32), (768, 40), (1024, 48), (1024, 64)] {
+        let (a, b, c) = k_weight_fixture(k, n);
+        let x = Tensor::from_f32(
+            vec![1, k],
+            (0..k)
+                .map(|i| ((i * 37 + 5) % 113) as f32 / 31. - 2.)
+                .collect(),
+        )
+        .unwrap();
+        let project = |cpu: &CpuScalar| {
+            [
+                cpu.matmul_q4_k_output_rows(&x, &a).unwrap(),
+                cpu.matmul_q5_k_output_rows(&x, &b).unwrap(),
+                cpu.matmul_q6_k_output_rows(&x, &c).unwrap(),
+            ]
+        };
+        let expected = project(&CpuScalar::new());
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            for threads in [1, 2, 4] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                for (actual, want) in project(&cpu).iter().zip(&expected) {
+                    assert_eq!(actual.shape(), want.shape());
+                    let bits = |t: &Tensor| {
+                        t.as_f32()
+                            .unwrap()
+                            .iter()
+                            .map(|v| v.to_bits())
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        bits(actual),
+                        bits(want),
+                        "{k}x{n} {isa:?} {threads} threads"
+                    );
+                }
             }
         }
     }
@@ -272,7 +330,7 @@ fn ordered_k_tiles_reuse_one_decode_per_sixteen_rows_and_match_scalar() {
                 }
                 if threads == 1 && m >= 8 {
                     let calls = AtomicUsize::new(0);
-                    cpu.matmul_output_rows_k(&x, &shape, n * k / 256, 256, |block, out| {
+                    cpu.matmul_output_rows_k(&x, &shape, a.blocks(), 256, None, |block, out| {
                         calls.fetch_add(1, Ordering::Relaxed);
                         super::k_blocks::q4(&a.blocks()[block], out);
                     })
