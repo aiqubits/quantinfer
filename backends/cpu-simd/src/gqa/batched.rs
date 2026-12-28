@@ -17,7 +17,7 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
     output: &mut [[f32; Q]],
     buf: &mut [[f32; LANES]],
 ) {
-    // Specialize once so the streaming loop keeps its original shape.
+    // Use a different register layout for the short causal triangle.
     if start + queries.len() <= 32 {
         run::<T, STRIDE, true>(queries, keys, values, start, output, buf);
     } else {
@@ -39,13 +39,6 @@ fn run<T: KvElement, const STRIDE: usize, const SHORT: bool>(
     let outputs = output.as_chunks_mut::<ROWS>().0;
     let groups = (buf.len() / (start + queries.len())).min(8);
     debug_assert!(groups > 0);
-    // The short path initializes each complete output lane in registers.
-    // The streaming path accumulates in the checked output prefix.
-    if !SHORT {
-        for row in outputs.iter_mut().flatten() {
-            row.fill(0.);
-        }
-    }
     let mut transposed = [[_mm256_setzero_ps(); DIM]; 8];
     for head in 0..8 {
         let offset = head * DIM;
@@ -93,67 +86,15 @@ fn run<T: KvElement, const STRIDE: usize, const SHORT: bool>(
                 }
                 normalize(&mut score[..n]);
             }
-            if SHORT {
-                short_values(outs, &values[..end], offset, buf, begin);
-                continue;
-            }
-            // Keep 64 coordinates in eight registers for eight successive
-            // keys. Accumulate in the original order without contracting.
-            for k in (0..full).step_by(STEP) {
-                let mut decoded = [0.; 1024];
-                let (data, stride, base) =
-                    T::panel(values[k..k + STEP].as_flattened(), offset, &mut decoded);
-                for (out, scores) in outs.iter_mut().zip(buf.chunks_exact(end)) {
-                    for lane in 0..LANES {
-                        let dst = &mut out[lane / 2][offset * 2 + (lane % 2) * DIM..][..DIM];
-                        for (b, cols) in dst.as_chunks_mut::<64>().0.iter_mut().enumerate() {
-                            let parts = cols.as_chunks_mut::<LANES>().0;
-                            let mut acc: [__m256; 8] = std::array::from_fn(|i| load(&parts[i]));
-                            for (i, row) in scores[k..k + STEP].iter().enumerate() {
-                                let w = _mm256_set1_ps(row[lane]);
-                                let first = base + i * stride + b * 64;
-                                let src = data[first..first + 64].as_chunks::<LANES>().0;
-                                for (a, col) in acc.iter_mut().zip(src) {
-                                    *a = _mm256_add_ps(*a, _mm256_mul_ps(w, load(col)));
-                                }
-                            }
-                            for (p, v) in parts.iter_mut().zip(acc) {
-                                store(p, v);
-                            }
-                        }
-                    }
-                }
-            }
-            // The triangle cannot multiply by a zero weight. NaNs in a
-            // masked value must not propagate into an earlier query.
-            for (i, (out, scores)) in outs.iter_mut().zip(buf.chunks_exact(end)).enumerate() {
-                for k in full..begin + (i + 1) * ROWS {
-                    let mut decoded = [0.; DIM];
-                    let cols = T::head(&values[k], offset, &mut decoded)
-                        .as_chunks::<LANES>()
-                        .0;
-                    for (lane, &weight) in scores[k]
-                        .iter()
-                        .enumerate()
-                        .skip(k.saturating_sub(begin + i * ROWS) * 2)
-                    {
-                        let dst = &mut out[lane / 2][offset * 2 + (lane % 2) * DIM..][..DIM];
-                        let w = _mm256_set1_ps(weight);
-                        for (p, col) in dst.as_chunks_mut::<LANES>().0.iter_mut().zip(cols) {
-                            store(p, _mm256_add_ps(load(p), _mm256_mul_ps(w, load(col))));
-                        }
-                    }
-                }
-            }
+            weighted::<T, STRIDE, SHORT>(outs, &values[..end], offset, buf, begin);
         }
     }
 }
 
-/// On a short prompt the causal tail can cover the entire batch.
-/// Decode each value head once, then keep each lane's 64 partial sums
-/// across its visible keys. Never multiply by a masked NaN or infinity.
+/// Keep up to 16 values per head in a local panel. Initialize the
+/// first panel from zero. Never visit a masked NaN or infinity.
 #[target_feature(enable = "avx2")]
-fn short_values<T: KvElement, const STRIDE: usize>(
+fn weighted<T: KvElement, const STRIDE: usize, const SHORT: bool>(
     outputs: &mut [[[f32; Q]; ROWS]],
     values: &[[T; STRIDE]],
     offset: usize,
@@ -170,6 +111,49 @@ fn short_values<T: KvElement, const STRIDE: usize>(
             row.copy_from_slice(T::head(src, offset, &mut tmp));
         }
         for (i, (out, scores)) in outputs.iter_mut().zip(buf.chunks_exact(end)).enumerate() {
+            if !SHORT {
+                // Load 32 coordinates once for the two heads at this position.
+                const COLS: usize = 4;
+                for (r, row) in out.iter_mut().enumerate() {
+                    let visible = begin + i * ROWS + r + 1;
+                    let count = visible.saturating_sub(k).min(block.len());
+                    if count == 0 {
+                        continue;
+                    }
+                    let pair = &mut row[2 * offset..][..2 * DIM];
+                    let heads = pair.as_chunks_mut::<DIM>().0;
+                    for b in (0..DIM / LANES).step_by(COLS) {
+                        let mut acc = [[_mm256_setzero_ps(); COLS]; 2];
+                        if k != 0 {
+                            for (a, head) in acc.iter_mut().zip(heads.iter()) {
+                                let prev = &head.as_chunks::<LANES>().0[b..][..COLS];
+                                *a = std::array::from_fn(|j| load(&prev[j]));
+                            }
+                        }
+                        for (src, score) in panel.iter().zip(&scores[k..k + count]) {
+                            let weights = [
+                                _mm256_set1_ps(score[2 * r]),
+                                _mm256_set1_ps(score[2 * r + 1]),
+                            ];
+                            let data = &src.as_chunks::<LANES>().0[b..][..COLS];
+                            for (j, col) in data.iter().enumerate() {
+                                let v = load(col);
+                                for (a, &w) in acc.iter_mut().zip(&weights) {
+                                    a[j] = _mm256_add_ps(a[j], _mm256_mul_ps(w, v));
+                                }
+                            }
+                        }
+                        for (a, head) in acc.iter().zip(heads.iter_mut()) {
+                            let cols = &mut head.as_chunks_mut::<LANES>().0[b..][..COLS];
+                            for (dst, &v) in cols.iter_mut().zip(a) {
+                                store(dst, v);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            // The short triangle uses 64 coordinates per lane.
             for lane in 0..LANES {
                 let visible = begin + i * ROWS + lane / 2 + 1;
                 let count = visible.saturating_sub(k).min(block.len());
@@ -225,6 +209,10 @@ mod tests {
             (7, 17),
             (4, 28),
             (5, 28),
+            // A pair can end on either side of a 16-value panel boundary.
+            (13, 20),
+            (14, 20),
+            (29, 36),
             (92, 36),
             (93, 36),
             (253, 36),
@@ -256,6 +244,7 @@ mod tests {
             for groups in [1, 2, 3, 4, 8, 9] {
                 scores.fill(f32::NAN);
                 let mut out = vec![-123.; rows * Q];
+                out[..complete * Q].fill(f32::NAN);
                 assert_eq!(
                     gqa_with_buffer(
                         &query,
@@ -288,7 +277,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_short_tiles_preserve_mask_and_ignore_old_output() {
+    fn compact_tiles_preserve_mask_and_ignore_old_output() {
         use super::KvElement;
         use half::f16;
         use quantinfer_core::Q8_0Block;
@@ -325,6 +314,10 @@ mod tests {
             (6, 28),
             (4, 28),
             (5, 28),
+            // A pair can end on either side of a 16-value panel boundary.
+            (13, 20),
+            (14, 20),
+            (29, 36),
             (92, 36),
             (93, 36),
         ] {
@@ -373,12 +366,13 @@ mod tests {
         } else {
             gqa_with_buffer::<f32>
         };
-        let query = data(64 * Q, 101);
+        let query = data(128 * Q, 101);
         let keys = data(8192 * KV, 32);
         let values = data(8192 * KV, 87);
         let short = [(16, 16), (24, 24), (26, 26), (32, 32), (32, 24)];
         let long = [512, 1024, 2048, 4096, 8192].map(|end| (end, 64));
-        for (end, rows) in short.into_iter().filter(|_| !wide).chain(long) {
+        let extra = [(2048, 128), (4096, 32)];
+        for (end, rows) in short.into_iter().chain(extra).filter(|_| !wide).chain(long) {
             let query = &query[..rows * Q];
             let lanes = 64.min(rows / ROWS * LANES);
             let mut scores = vec![0.; end * lanes];
