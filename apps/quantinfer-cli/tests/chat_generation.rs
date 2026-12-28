@@ -105,9 +105,11 @@ fn write_fixture(
             })
             .collect();
         let projection = name.starts_with("blk.") && shape.len() == 2;
-        if matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K) && projection {
+        if matches!(dtype, DType::Q4_0 | DType::Q4_K | DType::Q5_K | DType::Q6_K) && projection {
             let tensor = quantinfer_core::Tensor::from_f32(shape, values).unwrap();
             match dtype {
+                DType::Q4_0 => writer
+                    .add_q4_0_tensor(name, &quantinfer::quant::quantize_q4_0(&tensor).unwrap()),
                 DType::Q4_K => writer
                     .add_q4_k_tensor(name, &quantinfer::quant::quantize_q4_k(&tensor).unwrap()),
                 DType::Q5_K => writer
@@ -820,9 +822,9 @@ fn x86_f32_ggml_profile_counts_panel_prefill_and_decode_on_both_worker_counts() 
                     assert_eq!(cpu["prefill_fused_float_calls"], 7);
                     assert!(cpu.get("prefill_row_gemv_calls").is_none());
                 } else {
-                    // Intermediate K/V, final QKV and four one-row products.
-                    assert_eq!(cpu["prefill_float_tile_calls"], 5);
-                    assert_eq!(cpu["prefill_row_gemv_calls"], 4);
+                    // Two full K/V pairs, then Q, O and the three MLP projections.
+                    assert_eq!(cpu["prefill_float_tile_calls"], 4);
+                    assert_eq!(cpu["prefill_row_gemv_calls"], 5);
                     assert!(cpu.get("prefill_fused_float_calls").is_none());
                 }
                 assert!(cpu["matmul_dispatch"]
@@ -1022,13 +1024,14 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("panels.gguf");
     let prompt = [0, 1, 2, 3, 1, 2, 1, 0, 3, 1, 0, 3, 2, 3, 1, 0, 2, 1, 3];
-    for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K, DType::F32] {
-        let (heads, width) = if matches!(dtype, DType::F32 | DType::Q4_K) {
-            (16, 1024)
-        } else {
-            (4, 256)
-        };
-        write_fixture(&path, false, 64, heads, 128, dtype, Some(width));
+    for dtype in [
+        DType::Q4_0,
+        DType::Q4_K,
+        DType::Q5_K,
+        DType::Q6_K,
+        DType::F32,
+    ] {
+        write_fixture(&path, false, 64, 16, 128, dtype, Some(1024));
         let file = ModelSource::open(&path).unwrap();
         let reader = file.open_reader(None).unwrap();
         for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
@@ -1056,13 +1059,19 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                 for chunk in [9, 11, 16, 19] {
                     let before = CpuScalar::paired_q4_k_gemv_calls();
                     let mut last = model.new_cache(32).unwrap();
+                    let before_queries = CpuScalar::gqa_decode_rows();
                     let logits = model.prefill_last(&prompt, &mut last, chunk).unwrap();
+                    assert_eq!(
+                        CpuScalar::gqa_decode_rows() - before_queries,
+                        1,
+                        "{dtype:?} {isa:?} {threads} {chunk}"
+                    );
                     let calls = if !paired {
                         0
                     } else if prompt.len() % chunk == 1 {
                         7
                     } else {
-                        4
+                        5
                     };
                     assert_eq!(CpuScalar::paired_q4_k_gemv_calls() - before, calls);
                     assert!(
@@ -1076,6 +1085,31 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                     assert_eq!(a, b);
                     assert_eq!(full.key_values(0).unwrap(), last.key_values(0).unwrap());
                     assert_eq!(full.value_values(0).unwrap(), last.value_values(0).unwrap());
+                }
+                if dtype == DType::Q4_0 {
+                    use quantinfer::runtime::KvStorage;
+                    for storage in [KvStorage::F16, KvStorage::Q8_0, KvStorage::F32] {
+                        let mut cache = model.new_cache(32).unwrap();
+                        if storage == KvStorage::F32 {
+                            cache.set_page_tokens(4).unwrap();
+                        } else {
+                            cache.set_storage(storage).unwrap();
+                        }
+                        let mut full = cache.clone();
+                        let reference = model.forward(&prompt, &mut full).unwrap();
+                        let before = (CpuScalar::gqa_decode_rows(), CpuScalar::gqa_paged_rows());
+                        let last = model.forward_last(&prompt, &mut cache).unwrap();
+                        assert_eq!(CpuScalar::gqa_decode_rows(), before.0);
+                        if storage == KvStorage::F32 {
+                            assert_eq!(CpuScalar::gqa_paged_rows() - before.1, prompt.len() as u64);
+                        }
+                        assert_eq!(
+                            last.as_f32().unwrap(),
+                            &reference.as_f32().unwrap()[(prompt.len() - 1) * 4..]
+                        );
+                        assert_eq!(cache.keys(0).unwrap(), full.keys(0).unwrap());
+                        assert_eq!(cache.values(0).unwrap(), full.values(0).unwrap());
+                    }
                 }
             }
         }

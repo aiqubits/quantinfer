@@ -358,6 +358,13 @@ pub trait KernelBackend {
         false
     }
 
+    /// The final query row of a strict 16/8/128 F32 GQA prompt can be
+    /// projected, normalized, rotated and attended as one decode row with
+    /// identical bits. Requires the same K/V guarantees as cache-only prefill.
+    fn supports_last_query_prefill(&self, _dtype: quantinfer_core::DType) -> bool {
+        false
+    }
+
     fn matmul_q4_panels(
         &self,
         lhs: &Tensor,

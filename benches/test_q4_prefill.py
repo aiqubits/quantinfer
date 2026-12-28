@@ -110,7 +110,8 @@ class PrefillTests(unittest.TestCase):
                     cpu.update(requested_isa=isa, effective_isa=isa,
                                matmul_dispatch=[dict(dtype='Q4_0', layout='output_rows', isa=isa,
                                                      kernel='q4_0_output_dot')])
-                    cpu.update(gqa_dispatch(isa, len(case['tokens']), 128, 8, case['threads'], kv_only=bool(cached)))
+                    cpu.update(gqa_dispatch(isa, len(case['tokens']), 128, 8, case['threads'],
+                                            kv_only=raw['label'].startswith('current-')))
                     sample['metrics']['shared_lm_head_bytes'] = 151936 * 1024 * 4
                     cpu['tied_bf16_bytes'] = 151936 * 1024 * 2
                     for phase, count in [('prefill', 1), ('decode', 8)]:

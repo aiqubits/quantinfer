@@ -42,7 +42,9 @@ def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=
     narrow = wide = streamed = 0
     for start in range(0, prompt, chunk):
         n = min(chunk, prompt - start)
-        layers = 27 if kv_only and n > 1 and start + n < prompt else 28
+        # In the final layer, intermediate chunks append K/V only. The last
+        # chunk uses the one-query decoder, outside the prefill tile counts.
+        layers = 27 if kv_only and n > 1 and (start + n < prompt or workers <= 2) else 28
         if online:
             streamed += n // 8 * 8
         elif isa == 'Avx512' and ((storage == 'f32' and n == 128)

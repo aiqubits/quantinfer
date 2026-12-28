@@ -170,7 +170,7 @@ impl Qwen3LayerWeights {
         tables: &(Vec<f32>, Vec<f32>),
         layer: usize,
         cache: &mut KvCache,
-    ) -> Result<()> {
+    ) -> Result<Tensor> {
         let input = timed("input_rms", || {
             backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)
         })?;
@@ -191,7 +191,49 @@ impl Qwen3LayerWeights {
         let key = timed("k_norm_rope", || {
             backend.rms_norm_rope(key, &self.k_norm, config.rms_norm_eps, &tables.0, &tables.1)
         })?;
-        timed("kv_append", || cache.append(layer, &key, &value))
+        timed("kv_append", || cache.append(layer, &key, &value))?;
+        Ok(input)
+    }
+
+    // All K/V positions must remain visible. Only the last prompt query
+    // contributes to the requested logits, at the absolute end of this cache.
+    fn attend_last(
+        &self,
+        backend: &impl KernelBackend,
+        config: &Qwen3Config,
+        normalized: &Tensor,
+        tables: &(Vec<f32>, Vec<f32>),
+        layer: usize,
+        request: &mut DecodeBatchItem<'_>,
+    ) -> Result<Tensor> {
+        let dim = config.effective_head_dim();
+        let row = last_hidden_rows(normalized, std::slice::from_ref(request))?;
+        let q = timed("q_proj", || self.q_proj.matmul(backend, &row))?
+            .into_shape(Shape::from(vec![1, config.num_attention_heads, dim]))?;
+        let offset = tables.0.len() - dim / 2;
+        let q = timed("q_norm_rope", || {
+            backend.rms_norm_rope(
+                q,
+                &self.q_norm,
+                config.rms_norm_eps,
+                &tables.0[offset..],
+                &tables.1[offset..],
+            )
+        })?;
+        let position = request.cache.sequence_length(layer)? - 1;
+        Ok(timed("gqa", || {
+            crate::attention::gqa_attention(
+                &q,
+                request.cache,
+                layer,
+                config.num_attention_heads,
+                config.num_key_value_heads,
+                dim,
+                position,
+                backend,
+            )
+        })?
+        .into_shape(Shape::from(vec![1, config.query_projection_size()]))?)
     }
 
     fn forward<B: KernelBackend>(
@@ -203,20 +245,50 @@ impl Qwen3LayerWeights {
         attention: &DenseAttention,
         batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
-        let attended = {
-            let normalized = timed("input_rms", || {
-                backend.rms_norm(input.hidden, &self.input_layernorm, config.rms_norm_eps)
-            })?;
-            self.attend(backend, config, &normalized, &mut trace, attention, batch)?
+        let attended = match (&attention.prepared_rope, &mut *batch) {
+            (Some(tables), [request])
+                if input.select_last
+                    && (
+                        attention.query_heads,
+                        attention.key_value_heads,
+                        attention.head_dim,
+                    ) == (16, 8, 128)
+                    && backend.supports_last_query_prefill(self.o_proj.dtype())
+                    && self.same_panel_type(&[&self.q_proj, &self.k_proj, &self.v_proj])
+                    && matches!(
+                        request.cache.layers[trace.layer].keys,
+                        crate::cache::KvValues::F32(_)
+                    ) =>
+            {
+                let normalized = self.append_final_kv(
+                    backend,
+                    config,
+                    input.hidden,
+                    tables,
+                    trace.layer,
+                    request.cache,
+                )?;
+                self.attend_last(backend, config, &normalized, tables, trace.layer, request)?
+            }
+            _ => {
+                let normalized = timed("input_rms", || {
+                    backend.rms_norm(input.hidden, &self.input_layernorm, config.rms_norm_eps)
+                })?;
+                let all =
+                    self.attend(backend, config, &normalized, &mut trace, attention, batch)?;
+                if input.select_last {
+                    last_hidden_rows(&all, batch)?
+                } else {
+                    all
+                }
+            }
         };
-        // All KV rows have been appended. Gather matching attention and
-        // residual rows only when no later layer will need the full sequence.
         let residual_rows;
-        let (hidden, attended) = if input.select_last {
+        let hidden = if input.select_last {
             residual_rows = last_hidden_rows(input.hidden, batch)?;
-            (&residual_rows, last_hidden_rows(&attended, batch)?)
+            &residual_rows
         } else {
-            (input.hidden, attended)
+            input.hidden
         };
         let projected = self.project_attention(backend, &attended, &mut trace)?;
         let (residual, normalized) = timed("residual_rms", || {
@@ -508,7 +580,7 @@ impl<B: KernelBackend> Qwen3Model<B> {
                 .last()
                 .is_some_and(|layer| layer.can_select_rows(&self.backend));
         // Keep mixed/adapted projections, compact cache balancing, observers
-        // and final prompt chunks on their existing complete attention paths.
+        // and multi-request batches on their existing attention paths.
         let kv_only = select
             && matches!(output, HiddenOutput::Cache)
             && matches!(batch, [item] if item.cache.storage() == KvStorage::F32)

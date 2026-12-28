@@ -172,8 +172,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         workers = cpu.get('effective_threads')
         if workers not in (1, 2):
             raise ValueError('missing or invalid worker count for strict K panels')
-        # The last 4 projections use at most one row and never a row tile.
-        # Exclude the final query from intermediate 128-row tiles below.
+        # The final Q, O and three MLP projections never enter a row tile
+        # on the ordered path. K and V still consume all prompt rows.
         # A partial 128-token chunk can have only one eligible worker.
         full, tail = divmod(prompt_length, 128)
         span = (tail + workers - 1) // workers
@@ -183,7 +183,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         elif dtype in ('q4_k', 'q5_k'):
             narrow_rows = full * 128 + sum(r for r in active if dtype != 'q5_k' or r != 16)
     for key, rows in [('paired_k_rows', paired_rows), ('avx2_affine_rows', narrow_rows)]:
-        expected = rows * 192 - 128 * cached if rows else 0
+        expected = rows * (191 if ordered_rows else 192)
         if cpu.get(key + '_prefill', 0) != expected or cpu.get(key + '_decode', 0) != 0:
             raise ValueError(f'unexpected strict K projection coverage: {key}')
     k_panel_rows = 0
@@ -275,11 +275,11 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         if cpu.get(f'{phase}_k_panel_row_groups', 0) != (k_groups if strict_k else 0):
             raise ValueError(f'unexpected strict K row groups in {phase}')
         # Q4_K on AVX2 shares a single activation across two output panels.
-        # Count completed projections, including O and the final MLP for
-        # every multi-row chunk that actually computes its last logits.
+        # Count completed projections, including one final query when
+        # the ordered path uses a single GEMV for the final Q.
         paired_gemv = 0
         if mode == 'strict' and dtype == 'q4_k' and isa == 'Avx2':
-            paired_gemv = single_rows * 196 + (steps - skipped - single_rows) * 4
+            paired_gemv = single_rows * 196 + (steps - skipped - single_rows) * (5 if ordered_rows else 4)
         if cpu.get(f'paired_q4_k_gemv_{phase}', 0) != paired_gemv:
             raise ValueError(f'unexpected paired Q4_K GEMV coverage in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
@@ -287,9 +287,9 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         if dtype == 'f32':
             # Short F32 tails below eight rows retain ordered arithmetic.
             # Each intermediate chunk skips five projections. A multi-row
-            # final chunk sends just its last O and MLP inputs through GEMV.
+            # final chunk sends just its last Q, O and MLP inputs through GEMV.
             tail = (prompt_length - 1) % 128 + 1
-            selected = 4 if ordered_rows and phase == 'prefill' and tail > 1 else 0
+            selected = 5 if ordered_rows and phase == 'prefill' and tail > 1 else 0
             tiles = eligible - 5 * skipped - (selected if tail >= 8 else 0)
             gemv = single_rows * 196 + selected
             if (isa not in ('Avx512', 'Avx2') or cpu.get(f'{phase}_float_tile_calls', 0) != tiles
@@ -308,7 +308,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         if cpu.get(f'k_input_batches_{phase}', 0) != batches:
             raise ValueError(f'incomplete K input sharing in {phase}')
         # Every decode step retains all 196 projections for one token.
-        rows = (prompt_length if phase == 'prefill' else output_count) * 192 + steps * 4 - skipped * (128 + 4)
+        if phase == 'decode':
+            rows = output_count * 196
+        elif ordered_rows:
+            rows = prompt_length * 191 + 5
+        else:
+            rows = prompt_length * 192 + steps * 4
         for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
             active_panel = dtype == fmt and mode == 'strict' and isa in ('Avx512', 'Avx2')
             if cpu.get(f'{key}_{phase}', 0) != (rows if active_panel else 0):

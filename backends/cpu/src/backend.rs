@@ -363,6 +363,11 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_last_query_prefill(&self, dtype: quantinfer_core::DType) -> bool {
+        self.supports_kv_only_prefill(dtype) && self.effective_threads() <= 2
+    }
+
+    #[cfg(feature = "simd")]
     fn matmul_q4_panels(
         &self,
         lhs: &Tensor,
