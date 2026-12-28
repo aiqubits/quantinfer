@@ -64,8 +64,7 @@ impl AffineQ8K {
 
     /// Give each 16-input partial sum its own scale without changing the
     /// packed format or the 16-step limit on the integer correction.
-    /// Check neighboring factors by reconstruction error before fitting
-    /// the common scale, rounding again and refitting with those codes.
+    /// Fit a common scale, round again, then refit once with those codes.
     pub fn quantize_halves(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
         Self::grouped::<true, 16>(isa, rows)
     }
@@ -139,24 +138,7 @@ impl AffineQ8K {
             return unsafe { Self::encode_x86::<FINE, COUNT>(rows) };
         }
         let _ = isa;
-        Self::encode::<FINE, COUNT>(rows, |row, mut base, mut factors, peaks| {
-            if COUNT == 16 {
-                for ((src, factor), &peak) in
-                    row.as_chunks::<16>().0.iter().zip(&mut factors).zip(peaks)
-                {
-                    let normalized = src.map(|x| x.abs() / base);
-                    *factor = Self::select_factor(*factor, f32::from_bits(peak) / base, |f| {
-                        let mut partial = [0f32; 8];
-                        for (i, &x) in normalized.iter().enumerate() {
-                            let q = (x / f32::from(f)).min(127.).round_ties_even();
-                            let residual = x - q * f32::from(f);
-                            partial[i % 8] += residual * residual;
-                        }
-                        let a: [f32; 4] = std::array::from_fn(|i| partial[i] + partial[i + 4]);
-                        (a[0] + a[2]) + (a[1] + a[3])
-                    });
-                }
-            }
+        Self::encode::<FINE, COUNT>(rows, |row, mut base, factors| {
             let mut bytes = [0i8; 256];
             for _ in 0..if COUNT == 16 { 2 } else { 1 } {
                 let mut num = [0f32; 8];
@@ -179,35 +161,12 @@ impl AffineQ8K {
         })
     }
 
-    // Scoring uses nearest-even in units of the original base step.
-    // The two choices at an exact tie give the same squared error.
-    // Final codes still round signed ties away from zero.
-    // Try a second, coarser non-clipping step only if the group peak
-    // is closer to it. Reject a change unless the total squared error
-    // also decreases. A whole multiple cannot improve the finer grid.
-    #[inline(always)]
-    fn select_factor(initial: i16, peak: f32, cost: impl Fn(i16) -> f32) -> i16 {
-        let second = initial + 3;
-        if second > 16 || initial == 1 || initial == 3 {
-            return initial;
-        }
-        let error = |f: i16| {
-            let code = (peak / f32::from(f)).min(127.).round_ties_even();
-            (peak - code * f32::from(f)).abs()
-        };
-        if error(second) < error(initial) && cost(second) < cost(initial) {
-            second
-        } else {
-            initial
-        }
-    }
-
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     fn encode_x86<const FINE: bool, const COUNT: usize>(rows: &[[f32; 256]]) -> Option<Vec<Self>> {
-        Self::encode::<FINE, COUNT>(rows, |row, base, factors, peaks| {
+        Self::encode::<FINE, COUNT>(rows, |row, base, factors| {
             if COUNT == 16 {
-                return fit::halves(row, base, factors, peaks);
+                return fit::halves(row, base, factors);
             }
             let mut bytes = [0; 256];
             for (i, (src, dst)) in row
@@ -259,7 +218,7 @@ impl AffineQ8K {
     #[inline(always)]
     fn encode<const FINE: bool, const COUNT: usize>(
         rows: &[[f32; 256]],
-        pack: impl Fn(&[f32; 256], f32, [i16; 16], &[u32]) -> Self,
+        pack: impl Fn(&[f32; 256], f32, [i16; 16]) -> Self,
     ) -> Option<Vec<Self>> {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -288,7 +247,7 @@ impl AffineQ8K {
             // One factor per 16 signed values. A 32-value group repeats
             // its factor for the two independently corrected half sums.
             let factors: [i16; 16] = std::array::from_fn(|i| grid[i / (16 / COUNT)]);
-            out.push(pack(row, base, factors, &peaks));
+            out.push(pack(row, base, factors));
         }
         Some(out)
     }
@@ -1303,41 +1262,6 @@ mod activation_tests {
                 assert_eq!(actual.bytes, expected.bytes);
                 assert_eq!(actual.factors, expected.factors);
                 assert_eq!(actual.sums, expected.sums);
-            }
-        }
-    }
-
-    #[test]
-    fn q4_trial_step_must_improve_both_peak_and_total_error() {
-        let rows = [-80, 0, 80].map(|exp| {
-            let mut values = [0.; 256];
-            // Fix the initial base at one before rescaling the whole block.
-            values[255] = 16. * 127.;
-            // All three groups start at step 4. Only the first benefits
-            // from step 7 on both measures.
-            values[..16].fill(-490.);
-            values[16..32].fill(100.);
-            values[16] = 490.;
-            values[32..48].fill(7.);
-            values[32] = 492.;
-            // The second eight-group SIMD batch must make its own choice.
-            values[144..160].fill(490.);
-            values.map(|x| x * 2f32.powi(exp))
-        });
-        let expected = AffineQ8K::quantize_halves(SimdIsa::Neon, &rows).unwrap();
-        for block in &expected {
-            assert_eq!(&block.factors[..3], &[7, 4, 4]);
-            assert_eq!(block.factors[9], 7);
-            assert_eq!(block.factors[15], 16);
-            assert_eq!(block.sums[9], -block.sums[0]);
-        }
-        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
-            let actual = AffineQ8K::quantize_halves(isa, &rows).unwrap();
-            for (a, b) in actual.iter().zip(&expected) {
-                assert_eq!(a.factors, b.factors);
-                assert_eq!(a.bytes, b.bytes);
-                assert_eq!(a.sums, b.sums);
-                assert_eq!(a.scale.to_bits(), b.scale.to_bits());
             }
         }
     }
