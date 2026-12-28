@@ -144,6 +144,28 @@ mod x86 {
         _mm_cvtsi128_si32(_mm_add_epi32(pair, _mm_shuffle_epi32::<0xb1>(pair)))
     }
 
+    // In four-row prefill, pair reductions across rows before
+    // folding the two 128-bit halves. Single-row decode still reduces
+    // directly. The integer sums are exact in both orders.
+    #[target_feature(enable = "avx2")]
+    fn sums<const M: usize>(v: [__m256i; M]) -> [i32; M] {
+        const { assert!(M == 1 || M == 4) };
+        if M == 1 {
+            return [sum(v[0]); M];
+        }
+        let ab = _mm256_hadd_epi32(v[0], v[1]);
+        let cd = _mm256_hadd_epi32(v[2], v[3]);
+        let halves = _mm256_hadd_epi32(ab, cd);
+        let dots = _mm_add_epi32(
+            _mm256_castsi256_si128(halves),
+            _mm256_extracti128_si256::<1>(halves),
+        );
+        let mut out = [0i32; M];
+        // SAFETY: M is four. The register has four full i32 sums.
+        unsafe { _mm_storeu_si128(out.as_mut_ptr().cast(), dots) };
+        out
+    }
+
     #[target_feature(enable = "avx2")]
     fn load(bytes: &[u8; 32]) -> __m256i {
         // SAFETY: unaligned load of exactly one complete 32-byte row.
@@ -241,11 +263,9 @@ mod x86 {
                 total[r] = _mm256_add_epi32(total[r], _mm256_madd_epi16(pairs, scale));
             }
         }
-        let mut result = [(0, 0); M];
-        for r in 0..M {
-            result[r] = (sum(total[r]), sum(correction(a[r], m)));
-        }
-        result
+        let dots = sums::<M>(total);
+        let mins = sums::<M>(std::array::from_fn(|r| correction(a[r], m)));
+        std::array::from_fn(|r| (dots[r], mins[r]))
     }
 
     // Eight unsigned six-bit scales and minimums, stored as three
@@ -340,11 +360,9 @@ mod x86 {
             }
             accumulate(&mut total, a, g, codes, expand_scales(s, g));
         }
-        let mut result = [(0, 0); M];
-        for r in 0..M {
-            result[r] = (sum(fold(total[r])), sum(correction(a[r], m)));
-        }
-        result
+        let dots = sums::<M>(std::array::from_fn(|r| fold(total[r])));
+        let mins = sums::<M>(std::array::from_fn(|r| correction(a[r], m)));
+        std::array::from_fn(|r| (dots[r], mins[r]))
     }
 
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
@@ -381,12 +399,14 @@ mod x86 {
                 }
             }
             let scales = _mm256_cvtepi8_epi16(s);
-            for r in 0..M {
-                // Q6_K stores signed values biased by 32. Apply the bias
-                // to the scaled group sums before converting to F32.
+            // Subtract the signed 32-code bias on group sums before
+            // converting to F32. At most 256*63*127*128 fits in i32.
+            let dots = sums::<M>(std::array::from_fn(|r| {
                 let bias = _mm256_slli_epi32::<5>(correction(rows[r], scales));
-                let dot = sum(_mm256_sub_epi32(fold(acc[r]), bias));
-                result[r] += (rows[r].scale * b.scale) * dot as f32;
+                _mm256_sub_epi32(fold(acc[r]), bias)
+            }));
+            for r in 0..M {
+                result[r] += (rows[r].scale * b.scale) * dots[r] as f32;
             }
         }
         result
@@ -481,22 +501,37 @@ mod x86 {
                     _mm256_and_si256(low, _mm256_set1_epi8(15)),
                     _mm256_and_si256(_mm256_slli_epi16::<4>(high), _mm256_set1_epi8(48)),
                 );
-                let idx = _mm_set_epi64x(0x0101010101010101, 0);
-                let scale = _mm256_cvtepi8_epi16(_mm_shuffle_epi8(
-                    bytes,
-                    _mm_add_epi8(idx, _mm_set1_epi8((2 * i) as i8)),
-                ));
+                // Duplicate the eight signed scales for this half. Each
+                // lane then broadcasts its own 16-input group's i16 scale.
+                let half = if i < 4 {
+                    _mm256_permute4x64_epi64::<0x44>(scales)
+                } else {
+                    _mm256_permute4x64_epi64::<0xee>(scales)
+                };
+                let idx = _mm256_set_epi64x(
+                    0x0302030203020302,
+                    0x0302030203020302,
+                    0x0100010001000100,
+                    0x0100010001000100,
+                );
+                let scale = _mm256_shuffle_epi8(
+                    half,
+                    _mm256_add_epi8(idx, _mm256_set1_epi8((4 * (i % 4)) as i8)),
+                );
                 for r in 0..M {
                     let chunk = &rows[r].bytes.as_chunks::<32>().0[i];
                     let pairs = _mm256_maddubs_epi16(code, load_signed(chunk));
                     acc[r] = _mm256_add_epi32(acc[r], _mm256_madd_epi16(pairs, scale));
                 }
             }
-            for r in 0..M {
-                // Subtract the 32-code bias in i32. Even the uncorrected
-                // 256 * 63 * 127 * 128 weighted sum fits in 32 bits.
+            // Subtract the signed 32-code bias on group sums before
+            // converting to F32. At most 256*63*127*128 fits in i32.
+            let dots = sums::<M>(std::array::from_fn(|r| {
                 let bias = _mm256_slli_epi32::<5>(correction(rows[r], scales));
-                result[r] += (rows[r].scale * b.scale) * sum(_mm256_sub_epi32(acc[r], bias)) as f32;
+                _mm256_sub_epi32(acc[r], bias)
+            }));
+            for r in 0..M {
+                result[r] += (rows[r].scale * b.scale) * dots[r] as f32;
             }
         }
         result
@@ -605,6 +640,24 @@ mod activation_tests {
                         for r in 0..4 {
                             assert_eq!(tile[r].to_bits(), expected[r][$i]);
                             assert_eq!(dot.$one(&x[r..=r], w).to_bits(), expected[r][$i]);
+                        }
+                        // Cross a row boundary with distinct neighboring
+                        // blocks, signed scales and cancellation. The integer
+                        // reduction may change, the F32 block order may not.
+                        let mut blocks=vec![w[0].clone();5];
+                        for (b,factor) in blocks.iter_mut().zip([1.,-0.5,2.,-2.,0.125]) {
+                            b.scale*=factor;
+                        }
+                        let input:Vec<_>=(0..4).flat_map(|r|(0..5).map(move |k|(r+k)%4))
+                            .map(|i|x[i].clone()).collect();
+                        let tile=dot.$four(&input,&blocks);
+                        for (r,row) in input.chunks_exact(blocks.len()).enumerate() {
+                            let mut total=0f32;
+                            for (a,b) in row.iter().zip(&blocks) {
+                                total+=dot.$one(std::slice::from_ref(a),std::slice::from_ref(b));
+                            }
+                            assert_eq!(tile[r].to_bits(),total.to_bits());
+                            assert_eq!(dot.$one(row,&blocks).to_bits(),total.to_bits());
                         }
                     }};
                 }
