@@ -376,6 +376,43 @@ def verify_attention(cpu, prompt_length, decoded, threads, *, online, kv_only=Fa
         raise ValueError(f'incomplete Qwen3 GQA dispatch: {observed}, expected {expected}')
 
 
+def verify_operator_timings(timings, prompt_length, decoded, threads, *, kv_only):
+    """Count logical Qwen3 operations even when only part of a phase is grouped."""
+    if not isinstance(timings, dict) or set(timings) != {'prefill', 'decode'}:
+        raise ValueError('missing or unexpected operator trace phases')
+    groups = {'qkv_proj': ('q_proj', 'k_proj', 'v_proj'),
+              'kv_proj': ('k_proj', 'v_proj'), 'gate_up_proj': ('gate_proj', 'up_proj')}
+    chunks = (prompt_length + 127) // 128
+    selected = int(kv_only and threads <= 2 and (prompt_length - 1) % 128 != 0)
+    # CLI profiles include the last forward even when its logits are not sampled.
+    for phase, steps, heads, skipped, last in (
+            ('prefill', chunks, 1, chunks - 1 if kv_only else 0, selected),
+            ('decode', decoded, decoded, 0, 0)):
+        layers = steps * 28
+        queries = layers - skipped
+        expected = dict(rope_tables=steps, final_rms=heads, lm_head=heads,
+                        input_rms=layers, k_proj=layers, v_proj=layers, kv_append=layers,
+                        q_proj=queries, qk_norm_rope=queries - last, k_norm_rope=skipped + last,
+                        q_norm_rope=last, gqa=queries, o_proj=queries, residual_rms=queries,
+                        gate_proj=queries, up_proj=queries, silu_mul=queries,
+                        down_proj=queries, residual=queries)
+        counts = {}
+        if not isinstance(timings[phase], dict):
+            raise ValueError(f'invalid {phase} operator timings')
+        for name, item in timings[phase].items():
+            if (not isinstance(item, dict) or set(item) != {'calls', 'elapsed_ns'}
+                    or any(type(n) is not int or n <= 0 for n in item.values())):
+                raise ValueError(f'invalid {phase} operator timing for {name}')
+            calls = item['calls']
+            if ((name == 'qkv_proj' and calls > queries - last)
+                    or (name == 'kv_proj' and calls > skipped + last)):
+                raise ValueError(f'unexpected {phase} grouping for {name}')
+            for op in groups.get(name, (name,)):
+                counts[op] = counts.get(op, 0) + calls
+        if counts != {k: v for k, v in expected.items() if v}:
+            raise ValueError(f'incomplete {phase} operator trace: {counts}, expected {expected}')
+
+
 def read_sample(dest, run, prompt, threads, count, *, reference=False, trace=False):
     """Check a single stored probe output or CLI profile and its token log."""
     profile = json.loads(dest.with_suffix('.json').read_text())
@@ -394,8 +431,8 @@ def read_sample(dest, run, prompt, threads, count, *, reference=False, trace=Fal
         cpu = row['cpu_execution']
         online = run['activation'].get('online_attention', False)
         verify_tied_head(row, count)
-        verify_attention(cpu, len(prompt), count, threads, online=online,
-                         kv_only=kv_only_prefill(run['dtype'], run['activation']['mode'], online, threads))
+        kv_only = kv_only_prefill(run['dtype'], run['activation']['mode'], online, threads)
+        verify_attention(cpu, len(prompt), count, threads, online=online, kv_only=kv_only)
         verify_dispatch(cpu, run['dtype'], run['activation']['mode'], len(prompt), count,
                         online=online, require_amx=run['require_amx'],
                         require_avx512=run.get('require_avx512', False), require_avx2=run.get('avx2_only', False))
@@ -415,9 +452,10 @@ def read_sample(dest, run, prompt, threads, count, *, reference=False, trace=Fal
                 or row['kv_cache_allocated_bytes'] != (used + 8) * stride):
             raise ValueError(f'{dest}: incorrect decode length or F32 KV accounting')
         timings = cpu.get('operator_timings', {})
-        if ((trace and (set(timings) != {'prefill', 'decode'} or not all(timings.values())))
-                or (not trace and timings)):
-            raise ValueError(f'{dest}: missing or unexpected operator trace')
+        if trace:
+            verify_operator_timings(timings, len(prompt), count, threads, kv_only=kv_only)
+        elif timings != {}:
+            raise ValueError(f'{dest}: unexpected operator trace')
     if not math.isclose(row['profile_decode_tokens_per_sec'] * row['profile_decode_ms'],
                         1000 * (count - 1), rel_tol=1e-9):
         raise ValueError(f'{dest}: decode rate disagrees with duration')
@@ -544,7 +582,8 @@ def verify_records(report, directory):
                     raise ValueError(f'{dest}: raw sample disagrees with comparison')
         if report['trace']:
             ids, timings = read_sample(directory / f'trace-{key}', report, prompt, threads, count, trace=True)
-            if ids != case['samples']['quantinfer'][0]['tokens'] or timings != case.get('operator_timings'):
+            if (ids != case['samples']['quantinfer'][0]['tokens'] or json.dumps(timings, sort_keys=True)
+                    != json.dumps(case.get('operator_timings'), sort_keys=True)):
                 raise ValueError(f'{key}: trace does not match the workload or stored timings')
         elif 'operator_timings' in case:
             raise ValueError(f'{key}: unexpected trace timings')
@@ -604,6 +643,23 @@ def comparison_table(report):
                      f"| {ratios['prefill_ms']:.3f} | {ratios['ttft_ms']:.3f} "
                      f"| {ratios['profile_decode_tokens_per_sec']:.3f} ({gate['minimum_decode_ratio']:.2f}) "
                      f"| {ratios['request_ms']:.3f} | {', '.join(issues) or '—'} |")
+    if report.get('trace'):
+        lines += ['', '### QuantInfer operator time',
+                  '', 'Shares of summed operator time in a separate trace. Decode includes the '
+                      'final forward pass. These measurements do not affect the latency gate.',
+                  '', '| Input | Threads | Output | Phase | Sum (ms) | Q/K/V + O | FFN projections '
+                      '| GQA | SiLU × up | LM head | Other |',
+                  '| ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |']
+        for case in report['cases']:
+            for phase in ('prefill', 'decode'):
+                times = {k: t['elapsed_ns'] for k, t in case['operator_timings'][phase].items()}
+                total = sum(times.values())
+                ffn = sum(times.get(k, 0) for k in ('gate_up_proj', 'gate_proj', 'up_proj', 'down_proj'))
+                attn = sum(t for k, t in times.items() if k.endswith('_proj')) - ffn
+                parts = [attn, ffn, times['gqa'], times['silu_mul'], times['lm_head']]
+                shares = ' | '.join(f'{n/total:.1%}' for n in [*parts, total - sum(parts)])
+                lines.append(f"| {len(case['prompt'])} | {case['threads']} | {case['count']} "
+                             f"| {phase} | {total/1e6:.2f} | {shares} |")
     return '\n'.join(lines) + '\n'
 
 

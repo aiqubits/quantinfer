@@ -555,9 +555,9 @@ For Qwen3, pass `--trace-cpu-operators --profile-report report.json --backend cp
 to `generate`. The opt-in `metrics.cpu_execution.operator_timings` object
 splits prefill and decode. Each entry has `calls` and cumulative wall time
 `elapsed_ns` on the caller including worker completion. Timed spans cover
-the linear projections, RMSNorm, Q/K rotation, KV append, attention,
-activation, residual and output head. They omit sampling, embedding, table
-construction and other overhead. Run this separately from acceptance pairs
+the linear projections, RMSNorm, RoPE tables, Q/K rotation, KV append,
+attention, activation, residual and output head. They omit sampling,
+embedding and other overhead. Run this separately from acceptance pairs
 so timing instrumentation never affects the baseline.
 
 ### Same-file CPU comparison with llama.cpp
@@ -586,8 +586,12 @@ decode duration and rate for both runtimes. Each QuantInfer profile must
 also match the CLI and whole-GGUF hashes, dispatch counts and contiguous
 F32 KV usage. This model uses 229376 bytes per cached token. Capacity
 includes eight spare slots. A separate operator trace must reproduce the
-measured run's output. To recheck an extracted artifact with the matching
-revision of the driver, run
+measured run's output. The driver expands grouped projections into their
+logical operations and checks calls for all 28 layers, including cache-only
+chunks and the final query. The trace table reports shares of summed operator
+time per phase. Decode includes the last forward pass, even though its logits
+are unused. Use the paired samples for latency and throughput gates.
+To recheck an extracted artifact with the matching revision of the driver, run
 
 ```bash
 PYTHONPATH=benches python3 - results <<'PYTHON'

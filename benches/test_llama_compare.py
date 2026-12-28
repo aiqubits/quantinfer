@@ -251,6 +251,75 @@ class ComparisonTests(unittest.TestCase):
                 self.assertNotIn('accepted', stale)
 
     @staticmethod
+    def trace_phase(steps, heads, cached=0, selected=0, split=0):
+        layers = 28 * steps
+        queries = layers - cached
+        c = dict(rope_tables=steps, input_rms=layers, kv_append=layers, gqa=queries,
+                 qkv_proj=queries-selected-split, kv_proj=cached+selected,
+                 q_proj=selected+split, k_proj=split, v_proj=split,
+                 qk_norm_rope=queries-selected, k_norm_rope=cached+selected, q_norm_rope=selected,
+                 o_proj=queries, residual_rms=queries, gate_up_proj=queries-split, gate_proj=split,
+                 up_proj=split, silu_mul=queries, down_proj=queries, residual=queries,
+                 final_rms=heads, lm_head=heads)
+        return {k: dict(calls=v, elapsed_ns=v*1000) for k, v in c.items() if v}
+
+    def test_operator_trace_counts_mixed_groups_and_single_row_final_chunk(self):
+        from llama_compare import verify_operator_timings
+        for rows, threads, cached, selected, kv_only in (
+                (128, 1, 0, 1, True), (129, 2, 1, 0, True), (130, 2, 1, 1, True),
+                (130, 4, 1, 0, True), (130, 2, 0, 0, False)):
+            trace = dict(prefill=self.trace_phase((rows+127)//128, 1, cached, selected, split=8),
+                         decode=self.trace_phase(8, 8))
+            verify_operator_timings(trace, rows, 8, threads, kv_only=kv_only)
+            for op in ('k_proj', 'gate_proj', 'qk_norm_rope', 'gqa', 'kv_append'):
+                bad = copy.deepcopy(trace)
+                bad['prefill'][op]['calls'] -= 1
+                with self.assertRaises(ValueError, msg=op):
+                    verify_operator_timings(bad, rows, 8, threads, kv_only=kv_only)
+
+    def test_operator_trace_rejects_declined_groups_counted_alongside_fallback(self):
+        from llama_compare import verify_operator_timings
+        trace = dict(prefill=self.trace_phase(1, 1), decode=self.trace_phase(8, 8, split=224))
+        verify_operator_timings(trace, 26, 8, 1, kv_only=False)
+        trace['decode']['qkv_proj'] = dict(calls=224, elapsed_ns=546)
+        with self.assertRaisesRegex(ValueError, 'incomplete decode'):
+            verify_operator_timings(trace, 26, 8, 1, kv_only=False)
+
+    def test_replay_rejects_corrupt_traces_even_when_raw_and_summary_agree(self):
+        from llama_compare import comparison_table, finalize
+        report = self.matrix(dtype='q4_0')
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            self.write_records(directory, report)
+            finalize(report, directory)
+            table = comparison_table(report)
+            self.assertIn('Q/K/V + O', table)
+            self.assertIn('| 26 | 1 | 8 | prefill |', table)
+            self.assertIn('| 2048 | 2 | 128 | decode |', table)
+            case = report['cases'][0]
+            path = directory / 'trace-26-1-8.json'
+            profile = json.loads(path.read_text())
+            original = copy.deepcopy(case['operator_timings'])
+            case['operator_timings']['prefill']['q_proj']['calls'] = True
+            with self.assertRaisesRegex(ValueError, 'trace does not match'):
+                finalize(report, directory)
+            for phase, op, change in [
+                    ('prefill', 'q_proj', dict(calls=True)), ('prefill', 'lm_head', dict(elapsed_ns=-1)),
+                    ('prefill', 'gqa', dict(elapsed_ns=0)), ('prefill', 'gate_up_proj', dict(calls=27)),
+                    ('decode', 'qkv_proj', dict(calls=0)), ('decode', 'rope_tables', dict(calls=7)),
+                    ('decode', 'down_proj', dict(elapsed_ns=0.5)), ('decode', 'final_rms', None)]:
+                edited = copy.deepcopy(original)
+                if change:
+                    edited[phase][op].update(change)
+                else:
+                    del edited[phase][op]
+                case['operator_timings'] = profile['metrics']['cpu_execution']['operator_timings'] = edited
+                path.write_text(json.dumps(profile))
+                with self.assertRaisesRegex(ValueError, 'operator'):
+                    finalize(report, directory)
+                self.assertNotIn('accepted', report)
+
+    @staticmethod
     def write_records(directory, report):
         from workload import gqa_dispatch
         report.update(host=dict(affinity=[0, 2]), llama_revision=LLAMA,
@@ -259,7 +328,10 @@ class ComparisonTests(unittest.TestCase):
         for case in report['cases']:
             prompt, count, threads = case['prompt'], case['count'], case['threads']
             case['affinity'] = [0, 2][:threads]
-            case['operator_timings'] = dict(prefill=dict(gqa=7), decode=dict(lm_head=8))
+            chunks = (len(prompt) + 127) // 128
+            case['operator_timings'] = dict(
+                prefill=ComparisonTests.trace_phase(chunks, 1, chunks-1, 1),
+                decode=ComparisonTests.trace_phase(count, count))
             key = f'{len(prompt)}-{threads}-{count}'
             capacity = len(prompt) + count + 8
             head = dict(isa='Avx2', kernel='tied_bf16_128', calls=1)
