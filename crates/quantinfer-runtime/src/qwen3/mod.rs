@@ -397,21 +397,23 @@ impl<B: KernelBackend> Qwen3Model<B> {
         mut observer: Option<&mut dyn ProjectionObserver>,
     ) -> Result<Tensor> {
         let attention = self.block_attention().prepare(batch, token_ids.len())?;
-        let mut hidden = self.backend.embedding(&self.embedding, token_ids)?;
-        for (index, layer) in self.layers.iter().enumerate() {
-            hidden = layer.forward(
-                &self.backend,
-                &self.config,
-                &hidden,
-                ProjectionTrace {
-                    layer: index,
-                    observer: &mut observer,
-                },
-                &attention,
-                batch,
-            )?;
-        }
-        Ok(hidden)
+        self.backend.with_forward_backend(|backend| {
+            let mut hidden = backend.embedding(&self.embedding, token_ids)?;
+            for (index, layer) in self.layers.iter().enumerate() {
+                hidden = layer.forward(
+                    backend,
+                    &self.config,
+                    &hidden,
+                    ProjectionTrace {
+                        layer: index,
+                        observer: &mut observer,
+                    },
+                    &attention,
+                    batch,
+                )?;
+            }
+            Ok(hidden)
+        })
     }
 
     fn project_logits(&self, hidden: &Tensor) -> Result<Tensor> {

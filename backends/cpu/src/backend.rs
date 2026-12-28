@@ -537,6 +537,14 @@ impl KernelBackend for CpuScalar {
         Some(quantinfer_kernel::BackendId::Cpu)
     }
 
+    fn with_forward_backend<R>(&self, run: impl FnOnce(&Self) -> R) -> R {
+        // available_parallelism can read affinity and cgroup files. Avoid
+        // a new query at each projection, without caching across requests.
+        let mut local = *self;
+        local.forward_threads = std::num::NonZeroUsize::new(self.current_thread_limit());
+        run(&local)
+    }
+
     fn reuse_workspace(&self) -> bool {
         self.config.workspace_reuse
     }

@@ -117,6 +117,7 @@ pub(crate) enum FloatPrefill {
 #[derive(Debug, Clone, Copy)]
 pub struct CpuScalar {
     pub(crate) config: CpuRuntimeConfig,
+    pub(crate) forward_threads: Option<std::num::NonZeroUsize>,
     #[cfg(feature = "simd")]
     pub(crate) online: bool,
     #[cfg(feature = "simd")]
@@ -152,6 +153,7 @@ impl CpuScalar {
     pub const fn with_config(config: CpuRuntimeConfig) -> Self {
         Self {
             config,
+            forward_threads: None,
             #[cfg(feature = "simd")]
             online: false,
             #[cfg(feature = "simd")]
@@ -285,6 +287,7 @@ impl CpuScalar {
     }
 
     pub const fn with_threads(mut self, threads: usize) -> Self {
+        self.forward_threads = None;
         self.config.threads = threads;
         self
     }

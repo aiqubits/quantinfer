@@ -170,6 +170,16 @@ pub trait KernelBackend {
         None
     }
 
+    /// Run one decoder stack with any per-call execution settings. The
+    /// supplied handle is for this call only. New batches and prefill
+    /// chunks get a fresh view of the caller's resources.
+    fn with_forward_backend<R>(&self, run: impl FnOnce(&Self) -> R) -> R
+    where
+        Self: Sized,
+    {
+        run(self)
+    }
+
     /// Keep temporary buffers across calls within one sequence.
     fn reuse_workspace(&self) -> bool {
         false
