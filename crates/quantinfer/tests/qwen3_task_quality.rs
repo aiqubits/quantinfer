@@ -442,6 +442,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let before_compact = quantinfer::cpu::CpuScalar::compact_projection_calls();
     let before_native = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
+    let before_f32 = quantinfer::cpu::CpuScalar::f32_panel_calls();
     let (before_strict, before_vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_avx2 = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls();
     let before_amx = quantinfer::cpu::CpuScalar::amx_panels();
@@ -513,11 +514,11 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let amx_panels = quantinfer::cpu::CpuScalar::amx_panels().wrapping_sub(before_amx);
     // Quality is scored without AMX. Native AMX is verified separately against VNNI.
     assert_eq!(amx_panels, 0);
-    let q4_projections = batches.len() as u64 * 28 * 7;
+    let projection_calls = batches.len() as u64 * 28 * 7;
     assert_eq!(
         avx2_calls,
         if variant == "q4_0_integer" {
-            q4_projections
+            projection_calls
         } else {
             0
         }
@@ -525,7 +526,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     assert_eq!(
         vnni_calls,
         if variant == "q4_vnni" {
-            q4_projections
+            projection_calls
         } else {
             0
         }
@@ -539,7 +540,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     ) {
         assert_eq!(
             strict_calls + avx2_calls + vnni_calls,
-            q4_projections,
+            projection_calls,
             "incomplete Q4_0 panel coverage"
         );
     }
@@ -562,6 +563,14 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         native_calls,
         if native { eligible } else { 0 },
         "unexpected BF16 dot coverage"
+    );
+    let f32_panel_calls = quantinfer::cpu::CpuScalar::f32_panel_calls().wrapping_sub(before_f32);
+    let f32_panels = matches!(variant.as_str(), "f32_ggml" | "f32_fma")
+        && backend.supports_f32_panels(&[1024, 1024]);
+    assert_eq!(
+        f32_panel_calls,
+        if f32_panels { projection_calls } else { 0 },
+        "unexpected resident F32 projection coverage"
     );
     let expected_fused = if fused { eligible } else { 0 };
     assert_eq!(
@@ -664,6 +673,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     report["q4_k_panel_rows"] = q4_k_panel_rows.into();
     report["q5_panel_rows"] = q5_panel_rows.into();
     report["q6_panel_rows"] = q6_panel_rows.into();
+    report["f32_panel_calls"] = f32_panel_calls.into();
     fs::write(&report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     if variant == "mixed" {
         let selection: Value = serde_json::from_slice(

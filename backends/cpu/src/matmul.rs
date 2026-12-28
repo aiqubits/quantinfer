@@ -1326,7 +1326,6 @@ impl CpuScalar {
     ) -> Option<quantinfer_backend_cpu_simd::F32PanelKernel> {
         let &[k, n] = shape else { return None };
         if self.float_prefill == super::config::FloatPrefill::Bf16
-            || self.effective_threads() != 2
             || !(1024..=4096).contains(&k)
             || !k.is_multiple_of(512)
             || !(1024..=4096).contains(&n)
@@ -1334,7 +1333,10 @@ impl CpuScalar {
         {
             return None;
         }
-        quantinfer_backend_cpu_simd::F32PanelKernel::for_isa(self.float_isa()?)
+        quantinfer_backend_cpu_simd::F32PanelKernel::for_workers(
+            self.float_isa()?,
+            self.effective_threads(),
+        )
     }
 
     #[cfg(feature = "simd")]
@@ -1366,12 +1368,22 @@ impl CpuScalar {
         };
         // Each short worker reads half the weights. For large batches
         // split complete rows to avoid retaining another output buffer.
-        let by_column = if (8..=32).contains(&rows) {
+        let single = self.effective_threads() == 1;
+        let by_column = if !single && (8..=32).contains(&rows) {
             Self::project_column_halves(rows, n, split)?
         } else {
             None
         };
         let out = if let Some(out) = by_column {
+            out
+        } else if single {
+            let mut out = vec![0.; size];
+            kernel.apply(x, weights, &mut out, k, n, fused);
+            if rows == 1 {
+                ROW_GEMV.set(ROW_GEMV.get().wrapping_add(1));
+            } else if rows >= 8 {
+                FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
+            }
             out
         } else {
             let mut out = vec![0.; size];

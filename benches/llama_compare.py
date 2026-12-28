@@ -123,9 +123,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         require_avx2_backend(cpu)
     if require_avx2 and mode == 'strict' and dtype == 'f32':
         workers = cpu.get('effective_threads')
-        expected = (dict(dtype='F32', layout='output_panels_16', isa='Avx2', kernel='f32_panel_6x16')
-                    if workers == 2 else dict(dtype='F32', layout='row_major', isa='Avx2',
-                                              kernel='f32_scaled_add'))
+        expected = dict(dtype='F32', layout='output_panels_16', isa='Avx2', kernel='f32_panel_6x16')
         head = dict(dtype='F32', layout='output_rows', isa='Scalar', kernel='f32_output_dot')
         projections = [e for e in cpu.get('matmul_dispatch', []) if e != head]
         if workers not in (1, 2) or projections != [expected]:
@@ -253,7 +251,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         panel_key = f'{phase}_f32_panel_calls'
         if require_avx2 or panel_key in cpu:
             resident = (mode in ('strict', 'fused') and dtype == 'f32' and isa == 'Avx2'
-                        and cpu.get('effective_threads') == 2)
+                        and cpu.get('effective_threads') in (1, 2))
             if cpu.get(panel_key, 0) != (expected_calls if resident else 0):
                 raise ValueError(f'incomplete F32 panel coverage in {phase}')
         calls = cpu.get(f'integer_{phase}', {})

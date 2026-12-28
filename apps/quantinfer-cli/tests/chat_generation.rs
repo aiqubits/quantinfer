@@ -758,11 +758,8 @@ fn cli_uses_model_bound_templates_for_prompt_and_structured_messages() {
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
-fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_only_on_two_workers() {
-    if !std::arch::is_x86_feature_detected!("avx2")
-        || !std::arch::is_x86_feature_detected!("fma")
-        || !std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2)
-    {
+fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_on_both_worker_counts() {
+    if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
         return;
     }
     let root = tempfile::tempdir().unwrap();
@@ -811,24 +808,17 @@ fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_only_on_two_workers() {
             } else {
                 assert!(cpu.get("prefill_fused_float_calls").is_none());
             }
-            assert_eq!(
-                cpu["matmul_dispatch"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|e| e["kernel"] == "f32_panel_6x16" && e["layout"] == "output_panels_16"),
-                workers == "2"
-            );
+            assert!(cpu["matmul_dispatch"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["kernel"] == "f32_panel_6x16" && e["layout"] == "output_panels_16"));
             assert_eq!(cpu["decode_row_gemv_calls"], 14);
             for (key, count) in [
                 ("prefill_f32_panel_calls", 7),
                 ("decode_f32_panel_calls", 14),
             ] {
-                if workers == "2" {
-                    assert_eq!(cpu[key], count);
-                } else {
-                    assert!(cpu.get(key).is_none());
-                }
+                assert_eq!(cpu[key], count);
             }
         }
     }

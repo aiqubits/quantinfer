@@ -815,17 +815,19 @@ each worker can process half the output columns. This uses up to 248 KiB
 of extra scratch per active projection. Allocation failure retains row
 partitioning. Both paths accumulate in identical depth order.
 
-For two AVX2 workers on FMA-capable hosts, GGML F32 projections can retain
+For one or two AVX2 workers on FMA-capable hosts, GGML F32 projections can retain
 16-column stripes in place of the ordinary row-major copy. Both dimensions
 must be in 1024–4096, with depth divisible by 512 and output width by 128.
-Eight to 32 rows split the columns with up to 256 KiB of temporary storage.
-Larger prompts split rows. Single-token decode and short tails retain
+A single worker visits the entire projection directly and prefetches four
+weight streams for decode. With two workers, eight to 32 rows split the
+columns with up to 256 KiB of temporary storage. Larger prompts split
+rows. Single-token decode and short tails retain
 separate multiply and add operations. Add `-f avx2_only=true` to the
 workflow below to check all 196 resident projections per chunk and per
-decode step on two workers, with zero panel calls on one worker.
+decode step on both worker counts.
 For the same layout with separate multiplies and adds in every phase, use
 `gh workflow run llama-cpu.yml --ref main -f dtype=f32 -f avx2_only=true -f accept=true`.
-The strict comparison checks both layouts and rejects any FMA hits.
+The strict comparison checks the physical layout and rejects any FMA hits.
 
 For the same-GGUF F32 evaluation, run
 `gh workflow run qwen3-task-quality.yml --ref main -f fused_prefill=true -f online_attention=true -f compare_cpu=true`.

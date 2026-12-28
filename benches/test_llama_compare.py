@@ -411,20 +411,19 @@ class VnniEvidenceTests(unittest.TestCase):
         head = dict(dtype='F32', layout='output_rows', isa='Scalar', kernel='f32_output_dot')
         row = dict(dtype='F32', layout='row_major', isa='Avx2', kernel='f32_scaled_add')
         panel = dict(dtype='F32', layout='output_panels_16', isa='Avx2', kernel='f32_panel_6x16')
-        for threads, kernel, wrong in [(1, row, panel), (2, panel, row)]:
+        for threads in (1, 2):
             cpu = dict(requested_isa='Avx2', effective_isa='Avx2', effective_threads=threads,
-                       matmul_dispatch=[kernel, head], prefill_float_tile_calls=392, decode_row_gemv_calls=1568)
-            if threads == 2:
-                cpu.update(prefill_f32_panel_calls=392, decode_f32_panel_calls=1568)
+                       matmul_dispatch=[panel, head], prefill_float_tile_calls=392, decode_row_gemv_calls=1568)
+            cpu.update(prefill_f32_panel_calls=392, decode_f32_panel_calls=1568)
             verify_dispatch(cpu, 'f32', 'strict', 256, 8, require_avx2=True)
-            for change in (dict(matmul_dispatch=[wrong, head]), dict(matmul_dispatch=[kernel, wrong]),
+            for change in (dict(matmul_dispatch=[row, head]), dict(matmul_dispatch=[panel, row]),
                            dict(matmul_dispatch=[head]), dict(prefill_fused_float_calls=392),
                            dict(prefill_f32_panel_calls=391), dict(decode_f32_panel_calls=1),
                            dict(effective_threads=3)):
                 with self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, 'f32', 'strict', 256, 8, require_avx2=True)
 
-    def test_two_thread_avx2_fma_requires_all_resident_projection_calls(self):
+    def test_avx2_fma_requires_all_resident_projection_calls_on_both_worker_counts(self):
         from llama_compare import verify_dispatch
         for prompt, tiles, gemv in [(26, 196, 0), (129, 196, 196), (131, 196, 0), (256, 392, 0)]:
             panels = ((prompt + 127) // 128) * 196
@@ -434,15 +433,14 @@ class VnniEvidenceTests(unittest.TestCase):
                        prefill_f32_panel_calls=panels, decode_f32_panel_calls=1568)
             verify_dispatch(cpu, 'f32', 'fused', prompt, 8, require_avx2=True)
             for bad in (dict(prefill_f32_panel_calls=panels - 1), dict(decode_f32_panel_calls=0),
-                        dict(effective_threads=1), dict(prefill_float_tile_calls=tiles + 1)):
+                        dict(effective_threads=3), dict(prefill_float_tile_calls=tiles + 1)):
                 with self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **bad}, 'f32', 'fused', prompt, 8, require_avx2=True)
             single = dict(cpu, effective_threads=1)
-            del single['prefill_f32_panel_calls'], single['decode_f32_panel_calls']
             verify_dispatch(single, 'f32', 'fused', prompt, 8, require_avx2=True)
+            del single['prefill_f32_panel_calls'], single['decode_f32_panel_calls']
             with self.assertRaises(ValueError):
-                verify_dispatch(dict(single, effective_threads=2), 'f32', 'fused', prompt, 8,
-                                require_avx2=True)
+                verify_dispatch(single, 'f32', 'fused', prompt, 8, require_avx2=True)
 
     def test_online_must_match_completed_tiles_and_quality_mode(self):
         from llama_compare import verify_dispatch

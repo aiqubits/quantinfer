@@ -10,14 +10,23 @@ pub struct F32PanelKernel(Run);
 
 impl F32PanelKernel {
     pub fn for_isa(isa: SimdIsa) -> Option<Self> {
+        Self::for_workers(isa, 2)
+    }
+
+    /// Prefetch the four decode streams only on the single-worker path.
+    pub fn for_workers(isa: SimdIsa, workers: usize) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx2
             && std::arch::is_x86_feature_detected!("avx2")
             && std::arch::is_x86_feature_detected!("fma")
         {
-            return Some(Self(x86::apply));
+            return match workers {
+                1 => Some(Self(x86::apply::<true>)),
+                2 => Some(Self(x86::apply::<false>)),
+                _ => None,
+            };
         }
-        let _ = isa;
+        let _ = (isa, workers);
         None
     }
 
@@ -41,7 +50,7 @@ pub(crate) mod x86 {
     const DEPTH: usize = 512;
 
     #[target_feature(enable = "avx2,fma")]
-    pub(super) fn apply(
+    pub(super) fn apply<const PREFETCH: bool>(
         x: &[f32],
         w: &[[f32; 16]],
         y: &mut [f32],
@@ -61,6 +70,12 @@ pub(crate) mod x86 {
                     for (d, value) in input.iter().enumerate() {
                         let factor = _mm256_set1_ps(*value);
                         for (j, pair) in sums.iter_mut().enumerate() {
+                            // Four independent 64-byte streams. Limit lookahead to
+                            // the current panel, including the final depth slice.
+                            if PREFETCH && d + 24 < k {
+                                let next = &panels[j * k + d + 24];
+                                _mm_prefetch::<_MM_HINT_T0>(next.as_ptr().cast());
+                            }
                             for (i, sum) in pair.iter_mut().enumerate() {
                                 // SAFETY: j < 4, d < k and both halves of each
                                 // 16-float row hold a complete unaligned vector.
@@ -186,6 +201,9 @@ mod tests {
     fn ordered_and_fused_panels_match_every_tail_and_resume_depth_in_order() {
         assert!(F32PanelKernel::for_isa(SimdIsa::Avx512).is_none());
         assert!(F32PanelKernel::for_isa(SimdIsa::Neon).is_none());
+        for workers in [0, 3, usize::MAX] {
+            assert!(F32PanelKernel::for_workers(SimdIsa::Avx2, workers).is_none());
+        }
         let Some(kernel) = F32PanelKernel::for_isa(SimdIsa::Avx2) else {
             return;
         };
@@ -207,15 +225,20 @@ mod tests {
                     }
                 }
             }
-            for m in 1..=17 {
-                let mut out = vec![f32::NAN; m * n];
-                kernel.apply(&x[..m * k], &w, &mut out, k, n, fused);
-                assert!(
-                    out.iter()
-                        .zip(&expected)
-                        .all(|(a, b)| a.to_bits() == b.to_bits()),
-                    "m={m} fused={fused}"
-                );
+            for (workers, kernel) in [
+                (1, F32PanelKernel::for_workers(SimdIsa::Avx2, 1).unwrap()),
+                (2, kernel),
+            ] {
+                for m in 1..=17 {
+                    let mut out = vec![f32::NAN; m * n];
+                    kernel.apply(&x[..m * k], &w, &mut out, k, n, fused);
+                    assert!(
+                        out.iter()
+                            .zip(&expected)
+                            .all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "m={m} fused={fused} workers={workers}"
+                    );
+                }
             }
         }
         for (rows, k, n, panels, len) in [
