@@ -25,7 +25,12 @@ fn k_output_rows_kernel_probe() {
         Ok(name) => panic!("unexpected ISA {name}"),
     };
     assert_eq!(isa.effective(), isa);
+    let decode = std::env::var("QUANTINFER_K_PROBE_DECODE").as_deref() == Ok("1");
+    let samples = if decode { 31 } else { 3 };
     for rows in [1, 26, 256] {
+        if decode && rows != 1 {
+            continue;
+        }
         let lhs = Tensor::from_f32(
             vec![rows, inner],
             (0..rows * inner)
@@ -49,7 +54,7 @@ fn k_output_rows_kernel_probe() {
                 for &value in expected.as_f32().unwrap() {
                     bits.write_all(&value.to_bits().to_le_bytes()).unwrap();
                 }
-                for sample in 0..3 {
+                for sample in 0..samples {
                     let start = Instant::now();
                     let actual = std::hint::black_box(run());
                     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -374,6 +379,38 @@ fn bounded_k_block_decoding_and_both_matrix_layouts_match_element_oracles() {
         super::k_blocks::q4(&q4.blocks()[b], &mut decoded[0]);
         super::k_blocks::q5(&q5.blocks()[b], &mut decoded[1]);
         super::k_blocks::q6(&q6.blocks()[b], &mut decoded[2]);
+        #[cfg(feature = "simd")]
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            use quantinfer_backend_cpu_simd::KDecoder;
+            let backend = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads: 1,
+                workspace_reuse: true,
+            });
+            let Some(target) = backend.float_isa() else {
+                continue;
+            };
+            if isa.effective() != isa || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+                continue;
+            }
+            let mut values = [[f32::NAN; 256]; 3];
+            KDecoder::q4(target)
+                .unwrap()
+                .decode(&q4.blocks()[b], &mut values[0]);
+            KDecoder::q5(target)
+                .unwrap()
+                .decode(&q5.blocks()[b], &mut values[1]);
+            KDecoder::q6(target)
+                .unwrap()
+                .decode(&q6.blocks()[b], &mut values[2]);
+            for (row, reference) in values.iter().zip(&decoded) {
+                assert_eq!(
+                    row.map(f32::to_bits),
+                    reference.map(f32::to_bits),
+                    "{isa:?} block={b}"
+                );
+            }
+        }
         for (i, &value) in decoded[0].iter().enumerate() {
             assert_eq!(
                 value,

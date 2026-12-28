@@ -1,9 +1,11 @@
 //! Direct output-row products with symmetric dynamic activations. The native
 //! QIF axis is different. Callers must explicitly select this lossy path.
 mod panel;
+mod strict;
 use super::ActivationQ8;
 pub use panel::KRows32;
 use quantinfer_core::{Q4KBlock, Q5KBlock, Q6KBlock, Q8_0Block};
+pub use strict::KDecoder;
 
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 #[derive(Clone, Debug)]
@@ -292,7 +294,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    fn load(bytes: &[u8; 32]) -> __m256i {
+    pub(super) fn load(bytes: &[u8; 32]) -> __m256i {
         // SAFETY: unaligned load of exactly one complete 32-byte row.
         unsafe { _mm256_loadu_si256(bytes.as_ptr().cast()) }
     }
@@ -380,22 +382,8 @@ mod x86 {
         let (s, m) = affine_scales(scales);
         let factors = a.map(|row| local_scales(row, _mm256_cvtepi8_epi16(s)));
         let high = high.map(|bytes| load(bytes));
-        let mask = _mm256_set1_epi8(15);
         for g in 0..8 {
-            let packed = load(&low.as_chunks::<32>().0[g / 2]);
-            let mut codes = _mm256_and_si256(
-                if g % 2 == 0 {
-                    packed
-                } else {
-                    _mm256_srli_epi16::<4>(packed)
-                },
-                mask,
-            );
-            if let Some(bits) = high {
-                let flag = _mm256_set1_epi8((1u8 << g) as i8);
-                let present = _mm256_cmpeq_epi8(_mm256_and_si256(bits, flag), flag);
-                codes = _mm256_or_si256(codes, _mm256_and_si256(present, _mm256_set1_epi8(16)));
-            }
+            let codes = affine_codes(low, high, g);
             // Q5_K uses at most 31*127*2 per signed i16 pair.
             for r in 0..M {
                 let scale = _mm256_permutevar8x32_epi32(factors[r], _mm256_set1_epi32(g as i32));
@@ -409,10 +397,41 @@ mod x86 {
         std::array::from_fn(|r| (dots[r], mins[r]))
     }
 
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    pub(super) fn affine_codes(low: &[u8; 128], high: Option<__m256i>, g: usize) -> __m256i {
+        let mask = _mm256_set1_epi8(15);
+        let packed = load(&low.as_chunks::<32>().0[g / 2]);
+        let mut codes = _mm256_and_si256(
+            if g.is_multiple_of(2) {
+                packed
+            } else {
+                _mm256_srli_epi16::<4>(packed)
+            },
+            mask,
+        );
+        if let Some(bits) = high {
+            let flag = _mm256_set1_epi8((1u8 << g) as i8);
+            let present = _mm256_cmpeq_epi8(_mm256_and_si256(bits, flag), flag);
+            codes = _mm256_or_si256(codes, _mm256_and_si256(present, _mm256_set1_epi8(16)));
+        }
+        codes
+    }
+
     // Eight unsigned six-bit scales and minimums, stored as three
     // groups of four bytes. Repeat each value for the two 16-byte sums.
     #[target_feature(enable = "avx2")]
     fn affine_scales(packed: &[u8; 12]) -> (__m128i, __m256i) {
+        let (s, m) = affine_params(packed);
+        (
+            _mm_unpacklo_epi8(s, s),
+            _mm256_cvtepu8_epi16(_mm_unpacklo_epi8(m, m)),
+        )
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    pub(super) fn affine_params(packed: &[u8; 12]) -> (__m128i, __m128i) {
         let [s, m, both] = packed.as_chunks::<4>().0 else {
             unreachable!()
         };
@@ -424,10 +443,9 @@ mod x86 {
         let unpack = |low: u32, high: u32| {
             let first = low & 0x3f3f3f3f;
             let last = (high & 0x0f0f0f0f) | ((low & 0xc0c0c0c0) >> 2);
-            let bytes = _mm_cvtsi64_si128((i64::from(last) << 32) | i64::from(first));
-            _mm_unpacklo_epi8(bytes, bytes)
+            _mm_cvtsi64_si128((i64::from(last) << 32) | i64::from(first))
         };
-        (unpack(s, both), _mm256_cvtepu8_epi16(unpack(m, both >> 4)))
+        (unpack(s, both), unpack(m, both >> 4))
     }
 
     #[target_feature(enable = "avx2")]
@@ -727,6 +745,23 @@ mod x86 {
         AffineQ8K
     );
 
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    pub(super) fn q6_codes(b: &Q6KBlock, i: usize) -> __m256i {
+        let low = load(&b.low_bits.as_chunks::<32>().0[i / 4 * 2 + i % 2]);
+        let low = if i % 4 < 2 {
+            low
+        } else {
+            _mm256_srli_epi16::<4>(low)
+        };
+        let high = load(&b.high_bits.as_chunks::<32>().0[i / 4]);
+        let high = _mm256_srl_epi16(high, _mm_cvtsi32_si128((i % 4 * 2) as i32));
+        _mm256_or_si256(
+            _mm256_and_si256(low, _mm256_set1_epi8(15)),
+            _mm256_and_si256(_mm256_slli_epi16::<4>(high), _mm256_set1_epi8(48)),
+        )
+    }
+
     #[target_feature(enable = "avx2")]
     pub(super) fn q6_tile<const M: usize>(x: &[ActivationQ8K], w: &[Q6KBlock]) -> [f32; M] {
         let mut result = [0.; M];
@@ -737,18 +772,7 @@ mod x86 {
             let bytes = unsafe { _mm_loadu_si128(b.scales.as_ptr().cast()) };
             let scales = _mm256_cvtepi8_epi16(bytes);
             for i in 0..8 {
-                let low = load(&b.low_bits.as_chunks::<32>().0[i / 4 * 2 + i % 2]);
-                let low = if i % 4 < 2 {
-                    low
-                } else {
-                    _mm256_srli_epi16::<4>(low)
-                };
-                let high = load(&b.high_bits.as_chunks::<32>().0[i / 4]);
-                let high = _mm256_srl_epi16(high, _mm_cvtsi32_si128((i % 4 * 2) as i32));
-                let code = _mm256_or_si256(
-                    _mm256_and_si256(low, _mm256_set1_epi8(15)),
-                    _mm256_and_si256(_mm256_slli_epi16::<4>(high), _mm256_set1_epi8(48)),
-                );
+                let code = q6_codes(b, i);
                 // Duplicate the eight signed scales for this half. Each
                 // lane then broadcasts its own 16-input group's i16 scale.
                 let half = if i < 4 {

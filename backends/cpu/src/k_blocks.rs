@@ -65,3 +65,31 @@ pub(crate) fn q6(block: &Q6KBlock, output: &mut [f32; 256]) {
         }
     }
 }
+
+// Resolve the decoder once per projection, outside the K and output loops.
+macro_rules! decoder {
+    ($method:ident,$block:ty,$decode:ident) => {
+        pub(crate) fn $method<'a>(
+            &self,
+            blocks: &'a [$block],
+        ) -> impl Fn(usize, &mut [f32; 256]) + Sync + 'a {
+            #[cfg(feature = "simd")]
+            let simd = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::KDecoder::$decode);
+            move |index, out| {
+                let b = &blocks[index];
+                #[cfg(feature = "simd")]
+                if let Some(kernel) = &simd {
+                    return kernel.decode(b, out);
+                }
+                $decode(b, out)
+            }
+        }
+    };
+}
+impl super::CpuScalar {
+    decoder!(decode_q4_k, Q4KBlock, q4);
+    decoder!(decode_q5_k, Q5KBlock, q5);
+    decoder!(decode_q6_k, Q6KBlock, q6);
+}

@@ -1,5 +1,5 @@
-//! Strict K-quant projections. Each lane is a different token. Eight
-//! independent outputs share that activation and preserve ascending K order.
+//! Strict K-quant projections. Prefill uses one token per lane, decode
+//! one output per lane. Both preserve ascending K order.
 use super::SimdIsa;
 
 type Inputs = [[f32; 16]; 256];
@@ -32,10 +32,47 @@ impl OrderedKTile {
     }
 }
 
+/// Single-token products share the same eight decoded weight rows.
+#[derive(Clone, Copy, Debug)]
+pub struct OrderedKRow(unsafe fn(&[f32; 256], &Weights, &mut [f32; 8]));
+
+impl OrderedKRow {
+    pub fn for_isa(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if matches!(isa, SimdIsa::Avx2 | SimdIsa::Avx512)
+            && std::arch::is_x86_feature_detected!("avx2")
+        {
+            return Some(Self(x86::row));
+        }
+        let _ = isa;
+        None
+    }
+
+    pub fn accumulate(self, x: &[f32; 256], w: &Weights, y: &mut [f32; 8]) {
+        // SAFETY: the only constructor checks AVX2.
+        unsafe { (self.0)(x, w, y) }
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     use super::*;
     use std::arch::x86_64::*;
+
+    #[target_feature(enable = "avx2")]
+    pub(super) fn row(x: &[f32; 256], w: &Weights, y: &mut [f32; 8]) {
+        use crate::decode::x86::transpose;
+        // SAFETY: y contains eight floats. The transpose checks all reads.
+        let mut sums = unsafe { _mm256_loadu_ps(y.as_ptr()) };
+        for (i, factors) in x.as_chunks::<8>().0.iter().enumerate() {
+            let weights = transpose(w.as_flattened(), 256, i * 8);
+            for (v, &a) in weights.into_iter().zip(factors) {
+                sums = _mm256_add_ps(sums, _mm256_mul_ps(v, _mm256_set1_ps(a)));
+            }
+        }
+        // SAFETY: store exactly eight floats into y.
+        unsafe { _mm256_storeu_ps(y.as_mut_ptr(), sums) };
+    }
 
     macro_rules! kernel {
         ($name:ident, $isa:literal, $width:literal, $load:ident, $set:ident,

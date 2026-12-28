@@ -20,14 +20,14 @@ mod lora;
 pub use lora::LoraTile;
 
 mod ordered_k;
-pub use ordered_k::OrderedKTile;
+pub use ordered_k::{OrderedKRow, OrderedKTile};
 
 mod float_tiles;
 pub use float_tiles::FloatTile;
 
 mod activation;
 mod integer;
-pub use integer::{ActivationQ8K, AffineQ8K, IntegerDot, KRows32};
+pub use integer::{ActivationQ8K, AffineQ8K, IntegerDot, KDecoder, KRows32};
 
 mod vnni;
 pub use vnni::{ActivationQ8, VnniDot};

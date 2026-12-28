@@ -1456,6 +1456,7 @@ impl CpuScalar {
     #[cfg(feature = "simd")]
     fn ordered_k_decode(
         &self,
+        kernel: quantinfer_backend_cpu_simd::OrderedKRow,
         input: &[f32],
         outputs: usize,
         decode: &(impl Fn(usize, &mut [f32; 256]) + Sync),
@@ -1469,11 +1470,7 @@ impl CpuScalar {
                 for (col, w) in weights.iter_mut().enumerate() {
                     decode((group * 8 + col) * blocks.len() + i, w);
                 }
-                for (k, &a) in x.iter().enumerate() {
-                    for col in 0..8 {
-                        sums[col] += a * weights[col][k];
-                    }
-                }
+                kernel.accumulate(x, &weights, &mut sums);
             }
             *y = sums;
         };
@@ -1575,7 +1572,17 @@ impl CpuScalar {
         let dot = self.config.isa.decoded_k_dot();
         #[cfg(feature = "simd")]
         if rows == 1 && outputs.is_multiple_of(8) && dot.is_some() {
-            return self.ordered_k_decode(self.f32_values(lhs, "lhs")?, outputs, &decode);
+            if let Some(kernel) = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::OrderedKRow::for_isa)
+            {
+                return self.ordered_k_decode(
+                    kernel,
+                    self.f32_values(lhs, "lhs")?,
+                    outputs,
+                    &decode,
+                );
+            }
         }
         if rows >= 4 {
             let left = self.f32_values(lhs, "lhs")?;

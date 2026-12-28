@@ -761,9 +761,7 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
-        let output = self.matmul_rows_k(lhs_values, m, k, n, |index, output| {
-            super::k_blocks::q4(&rhs.blocks()[index], output);
-        })?;
+        let output = self.matmul_rows_k(lhs_values, m, k, n, self.decode_q4_k(rhs.blocks()))?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
 
@@ -777,9 +775,7 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
-        let output = self.matmul_rows_k(lhs_values, m, k, n, |index, output| {
-            super::k_blocks::q5(&rhs.blocks()[index], output);
-        })?;
+        let output = self.matmul_rows_k(lhs_values, m, k, n, self.decode_q5_k(rhs.blocks()))?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
 
@@ -793,9 +789,7 @@ impl KernelBackend for CpuScalar {
         }
         let n = rhs_shape[1];
         let lhs_values = self.f32_values(lhs, "lhs")?;
-        let output = self.matmul_rows_k(lhs_values, m, k, n, |index, output| {
-            super::k_blocks::q6(&rhs.blocks()[index], output);
-        })?;
+        let output = self.matmul_rows_k(lhs_values, m, k, n, self.decode_q6_k(rhs.blocks()))?;
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
 
@@ -862,7 +856,7 @@ impl KernelBackend for CpuScalar {
             rhs.shape(),
             rhs.blocks().len(),
             Q4_K_BLOCK_SIZE,
-            |index, output| super::k_blocks::q4(&rhs.blocks()[index], output),
+            self.decode_q4_k(rhs.blocks()),
         )
     }
 
@@ -890,7 +884,7 @@ impl KernelBackend for CpuScalar {
             rhs.shape(),
             rhs.blocks().len(),
             Q4_K_BLOCK_SIZE,
-            |index, output| super::k_blocks::q5(&rhs.blocks()[index], output),
+            self.decode_q5_k(rhs.blocks()),
         )
     }
 
@@ -918,7 +912,7 @@ impl KernelBackend for CpuScalar {
             rhs.shape(),
             rhs.blocks().len(),
             Q4_K_BLOCK_SIZE,
-            |index, output| super::k_blocks::q6(&rhs.blocks()[index], output),
+            self.decode_q6_k(rhs.blocks()),
         )
     }
 
