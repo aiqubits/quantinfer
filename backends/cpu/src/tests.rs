@@ -2981,3 +2981,138 @@ fn integer_tile_probe() {
         measure!(q8, b, q8, q8_four);
     }
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn grouped_k_products_reuse_activations_without_changing_bits_or_counting_errors() {
+    let (q4, q5, q6) = k_weight_fixture(512, 37);
+    let (k4, k5, k6) = k_weight_fixture(512, 17);
+    let (bad, _, _) = k_weight_fixture(256, 17);
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        for threads in [1, 2, 3] {
+            let strict = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            });
+            assert!(!strict.supports_k_groups());
+            let Ok(cpu) = strict.with_integer_activations() else {
+                continue;
+            };
+            assert!(cpu.supports_k_groups());
+            for rows in [1, 2, 4, 7, 8, 11, 12, 13, 26] {
+                let x = Tensor::from_f32(
+                    vec![rows, 512],
+                    (0..rows * 512)
+                        .map(|i| ((i * 197) % 353) as f32 * 0.09 - 14.)
+                        .collect(),
+                )
+                .unwrap();
+                macro_rules! pair {
+                    ($one:ident,$group:ident,$q:ident,$k:ident,$idx:literal) => {{
+                        let a = cpu.$one(&x, &$q).unwrap();
+                        let b = cpu.$one(&x, &$k).unwrap();
+                        let before = CpuScalar::k_input_batches();
+                        let mut counts = CpuScalar::integer_projection_calls();
+                        let out = cpu.$group(&x, &[&$q, &$k, &$k]).unwrap();
+                        assert_eq!(out.len(), 3);
+                        for (actual, want) in out.iter().zip([&a, &b, &b]) {
+                            assert_eq!(actual.shape(), want.shape());
+                            assert!(actual
+                                .as_f32()
+                                .unwrap()
+                                .iter()
+                                .zip(want.as_f32().unwrap())
+                                .all(|(a, b)| a.to_bits() == b.to_bits()));
+                        }
+                        counts[$idx] += 3;
+                        assert_eq!(CpuScalar::integer_projection_calls(), counts);
+                        assert_eq!(CpuScalar::k_input_batches(), before + 1);
+                    }};
+                }
+                pair!(matmul_q4_k_output_rows, matmul_q4_k_group, q4, k4, 0);
+                pair!(matmul_q5_k_output_rows, matmul_q5_k_group, q5, k5, 1);
+                pair!(matmul_q6_k_output_rows, matmul_q6_k_group, q6, k6, 2);
+                let before = (
+                    CpuScalar::k_input_batches(),
+                    CpuScalar::integer_projection_calls(),
+                );
+                assert!(cpu.matmul_q4_k_group(&x, &[]).unwrap().is_empty());
+                assert!(cpu.matmul_q4_k_group(&x, &[&q4, &bad]).is_err());
+                assert_eq!(
+                    before,
+                    (
+                        CpuScalar::k_input_batches(),
+                        CpuScalar::integer_projection_calls()
+                    )
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "release measurement of shared K activation quantization and worker scheduling"]
+fn grouped_k_probe() {
+    use std::time::Instant;
+    let (q4, q5, q6) = k_weight_fixture(1024, 2048);
+    let (k4, k5, k6) = k_weight_fixture(1024, 1024);
+    for threads in [1, 2] {
+        let Ok(cpu) = CpuScalar::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::detect(),
+            threads,
+            workspace_reuse: true,
+        })
+        .with_integer_activations() else {
+            return;
+        };
+        for m in [1, 26, 128] {
+            let x = Tensor::from_f32(
+                vec![m, 1024],
+                (0..m * 1024)
+                    .map(|i| ((i * 97) % 431) as f32 / 79. - 2.)
+                    .collect(),
+            )
+            .unwrap();
+            macro_rules! compare {
+                ($one:ident,$group:ident,$q:ident,$k:ident) => {{
+                    let weights = [&$q, &$k, &$k];
+                    let run = |i| {
+                        if i == 0 {
+                            weights
+                                .iter()
+                                .map(|w| cpu.$one(&x, w).unwrap())
+                                .collect::<Vec<_>>()
+                        } else {
+                            cpu.$group(&x, &weights).unwrap()
+                        }
+                    };
+                    let reference = run(0);
+                    let mut ratios = Vec::new();
+                    for pair in 0..10 {
+                        let mut ms = [0.; 2];
+                        for i in [pair % 2, 1 - pair % 2] {
+                            let start = Instant::now();
+                            let output = run(i);
+                            ms[i] = start.elapsed().as_secs_f64() * 1e3;
+                            assert_eq!(output, reference);
+                        }
+                        if pair > 0 {
+                            ratios.push(ms[1] / ms[0])
+                        }
+                    }
+                    ratios.sort_by(f64::total_cmp);
+                    eprintln!(
+                        "{} threads={threads} rows={m} paired={:.4}",
+                        stringify!($q),
+                        ratios[4]
+                    );
+                }};
+            }
+            compare!(matmul_q4_k_output_rows, matmul_q4_k_group, q4, k4);
+            compare!(matmul_q5_k_output_rows, matmul_q5_k_group, q5, k5);
+            compare!(matmul_q6_k_output_rows, matmul_q6_k_group, q6, k6);
+        }
+    }
+}

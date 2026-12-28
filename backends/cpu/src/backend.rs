@@ -9,6 +9,7 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use super::config::CpuScalar;
 
 thread_local! {
+    static K_INPUT_BATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
     static Q8_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static LORA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -25,6 +26,21 @@ impl CpuScalar {
     /// Q6_K, Q8_0 order. Excludes strict, failed and native QIF operations.
     pub fn integer_projection_calls() -> [u64; 4] {
         INTEGER_PROJECTIONS.get()
+    }
+
+    /// Successful K activation quantizations, one per group or single projection.
+    pub fn k_input_batches() -> u64 {
+        K_INPUT_BATCHES.get()
+    }
+
+    #[cfg(feature = "simd")]
+    fn record_k(index: usize, count: usize) {
+        if count > 0 {
+            K_INPUT_BATCHES.set(K_INPUT_BATCHES.get().wrapping_add(1));
+            for _ in 0..count {
+                Self::record_integer(index);
+            }
+        }
     }
 
     #[cfg(feature = "simd")]
@@ -208,6 +224,25 @@ impl CpuScalar {
 
         Ok(true)
     }
+}
+
+#[cfg(feature = "simd")]
+macro_rules! k_integer_group {
+    ($group:ident,$one:ident,$ty:ty,$dot:ident,$four:ident,$index:literal) => {
+        fn $group(&self, lhs: &Tensor, weights: &[&$ty]) -> Result<Vec<Tensor>> {
+            let Some(dot) = self.integer_dot else {
+                return weights.iter().map(|w| self.$one(lhs, w)).collect();
+            };
+            self.k_group(
+                lhs,
+                weights,
+                |w| (w.shape(), w.blocks()),
+                |x, w| dot.$dot(x, w),
+                |x, w| dot.$four(x, w),
+            )
+            .inspect(|out| Self::record_k($index, out.len()))
+        }
+    };
 }
 
 impl KernelBackend for CpuScalar {
@@ -720,6 +755,39 @@ impl KernelBackend for CpuScalar {
         Ok(Tensor::from_f32(vec![m, n], output)?)
     }
 
+    #[cfg(feature = "simd")]
+    fn supports_k_groups(&self) -> bool {
+        self.integer_dot.is_some()
+    }
+
+    #[cfg(feature = "simd")]
+    k_integer_group!(
+        matmul_q4_k_group,
+        matmul_q4_k_output_rows,
+        QuantizedTensorQ4K,
+        q4,
+        q4_four,
+        0
+    );
+    #[cfg(feature = "simd")]
+    k_integer_group!(
+        matmul_q5_k_group,
+        matmul_q5_k_output_rows,
+        QuantizedTensorQ5K,
+        q5,
+        q5_four,
+        1
+    );
+    #[cfg(feature = "simd")]
+    k_integer_group!(
+        matmul_q6_k_group,
+        matmul_q6_k_output_rows,
+        QuantizedTensorQ6K,
+        q6,
+        q6_four,
+        2
+    );
+
     fn matmul_q4_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
@@ -732,7 +800,7 @@ impl KernelBackend for CpuScalar {
                     |x, w| dot.q4(x, w),
                     |x, w| dot.q4_four(x, w),
                 )
-                .inspect(|_| Self::record_integer(0));
+                .inspect(|_| Self::record_k(0, 1));
         }
         self.matmul_output_rows_k(
             lhs,
@@ -755,7 +823,7 @@ impl KernelBackend for CpuScalar {
                     |x, w| dot.q5(x, w),
                     |x, w| dot.q5_four(x, w),
                 )
-                .inspect(|_| Self::record_integer(1));
+                .inspect(|_| Self::record_k(1, 1));
         }
         self.matmul_output_rows_k(
             lhs,
@@ -778,7 +846,7 @@ impl KernelBackend for CpuScalar {
                     |x, w| dot.q6(x, w),
                     |x, w| dot.q6_four(x, w),
                 )
-                .inspect(|_| Self::record_integer(2));
+                .inspect(|_| Self::record_k(2, 1));
         }
         self.matmul_output_rows_k(
             lhs,

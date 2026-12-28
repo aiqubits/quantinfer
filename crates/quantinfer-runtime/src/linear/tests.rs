@@ -509,3 +509,108 @@ fn w8_panels_follow_ggml_rotary_permutation_and_skip_tail_and_native() {
         ));
     }
 }
+
+#[test]
+fn k_projection_group_shares_only_homogeneous_ggml_inputs() {
+    let Ok(cpu) = CpuScalar::with_config(quantinfer_backend_cpu::CpuRuntimeConfig::default())
+        .with_integer_activations()
+    else {
+        return;
+    };
+    let values = |len| {
+        (0..len)
+            .map(|i| ((i * 41) % 619) as f32 / 51. - 6.)
+            .collect::<Vec<_>>()
+    };
+    let prepare = |dtype, n| {
+        let (reader, _) = fixture(dtype, &[512, n], &values(512 * n), true, true);
+        load_linear_for_backend(&reader, "weight", &cpu, None).unwrap()
+    };
+    let x = Tensor::from_f32(vec![13, 512], values(13 * 512)).unwrap();
+    let other = prepare(DType::Q6_K, 51);
+    for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K] {
+        let query = prepare(dtype, 32);
+        let key = prepare(dtype, 16);
+        for (value, batches) in [
+            (&key, 1),
+            (&other, if dtype == DType::Q6_K { 1 } else { 3 }),
+        ] {
+            let weights = [&query, &key, value];
+            let reference = weights.map(|w| w.matmul(&cpu, &x).unwrap());
+            let before = CpuScalar::k_input_batches();
+            let actual =
+                LinearWeight::project_group(&cpu, &x, weights, "qkv", ["q", "k", "v"]).unwrap();
+            assert_eq!(CpuScalar::k_input_batches() - before, batches);
+            assert_eq!(actual, reference);
+        }
+    }
+}
+
+#[test]
+fn k_group_keeps_distinct_adapters_and_unmodified_middle_projection() {
+    let Ok(cpu) = CpuScalar::with_config(quantinfer_backend_cpu::CpuRuntimeConfig {
+        threads: 2,
+        ..Default::default()
+    })
+    .with_integer_activations() else {
+        return;
+    };
+    let matrix = |m: usize, n: usize, seed: usize| {
+        Tensor::from_f32(
+            vec![m, n],
+            (0..m * n)
+                .map(|i| ((i * 139 + seed) % 307) as f32 / 173. - 1.)
+                .collect(),
+        )
+        .unwrap()
+    };
+    for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K] {
+        let base = |n, seed| {
+            let w = matrix(n, 256, seed);
+            let (reader, _) = fixture(dtype, &[256, n], w.as_f32().unwrap(), true, true);
+            load_linear_for_backend(&reader, "weight", &cpu, None).unwrap()
+        };
+        let adapter = |n, rank, seed| LinearWeight::Lora {
+            base: Box::new(base(n, seed)),
+            projection: LoraProjection::new(
+                matrix(256, rank, seed + 11),
+                matrix(rank, n, seed + 17),
+                -0.125,
+            )
+            .unwrap(),
+        };
+        let q = adapter(64, 7, 1);
+        let k = base(32, 2);
+        let v = adapter(32, 8, 3);
+        let gate = adapter(96, 5, 5);
+        let up = adapter(96, 8, 7);
+        for rows in [1, 11] {
+            let x = matrix(rows, 256, 13);
+            macro_rules! compare {
+                ($weights:expr,$names:expr) => {{
+                    let weights = $weights;
+                    let reference = weights.map(|w| w.matmul(&cpu, &x).unwrap());
+                    let before = CpuScalar::k_input_batches();
+                    let mut trace = crate::operators::OperatorTrace::start().unwrap();
+                    let actual =
+                        LinearWeight::project_group(&cpu, &x, weights, "group", $names).unwrap();
+                    let report = trace.take();
+                    assert_eq!(CpuScalar::k_input_batches() - before, 1);
+                    assert_eq!(report["group"].calls, 1);
+                    assert_eq!(report["lora_delta"].calls, 2);
+                    for (a, b) in actual.iter().zip(&reference) {
+                        assert_eq!(a.shape(), b.shape());
+                        assert!(a
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(b.as_f32().unwrap())
+                            .all(|(x, y)| x.to_bits() == y.to_bits()));
+                    }
+                }};
+            }
+            compare!([&q, &k, &v], ["q", "k", "v"]);
+            compare!([&gate, &up], ["gate", "up"]);
+        }
+    }
+}

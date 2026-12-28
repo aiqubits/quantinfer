@@ -884,19 +884,32 @@ impl CpuScalar {
         dot: impl Fn(&[A], &[W]) -> f32 + Sync,
         four: impl Fn(&[A], &[W]) -> [f32; 4] + Sync,
     ) -> Result<Tensor> {
-        let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
-        let invalid = || KernelError::InvalidInput("invalid integer projection dimensions".into());
-        let &[input, outputs] = shape.dims() else {
-            return Err(invalid());
-        };
-        let stride = inner / BLOCK;
-        if input != inner
-            || stride == 0
-            || outputs == 0
-            || !inner.is_multiple_of(BLOCK)
-            || outputs.checked_mul(stride) != Some(weights.len())
+        let input = self.prepare_integer(lhs, quantize)?;
+        let run = || input.project(shape, weights, &dot, &four);
+        if input.threads > 1
+            && weights
+                .len()
+                .saturating_mul(BLOCK)
+                .saturating_mul(input.rows)
+                >= 32768
         {
-            return Err(invalid());
+            Self::pool_for(input.threads)?.install(run)
+        } else {
+            run()
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    fn prepare_integer<const BLOCK: usize, A>(
+        &self,
+        lhs: &Tensor,
+        quantize: impl FnOnce(quantinfer_backend_cpu_simd::SimdIsa, &[[f32; BLOCK]]) -> Option<Vec<A>>,
+    ) -> Result<IntegerInput<A>> {
+        let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
+        if inner == 0 || !inner.is_multiple_of(BLOCK) {
+            return Err(KernelError::InvalidInput(
+                "invalid integer projection dimensions".into(),
+            ));
         }
         let blocks = self.f32_values(lhs, "lhs")?.as_chunks::<BLOCK>().0;
         let x = self
@@ -905,51 +918,42 @@ impl CpuScalar {
             .ok_or_else(|| {
                 KernelError::InvalidInput("invalid or unrepresentable integer activation".into())
             })?;
-        // Keep the column-parallel path for decode and short requests.
-        // Otherwise share each packed weight block across four input rows.
-        let threads = self.effective_threads();
-        if rows / 4 >= threads {
-            let elements = rows.checked_mul(outputs).ok_or_else(invalid)?;
-            let mut result = vec![0.; elements];
-            let compute = |(tile, dst): (usize, &mut [f32])| {
-                let first = tile * 4 * stride;
-                let count = dst.len() / outputs;
-                let input = &x[first..first + count * stride];
-                if count == 4 {
-                    for (col, w) in weights.chunks_exact(stride).enumerate() {
-                        for (r, value) in four(input, w).into_iter().enumerate() {
-                            dst[r * outputs + col] = value;
-                        }
-                    }
-                } else {
-                    for (row, out) in input
-                        .chunks_exact(stride)
-                        .zip(dst.chunks_exact_mut(outputs))
-                    {
-                        for (value, w) in out.iter_mut().zip(weights.chunks_exact(stride)) {
-                            *value = dot(row, w);
-                        }
-                    }
-                }
-            };
-            if threads > 1 && elements.saturating_mul(inner) >= 32768 {
-                Self::pool_for(threads)?.install(|| {
-                    result
-                        .par_chunks_mut(4 * outputs)
-                        .enumerate()
-                        .for_each(compute);
-                });
-            } else {
-                result.chunks_mut(4 * outputs).enumerate().for_each(compute);
-            }
-            return Ok(Tensor::from_f32(vec![rows, outputs], result)?);
-        }
-        self.map_outputs(rows, inner, outputs, |row, col| {
-            Ok(dot(
-                &x[row * stride..(row + 1) * stride],
-                &weights[col * stride..(col + 1) * stride],
-            ))
+
+        Ok(IntegerInput {
+            rows,
+            inner,
+            stride: inner / BLOCK,
+            threads: self.effective_threads(),
+            x,
         })
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn k_group<T: Sync, W: Sync>(
+        &self,
+        lhs: &Tensor,
+        weights: &[&T],
+        view: fn(&T) -> (&Shape, &[W]),
+        dot: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K], &[W]) -> f32 + Sync,
+        four: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K], &[W]) -> [f32; 4] + Sync,
+    ) -> Result<Vec<Tensor>> {
+        if weights.is_empty() {
+            return Ok(Vec::new());
+        }
+        let input = self.prepare_integer(
+            lhs,
+            quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
+        )?;
+        let project = |&w: &&T| {
+            let (shape, blocks) = view(w);
+            input.project(shape, blocks, &dot, &four)
+        };
+        // Run all matrices and their subdivisions in the same bounded pool.
+        if input.threads > 1 {
+            Self::pool_for(input.threads)?.install(|| weights.par_iter().map(project).collect())
+        } else {
+            weights.iter().map(project).collect()
+        }
     }
 
     fn map_outputs<F>(&self, rows: usize, inner: usize, outputs: usize, dot: F) -> Result<Tensor>
@@ -1486,5 +1490,88 @@ impl CpuScalar {
                     .sum())
             },
         )
+    }
+}
+
+#[cfg(feature = "simd")]
+struct IntegerInput<A> {
+    rows: usize,
+    inner: usize,
+    stride: usize,
+    threads: usize,
+    x: Vec<A>,
+}
+
+#[cfg(feature = "simd")]
+impl<A: Sync> IntegerInput<A> {
+    // The caller chooses the bounded pool once per input, including for
+    // QKV and gate/up groups. Counters stay on the submitting thread.
+    fn project<W: Sync>(
+        &self,
+        shape: &Shape,
+        weights: &[W],
+        dot: &(impl Fn(&[A], &[W]) -> f32 + Sync),
+        four: &(impl Fn(&[A], &[W]) -> [f32; 4] + Sync),
+    ) -> Result<Tensor> {
+        let (rows, inner, stride, x) = (self.rows, self.inner, self.stride, &self.x);
+        let invalid = || KernelError::InvalidInput("invalid integer projection dimensions".into());
+        let &[input, outputs] = shape.dims() else {
+            return Err(invalid());
+        };
+        if input != inner || outputs == 0 || outputs.checked_mul(stride) != Some(weights.len()) {
+            return Err(invalid());
+        }
+        let elements = rows.checked_mul(outputs).ok_or_else(invalid)?;
+        let mut result = vec![0.; elements];
+        let parallel = self.threads > 1 && elements.saturating_mul(inner) >= 32768;
+        if rows / 4 >= self.threads {
+            let compute = |(tile, dst): (usize, &mut [f32])| {
+                let first = tile * 4 * stride;
+                let count = dst.len() / outputs;
+                let input = &x[first..first + count * stride];
+                if count == 4 {
+                    for (col, w) in weights.chunks_exact(stride).enumerate() {
+                        for (r, value) in four(input, w).into_iter().enumerate() {
+                            dst[r * outputs + col] = value;
+                        }
+                    }
+                } else {
+                    for (row, out) in input
+                        .chunks_exact(stride)
+                        .zip(dst.chunks_exact_mut(outputs))
+                    {
+                        for (value, w) in out.iter_mut().zip(weights.chunks_exact(stride)) {
+                            *value = dot(row, w);
+                        }
+                    }
+                }
+            };
+            if parallel {
+                result
+                    .par_chunks_mut(4 * outputs)
+                    .enumerate()
+                    .for_each(compute);
+            } else {
+                result.chunks_mut(4 * outputs).enumerate().for_each(compute);
+            }
+        } else {
+            let chunk = elements.div_ceil(self.threads).max(1);
+            let compute = |(group, out): (usize, &mut [f32])| {
+                for (i, value) in out.iter_mut().enumerate() {
+                    let index = group * chunk + i;
+                    let (row, col) = (index / outputs, index % outputs);
+                    *value = dot(
+                        &x[row * stride..(row + 1) * stride],
+                        &weights[col * stride..(col + 1) * stride],
+                    );
+                }
+            };
+            if parallel {
+                result.par_chunks_mut(chunk).enumerate().for_each(compute);
+            } else {
+                result.chunks_mut(chunk).enumerate().for_each(compute);
+            }
+        }
+        Ok(Tensor::from_f32(vec![rows, outputs], result)?)
     }
 }

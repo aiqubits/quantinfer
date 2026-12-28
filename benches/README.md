@@ -420,6 +420,12 @@ For GGML K weights with `--integer-activations`, inspect `matmul_dispatch`
 for the actual product kernel. The benchmark checks `k_q8_k_avx2` or
 `k_q8_k_avx512_vnni` against the selected ISA and the integer call totals
 for both phases. AVX-512 without BW or VNNI uses the AVX2 kernel.
+For Qwen3-0.6B, each 128-token prefill chunk (including a partial chunk)
+and each decode step must record 196 projections and 112 Q8_K input batches.
+The `k_input_batches_prefill` and `k_input_batches_decode` counters include
+one batch each for QKV, attention output, gate/up and down per layer.
+Run `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib grouped_k_probe -- --ignored --nocapture --test-threads=1`
+to compare shared and independent QKV projections on identical inputs.
 
 For GGML Q8_0 with `--integer-activations`, `ggml_q8_prefill` and
 `ggml_q8_decode` report actual 16-channel projections split into `avx2_calls`

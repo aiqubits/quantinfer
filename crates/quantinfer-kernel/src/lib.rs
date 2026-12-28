@@ -316,6 +316,44 @@ pub trait KernelBackend {
 
     fn matmul_q6_k(&self, lhs: &Tensor, rhs: &QuantizedTensorQ6K) -> Result<Tensor>;
 
+    /// Whether the runtime should group homogeneous GGML K projections.
+    fn supports_k_groups(&self) -> bool {
+        false
+    }
+
+    fn matmul_q4_k_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&QuantizedTensorQ4K],
+    ) -> Result<Vec<Tensor>> {
+        weights
+            .iter()
+            .map(|w| self.matmul_q4_k_output_rows(lhs, w))
+            .collect()
+    }
+
+    fn matmul_q5_k_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&QuantizedTensorQ5K],
+    ) -> Result<Vec<Tensor>> {
+        weights
+            .iter()
+            .map(|w| self.matmul_q5_k_output_rows(lhs, w))
+            .collect()
+    }
+
+    fn matmul_q6_k_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[&QuantizedTensorQ6K],
+    ) -> Result<Vec<Tensor>> {
+        weights
+            .iter()
+            .map(|w| self.matmul_q6_k_output_rows(lhs, w))
+            .collect()
+    }
+
     /// The RHS has logical shape [input, output] with consecutive K-quant blocks per output.
     fn matmul_q4_k_output_rows(&self, _lhs: &Tensor, _rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
         Err(KernelError::Unsupported(

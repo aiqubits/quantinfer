@@ -103,6 +103,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         active = {key: count for key, count in calls.items() if count != 0}
         if active != ({dtype: expected_calls} if integer else {}):
             raise ValueError(f'unexpected integer projection counts in {phase}: {calls}')
+        # K QKV and gate/up consume one input each, plus O and down.
+        batches = steps * 28 * 4 if integer and dtype.endswith('_k') else 0
+        if cpu.get(f'k_input_batches_{phase}', 0) != batches:
+            raise ValueError(f'incomplete K input sharing in {phase}')
         if w8_panels:
             # All Qwen3-0.6B projections have complete groups of 16 outputs.
             # A CPU advertising AVX-512 can still lack VNNI and select AVX2.

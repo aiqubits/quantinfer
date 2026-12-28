@@ -106,6 +106,25 @@ impl LinearWeight {
             Some(timed(group, || {
                 backend.matmul_q8_panel_group(input, &panels)
             })?)
+        } else if backend.supports_k_groups() && N > 1 {
+            macro_rules! grouped {
+                ($variant:ident,$project:ident) => {{
+                    let refs = bases.map(|w| match w {
+                        Self::$variant(w) => w,
+                        _ => unreachable!(),
+                    });
+                    Some(timed(group, || backend.$project(input, &refs))?)
+                }};
+            }
+            if bases.iter().all(|w| matches!(w, Self::Q4_KOutputRows(_))) {
+                grouped!(Q4_KOutputRows, matmul_q4_k_group)
+            } else if bases.iter().all(|w| matches!(w, Self::Q5_KOutputRows(_))) {
+                grouped!(Q5_KOutputRows, matmul_q5_k_group)
+            } else if bases.iter().all(|w| matches!(w, Self::Q6_KOutputRows(_))) {
+                grouped!(Q6_KOutputRows, matmul_q6_k_group)
+            } else {
+                None
+            }
         } else {
             None
         };

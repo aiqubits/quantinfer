@@ -169,7 +169,7 @@ class IntegerEvidenceTests(unittest.TestCase):
         for dtype in INTEGER_DTYPES:
             cpu = {f'integer_{phase}': {dtype: 196} for phase in ('prefill', 'decode')}
             if dtype.endswith('_k'):
-                cpu.update(effective_isa='Avx2', matmul_dispatch=[
+                cpu.update(effective_isa='Avx2', k_input_batches_prefill=112, k_input_batches_decode=112, matmul_dispatch=[
                     dict(dtype=dtype.upper(), layout='output_rows', isa='Avx2', kernel='k_q8_k_avx2')])
             else:
                 panel = dict(isa='Avx2', output_channels=16, avx2_calls=196, vnni_calls=0)
@@ -188,11 +188,17 @@ class IntegerEvidenceTests(unittest.TestCase):
         from llama_compare import verify_dispatch
 
         for dtype in ('q4_k', 'q5_k', 'q6_k'):
-            cpu = dict(effective_isa='Avx512', integer_prefill={dtype: 196}, integer_decode={dtype: 196})
+            cpu = dict(effective_isa='Avx512', integer_prefill={dtype: 196}, integer_decode={dtype: 196},
+                       k_input_batches_prefill=112, k_input_batches_decode=112)
             wide = dict(dtype=dtype.upper(), layout='output_rows', isa='Avx512', kernel='k_q8_k_avx512_vnni')
             fallback = dict(wide, isa='Avx2', kernel='k_q8_k_avx2')
             for kernel in (wide, fallback):
                 verify_dispatch(dict(cpu, matmul_dispatch=[kernel]), dtype, 'integer', 26, 1)
+            for phase in ('prefill', 'decode'):
+                for count in (0, 111, 113, 196):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, 'matmul_dispatch': [wide], f'k_input_batches_{phase}': count},
+                                        dtype, 'integer', 26, 1)
             for entries in ([], [wide, fallback], [dict(wide, isa='Avx2')], [dict(wide, dtype='F32')],
                             [dict(wide, kernel='k_output_dot')], [dict(wide, layout='row_major')]):
                 with self.assertRaises(ValueError):

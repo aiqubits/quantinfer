@@ -565,6 +565,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_amx = cpu_execution
@@ -628,6 +629,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_row_gemv_calls"] = calls.into();
         }
+        let batches = quantinfer::cpu::CpuScalar::k_input_batches().wrapping_sub(before_k_batches);
+        if batches != 0 {
+            report["k_input_batches_prefill"] = batches.into();
+        }
         report_integer_calls(report, "integer_prefill", before_integer);
         report_q8_panels(report, "ggml_q8_prefill", before_q8_panels);
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
@@ -661,6 +666,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_gemv = cpu_execution
@@ -710,6 +716,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {
             report["decode_row_gemv_calls"] = calls.into();
+        }
+        let batches = quantinfer::cpu::CpuScalar::k_input_batches().wrapping_sub(before_k_batches);
+        if batches != 0 {
+            report["k_input_batches_decode"] = batches.into();
         }
         report_integer_calls(report, "integer_decode", before_integer);
         report_q8_panels(report, "ggml_q8_decode", before_q8_panels);
