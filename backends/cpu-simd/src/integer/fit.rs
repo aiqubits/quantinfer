@@ -1,6 +1,5 @@
-//! Evaluate both scales while each 32-value group is resident. Accumulate
-//! the eight error lanes in the same order as the portable fit. Only the
-//! selected codes need integer correction sums.
+//! Fit Q4_K and Q5_K activations. Keep the eight error lanes in the
+//! same order as the portable fit. Only the final codes need correction sums.
 
 use super::AffineQ8K;
 use std::arch::x86_64::*;
@@ -69,10 +68,79 @@ pub(super) fn batch(rows: &[[f32; 256]]) -> Option<Vec<AffineQ8K>> {
     Some(out)
 }
 
+// Test eight group peaks together, then rescore only the groups where
+// the second step can reduce the peak error. The common scale keeps
+// normalized magnitudes near [0, 2032] even for extreme finite inputs.
+#[target_feature(enable = "avx2")]
+fn refine_factors(row: &[f32; 256], base: f32, peaks: &[u32], factors: &mut [i16; 16]) {
+    let unit = _mm256_set1_ps(base);
+    let residual = |x: __m256, f: __m256| {
+        let v = _mm256_min_ps(_mm256_div_ps(x, f), _mm256_set1_ps(127.));
+        let q = _mm256_round_ps::<{ _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC }>(v);
+        _mm256_sub_ps(x, _mm256_mul_ps(q, f))
+    };
+    for (i, (maxima, grid)) in peaks
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(factors.as_chunks_mut::<8>().0)
+        .enumerate()
+    {
+        // SAFETY: both arrays contain exactly eight initialized elements.
+        let (maxima, f) = unsafe {
+            (
+                _mm256_loadu_si256(maxima.as_ptr().cast()),
+                _mm_loadu_si128(grid.as_ptr().cast()),
+            )
+        };
+        let peak = _mm256_div_ps(_mm256_castsi256_ps(maxima), unit);
+        let first = _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(f));
+        let second = _mm256_add_ps(first, _mm256_set1_ps(3.));
+        let error = |step| _mm256_andnot_ps(_mm256_set1_ps(-0.), residual(peak, step));
+        let improved = _mm256_cmp_ps::<_CMP_LT_OQ>(error(second), error(first));
+        let eligible = _mm256_cmp_ps::<_CMP_LE_OQ>(second, _mm256_set1_ps(16.));
+        let mut mask = _mm256_movemask_ps(_mm256_and_ps(improved, eligible));
+        while mask != 0 {
+            let lane = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            let f = grid[lane];
+            if f == 1 || f == 3 {
+                continue;
+            }
+            let src = &row.as_chunks::<16>().0[8 * i + lane];
+            let pair = [0, 8].map(|j| {
+                // SAFETY: the group has two complete unaligned vectors.
+                let v = unsafe { _mm256_loadu_ps(src.as_ptr().add(j)) };
+                _mm256_div_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.), v), unit)
+            });
+            let cost = |factor: i16| {
+                let step = _mm256_set1_ps(f32::from(factor));
+                let [lo, hi] = pair.map(|v| {
+                    let e = residual(v, step);
+                    _mm256_mul_ps(e, e)
+                });
+                let sum = _mm256_add_ps(lo, hi);
+                let a = _mm_add_ps(_mm256_castps256_ps128(sum), _mm256_extractf128_ps::<1>(sum));
+                let b = _mm_add_ps(a, _mm_movehl_ps(a, a));
+                _mm_cvtss_f32(_mm_add_ss(b, _mm_shuffle_ps::<0x55>(b, b)))
+            };
+            if cost(f + 3) < cost(f) {
+                grid[lane] = f + 3;
+            }
+        }
+    }
+}
+
 /// Accumulate scale corrections while the rounded values are still in
 /// registers. Pack only the final pass. Each code is in [-127, 127].
 #[target_feature(enable = "avx2")]
-pub(super) fn halves(row: &[f32; 256], mut base: f32, factors: [i16; 16]) -> AffineQ8K {
+pub(super) fn halves(
+    row: &[f32; 256],
+    mut base: f32,
+    mut factors: [i16; 16],
+    peaks: &[u32],
+) -> AffineQ8K {
+    refine_factors(row, base, peaks, &mut factors);
     let mut bytes = [0; 256];
     for pass in 0..2 {
         let mut numerator = _mm256_setzero_ps();
