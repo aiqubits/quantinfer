@@ -6,6 +6,7 @@ mod half_rows;
 
 const D: usize = 128;
 const KV: usize = 8 * D;
+const SHORT_ROWS: usize = 256;
 const STACK_ROWS: usize = 4096;
 // Eight f32 score rows per token. Bound each long task to one MiB.
 const GROUPED_ROWS: usize = 32768;
@@ -47,7 +48,13 @@ impl GqaDecode {
         let n = k.len() / T::ROW;
         let mut stack;
         let mut heap;
-        let scores = if n <= STACK_ROWS {
+        // Short contexts visit this path once per KV head. Initialize
+        // only 2 KiB of scores per call instead of the full 32 KiB.
+        let mut short;
+        let scores = if n <= SHORT_ROWS {
+            short = [0.; 2 * SHORT_ROWS];
+            &mut short[..2 * n]
+        } else if n <= STACK_ROWS {
             stack = [0.0; 2 * STACK_ROWS];
             &mut stack[..2 * n]
         } else {
@@ -653,7 +660,7 @@ mod tests {
             let Some(kernel) = GqaDecode::for_isa(isa) else {
                 continue;
             };
-            for n in [1, 7, 8, 9, 15, 26, 32, 33, 257, 1031] {
+            for n in [1, 7, 8, 9, 15, 26, 32, 33, 255, 256, 257, 1031] {
                 let end = n * KV;
                 for head in 0..8 {
                     let mut expected = [0.; 2 * D];
@@ -702,6 +709,9 @@ mod tests {
                 31,
                 32,
                 33,
+                SHORT_ROWS - 1,
+                SHORT_ROWS,
+                SHORT_ROWS + 1,
                 1024,
                 1031,
                 2049,
