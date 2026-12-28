@@ -784,6 +784,50 @@ impl CpuScalar {
         )
     }
 
+    // For native K layouts each block is one contiguous group of
+    // output channels. Decode a bounded 16 x 256 window once and reuse
+    // it across a row tile without rounding or regrouping the K sum.
+    #[cfg(feature = "simd")]
+    fn native_k_window(
+        kernel: quantinfer_backend_cpu_simd::FloatTile<f32>,
+        lhs: &[f32],
+        dst: &mut [f32],
+        inner: usize,
+        columns: usize,
+        decode: &impl Fn(usize, &mut [f32; 256]),
+    ) {
+        const WINDOW: usize = 16;
+        let rows = dst.len() / columns;
+        // At most 33 KiB of temporary storage per active worker.
+        debug_assert!((1..=16).contains(&rows));
+        let mut weights = [[0.; 256]; WINDOW];
+        let mut left = [0.; 16 * WINDOW];
+        let mut sums = [0.; 16 * 256];
+        let sums = &mut sums[..rows * 256];
+        for panel in 0..columns / 256 {
+            sums.fill(0.);
+            for start in (0..inner).step_by(WINDOW) {
+                let count = WINDOW.min(inner - start);
+                for (k, w) in weights[..count].iter_mut().enumerate() {
+                    decode((start + k) * (columns / 256) + panel, w);
+                }
+                for (src, row) in lhs.chunks_exact(inner).zip(left.chunks_exact_mut(count)) {
+                    row.copy_from_slice(&src[start..start + count]);
+                }
+                kernel.apply(
+                    &left[..rows * count],
+                    weights[..count].as_flattened(),
+                    sums,
+                    count,
+                    256,
+                );
+            }
+            for (row, src) in dst.chunks_exact_mut(columns).zip(sums.as_chunks::<256>().0) {
+                row[panel * 256..][..256].copy_from_slice(src);
+            }
+        }
+    }
+
     pub(crate) fn matmul_rows_k<F>(
         &self,
         lhs: &[f32],
@@ -805,9 +849,34 @@ impl CpuScalar {
             let threads = self.effective_threads();
             let tile = rows.div_ceil(threads).min(8);
             #[cfg(feature = "simd")]
+            let window = (inner >= 64 && rows.div_ceil(threads) >= 8)
+                .then(|| {
+                    self.float_isa()
+                        .and_then(quantinfer_backend_cpu_simd::FloatTile::continuing)
+                })
+                .flatten();
+            #[cfg(feature = "simd")]
+            let tile = if window.is_some() {
+                rows.div_ceil(threads).min(16)
+            } else {
+                tile
+            };
+            #[cfg(feature = "simd")]
             let scaled = self.config.isa.scaled_add();
             let compute = |(group, dst): (usize, &mut [f32])| {
                 let first = group * tile;
+                #[cfg(feature = "simd")]
+                if let Some(kernel) = window {
+                    let start = first * inner;
+                    return Self::native_k_window(
+                        kernel,
+                        &lhs[start..start + (dst.len() / columns) * inner],
+                        dst,
+                        inner,
+                        columns,
+                        &decode,
+                    );
+                }
                 let mut decoded = [0.; 256];
                 for col in 0..columns / 256 {
                     let start = col * 256;

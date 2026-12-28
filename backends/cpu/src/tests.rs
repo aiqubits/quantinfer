@@ -25,6 +25,9 @@ fn k_output_rows_kernel_probe() {
         Ok(name) => panic!("unexpected ISA {name}"),
     };
     assert_eq!(isa.effective(), isa);
+    let layout =
+        std::env::var("QUANTINFER_K_PROBE_LAYOUT").unwrap_or_else(|_| "output_rows".to_string());
+    assert!(matches!(layout.as_str(), "native" | "output_rows"));
     let decode = std::env::var("QUANTINFER_K_PROBE_DECODE").as_deref() == Ok("1");
     let samples = if decode { 31 } else { 3 };
     for rows in [1, 26, 256] {
@@ -45,9 +48,12 @@ fn k_output_rows_kernel_probe() {
                 workspace_reuse: true,
             });
             for kind in 0..3 {
-                let run = || match kind {
-                    0 => backend.matmul_q4_k_output_rows(&lhs, &q4).unwrap(),
-                    1 => backend.matmul_q5_k_output_rows(&lhs, &q5).unwrap(),
+                let run = || match (layout.as_str(), kind) {
+                    ("native", 0) => backend.matmul_q4_k(&lhs, &q4).unwrap(),
+                    ("native", 1) => backend.matmul_q5_k(&lhs, &q5).unwrap(),
+                    ("native", _) => backend.matmul_q6_k(&lhs, &q6).unwrap(),
+                    (_, 0) => backend.matmul_q4_k_output_rows(&lhs, &q4).unwrap(),
+                    (_, 1) => backend.matmul_q5_k_output_rows(&lhs, &q5).unwrap(),
                     _ => backend.matmul_q6_k_output_rows(&lhs, &q6).unwrap(),
                 };
                 let expected = run();
@@ -60,7 +66,7 @@ fn k_output_rows_kernel_probe() {
                     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
                     assert_eq!(actual, expected);
                     println!(
-                        "{{\"kind\":\"q{}_k\",\"rows\":{rows},\"inner\":{inner},\"outputs\":{outputs},\"threads\":{threads},\"effective_threads\":{},\"effective_isa\":\"{:?}\",\"sample\":{sample},\"elapsed_ms\":{elapsed_ms}}}",
+                        "{{\"kind\":\"q{}_k\",\"layout\":\"{layout}\",\"rows\":{rows},\"inner\":{inner},\"outputs\":{outputs},\"threads\":{threads},\"effective_threads\":{},\"effective_isa\":\"{:?}\",\"sample\":{sample},\"elapsed_ms\":{elapsed_ms}}}",
                         kind + 4,
                         backend.effective_threads(),
                         backend.config().isa.effective(),
@@ -1538,43 +1544,51 @@ fn normalized_rope_matches_scalar_for_multiple_table_and_head_shapes() {
 #[test]
 fn native_k_panels_decode_once_per_input_and_row_tile() {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let (inner, columns) = (37, 512);
-    for rows in [2, 7, 8, 9, 17] {
-        let input: Vec<_> = (0..inner * rows)
-            .map(|i| ((i * 17 % 51) as f32 - 25.) / 19.)
-            .collect();
-        let weight = |i: usize| ((i * 19 % 137) as f32 - 60.) / 17.;
-        let mut reference = vec![0.; rows * columns];
-        for (i, row) in reference.chunks_mut(columns).enumerate() {
-            for k in 0..inner {
-                for (j, dst) in row.iter_mut().enumerate() {
-                    *dst += input[i * inner + k] * weight(k * columns + j);
+    for (inner, columns) in [(37, 512), (64, 256), (79, 512)] {
+        for rows in [2, 7, 8, 9, 15, 16, 17, 26, 33] {
+            let input: Vec<_> = (0..inner * rows)
+                .map(|i| ((i * 17 % 51) as f32 - 25.) / 19.)
+                .collect();
+            let weight = |i: usize| ((i * 19 % 137) as f32 - 60.) / 17.;
+            let mut reference = vec![0.; rows * columns];
+            for (i, row) in reference.chunks_mut(columns).enumerate() {
+                for k in 0..inner {
+                    for (j, dst) in row.iter_mut().enumerate() {
+                        *dst += input[i * inner + k] * weight(k * columns + j);
+                    }
                 }
             }
-        }
-        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
-            for threads in [1, 2] {
-                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
-                    isa,
-                    threads,
-                    workspace_reuse: true,
-                });
-                let calls = AtomicUsize::new(0);
-                let y = cpu
-                    .matmul_rows_k(&input, rows, inner, columns, |block, dst| {
-                        calls.fetch_add(1, Ordering::Relaxed);
-                        *dst = std::array::from_fn(|i| weight(block * 256 + i));
-                    })
-                    .unwrap();
-                let tile = rows.div_ceil(cpu.effective_threads()).min(8);
-                assert_eq!(
-                    calls.load(Ordering::Relaxed),
-                    rows.div_ceil(tile) * inner * (columns / 256)
-                );
-                assert!(reference
-                    .iter()
-                    .zip(y)
-                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+            for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+                for threads in [1, 2] {
+                    let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                        isa,
+                        threads,
+                        workspace_reuse: true,
+                    });
+                    let calls = AtomicUsize::new(0);
+                    let y = cpu
+                        .matmul_rows_k(&input, rows, inner, columns, |block, dst| {
+                            calls.fetch_add(1, Ordering::Relaxed);
+                            *dst = std::array::from_fn(|i| weight(block * 256 + i));
+                        })
+                        .unwrap();
+                    let per_worker = rows.div_ceil(cpu.effective_threads());
+                    let tile = per_worker.min(8);
+                    #[cfg(feature = "simd")]
+                    let tile = if inner >= 64 && per_worker >= 8 && cpu.float_isa().is_some() {
+                        per_worker.min(16)
+                    } else {
+                        tile
+                    };
+                    assert_eq!(
+                        calls.load(Ordering::Relaxed),
+                        rows.div_ceil(tile) * inner * (columns / 256)
+                    );
+                    assert!(reference
+                        .iter()
+                        .zip(y)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                }
             }
         }
     }

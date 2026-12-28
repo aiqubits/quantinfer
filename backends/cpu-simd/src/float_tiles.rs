@@ -18,7 +18,8 @@ impl<T> FloatTile<T> {
     }
 
     /// Multiply up to 32 contiguous rows by the same row-major weight
-    /// matrix. All columns must form complete 32-column groups.
+    /// matrix. All columns must form complete 32-column groups. Only
+    /// the continuing constructor reads the initial values in out.
     pub fn apply(&self, lhs: &[f32], rhs: &[T], out: &mut [f32], inner: usize, columns: usize) {
         assert!(columns > 0 && columns.is_multiple_of(32) && inner > 0);
         assert_eq!(inner.checked_mul(columns), Some(rhs.len()));
@@ -66,6 +67,23 @@ impl FloatTile<f32> {
             }
             SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => {
                 return Some(Self(x86::f32_256::<false>, x86::f32_256::<true>, 8))
+            }
+            _ => {}
+        }
+        let _ = isa;
+        None
+    }
+
+    /// As in full(), but each output starts from its previous value.
+    /// Used only for ordered continuation across decoded weight windows.
+    pub fn continuing(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        match isa {
+            SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
+                return Some(Self(x86::continue512::<false>, x86::continue512::<true>, 8))
+            }
+            SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => {
+                return Some(Self(x86::continue256::<false>, x86::continue256::<true>, 8))
             }
             _ => {}
         }
@@ -194,7 +212,7 @@ pub(crate) mod x86 {
     }
 
     macro_rules! tile {
-        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident) => {
+        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)?) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name<const BLOCK: bool>(
                 x: &[f32],
@@ -221,7 +239,7 @@ pub(crate) mod x86 {
                             let y = &mut y[group * M * n..];
                             for col in (0..n).step_by(2 * $lanes) {
                                 let mut sums = [[$set(0.); 2]; M];
-                                if base != 0 {
+                                if base != 0 $(|| $carry)? {
                                     for (r, s) in sums.iter_mut().enumerate() {
                                         // SAFETY: complete output block from the preceding K tile.
                                         unsafe {
@@ -275,6 +293,18 @@ pub(crate) mod x86 {
             }
         };
     }
+    tile!(
+        continue256,
+        "avx2",
+        f32,
+        8,
+        _mm256_loadu_ps,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        ordered256,
+        _mm256_storeu_ps,
+        accumulate = true
+    );
     tile!(
         f32_256,
         "avx2",
@@ -340,6 +370,18 @@ pub(crate) mod x86 {
         _mm256_set1_ps,
         _mm256_fmadd_ps,
         _mm256_storeu_ps
+    );
+    tile!(
+        continue512,
+        "avx512f",
+        f32,
+        16,
+        _mm512_loadu_ps,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        ordered512,
+        _mm512_storeu_ps,
+        accumulate = true
     );
     tile!(
         f32_512,
