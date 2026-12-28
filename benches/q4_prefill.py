@@ -78,7 +78,10 @@ def check_dispatch(case, mode, decode_tokens=8):
                     'GGML comparison changed CPU or matrix dispatch')
             require('packed_q4_prefill' not in cpu and 'packed_q4_decode' not in cpu,
                     'unexpected native Q4 dispatch on GGUF')
-            verify_dispatch(cpu, 'q4_0', 'strict', len(case['case']['tokens']), decode_tokens)
+            # GGML_REFERENCE predates grouped decode. Only the current
+            # binary must report grouped rows in the eligible window.
+            verify_dispatch(cpu, 'q4_0', 'strict', len(case['case']['tokens']), decode_tokens,
+                            pre_grouped_reference=row['label'].startswith('reference-'))
             continue
         current = row['label'].startswith('current-')
         if current or mode in ('gqa', 'decode', 'gemv', 'head'):

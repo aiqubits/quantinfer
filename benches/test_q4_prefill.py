@@ -79,6 +79,8 @@ class PrefillTests(unittest.TestCase):
             for raw in item['raw']:
                 cpu = raw['cpu_execution']
                 cpu.pop('packed_q4_prefill', None)
+                if raw['label'].startswith('current-') and len(case['tokens']) == 2048:
+                    cpu['grouped_gqa_rows'] = 28 * 8
                 chunks = (len(case['tokens']) + 127) // 128
                 for phase, steps in [('prefill', chunks), ('decode', 8)]:
                     cpu['ggml_q4_' + phase] = dict(isa='Avx2', output_channels=16,

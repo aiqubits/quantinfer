@@ -29,7 +29,14 @@ class KvStorageGateTests(unittest.TestCase):
                 row['metrics']['cpu_execution'].update(effective_isa='Avx512',
                     gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=count*28),
                     gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
+                if kind == 'f32':
+                    row['metrics']['cpu_execution']['grouped_gqa_rows'] = 112
         self.assertTrue(compare(self.rows, self.protocol)['passed'])
+        for kind, count in [('f32', 111), ('f16', 112), ('f32', 0)]:
+            bad = copy.deepcopy(self.rows)
+            bad[kind][0]['metrics']['cpu_execution']['grouped_gqa_rows'] = count
+            with self.assertRaises(ValueError):
+                compare(bad, self.protocol)
         self.rows['f16'][1]['metrics']['cpu_execution']['gqa_prefill']['query_rows'] -= 4
         with self.assertRaises(ValueError):
             compare(self.rows, self.protocol)

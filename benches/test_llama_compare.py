@@ -146,11 +146,21 @@ class VnniEvidenceTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         verify_dispatch(mixed, 'q4_0', mode, 26, 8)
 
+    def test_grouped_f32_decode_window_counts_only_eligible_steps(self):
+        from workload import grouped_gqa_rows
+        for workers in (1, 2):
+            for length, expected in [(1019, 0), (1020, 1), (1023, 4), (4094, 2), (4096, 0)]:
+                self.assertEqual(grouped_gqa_rows(length, 4, workers), expected * 28)
+        self.assertEqual(grouped_gqa_rows(2048, 4, 3), 0)
+
     def test_requires_complete_panel_coverage_in_both_phases(self):
         from llama_compare import verify_dispatch
         for mode in ('strict', 'q8_vnni'):
             for isa in ('Avx512', 'Avx2'):
                 cpu = self.panels(isa, mode, 3136, 25088)
+                with self.assertRaisesRegex(ValueError, 'grouped F32'):
+                    verify_dispatch(cpu, 'q4_0', mode, 2048, 128)
+                cpu['grouped_gqa_rows'] = 28 * 128
                 verify_dispatch(cpu, 'q4_0', mode, 2048, 128)
                 with self.assertRaises(ValueError):
                     verify_dispatch(cpu, 'q4_0', mode, 2049, 128)
@@ -175,6 +185,8 @@ class VnniEvidenceTests(unittest.TestCase):
         for length, stripes, tail_calls in [(26, 0, 196), (32, 392, 0), (144, 1764, 0),
                                             (154, 1568, 196), (2048, 25088, 0)]:
             cpu = self.panels('Avx512', 'q8_vnni', tail_calls, 1568)
+            if length == 2048:
+                cpu['grouped_gqa_rows'] = 28 * 8
             if not tail_calls:
                 del cpu['ggml_q4_prefill']
             if stripes:
@@ -196,7 +208,7 @@ class VnniEvidenceTests(unittest.TestCase):
     def test_float_tiles_cover_every_prefill_chunk_and_skip_decode(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):
-            cpu = dict(effective_isa=isa, prefill_float_tile_calls=3136, decode_row_gemv_calls=25088)
+            cpu = dict(effective_isa=isa, grouped_gqa_rows=3584, prefill_float_tile_calls=3136, decode_row_gemv_calls=25088)
             verify_dispatch(cpu, 'f32', 'strict', 2048, 128)
             for change in [dict(effective_isa='Scalar'), dict(prefill_float_tile_calls=0),
                            dict(prefill_float_tile_calls=3135), dict(decode_float_tile_calls=1),
@@ -291,6 +303,8 @@ class IntegerEvidenceTests(unittest.TestCase):
                 data = dict(cpu, effective_threads=threads, matmul_dispatch=[wide],
                             integer_prefill={dtype: 196 * steps}, k_input_batches_prefill=112 * steps,
                             k_panel_rows_prefill=196 * covered)
+                if n == 2048:
+                    data['grouped_gqa_rows'] = 28
                 verify_dispatch(data, dtype, 'integer', n, 1)
                 with self.assertRaises(ValueError):
                     verify_dispatch(dict(data, k_panel_rows_decode=196), dtype, 'integer', n, 1)

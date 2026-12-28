@@ -20,6 +20,16 @@ MEMORY = ("peak_rss_kib", "resident_rss_kib_after_load", "kv_cache_allocated_byt
           "workspace_allocated_bytes")
 
 
+def grouped_gqa_rows(prompt, decoded, workers):
+    """Qwen3-0.6B x86 F32 decode. Profiled generation commits the last token too."""
+    if workers > 2:
+        return 0
+    # A decode window can cross either edge of the grouped implementation.
+    first = max(1024, prompt + 1)
+    last = min(4096, prompt + decoded)
+    return 28 * max(0, last - first + 1)
+
+
 def digest(path):
     with Path(path).open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()

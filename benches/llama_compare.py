@@ -9,7 +9,7 @@ import statistics
 import subprocess
 
 from paired_quality import INTEGER_DTYPES, compare
-from workload import (cpu_counters, digest, generated_tokens, host_report, physical_cpus,
+from workload import (cpu_counters, digest, generated_tokens, grouped_gqa_rows, host_report, physical_cpus,
                       steal_fraction)
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("qwen3-workload.py")))
@@ -81,7 +81,8 @@ def verified_vnni(directory, revision, model_sha, dtype):
                 imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
 
 
-def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False, require_amx=False):
+def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False,
+                    require_amx=False, pre_grouped_reference=False):
     avx2_q4 = mode == 'q8_avx2'
     dynamic = mode == 'q8_vnni' or avx2_q4
     integer = mode == 'integer'
@@ -95,6 +96,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
+    grouped = (grouped_gqa_rows(prompt_length, output_count, cpu.get('effective_threads', 1))
+               if not pre_grouped_reference and isa in ('Avx2', 'Avx512') else 0)
+    if cpu.get('grouped_gqa_rows', 0) != grouped:
+        raise ValueError('unexpected grouped F32 decode coverage')
     if avx2_q4:
         kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
         expected = dict(dtype='Q4_0', layout='output_rows', isa='Avx2', kernel='q4_0_q8_avx2')

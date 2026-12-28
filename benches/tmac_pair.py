@@ -9,7 +9,7 @@ import subprocess
 
 from llama_compare import FIXTURE
 from workload import (SAMPLE_SPREAD_LIMIT, TIMINGS, cpu_counters, digest,
-                      generated_tokens, host_report, physical_cpus, steal_fraction)
+                      generated_tokens, grouped_gqa_rows, host_report, physical_cpus, steal_fraction)
 
 DECODE = 32
 FIXED = ("kv_cache_bytes", "kv_cache_capacity_bytes", "kv_cache_allocated_bytes",
@@ -26,9 +26,9 @@ def check_dispatch(trace, length, wide):
         outputs["avx512x16" if wide else "avx2x8"] = tokens * 28 * (2048 + 2*1024 + 1024 + 2*3072 + 1024)
         expected = dict(projections=forwards*196, rows=tokens*196, output_elements=outputs)
         if phase == "decode":
-            grouped = sum(1024 <= length + step <= 4096 for step in range(1, DECODE + 1))
+            grouped = grouped_gqa_rows(length, DECODE, 1)
             if grouped:
-                expected["grouped_gqa_rows"] = grouped * 28
+                expected["grouped_gqa_rows"] = grouped
         if not trace or trace.get(phase) != expected:
             raise ValueError(f"incomplete or unexpected LUT4 {phase} dispatch")
 

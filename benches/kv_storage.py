@@ -2,6 +2,8 @@
 import math
 import statistics
 
+from workload import grouped_gqa_rows
+
 TIMINGS = ('model_load_ms', 'prefill_ms', 'ttft_ms', 'profile_decode_ms')
 THROUGHPUT = 'profile_decode_tokens_per_sec'
 
@@ -27,7 +29,7 @@ def compare(rows, protocol):
     # Dedicated score buffers leave all complete query tiles available.
     # Derive both sides from the workload, never trust the observed counts.
     common = {k: v for k, v in execution.items() if k not in
-              ('gqa_prefill', 'gqa_prefill_wide', 'gqa_decode')}
+              ('gqa_prefill', 'gqa_prefill_wide', 'gqa_decode', 'grouped_gqa_rows')}
     expected = {kind: dict(common) for kind in rows}
     if execution.get('effective_isa') in ('Avx2', 'Avx512'):
         chunk = protocol['prefill_chunk_tokens']
@@ -44,6 +46,9 @@ def compare(rows, protocol):
                 dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow * 28)
             if wide:
                 dispatch['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=wide * 28)
+            grouped = grouped_gqa_rows(length, paired['decode_tokens'], paired['threads'])
+            if kind == 'f32' and grouped:
+                dispatch['grouped_gqa_rows'] = grouped
             calls = paired['decode_tokens'] * 28
             dispatch['gqa_decode'] = dict(kernel='gqa_1x2', isa=execution['effective_isa'],
                                           calls=calls, query_rows=calls)
