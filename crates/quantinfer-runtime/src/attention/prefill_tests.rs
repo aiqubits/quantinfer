@@ -252,7 +252,14 @@ fn direct_half_gqa_avoids_layer_expansion_for_prefill_and_decode() {
             equal_bits(&expected, &actual);
             assert_eq!(compact.decoded_keys.capacity(), 0);
             assert_eq!(compact.decoded_values.capacity(), 0);
-            assert!(compact.workspace_allocated_bytes() <= 2057 * 8 * cpu.effective_threads() * 4);
+            let width = if cpu.config().isa == CpuIsa::Avx512 {
+                16
+            } else {
+                8
+            };
+            assert!(
+                compact.workspace_allocated_bytes() <= 2057 * width * cpu.effective_threads() * 4
+            );
         }
     }
 }
@@ -426,15 +433,25 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
         ..Default::default()
     });
     for storage in [KvStorage::F32, KvStorage::F16] {
-        for (start, n) in [(0, 26), (0, 128), (115, 19), (2040, 17)] {
+        for (start, n) in [
+            (0, 26),
+            (0, 128),
+            (115, 19),
+            (2040, 17),
+            (95, 31),
+            (96, 32),
+            (99, 33),
+            (129, 40),
+        ] {
             let q = tensor(n, 16, 101);
             let mut kv = cache(start + n + 3, storage);
             let before = CpuScalar::gqa_wide_rows();
             let actual = run(&q, &mut kv, start, &cpu);
-            let wide = storage == KvStorage::F32 && n == 128 && cpu.config().isa == CpuIsa::Avx512;
+            let wide = cpu.config().isa == CpuIsa::Avx512
+                && (n == 128 || (storage == KvStorage::F16 && matches!(n, 32 | 40)));
             assert_eq!(
                 CpuScalar::gqa_wide_rows() - before,
-                if wide { 128 } else { 0 }
+                if wide { n as u64 } else { 0 }
             );
             let lanes = if wide { 32 } else { 16 };
             assert!(kv.workspace_allocated_bytes() <= (start + n) * lanes * 4);

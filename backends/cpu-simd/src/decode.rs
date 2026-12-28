@@ -1,6 +1,9 @@
 //! Single-token 16:8:128 GQA. Each KV head feeds two adjacent query outputs.
 //! Keys are transposed eight at a time, so every lane reduces in scalar order.
 use super::SimdIsa;
+#[cfg(target_arch = "x86_64")]
+mod half_rows;
+
 const D: usize = 128;
 const KV: usize = 8 * D;
 const STACK_ROWS: usize = 4096;
@@ -247,7 +250,7 @@ impl GqaDecode {
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod x86 {
-    use super::{D, KV};
+    use super::{half_rows, D, KV};
     use std::arch::x86_64::*;
 
     /// Transpose an in-bounds 8x8 patch without gathering strided scalars.
@@ -402,7 +405,12 @@ pub(crate) mod x86 {
             if STREAM {
                 ahead::<T, 8>(k, i * 8 + 8, offset);
             }
-            let sums = if let Some(blocks) = T::q8_panel(rows) {
+            let sums = if let Some(keys) =
+                T::f16_rows(rows).filter(|_| std::arch::is_x86_feature_detected!("f16c"))
+            {
+                // SAFETY: the caller checks AVX2, and F16C is checked above.
+                unsafe { half_rows::dots(q, keys, offset) }
+            } else if let Some(blocks) = T::q8_panel(rows) {
                 q8_dots(q, blocks, offset)
             } else {
                 let mut tile = [0.; 8 * D];
@@ -504,6 +512,12 @@ pub(crate) mod x86 {
         out: &mut [f32],
         resume: bool,
     ) {
+        if let Some(rows) = T::f16_rows(v).filter(|rows| {
+            !resume && rows.len() >= 8 * KV && std::arch::is_x86_feature_detected!("f16c")
+        }) {
+            // SAFETY: AVX2 is required by the caller and F16C checked above.
+            return unsafe { half_rows::values256(rows, offset, scores, out) };
+        }
         if !direct_f32::<T>() {
             values256_full::<T, false>(v, offset, scores, out, resume);
         } else if v.len() / T::ROW >= STREAM_ROWS {
@@ -521,6 +535,9 @@ pub(crate) mod x86 {
         out: &mut [f32],
         resume: bool,
     ) {
+        if let Some(rows) = T::f16_rows(v).filter(|rows| !resume && rows.len() >= 8 * KV) {
+            return half_rows::values512(rows, offset, scores, out);
+        }
         if direct_f32::<T>() && v.len() / T::ROW >= STREAM_ROWS {
             values512_full::<T, true>(v, offset, scores, out, resume);
         } else {
@@ -611,6 +628,49 @@ mod tests {
         assert_eq!(a.len(), b.len());
         for (i, (a, b)) in a.iter().zip(b).enumerate() {
             assert_eq!(a.to_bits(), b.to_bits(), "element {i}");
+        }
+    }
+
+    #[test]
+    fn half_decode_matches_expanded_keys_and_values_across_vector_tails() {
+        use half::f16;
+
+        let half_data = |seed| {
+            let mut rows: Vec<_> = data(1031 * KV, seed)
+                .into_iter()
+                .map(f16::from_f32)
+                .collect();
+            for (i, x) in rows.iter_mut().step_by(53).enumerate() {
+                *x = f16::from_bits([0x0001, 0x8000, 0x03ff, 0x8001][i % 4]);
+            }
+            let expanded = rows.iter().map(|x| x.to_f32()).collect::<Vec<_>>();
+            (rows, expanded)
+        };
+        let q = data(2 * D, 93);
+        let (key, fk) = half_data(13);
+        let (value, fv) = half_data(125);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = GqaDecode::for_isa(isa) else {
+                continue;
+            };
+            for n in [1, 7, 8, 9, 15, 26, 32, 33, 257, 1031] {
+                let end = n * KV;
+                for head in 0..8 {
+                    let mut expected = [0.; 2 * D];
+                    let mut actual = [f32::NAN; 2 * D];
+                    kernel.pair(head, &q, &fk[..end], &fv[..end], &mut expected);
+                    kernel.pair(head, &q, &key[..end], &value[..end], &mut actual);
+                    equal_bits(&expected, &actual);
+                }
+            }
+            // Public grouped entry points also allow half rows. Later
+            // tiles have to continue the preceding partial sums.
+            let q = data(KV, 47);
+            let mut expected = [0.; KV];
+            let mut actual = [f32::NAN; KV];
+            kernel.four_pairs(4, &q, &fk, &fv, &mut expected);
+            kernel.four_pairs(4, &q, &key, &value, &mut actual);
+            equal_bits(&expected, &actual);
         }
     }
 

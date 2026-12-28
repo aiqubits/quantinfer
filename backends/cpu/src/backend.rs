@@ -169,7 +169,17 @@ impl CpuScalar {
             }
             return Ok(hit);
         }
-        let rows = self.tiled_prefill(input, output, scores, false)?;
+        // A full F16 tile feeds both query heads at eight positions.
+        // Keep narrow tiles and their existing tails on unaligned chunks.
+        let count = input.queries.len() / 2048;
+        let wide = self.config.isa.effective() == CpuIsa::Avx512
+            && count >= 32
+            && count.is_multiple_of(8)
+            && T::f16_rows(input.keys).is_some();
+        let rows = self.tiled_prefill(input, output, scores, wide)?;
+        if wide {
+            GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));
+        }
         for (i, dst) in output.chunks_mut(2048).enumerate().skip(rows) {
             let single = quantinfer_kernel::GqaPrefill {
                 queries: &input.queries[i * 2048..(i + 1) * 2048],

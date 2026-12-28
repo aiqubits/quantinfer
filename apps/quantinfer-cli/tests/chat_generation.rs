@@ -181,6 +181,8 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
         ("f32", 264, 260),
         ("f32", 384, 384),
         ("f16", 264, 264),
+        ("f16", 288, 288),
+        ("f16", 289, 288),
         ("q8_0", 264, 264),
     ] {
         let report = root.path().join(format!("profile-{dtype}-{count}.json"));
@@ -226,8 +228,13 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
         };
         assert_eq!(m["kv_cache_bytes"], (count + 1) * token_bytes);
         assert_eq!(m["workspace_allocated_bytes"], 0);
-        let wide = if dtype == "f32" && cpu["effective_isa"] == "Avx512" {
-            count / 128 * 128
+        let wide = if cpu["effective_isa"] == "Avx512" {
+            match (dtype, count) {
+                ("f32", _) => count / 128 * 128,
+                ("f16", 288) => 288,
+                ("f16", _) => 256,
+                _ => 0,
+            }
         } else {
             0
         };

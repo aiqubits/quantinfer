@@ -25,6 +25,10 @@ pub trait KvElement: Sized + Sync {
     const ROW: usize = KV;
     /// Allow the backend to partition extra score spans for long prefills.
     const BATCH_PREFILL: bool = false;
+    /// Borrow complete half rows for fused SIMD conversion.
+    fn f16_rows(_input: &[Self]) -> Option<&[half::f16]> {
+        None
+    }
     /// Native blocks for an eight-key panel, when the decoder can transpose
     /// signed bytes before expanding them. Other types use the F32 panel.
     fn q8_panel(_input: &[Self]) -> Option<&[[quantinfer_core::Q8_0Block; 32]; 8]> {
@@ -60,6 +64,11 @@ impl KvElement for f32 {
 }
 
 impl KvElement for half::f16 {
+    #[inline]
+    fn f16_rows(input: &[Self]) -> Option<&[half::f16]> {
+        Some(input)
+    }
+
     #[inline]
     fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128] {
         use half::slice::HalfFloatSliceExt;

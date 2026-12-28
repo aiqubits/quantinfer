@@ -167,6 +167,14 @@ impl MemoryPlan {
         let retained = if gqa && prefill_tokens >= 128 && !compact {
             // F32 AVX-512 processes 8 queries x 2 heads on each worker.
             32
+        } else if gqa && prefill_tokens >= 32 && generation == Some(crate::KvStorage::F16) {
+            // Wide F16 tiles use one span of 16 lanes per worker.
+            // A final chunk can align even when the requested size does not.
+            if maximum_context_length >= 128 {
+                32
+            } else {
+                16
+            }
         } else if gqa && prefill_tokens >= 16 {
             if maximum_context_length >= 128 {
                 16
@@ -517,6 +525,10 @@ mod tests {
             (4097, 4, 24),
             (127, 16, 8),
             (128, 16, 16),
+            (127, 32, 8),
+            (128, 31, 16),
+            (128, 32, 16),
+            (128, 33, 16),
             (512, 63, 16),
             (511, 64, 16),
             (512, 64, 16),
@@ -562,15 +574,24 @@ mod tests {
             )
             .unwrap();
             assert_eq!(q8.kv_cache_bytes * 32, plan.kv_cache_bytes * 9);
-            assert_eq!(q8.temporary_workspace_bytes, half.temporary_workspace_bytes);
+            assert!(q8.temporary_workspace_bytes <= half.temporary_workspace_bytes);
             assert!(q8.ensure_budget(q8.total_bytes().unwrap() - 1).is_err());
             let fallback = plan.kv_cache_bytes / model.layers.len();
-            let half_lanes = if rows >= 128 {
+            let q8_lanes = if rows >= 128 {
                 lanes - 16
             } else if context <= 2048 && rows < 16 {
                 8
             } else {
                 lanes
+            };
+            assert_eq!(
+                q8.temporary_workspace_bytes,
+                compute + context * q8_lanes * 4 + fallback
+            );
+            let half_lanes = if rows >= 32 {
+                (if context < 128 { 16 } else { 32 }) + decode
+            } else {
+                q8_lanes
             };
             assert_eq!(
                 half.temporary_workspace_bytes,

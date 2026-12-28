@@ -483,17 +483,25 @@ dispatch, generated-token and model-state checks.
 
 ### Long attention and half-precision cache
 
-The x86 16:8:128 runtime uses a caller-owned score vector above 2048
-positions. It needs eight F32 scores per visible key, or 1 MiB at 32768
-positions. Smaller F32 prompts retain the output-tail optimization.
-F16 KV kernels expand only the current head tile (up to eight keys) and
-reuse the score vector for prefill. Decode uses two temporary scores per
-visible token per active head pair. Unsupported layouts keep the generic
-F32 view. Request workspace telemetry counts retained capacity, excluding
+The ordered x86 16:8:128 prefill uses eight F32 scores per visible key
+for each four-position tile, or sixteen for an eight-position AVX-512
+tile. A second worker can use a separate span. The F32 path may borrow
+an output suffix on short prompts, or batch multiple spans on long
+prompts with up to 2 MiB per worker for grouped tiles.
+
+F16 KV uses AVX-512 for chunks of at least 32 positions divisible by
+eight. Other chunks retain four-position AVX2 tiles and per-token tails.
+The KV acceptance driver verifies both dispatch counts and the F16 wide
+prefill workspace bound. Single-token decode converts eight half keys at
+a time with F16C and accumulates converted values directly with AVX-512
+or AVX2 plus F16C. Short tails and CPUs missing the corresponding
+instructions use the portable conversion path. No layer copy is needed.
+
+Request workspace telemetry counts retained capacity, excluding
 transient kernel stack and heap storage. The dense memory plan reserves
 the retained scores alongside the larger of sampler and projection space.
-Beyond 4096 positions it also budgets heap scores for up to eight concurrent
-head pairs. At 32K this adds 2 MiB on top of the 1 MiB prefill vector.
+Above 4096 positions it also budgets sixteen score rows for decode,
+or 2 MiB at 32K, covering grouped and individual head pairs.
 
 Run `cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib long_context_dispatch -- --ignored --nocapture`
 to check the last 32- and 128-row chunks at 4K through 32K on AVX2 hosts.
