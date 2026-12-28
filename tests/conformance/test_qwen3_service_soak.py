@@ -181,6 +181,56 @@ class NumaServiceTests(unittest.TestCase):
                 run_replicas({0: {0}, 11: {11}}, Path(tmp), run)
 
 
+class NumaScalingTests(unittest.TestCase):
+    @staticmethod
+    def sample(node, scale=1):
+        return dict(numa=dict(node=node, allowed_cpus=[node], client_cpu=2 + node,
+                              service_threads=1, start_monotonic=0, end_monotonic=10 * scale),
+                    kv_page_tokens=32, concurrency=4, seconds=10 * scale, rounds=10,
+                    client_latency={metric: {"p95": scale * 5, "p99": scale * 7}
+                                    for metric in ("ttft_ms", "tpot_ms", "duration_ms")})
+
+    def test_same_node_pairing_alternates_phases_and_keeps_raw_samples(self):
+        import tempfile
+        from pathlib import Path
+        from numa_service import run_scaling
+
+        def run(root, placement):
+            node, cpus, barrier = placement
+            self.assertEqual(cpus, {node})
+            isolated = root.parent.name == "isolated"
+            self.assertEqual(barrier.parties, 1 if isolated else 2)
+            barrier.wait(timeout=3)
+            return self.sample(node, 1 if isolated else 2 + node)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_scaling({0: {0}, 1: {1}}, Path(tmp), run, 2)
+        first, second = result["samples"]
+        self.assertEqual(first["order"], ["isolated", "concurrent"])
+        self.assertEqual(second["order"], ["concurrent", "isolated"])
+        self.assertEqual(len(first["isolated"]), 2)
+        self.assertEqual(second["concurrent"]["overlap_seconds"], 20)
+        summary = result["median_ratios"]
+        self.assertAlmostEqual(summary["aggregate_efficiency"], 1 / 3)
+        self.assertAlmostEqual(summary["overlap_fraction"], 2 / 3)
+        self.assertEqual(summary["per_node"][0]["delivered_tokens_per_second"], .5)
+        self.assertEqual(summary["per_node"][0]["ttft_ms_p95"], 2)
+        self.assertEqual(summary["per_node"][1]["tpot_ms_p99"], 3)
+
+    def test_rejects_different_placement_workload_and_invalid_timing(self):
+        from numa_service import scaling_ratios
+        isolated = {node: self.sample(node) for node in (0, 1)}
+        for key, value in [("client_cpu", 8), ("allowed_cpus", [5]), ("service_threads", 4),
+                           ("kv_page_tokens", 16), ("concurrency", 3), ("seconds", 0),
+                           ("seconds", float("nan"))]:
+            replicas = {node: self.sample(node) for node in (0, 1)}
+            row = replicas[1]
+            (row if key in row else row["numa"])[key] = value
+            with self.assertRaises(ValueError):
+                scaling_ratios(isolated, dict(replicas=replicas, overlap_seconds=10,
+                                              aggregate_delivered_tokens_per_second=50))
+
+
 class ImcTests(unittest.TestCase):
     def setUp(self):
         from pathlib import Path

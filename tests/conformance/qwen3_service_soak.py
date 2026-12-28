@@ -310,9 +310,15 @@ def main():
                         help="add concurrent bound service replicas on two or more Linux NUMA nodes")
     parser.add_argument("--numa-threads", type=int,
                         help="pin N physical service cores and one separate client core per selected node")
+    parser.add_argument("--numa-scaling-pairs", type=int, default=0,
+                        help="compare each bound replica alone and concurrently for N pairs")
     parser.add_argument("--numa-imc-bandwidth", action="store_true",
                         help="require Intel socket-wide DRAM counters during bound replica measurements")
     args = parser.parse_args()
+    if args.numa_scaling_pairs < 0:
+        parser.error("--numa-scaling-pairs cannot be negative")
+    if args.numa_scaling_pairs and args.numa_threads is None:
+        parser.error("paired scaling requires --numa-threads to keep service and client CPUs fixed")
     if args.numa_threads is not None and not args.numa_nodes:
         parser.error("--numa-threads requires --numa-nodes")
     if args.numa_imc_bandwidth and not args.numa_nodes:
@@ -377,10 +383,16 @@ def main():
                     report["numa_imc_sha256"] = digest(numa_imc.__file__)
                     counters = {node: numa_imc.open_counters(group, stack)
                                 for node, group in events.items()}
-                report["numa_diagnostic"] = numa_service.run_replicas(
-                    numa_plan, samples, lambda root, placement: soak(
-                        args, chosen, expected, root, args.kv_page_tokens, placement,
-                        counters.get(placement[0]), clients.get(placement[0])))
+
+                def run(root, placement):
+                    return soak(args, chosen, expected, root, args.kv_page_tokens, placement,
+                                counters.get(placement[0]), clients.get(placement[0]))
+
+                if args.numa_scaling_pairs:
+                    report["numa_scaling"] = numa_service.run_scaling(
+                        numa_plan, samples, run, args.numa_scaling_pairs)
+                else:
+                    report["numa_diagnostic"] = numa_service.run_replicas(numa_plan, samples, run)
         report["passed"] = True
         print("qwen3_service_soak_ok", flush=True)
     except Exception:

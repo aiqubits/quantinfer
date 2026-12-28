@@ -711,6 +711,25 @@ requested measurement. Each `numa_diagnostic.replicas.<node>.numa.imc`
 record preserves the event configurations, raw read and write counts,
 enabled and running times and decimal GB/s for each direction.
 
+For per-node controls, add
+`--numa-nodes 0 1 --numa-threads 2 --numa-scaling-pairs 5` to the service
+soak. Each node needs two physical service cores and a separate client
+core for this example. Each pair runs every replica by itself and then all
+replicas concurrently, reversing the phase order on alternate pairs. The
+duration and minimum number of rounds apply to every phase on each node.
+The default service checks run once before the pairs.
+
+The optional `numa_scaling` report keeps each pair and the medians of
+its ratios. The aggregate rate counts delivered tokens over the entire
+concurrent interval. Efficiency divides that rate by the sum of the
+isolated rates. Check the common overlap divided by the longest interval
+before interpreting efficiency. Per-node ratios compare concurrent with
+isolated throughput and P95/P99 first-token, subsequent-token and total
+latencies. Values above one indicate higher throughput or longer latency.
+These measurements describe scaling on the selected host. They do not
+establish performance relative to another server. A run without the
+scaling option keeps the existing `numa_diagnostic` report.
+
 ### Fused floating-point prefill
 
 For a CPU model whose projection weights are F32, F16 or BF16, add

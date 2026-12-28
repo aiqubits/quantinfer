@@ -1,7 +1,9 @@
 """Measure concurrent service replicas on distinct, locally available Linux NUMA nodes."""
 import concurrent.futures
 from contextlib import contextmanager
+import math
 import os
+import statistics
 from pathlib import Path
 import threading
 
@@ -116,6 +118,11 @@ def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None
             "local_mapped_fraction": memory[node] / sum(memory.values())}
 
 
+def delivered_tokens(row):
+    # Three complete 8-token responses and one first token per round.
+    return 25 * row["rounds"]
+
+
 def run_replicas(plan, sample_dir, run):
     barrier = threading.Barrier(len(plan), timeout=90)
 
@@ -136,7 +143,75 @@ def run_replicas(plan, sample_dir, run):
     overlap = min(ends) - max(starts)
     if overlap <= 0:
         raise ValueError("replica measurements did not overlap")
-    # Each round yields three complete 8-token responses and one first token.
-    tokens = sum(25 * row["rounds"] for row in results.values())
+    tokens = sum(delivered_tokens(row) for row in results.values())
     return {"replicas": results, "overlap_seconds": overlap,
             "aggregate_delivered_tokens_per_second": tokens / (max(ends) - min(starts))}
+
+
+def scaling_ratios(isolated, concurrent):
+    """Compare each concurrent process to a run with its peer processes absent."""
+    replicas = concurrent["replicas"]
+    if len(isolated) < 2 or isolated.keys() != replicas.keys():
+        raise ValueError("matching isolated and concurrent replicas required")
+
+    def ratio(value, reference):
+        if not all(math.isfinite(v) and v > 0 for v in (value, reference)):
+            raise ValueError("positive finite replica measurements required")
+        return value / reference
+
+    def rate(row):
+        return ratio(delivered_tokens(row), row["seconds"])
+
+    per_node = {}
+    for node, solo in isolated.items():
+        both = replicas[node]
+        for key in ("node", "allowed_cpus", "client_cpu", "service_threads"):
+            if solo["numa"][key] != both["numa"][key]:
+                raise ValueError(f"replica placement changed on node {node}")
+        if (solo["kv_page_tokens"], solo["concurrency"]) != (both["kv_page_tokens"], both["concurrency"]):
+            raise ValueError(f"service settings changed on node {node}")
+        per_node[node] = {"delivered_tokens_per_second": ratio(rate(both), rate(solo))}
+        for metric in ("ttft_ms", "tpot_ms", "duration_ms"):
+            for p in ("p95", "p99"):
+                per_node[node][f"{metric}_{p}"] = ratio(
+                    both["client_latency"][metric][p], solo["client_latency"][metric][p])
+    return {
+        "aggregate_efficiency": ratio(concurrent["aggregate_delivered_tokens_per_second"],
+                                      sum(rate(row) for row in isolated.values())),
+        "overlap_fraction": ratio(concurrent["overlap_seconds"],
+                                  max(row["seconds"] for row in replicas.values())),
+        "per_node": per_node,
+    }
+
+
+def run_scaling(plan, sample_dir, run, pairs):
+    """Alternate the phase order, keeping the same CPU and client masks in each phase."""
+    if pairs < 1 or len(plan) < 2:
+        raise ValueError("NUMA scaling requires a pair and at least two nodes")
+    samples = []
+    for index in range(pairs):
+        root = sample_dir / f"pair-{index}"
+        order = ["isolated", "concurrent"]
+        if index % 2:
+            order.reverse()
+        for phase in order:
+            folder = root / phase
+            folder.mkdir(parents=True)
+            if phase == "isolated":
+                isolated = {}
+                for node, cpus in plan.items():
+                    single = run_replicas({node: cpus}, folder, run)
+                    isolated[node] = single["replicas"][node]
+            else:
+                concurrent = run_replicas(plan, folder, run)
+        samples.append({"order": order, "isolated": isolated, "concurrent": concurrent,
+                        "ratios": scaling_ratios(isolated, concurrent)})
+
+    ratios = [sample["ratios"] for sample in samples]
+    summary = {key: statistics.median(row[key] for row in ratios)
+               for key in ("aggregate_efficiency", "overlap_fraction")}
+    summary["per_node"] = {
+        node: {key: statistics.median(row["per_node"][node][key] for row in ratios)
+               for key in ratios[0]["per_node"][node]} for node in plan
+    }
+    return {"samples": samples, "median_ratios": summary}
