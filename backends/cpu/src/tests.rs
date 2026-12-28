@@ -77,6 +77,50 @@ fn k_output_rows_kernel_probe() {
     }
 }
 
+#[cfg(feature = "simd")]
+#[test]
+fn native_k_single_row_keeps_order_across_partial_worker_tiles() {
+    let inner = 257;
+    let x = Tensor::from_f32(
+        vec![1, inner],
+        (0..inner)
+            .map(|i| ((i * 41 % 89) as f32 - 44.) / 23.)
+            .collect(),
+    )
+    .unwrap();
+    for n in [256, 3 * 256, 9 * 256] {
+        let (q4, q5, q6) = k_weight_fixture(inner, n);
+        let project = |cpu: CpuScalar| {
+            [
+                cpu.matmul_q4_k(&x, &q4).unwrap(),
+                cpu.matmul_q5_k(&x, &q5).unwrap(),
+                cpu.matmul_q6_k(&x, &q6).unwrap(),
+            ]
+        };
+        let expected = project(CpuScalar::new());
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2, 4] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                for (a, b) in project(cpu).iter().zip(&expected) {
+                    assert_eq!(a.shape(), b.shape());
+                    assert!(
+                        a.as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(b.as_f32().unwrap())
+                            .all(|(u, v)| u.to_bits() == v.to_bits()),
+                        "isa={isa:?} threads={threads} n={n}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn k_prefill_reuses_decoding_without_changing_order_or_worker_tails() {
     use std::sync::atomic::{AtomicUsize, Ordering};

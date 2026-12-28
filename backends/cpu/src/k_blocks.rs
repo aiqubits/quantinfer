@@ -68,7 +68,27 @@ pub(crate) fn q6(block: &Q6KBlock, output: &mut [f32; 256]) {
 
 // Resolve the decoder once per projection, outside the K and output loops.
 macro_rules! decoder {
-    ($method:ident,$block:ty,$decode:ident) => {
+    ($method:ident,$project:ident,$block:ty,$decode:ident) => {
+        pub(crate) fn $project(
+            &self,
+            lhs: &[f32],
+            rows: usize,
+            inner: usize,
+            outputs: usize,
+            blocks: &[$block],
+        ) -> quantinfer_kernel::Result<Vec<f32>> {
+            #[cfg(feature = "simd")]
+            if rows == 1 && outputs != 0 && outputs.is_multiple_of(256) {
+                if let Some(decoder) = self
+                    .float_isa()
+                    .and_then(quantinfer_backend_cpu_simd::KDecoder::$decode)
+                {
+                    return self.native_k_gemv(lhs, outputs, blocks, decoder);
+                }
+            }
+            self.matmul_rows_k(lhs, rows, inner, outputs, self.$method(blocks))
+        }
+
         pub(crate) fn $method<'a>(
             &self,
             blocks: &'a [$block],
@@ -89,7 +109,42 @@ macro_rules! decoder {
     };
 }
 impl super::CpuScalar {
-    decoder!(decode_q4_k, Q4KBlock, q4);
-    decoder!(decode_q5_k, Q5KBlock, q5);
-    decoder!(decode_q6_k, Q6KBlock, q6);
+    decoder!(decode_q4_k, native_q4_k, Q4KBlock, q4);
+    decoder!(decode_q5_k, native_q5_k, Q5KBlock, q5);
+    decoder!(decode_q6_k, native_q6_k, Q6KBlock, q6);
+}
+
+#[cfg(feature = "simd")]
+impl super::CpuScalar {
+    fn native_k_gemv<B: Sync>(
+        &self,
+        input: &[f32],
+        outputs: usize,
+        blocks: &[B],
+        decoder: quantinfer_backend_cpu_simd::KDecoder<B>,
+    ) -> quantinfer_kernel::Result<Vec<f32>> {
+        use rayon::prelude::*;
+        // Adjacent native blocks span output channels. A worker owns
+        // complete blocks and streams them in their original input order.
+        let stride = outputs / 256;
+        debug_assert_eq!(blocks.len(), input.len() * stride);
+        let mut values = vec![0.; outputs];
+        let dst = values.as_chunks_mut::<256>().0;
+        let threads = self.effective_threads();
+        let width = stride.div_ceil(threads).min(8);
+        let compute = |(i, tile): (usize, &mut [[f32; 256]])| {
+            for (&factor, row) in input.iter().zip(blocks.chunks_exact(stride)) {
+                for (block, output) in row[i * width..].iter().zip(tile.iter_mut()) {
+                    decoder.accumulate(block, factor, output);
+                }
+            }
+        };
+        if threads > 1 && stride > 1 && blocks.len() >= 128 {
+            Self::pool_for(threads)?
+                .install(|| dst.par_chunks_mut(width).enumerate().for_each(compute));
+        } else {
+            dst.chunks_mut(width).enumerate().for_each(compute);
+        }
+        Ok(values)
+    }
 }
