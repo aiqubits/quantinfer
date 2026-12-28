@@ -23,10 +23,6 @@ pub(super) fn run<T: KvElement>(
     let outputs = output.as_chunks_mut::<ROWS>().0;
     let groups = (buf.len() / (start + queries.len())).min(GROUPS);
     debug_assert!(groups > 0);
-    // Start a fresh sum even when output is recycled from a prior layer.
-    for row in outputs.iter_mut().flatten() {
-        row.fill(0.);
-    }
     let mut transposed = [[_mm512_setzero_ps(); DIM]; GROUPS];
     for head in 0..8 {
         let offset = head * DIM;
@@ -79,50 +75,40 @@ pub(super) fn run<T: KvElement>(
                 }
                 normalize(&mut score[..n]);
             }
-            // Read 32 consecutive values of this head into 16 KiB
-            // to avoid the 4 KiB row stride during repeated reductions.
-            let full = (begin + 1) / PANEL * PANEL;
-            for k in (0..full).step_by(PANEL) {
+            // Copy each value head once for all visible queries in the batch.
+            // A token's two query heads share one loaded vector, with eight
+            // independent ordered accumulators per head. Exclude the entire
+            // masked suffix before multiplying, even for non-finite values.
+            for k in (0..end).step_by(PANEL) {
                 let mut panel = [[0.; DIM]; PANEL];
-                for (row, src) in panel.iter_mut().zip(&values[k..k + PANEL]) {
+                for (row, src) in panel.iter_mut().zip(&values[k..end]) {
                     let mut temp = [0.; DIM];
                     row.copy_from_slice(T::head(src, offset, &mut temp));
                 }
-                for (out, scores) in outs.iter_mut().zip(buf.chunks_exact(end)) {
-                    for lane in 0..WIDTH {
-                        let dst = &mut out[lane / 2][offset * 2 + (lane % 2) * DIM..][..DIM];
-                        let parts = dst.as_chunks_mut::<WIDTH>().0;
-                        let mut acc: [__m512; DIM / WIDTH] =
-                            std::array::from_fn(|i| load(&parts[i]));
-                        for (src, row) in panel.iter().zip(&scores[k..k + PANEL]) {
-                            let w = _mm512_set1_ps(row[lane]);
-                            for (a, col) in acc.iter_mut().zip(src.as_chunks::<WIDTH>().0) {
-                                *a = _mm512_add_ps(*a, _mm512_mul_ps(w, load(col)));
+                for (i, (out, scores)) in outs.iter_mut().zip(buf.chunks_exact(end)).enumerate() {
+                    for (r, row) in out.iter_mut().enumerate() {
+                        let visible = (begin + i * ROWS + r + 1).saturating_sub(k).min(PANEL);
+                        if visible == 0 {
+                            continue;
+                        }
+                        let dst = row[2 * offset..][..2 * DIM].as_chunks_mut::<WIDTH>().0;
+                        let mut acc: [__m512; 2 * DIM / WIDTH] = if k == 0 {
+                            [_mm512_setzero_ps(); 2 * DIM / WIDTH]
+                        } else {
+                            std::array::from_fn(|d| load(&dst[d]))
+                        };
+                        for (src, score) in panel.iter().zip(&scores[k..k + visible]) {
+                            let left = _mm512_set1_ps(score[2 * r]);
+                            let right = _mm512_set1_ps(score[2 * r + 1]);
+                            for (d, col) in src.as_chunks::<WIDTH>().0.iter().enumerate() {
+                                let x = load(col);
+                                acc[d] = _mm512_add_ps(acc[d], _mm512_mul_ps(left, x));
+                                acc[d + DIM / WIDTH] =
+                                    _mm512_add_ps(acc[d + DIM / WIDTH], _mm512_mul_ps(right, x));
                             }
                         }
-                        for (p, v) in parts.iter_mut().zip(acc) {
+                        for (p, v) in dst.iter_mut().zip(acc) {
                             store(p, v);
-                        }
-                    }
-                }
-            }
-            // The triangle cannot multiply by a zero weight. NaNs in a
-            // masked value must not propagate into an earlier query.
-            for (i, (out, scores)) in outs.iter_mut().zip(buf.chunks_exact(end)).enumerate() {
-                for k in full..begin + (i + 1) * ROWS {
-                    let mut decoded = [0.; DIM];
-                    let cols = T::head(&values[k], offset, &mut decoded)
-                        .as_chunks::<WIDTH>()
-                        .0;
-                    for (lane, &weight) in scores[k]
-                        .iter()
-                        .enumerate()
-                        .skip(k.saturating_sub(begin + i * ROWS) * 2)
-                    {
-                        let dst = &mut out[lane / 2][offset * 2 + (lane % 2) * DIM..][..DIM];
-                        let w = _mm512_set1_ps(weight);
-                        for (p, col) in dst.as_chunks_mut::<WIDTH>().0.iter_mut().zip(cols) {
-                            store(p, _mm512_add_ps(load(p), _mm512_mul_ps(w, load(col))));
                         }
                     }
                 }

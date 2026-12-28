@@ -294,7 +294,16 @@ mod tests {
         if !std::arch::is_x86_feature_detected!("avx512f") {
             return;
         }
-        for (start, rows) in [(0, 16), (7, 24), (31, 40), (501, 56), (1001, 72)] {
+        for (start, rows) in [
+            (0, 16),
+            (7, 24),
+            (8, 24),
+            (9, 24),
+            (31, 40),
+            (192, 64),
+            (501, 56),
+            (1001, 72),
+        ] {
             let end = start + rows;
             let q = data(rows * Q);
             let mut k = data(end * KV);
