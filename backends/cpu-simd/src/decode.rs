@@ -412,39 +412,16 @@ pub(crate) mod x86 {
             if STREAM {
                 ahead::<T, 8>(k, i * 8 + 8, offset);
             }
-            let sums = if let Some(keys) =
-                T::f16_rows(rows).filter(|_| std::arch::is_x86_feature_detected!("f16c"))
-            {
-                // SAFETY: the caller checks AVX2, and F16C is checked above.
-                unsafe { half_rows::dots(q, keys, offset) }
-            } else if let Some(blocks) = T::q8_panel(rows) {
-                q8_dots(q, blocks, offset)
-            } else {
-                let mut tile = [0.; 8 * D];
-                let (rows, stride, base) = T::panel(rows, offset, &mut tile);
-                let mut sums = [_mm256_set1_ps(-0.0); 2];
-                for d in (0..D).step_by(8) {
-                    for (j, col) in transpose(rows, stride, base + d).into_iter().enumerate() {
-                        for h in 0..2 {
-                            let x = _mm256_set1_ps(q[h * D + d + j]);
-                            sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
-                        }
-                    }
-                }
-                sums
-            };
-            for h in 0..2 {
-                let dst = &mut scores[h][i * 8..i * 8 + 8];
-                // SAFETY: the destination slice contains exactly eight scores.
-                unsafe {
-                    _mm256_storeu_ps(
-                        dst.as_mut_ptr(),
-                        _mm256_mul_ps(sums[h], _mm256_set1_ps(scale)),
-                    )
-                };
-            }
+            score_tile(q, rows, offset, scores, i * 8, scale);
         }
         let start = (k.len() - tail.len()) / T::ROW;
+        // A complete tile ending at the last visible key can repeat some
+        // scores. Each lane overwrites its own score in exactly the same
+        // order. Only the visible prefix contributes to normalization.
+        if start != 0 && tail.len() >= 2 * T::ROW {
+            let last = k.len() / T::ROW - 8;
+            return score_tile(q, &k[last * T::ROW..], offset, scores, last, scale);
+        }
         for (i, key) in tail.chunks_exact(T::ROW).enumerate() {
             let mut tile = [0.; D];
             let key = T::head(key, offset, &mut tile);
@@ -456,6 +433,49 @@ pub(crate) mod x86 {
                     .sum::<f32>()
                     * scale;
             }
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn score_tile<T: crate::KvElement>(
+        q: &[f32],
+        rows: &[T],
+        offset: usize,
+        scores: &mut [&mut [f32]; 2],
+        start: usize,
+        scale: f32,
+    ) {
+        let sums = if let Some(keys) =
+            T::f16_rows(rows).filter(|_| std::arch::is_x86_feature_detected!("f16c"))
+        {
+            // SAFETY: the caller checks AVX2, and F16C is checked above.
+            unsafe { half_rows::dots(q, keys, offset) }
+        } else if let Some(blocks) = T::q8_panel(rows) {
+            q8_dots(q, blocks, offset)
+        } else {
+            let mut tile = [0.; 8 * D];
+            let (rows, stride, base) = T::panel(rows, offset, &mut tile);
+            let mut sums = [_mm256_set1_ps(-0.0); 2];
+            for d in (0..D).step_by(8) {
+                for (j, col) in transpose(rows, stride, base + d).into_iter().enumerate() {
+                    for h in 0..2 {
+                        let x = _mm256_set1_ps(q[h * D + d + j]);
+                        sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
+                    }
+                }
+            }
+            sums
+        };
+        for h in 0..2 {
+            let dst = &mut scores[h][start..start + 8];
+            // SAFETY: the destination slice contains exactly eight scores.
+            unsafe {
+                _mm256_storeu_ps(
+                    dst.as_mut_ptr(),
+                    _mm256_mul_ps(sums[h], _mm256_set1_ps(scale)),
+                )
+            };
         }
     }
 
@@ -639,6 +659,55 @@ mod tests {
     }
 
     #[test]
+    fn score_tail_matches_scalar_for_each_storage_and_remainder() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let keys = data(24 * KV, 95);
+        let queries = data(2 * D, 812);
+        let half: Vec<_> = keys.iter().copied().map(half::f16::from_f32).collect();
+        let quantized: Vec<_> = keys
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(i, row)| quantinfer_core::Q8_0Block {
+                scale: (1 + i % 7) as f32 / 131.0,
+                values: std::array::from_fn(|j| (row[j] * 63.0) as i8),
+            })
+            .collect();
+
+        fn check<T: crate::KvElement>(keys: &[T], q: &[f32]) {
+            let scale = (D as f32).sqrt().recip();
+            for n in 1..=24 {
+                let visible = &keys[..n * T::ROW];
+                for offset in [0, 7 * D] {
+                    let mut a = [f32::NAN; 25];
+                    let mut b = [f32::NAN; 25];
+                    // SAFETY: AVX2 checked above. The score slices cover
+                    // every complete visible row and two query heads.
+                    unsafe {
+                        x86::dots(q, visible, offset, &mut [&mut a[..n], &mut b[..n]]);
+                    }
+                    assert!(a[n].is_nan() && b[n].is_nan());
+                    for (i, row) in visible.chunks_exact(T::ROW).enumerate() {
+                        let mut tmp = [0.; D];
+                        let key = T::head(row, offset, &mut tmp);
+                        for (head, score) in q.as_chunks::<D>().0.iter().zip([a[i], b[i]]) {
+                            let expected =
+                                head.iter().zip(key).map(|(x, y)| x * y).sum::<f32>() * scale;
+                            assert_eq!(score.to_bits(), expected.to_bits(), "rows {n}, row {i}");
+                        }
+                    }
+                }
+            }
+        }
+        check(&keys, &queries);
+        check(&half, &queries);
+        check(&quantized, &queries);
+    }
+
+    #[test]
     fn half_decode_matches_expanded_keys_and_values_across_vector_tails() {
         use half::f16;
 
@@ -747,7 +816,7 @@ mod tests {
             let Some(kernel) = GqaDecode::for_isa(isa) else {
                 continue;
             };
-            for split in 1..=9 {
+            for split in 1..=17 {
                 let n = split + 13;
                 let mut keys = data((n + 3) * KV, 77);
                 let mut values = data((n + 3) * KV, 310);
