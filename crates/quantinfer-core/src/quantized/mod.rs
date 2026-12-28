@@ -5,8 +5,8 @@ mod k;
 mod packed_q4;
 mod panels;
 pub use panels::{
-    OutputPanel, OutputPanels, Q4OutputPanels, Q4Panel, Q5KOutputPanels, Q5KPanel, Q8OutputPanels,
-    Q8Panel,
+    AffineKOutputPanels, AffineKPanel, OutputPanel, OutputPanels, Q4KOutputPanels, Q4KPanel,
+    Q4OutputPanels, Q4Panel, Q5KOutputPanels, Q5KPanel, Q8OutputPanels, Q8Panel,
 };
 mod q4;
 mod q8;

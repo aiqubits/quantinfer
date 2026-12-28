@@ -7,18 +7,18 @@ from llama_compare import LLAMA, METRICS, summarize
 
 
 class ComparisonTests(unittest.TestCase):
-    def test_strict_q5_counts_rows_including_prompt_tail(self):
+    def test_strict_affine_counts_rows_including_prompt_tail(self):
         from llama_compare import verify_dispatch
-        cpu = dict(effective_isa='Avx512', q5_panel_rows_prefill=129 * 196,
-                   q5_panel_rows_decode=8 * 196)
-        verify_dispatch(cpu, 'q5_k', 'strict', 129, 8)
-        verify_dispatch(dict(effective_isa='Avx2'), 'q5_k', 'strict', 129, 8)
-        for change in (dict(q5_panel_rows_prefill=128 * 196), dict(q5_panel_rows_decode=0),
-                       dict(effective_isa='Avx2')):
+        for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
+            cpu = {'effective_isa': 'Avx512', key + '_prefill': 129 * 196, key + '_decode': 8 * 196}
+            verify_dispatch(cpu, dtype, 'strict', 129, 8)
+            verify_dispatch(dict(effective_isa='Avx2'), dtype, 'strict', 129, 8)
+            for change in ({key + '_prefill': 128 * 196}, {key + '_decode': 0},
+                           dict(effective_isa='Avx2')):
+                with self.assertRaises(ValueError):
+                    verify_dispatch({**cpu, **change}, dtype, 'strict', 129, 8)
             with self.assertRaises(ValueError):
-                verify_dispatch({**cpu, **change}, 'q5_k', 'strict', 129, 8)
-        with self.assertRaises(ValueError):
-            verify_dispatch(cpu, 'q4_k', 'strict', 129, 8)
+                verify_dispatch(cpu, 'q6_k', 'strict', 129, 8)
 
     def test_long_context_extends_all_existing_gates(self):
         from llama_compare import FIXTURE, workloads

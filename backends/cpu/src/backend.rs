@@ -11,6 +11,7 @@ use super::config::CpuScalar;
 thread_local! {
     static COMPACT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BF16_PREFILL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static Q4_K_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static Q5_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static K_INPUT_BATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
@@ -26,6 +27,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Successful strict GGML Q4_K projection rows on this thread.
+    pub fn q4_k_panel_rows() -> u64 {
+        Q4_K_PANEL_ROWS.get()
+    }
+
     /// Successful strict GGML Q5_K projection rows on this thread.
     pub fn q5_panel_rows() -> u64 {
         Q5_PANEL_ROWS.get()
@@ -335,8 +341,30 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_q4_k_panels(&self) -> bool {
+        self.strict_affine_kernel::<0>().is_some()
+    }
+    #[cfg(feature = "simd")]
+    fn matmul_q4_k_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q4KOutputPanels,
+    ) -> Result<Tensor> {
+        if !self.supports_q4_k_panels() {
+            return self.matmul_q4_k_output_rows(lhs, &quantinfer_kernel::q4_k_output_rows(rhs)?);
+        }
+        let y = self.strict_affine_panels(lhs, rhs)?;
+        Q4_K_PANEL_ROWS.set(
+            Q4_K_PANEL_ROWS
+                .get()
+                .wrapping_add(y.shape().dims()[0] as u64),
+        );
+        Ok(y)
+    }
+
+    #[cfg(feature = "simd")]
     fn supports_q5_k_panels(&self) -> bool {
-        self.strict_q5_kernel().is_some()
+        self.strict_affine_kernel::<32>().is_some()
     }
     #[cfg(feature = "simd")]
     fn matmul_q5_k_panels(
@@ -347,7 +375,7 @@ impl KernelBackend for CpuScalar {
         if !self.supports_q5_k_panels() {
             return self.matmul_q5_k_output_rows(lhs, &quantinfer_kernel::q5_k_output_rows(rhs)?);
         }
-        let y = self.strict_q5_panels(lhs, rhs)?;
+        let y = self.strict_affine_panels(lhs, rhs)?;
         Q5_PANEL_ROWS.set(Q5_PANEL_ROWS.get().wrapping_add(y.shape().dims()[0] as u64));
         Ok(y)
     }

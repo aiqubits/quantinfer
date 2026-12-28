@@ -1,4 +1,4 @@
-//! Resident GGML Q4_0, Q5_K and Q8_0 panels. This is not a serialization layout.
+//! Resident GGML Q4_0, Q4_K, Q5_K and Q8_0 panels. This is not a serialization layout.
 use super::{PackedQ4_0Block, PackedQuantizedTensor4, Q8_0Block, QuantizedTensor};
 use crate::{CoreError, Result, Shape};
 
@@ -147,53 +147,66 @@ impl Q8OutputPanels {
     }
 }
 
-/// One GGML Q5_K super-block for sixteen consecutive output channels.
+/// One GGML Q4_K or Q5_K super-block for sixteen consecutive output channels.
 /// Keeping the original binary16 scale bits leaves four bytes per lane
 /// to unpack the eight scale/min pairs without growing resident storage.
 #[derive(Clone, Debug)]
 #[repr(C)]
-pub struct Q5KPanel {
+pub struct AffineKPanel<const H: usize> {
     pub scale: [u16; 16],
     pub min: [u16; 16],
     pub params: [[u8; 16]; 16],
     pub low: [[u8; 16]; 128],
-    pub high: [[u8; 16]; 32],
+    pub high: [[u8; 16]; H],
 }
+pub type Q4KPanel = AffineKPanel<0>;
+pub type Q5KPanel = AffineKPanel<32>;
+const _: () = assert!(size_of::<Q4KPanel>() == 16 * size_of::<super::Q4KBlock>());
 const _: () = assert!(size_of::<Q5KPanel>() == 16 * size_of::<super::Q5KBlock>());
 
 #[derive(Clone, Debug)]
-pub struct Q5KOutputPanels {
+pub struct AffineKOutputPanels<const H: usize> {
     shape: Shape,
-    panels: Vec<Q5KPanel>,
+    panels: Vec<AffineKPanel<H>>,
 }
 
-impl Q5KOutputPanels {
+pub type Q4KOutputPanels = AffineKOutputPanels<0>;
+pub type Q5KOutputPanels = AffineKOutputPanels<32>;
+
+impl<const H: usize> AffineKOutputPanels<H> {
     /// Read raw little-endian GGML blocks in logical (output, K block)
     /// order. Native QIF weights may have full-precision scales.
-    pub fn from_ggml_blocks<'a>(
+    pub fn from_ggml_blocks<'a, const B: usize>(
         shape: &Shape,
-        block: impl Fn(usize, usize) -> &'a [u8; 176],
+        block: impl Fn(usize, usize) -> &'a [u8; B],
     ) -> Result<Self> {
+        if !matches!((H, B), (0, 144) | (32, 176)) {
+            return Err(CoreError::InvalidData(
+                "invalid affine K block width".into(),
+            ));
+        }
         let &[k, n] = shape.dims() else {
-            return Err(CoreError::InvalidShape("expected a Q5_K matrix".into()));
+            return Err(CoreError::InvalidShape(
+                "expected an affine K matrix".into(),
+            ));
         };
         if k == 0 || n == 0 || !k.is_multiple_of(256) || !n.is_multiple_of(16) {
             return Err(CoreError::InvalidShape(
-                "Q5_K panel needs 256 inputs and 16 outputs per tile".into(),
+                "affine K panel needs 256 inputs and 16 outputs per tile".into(),
             ));
         }
         shape.validate()?;
         let mut panels = Vec::new();
         panels
             .try_reserve_exact(shape.num_elements()? / (256 * 16))
-            .map_err(|_| CoreError::InvalidData("unable to allocate Q5_K panels".into()))?;
+            .map_err(|_| CoreError::InvalidData("unable to allocate affine K panels".into()))?;
         for start in (0..n).step_by(16) {
             for index in 0..k / 256 {
                 let b: [_; 16] = std::array::from_fn(|lane| block(start + lane, index));
                 let scale = b.map(|v| u16::from_le_bytes([v[0], v[1]]));
                 let min = b.map(|v| u16::from_le_bytes([v[2], v[3]]));
                 if scale.iter().chain(&min).any(|s| s & 0x7c00 == 0x7c00) {
-                    return Err(CoreError::InvalidData("non-finite Q5_K scale".into()));
+                    return Err(CoreError::InvalidData("non-finite affine K scale".into()));
                 }
                 let mut params = [[0; 16]; 16];
                 for (lane, v) in b.iter().enumerate() {
@@ -205,11 +218,11 @@ impl Q5KOutputPanels {
                         params[j + 12][lane] = (s[j + 8] >> 4) | ((s[j + 4] >> 6) << 4);
                     }
                 }
-                panels.push(Q5KPanel {
+                panels.push(AffineKPanel {
                     scale,
                     min,
                     params,
-                    low: std::array::from_fn(|j| b.map(|v| v[48 + j])),
+                    low: std::array::from_fn(|j| b.map(|v| v[16 + H + j])),
                     high: std::array::from_fn(|j| b.map(|v| v[16 + j])),
                 });
             }
@@ -223,7 +236,7 @@ impl Q5KOutputPanels {
     pub fn shape(&self) -> &Shape {
         &self.shape
     }
-    pub fn panels(&self) -> &[Q5KPanel] {
+    pub fn panels(&self) -> &[AffineKPanel<H>] {
         &self.panels
     }
 }
@@ -232,7 +245,17 @@ impl Q5KOutputPanels {
 mod tests {
     use super::*;
     #[test]
-    fn q5_panels_validate_shape_scales_and_extreme_codes() {
+    fn affine_panels_validate_shape_scales_and_extreme_codes() {
+        let shape = vec![256, 16].into();
+        assert!(Q4KOutputPanels::from_ggml_blocks(&shape, |_, _| &[0; 176]).is_err());
+        assert!(Q5KOutputPanels::from_ggml_blocks(&shape, |_, _| &[0; 144]).is_err());
+        assert!(Q4KOutputPanels::from_ggml_blocks(&shape, |_, _| &[255; 144]).is_err());
+        let mut low = [0; 144];
+        low[16] = 1;
+        low[143] = 255;
+        let four = Q4KOutputPanels::from_ggml_blocks(&shape, |_, _| &low).unwrap();
+        assert_eq!(four.panels()[0].low[0], [1; 16]);
+        assert_eq!(four.panels()[0].low[127], [255; 16]);
         for shape in [
             vec![0, 16],
             vec![256, 0],
@@ -241,7 +264,7 @@ mod tests {
             vec![256],
         ] {
             assert!(
-                Q5KOutputPanels::from_ggml_blocks(&shape.into(), |_, _| panic!(
+                Q5KOutputPanels::from_ggml_blocks::<176>(&shape.into(), |_, _| panic!(
                     "invalid shape read"
                 ))
                 .is_err()

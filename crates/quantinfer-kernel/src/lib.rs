@@ -12,9 +12,10 @@ use quantinfer_core::{
     QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
 };
 
-/// Restore ordinary Q5_K rows if a model is used with another backend.
-/// This is a cold fallback. The loading backend consumes panels directly.
-pub fn q5_k_output_rows(rhs: &quantinfer_core::Q5KOutputPanels) -> Result<QuantizedTensorQ5K> {
+fn affine_rows<const H: usize, T>(
+    rhs: &quantinfer_core::AffineKOutputPanels<H>,
+    decode: impl Fn(&quantinfer_core::AffineKPanel<H>, usize, [u8; 12]) -> T,
+) -> Vec<T> {
     let stride = rhs.shape().dims()[0] / 256;
     let mut blocks = Vec::with_capacity(rhs.panels().len() * 16);
     for group in rhs.panels().chunks_exact(stride) {
@@ -27,16 +28,39 @@ pub fn q5_k_output_rows(rhs: &quantinfer_core::Q5KOutputPanels) -> Result<Quanti
                     scales[j + 4] = v(j + 8) | ((v(j + 12) >> 4) << 6);
                     scales[j + 8] = (v(j + 4) & 15) | (v(j + 12) << 4);
                 }
-                blocks.push(quantinfer_core::Q5KBlock {
-                    scale: half::f16::from_bits(p.scale[lane]).to_f32(),
-                    min_scale: half::f16::from_bits(p.min[lane]).to_f32(),
-                    scales,
-                    high_bits: std::array::from_fn(|i| p.high[i][lane]),
-                    values: std::array::from_fn(|i| p.low[i][lane]),
-                });
+                blocks.push(decode(p, lane, scales));
             }
         }
     }
+    blocks
+}
+
+/// Restore ordinary Q4_K rows if a model is used with another backend.
+/// This is a cold fallback. The loading backend consumes panels directly.
+pub fn q4_k_output_rows(rhs: &quantinfer_core::Q4KOutputPanels) -> Result<QuantizedTensorQ4K> {
+    let blocks = affine_rows(rhs, |p, lane, scales| quantinfer_core::Q4KBlock {
+        scale: half::f16::from_bits(p.scale[lane]).to_f32(),
+        min_scale: half::f16::from_bits(p.min[lane]).to_f32(),
+        scales,
+
+        values: std::array::from_fn(|i| p.low[i][lane]),
+    });
+    Ok(QuantizedTensorQ4K::from_blocks(
+        rhs.shape().clone(),
+        blocks,
+    )?)
+}
+
+/// Restore ordinary Q5_K rows if a model is used with another backend.
+/// This is a cold fallback. The loading backend consumes panels directly.
+pub fn q5_k_output_rows(rhs: &quantinfer_core::Q5KOutputPanels) -> Result<QuantizedTensorQ5K> {
+    let blocks = affine_rows(rhs, |p, lane, scales| quantinfer_core::Q5KBlock {
+        scale: half::f16::from_bits(p.scale[lane]).to_f32(),
+        min_scale: half::f16::from_bits(p.min[lane]).to_f32(),
+        scales,
+        high_bits: std::array::from_fn(|i| p.high[i][lane]),
+        values: std::array::from_fn(|i| p.low[i][lane]),
+    });
     Ok(QuantizedTensorQ5K::from_blocks(
         rhs.shape().clone(),
         blocks,
@@ -271,6 +295,19 @@ pub trait KernelBackend {
             .iter()
             .map(|w| self.matmul_q4_panels(lhs, w))
             .collect()
+    }
+
+    /// Directly interleaved GGML Q4_K blocks for strict projections.
+    fn supports_q4_k_panels(&self) -> bool {
+        false
+    }
+
+    fn matmul_q4_k_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q4KOutputPanels,
+    ) -> Result<Tensor> {
+        self.matmul_q4_k_output_rows(lhs, &q4_k_output_rows(rhs)?)
     }
 
     /// Directly interleaved GGML Q5_K blocks for strict projections.

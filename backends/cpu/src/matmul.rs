@@ -1533,27 +1533,29 @@ impl CpuScalar {
     // A single token cannot fill a row tile. Each task owns a group of
     // columns with independent sums in scalar input order.
     #[cfg(feature = "simd")]
-    pub(crate) fn strict_q5_kernel(&self) -> Option<quantinfer_backend_cpu_simd::StrictQ5K> {
+    pub(crate) fn strict_affine_kernel<const H: usize>(
+        &self,
+    ) -> Option<quantinfer_backend_cpu_simd::StrictAffineK<H>> {
         if self.integer_dot.is_some() {
             return None;
         }
         self.float_isa()
-            .and_then(quantinfer_backend_cpu_simd::StrictQ5K::for_isa)
+            .and_then(quantinfer_backend_cpu_simd::StrictAffineK::for_isa)
     }
 
     #[cfg(feature = "simd")]
-    pub(crate) fn strict_q5_panels(
+    pub(crate) fn strict_affine_panels<const H: usize>(
         &self,
         lhs: &Tensor,
-        rhs: &quantinfer_core::Q5KOutputPanels,
+        rhs: &quantinfer_core::AffineKOutputPanels<H>,
     ) -> Result<Tensor> {
-        let kernel = self
-            .strict_q5_kernel()
-            .ok_or_else(|| KernelError::Unsupported("Q5_K panels require strict AVX-512".into()))?;
+        let kernel = self.strict_affine_kernel::<H>().ok_or_else(|| {
+            KernelError::Unsupported("affine K panels require strict AVX-512".into())
+        })?;
         let (rows, k) = self.expect_matrix(lhs, "lhs")?;
         if rhs.shape().dims()[0] != k {
             return Err(KernelError::InvalidInput(
-                "Q5_K panel input width mismatch".into(),
+                "affine K panel input width mismatch".into(),
             ));
         }
         let n = rhs.shape().dims()[1];
