@@ -8,6 +8,7 @@ pub enum LutIsa {
 #[derive(Clone, Copy)]
 pub(super) struct Selector {
     pub isa: LutIsa,
+    pub(super) width: usize,
     apply: unsafe fn(&[f32; 16], u16) -> f32,
 }
 
@@ -22,6 +23,7 @@ impl Selector {
     pub fn scalar() -> Self {
         Self {
             isa: LutIsa::Scalar,
+            width: 1,
             apply: scalar,
         }
     }
@@ -30,6 +32,11 @@ impl Selector {
         if std::arch::is_x86_feature_detected!("avx2") {
             return Self {
                 isa: LutIsa::Avx2,
+                width: if std::arch::is_x86_feature_detected!("avx512f") {
+                    16
+                } else {
+                    8
+                },
                 apply: avx2,
             };
         }
@@ -37,6 +44,7 @@ impl Selector {
         if std::arch::is_aarch64_feature_detected!("neon") {
             return Self {
                 isa: LutIsa::Neon,
+                width: 1,
                 apply: neon,
             };
         }
@@ -97,7 +105,7 @@ unsafe fn neon(table: &[f32; 16], word: u16) -> f32 {
 }
 
 impl Selector {
-    pub(super) fn project_eight(
+    pub(super) fn project_groups(
         self,
         tables: &[[f32; 16]],
         rhs: &super::Lut4Weights,
@@ -107,10 +115,27 @@ impl Selector {
         if self.isa == LutIsa::Avx2 && out.len() >= 8 && std::arch::is_x86_feature_detected!("avx2")
         {
             let complete = out.len() / 8 * 8;
-            // SAFETY: AVX2 checked above. The
-            // kernel consumes only complete groups from the validated snapshot.
-            unsafe {
-                eight(tables, rhs.planes(), rhs.scales(), &mut out[..complete]);
+            let mut done = 0;
+            if self.width == 16 && complete >= 16 && std::arch::is_x86_feature_detected!("avx512f")
+            {
+                done = complete / 16 * 16;
+                // SAFETY: AVX2 and AVX-512F checked above. Only paired
+                // eight-column groups are passed to the wide kernel.
+                unsafe {
+                    sixteen(tables, rhs.planes(), rhs.scales(), &mut out[..done]);
+                }
+            }
+            if done < complete {
+                // SAFETY: AVX2 checked above. Each column consumes one plane
+                // word per table and one scale per eight tables.
+                unsafe {
+                    eight(
+                        tables,
+                        &rhs.planes()[done * tables.len()..],
+                        &rhs.scales()[done * (tables.len() / 8)..],
+                        &mut out[done..complete],
+                    );
+                }
             }
             return complete;
         }
@@ -175,6 +200,67 @@ fn eight(tables: &[[f32; 16]], planes: &[u16], scales: &[f32], out: &mut [f32]) 
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,avx512f")]
+fn sixteen(tables: &[[f32; 16]], planes: &[u16], scales: &[f32], out: &mut [f32]) {
+    use std::arch::x86_64::*;
+    let groups = tables.as_chunks::<8>().0;
+    let words = planes.as_chunks::<8>().0.chunks_exact(tables.len() * 2);
+    let factors = scales.as_chunks::<8>().0.chunks_exact(groups.len() * 2);
+    for ((dst, codes), scale) in out
+        .as_chunks_mut::<16>()
+        .0
+        .iter_mut()
+        .zip(words)
+        .zip(factors)
+    {
+        // Two adjacent K-major eight-column stripes share each activation
+        // table. Keep their original storage for AVX2 and partial stripes.
+        let (low, high) = codes.split_at(tables.len());
+        let (ls, hs) = scale.split_at(groups.len());
+        let mut sum = _mm512_setzero_ps();
+        for (block, group) in groups.iter().enumerate() {
+            let mut unscaled = _mm512_setzero_ps();
+            for (i, table) in group.iter().enumerate() {
+                let t = block * 8 + i;
+                // SAFETY: the borrowed arrays contain eight u16 codes per
+                // stripe and sixteen f32 values per table. Loads are unaligned.
+                let (w, v) = unsafe {
+                    let a = _mm_loadu_si128(low[t].as_ptr().cast());
+                    let b = _mm_loadu_si128(high[t].as_ptr().cast());
+                    let both = _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(a), b);
+                    (_mm512_cvtepu16_epi32(both), _mm512_loadu_ps(table.as_ptr()))
+                };
+                // VPERMPS reads only the low four bits of each index.
+                let a = _mm512_permutexvar_ps(w, v);
+                let b = _mm512_permutexvar_ps(_mm512_srli_epi32::<4>(w), v);
+                let c = _mm512_permutexvar_ps(_mm512_srli_epi32::<8>(w), v);
+                let d = _mm512_permutexvar_ps(_mm512_srli_epi32::<12>(w), v);
+                let ac = _mm512_add_ps(a, _mm512_mul_ps(_mm512_set1_ps(4.), c));
+                let bd = _mm512_add_ps(
+                    _mm512_mul_ps(_mm512_set1_ps(2.), b),
+                    _mm512_mul_ps(_mm512_set1_ps(-8.), d),
+                );
+                unscaled = _mm512_add_ps(unscaled, _mm512_add_ps(ac, bd));
+            }
+            // SAFETY: both scale arrays contain eight f32 values per block.
+            let scale = unsafe {
+                let a = _mm256_loadu_ps(ls[block].as_ptr());
+                let b = _mm256_loadu_ps(hs[block].as_ptr());
+                _mm512_castpd_ps(_mm512_insertf64x4::<1>(
+                    _mm512_castpd256_pd512(_mm256_castps_pd(a)),
+                    _mm256_castps_pd(b),
+                ))
+            };
+            sum = _mm512_add_ps(sum, _mm512_mul_ps(unscaled, scale));
+        }
+        // SAFETY: dst is an exclusive sixteen-element array.
+        unsafe {
+            _mm512_storeu_ps(dst.as_mut_ptr(), sum);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -195,6 +281,14 @@ mod tests {
         let mut out = vec![f32::NAN; n];
         // SAFETY: runtime feature detection above, one full block per column.
         unsafe { eight(&tables, &planes, &vec![1.; n], &mut out) };
+        if std::arch::is_x86_feature_detected!("avx512f") {
+            let mut wide = vec![f32::NAN; n];
+            // SAFETY: the host was checked for AVX2 and AVX-512F.
+            unsafe { sixteen(&tables, &planes, &vec![1.; n], &mut wide) };
+            for (i, (x, y)) in out.iter().zip(wide).enumerate() {
+                assert_eq!(x.to_bits(), y.to_bits(), "wide word {i}");
+            }
+        }
         for (i, actual) in out.into_iter().enumerate() {
             let expected = 0. + selector.dot(&tables[0], i as u16);
             assert_eq!(actual.to_bits(), expected.to_bits(), "word {i}");

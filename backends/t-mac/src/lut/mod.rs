@@ -18,6 +18,7 @@ impl std::fmt::Debug for NativeLut4Kernel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NativeLut4Kernel")
             .field("isa", &self.isa())
+            .field("prepared_width", &self.prepared_width())
             .finish()
     }
 }
@@ -39,8 +40,15 @@ impl NativeLut4Kernel {
             cpu: CpuScalar::new(),
         }
     }
+    /// Lookup ISA for individual columns, including the final tail.
     pub fn isa(&self) -> LutIsa {
         self.selector.isa
+    }
+
+    /// Maximum columns evaluated together for full prepared groups.
+    /// AVX-512F uses sixteen, AVX2 uses eight and single-column paths use one.
+    pub fn prepared_width(&self) -> usize {
+        self.selector.width
     }
 
     pub fn matmul_prepared(&self, lhs: &Tensor, rhs: &Lut4Weights) -> Result<Tensor> {
@@ -96,7 +104,7 @@ impl NativeLut4Kernel {
             }
             let out = &mut output[row * n..(row + 1) * n];
             let done = if GROUPED {
-                self.selector.project_eight(&tables, rhs, out)
+                self.selector.project_groups(&tables, rhs, out)
             } else {
                 0
             };

@@ -32,7 +32,7 @@ fn check(kernel: &NativeLut4Kernel, x: &Tensor, w: &Lut4Weights) {
 
 #[test]
 fn full_tiles_tail_and_reused_tables_preserve_lane_order() {
-    for n in [7, 8, 9, 15, 16, 23, 64, 257] {
+    for n in [7, 8, 9, 15, 16, 17, 23, 24, 25, 31, 32, 40, 64, 257] {
         let (x, w) = fixture(5, 192, n);
         check(&NativeLut4Kernel::new(), &x, &w);
     }
@@ -55,8 +55,9 @@ fn full_tiles_tail_and_reused_tables_preserve_lane_order() {
 #[test]
 #[ignore = "paired prepared AVX2 lookup on identical packed snapshots"]
 fn lut_eight_probe() {
-    let kernel = NativeLut4Kernel::new();
+    let mut kernel = NativeLut4Kernel::new();
     assert_eq!(kernel.isa(), LutIsa::Avx2);
+    kernel.selector.width = 8;
     for m in [1, 26, 128] {
         let (x, w) = fixture(m, 1024, 2048);
         check(&kernel, &x, &w);
@@ -117,5 +118,39 @@ fn lut_resident_probe() {
             times[1][2],
             w.packed_bytes()
         );
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+#[ignore = "paired AVX2 and AVX-512F lookup on identical prepared stripes"]
+fn lut_sixteen_probe() {
+    let wide = NativeLut4Kernel::new();
+    assert_eq!(wide.prepared_width(), 16);
+    let mut narrow = NativeLut4Kernel::new();
+    narrow.selector.width = 8;
+    let kernels = [narrow, wide];
+    for m in [1, 26, 128] {
+        let (x, w) = fixture(m, 1024, 2048);
+        let mut ratios = Vec::new();
+        for trial in 0..12 {
+            let mut pair = [0.; 2];
+            let mut output = [None, None];
+            for i in [trial % 2, 1 - trial % 2] {
+                let start = std::time::Instant::now();
+                let y = kernels[i].matmul_prepared(&x, &w).unwrap();
+                pair[i] = start.elapsed().as_secs_f64();
+                output[i] = Some(y);
+            }
+            let [a, b] = output.map(|y| y.unwrap());
+            for (x, y) in a.as_f32().unwrap().iter().zip(b.as_f32().unwrap()) {
+                assert_eq!(x.to_bits(), y.to_bits());
+            }
+            if trial > 0 {
+                ratios.push(pair[1] / pair[0]);
+            }
+        }
+        ratios.sort_by(f64::total_cmp);
+        eprintln!("LUT16 rows={m} ratio={:.4}", ratios[5]);
     }
 }
