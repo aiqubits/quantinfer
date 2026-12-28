@@ -47,7 +47,7 @@ impl PanelKernel {
             } else if wide {
                 (x86::strict512, 16)
             } else {
-                (x86::strict256_rows, 8)
+                (x86::strict256_select, 8)
             };
             return Some(Self {
                 run,
@@ -427,7 +427,32 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    pub(super) fn strict256_rows(
+    pub(super) fn strict256_select(
+        x: &[f32],
+        a: &[ActivationQ8],
+        panels: &[Q4Panel],
+        dst: &mut [f32],
+        rows: usize,
+    ) {
+        // Keep the contiguous reorder below 192 KiB per worker.
+        // Split deeper projections instead of decoding each output
+        // panel once per four rows.
+        if rows >= 8 && x.len() > rows * 3072 {
+            strict256_sliced(
+                x.as_chunks::<32>().0,
+                panels,
+                dst,
+                rows,
+                x.len() / rows / 32,
+            );
+        } else {
+            strict256_rows(x, a, panels, dst, rows);
+        }
+    }
+
+    #[inline(never)]
+    #[target_feature(enable = "avx2")]
+    fn strict256_rows(
         x: &[f32],
         a: &[ActivationQ8],
         panels: &[Q4Panel],
@@ -442,8 +467,6 @@ mod x86 {
         let blocks = inner / 32;
         let values = x.as_chunks::<32>().0;
         let mut reordered = Vec::new();
-        // At most 16 x 3072 x 4 bytes of scratch per active worker.
-        // Larger shapes and allocation failures reuse the small kernel.
         if blocks > 96 || reordered.try_reserve_exact(values.len()).is_err() {
             for (inputs, out) in x.chunks(4 * inner).zip(dst.chunks_mut(4 * cols)) {
                 strict256(inputs, a, panels, out, inputs.len() / inner);
@@ -456,9 +479,62 @@ mod x86 {
                 reordered.push(std::array::from_fn::<_, 32, _>(|j| b[tree_index(j)]));
             }
         }
+        strict256_blocks::<false>(&reordered, panels, dst, rows, blocks, 0);
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[inline(never)]
+    fn strict256_sliced(
+        values: &[[f32; 32]],
+        panels: &[Q4Panel],
+        dst: &mut [f32],
+        rows: usize,
+        blocks: usize,
+    ) {
+        // At most 8 KiB on the worker stack. Only the last slice may
+        // contain fewer than four complete 32-input blocks.
+        const DEPTH: usize = 4;
+        let mut scratch = [[0.; 32]; 16 * DEPTH];
+        for start in (0..blocks).step_by(DEPTH) {
+            let depth = (blocks - start).min(DEPTH);
+            for k in 0..depth {
+                for r in 0..rows {
+                    let block = &values[r * blocks + start + k];
+                    scratch[k * rows + r] = std::array::from_fn(|j| block[tree_index(j)]);
+                }
+            }
+            strict256_blocks::<true>(&scratch[..depth * rows], panels, dst, rows, blocks, start);
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[inline]
+    fn strict256_blocks<const SLICED: bool>(
+        reordered: &[[f32; 32]],
+        panels: &[Q4Panel],
+        dst: &mut [f32],
+        rows: usize,
+        blocks: usize,
+        start: usize,
+    ) {
+        let cols = dst.len() / rows;
         for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+            let weights = if SLICED {
+                &weights[start..start + reordered.len() / rows]
+            } else {
+                weights
+            };
             for lane in [0, 8] {
                 let mut sums = [_mm256_setzero_ps(); 16];
+                if SLICED && start != 0 {
+                    for (r, d) in sums[..rows].iter_mut().enumerate() {
+                        // SAFETY: the preceding slice wrote all rows and
+                        // both halves of this complete 16-column panel.
+                        *d = unsafe {
+                            _mm256_loadu_ps(dst.as_ptr().add(r * cols + 16 * group + lane))
+                        };
+                    }
+                }
                 for (k, w) in weights.iter().enumerate() {
                     let mut codes = [_mm256_setzero_ps(); 32];
                     for (g, part) in w.groups.iter().enumerate() {
@@ -914,23 +990,36 @@ mod tests {
 
     #[test]
     fn strict_panels_keep_the_ordered_tree_with_cancellation_across_blocks() {
-        const BLOCKS: usize = 5;
+        check_ordered_panels(5);
+    }
+
+    #[test]
+    fn strict_panels_resume_across_depth_slices_and_all_final_block_counts() {
+        // Last contiguous reorder, then one, two, three and four
+        // blocks in the final slice. Exercise common wider FFN inputs too.
+        for blocks in [96, 97, 98, 99, 100, 128, 344] {
+            check_ordered_panels(blocks);
+        }
+    }
+
+    fn check_ordered_panels(blocks: usize) {
         let mut seed = 571u32;
         let mut next = || {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             seed
         };
-        let panels = (0..3 * BLOCKS)
+        let panels = (0..3 * blocks)
             .map(|_| Q4Panel {
                 groups: std::array::from_fn(|_| std::array::from_fn(|_| (next() >> 24) as u8)),
                 scales: std::array::from_fn(|_| next() as i32 as f32 / 1.7e10),
             })
             .collect::<Vec<_>>();
-        let input: [f32; 16 * 32 * BLOCKS] =
-            std::array::from_fn(|i| next() as i32 as f32 * [1e-10, 1e-14, 1e-6, 1e-11][i % 4]);
+        let input: Vec<_> = (0..16 * 32 * blocks)
+            .map(|i| next() as i32 as f32 * [1e-10, 1e-14, 1e-6, 1e-11][i % 4])
+            .collect();
         let mut expected = Vec::new();
-        for row in input.as_chunks::<{ 32 * BLOCKS }>().0 {
-            for weights in panels.as_chunks::<BLOCKS>().0 {
+        for row in input.chunks_exact(32 * blocks) {
+            for weights in panels.chunks_exact(blocks) {
                 for lane in 0..16 {
                     let mut sum = 0.;
                     for (x, w) in row.as_chunks::<32>().0.iter().zip(weights) {
@@ -956,9 +1045,13 @@ mod tests {
             };
             for rows in 1..=if kernel.lanes == 8 { 16 } else { 8 } {
                 let mut out = vec![f32::NAN; rows * 48];
-                kernel.apply(&input[..rows * BLOCKS * 32], &[], &panels, &mut out, rows);
+                kernel.apply(&input[..rows * blocks * 32], &[], &panels, &mut out, rows);
                 for (i, v) in out.into_iter().enumerate() {
-                    assert_eq!(v.to_bits(), expected[i], "{isa:?} {rows} {i}");
+                    assert_eq!(
+                        v.to_bits(),
+                        expected[i],
+                        "{isa:?} blocks={blocks} rows={rows} index={i}"
+                    );
                 }
             }
         }
