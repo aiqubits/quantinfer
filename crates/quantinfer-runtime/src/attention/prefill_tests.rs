@@ -370,6 +370,30 @@ fn paged_kv_preserves_prefix_on_clone_truncate_and_page_crossings() {
 }
 
 #[test]
+fn ordered_gqa_counts_complete_rows_for_memory_audit_chunks() {
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa {
+            continue;
+        }
+        let cpu = backend(isa, true);
+        for (rows, expected) in [(1, 0), (7, 0), (26, 24), (32, 32), (64, 64), (128, 128)] {
+            let mut kv = cache(rows, KvStorage::F32);
+            let q = tensor(rows, 16, 67);
+            let before = (CpuScalar::gqa_prefill_rows(), CpuScalar::gqa_wide_rows());
+            let result = run(&q, &mut kv, 0, &cpu);
+            let wide = if rows == 128 && isa == CpuIsa::Avx512 {
+                128
+            } else {
+                0
+            };
+            assert_eq!(CpuScalar::gqa_prefill_rows() - before.0, expected);
+            assert_eq!(CpuScalar::gqa_wide_rows() - before.1, wide);
+            equal_bits(&result, &run(&q, &mut kv, 0, &CpuScalar::new()));
+        }
+    }
+}
+
+#[test]
 fn ordered_avx2_batches_match_scalar_across_workspace_thresholds() {
     if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
         return;

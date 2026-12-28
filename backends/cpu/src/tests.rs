@@ -2631,40 +2631,32 @@ fn integer_dot_matches_independent_block_decode() {
                 continue;
             }
             if kind == 0 {
-                // Solve the normal equations in f64 without the encoder's
-                // residual updates. Check the sums of the effective codes
-                // independently, including the all-positive/negative rows.
-                let fit = |levels: i32| {
-                    let factors: [f32; 16] = std::array::from_fn(|i| {
-                        let peak = chunk[16 * i..][..16]
-                            .iter()
-                            .map(|v| v.abs())
-                            .fold(0., f32::max);
-                        (1..=levels)
-                            .find(|&n| peak <= scale * (127 * n) as f32 / levels as f32)
-                            .unwrap_or(levels) as f32
-                    });
-                    let mut base = scale / levels as f32;
-                    let mut codes = [0.; 256];
-                    for _ in 0..2 {
-                        let mut xy = 0.;
-                        let mut yy = 0.;
-                        for (i, &v) in chunk.iter().enumerate() {
-                            let f = factors[i / 16];
-                            codes[i] = (v / (base * f)).round().clamp(-127., 127.) * f;
-                            let q = f64::from(codes[i]);
-                            xy += f64::from(v) * q;
-                            yy += q * q;
-                        }
-                        base = (xy / yy) as f32;
+                // Enumerate the Q4_K ranges independently. Solve the normal
+                // equation in f64 with the effective signed codes, without
+                // using the encoder's residual update or its lane order.
+                let factors: [f32; 16] = std::array::from_fn(|i| {
+                    let peak = chunk[16 * i..][..16]
+                        .iter()
+                        .map(|v| v.abs())
+                        .fold(0., f32::max);
+                    (1..=16)
+                        .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
+                        .unwrap_or(16) as f32
+                });
+                let mut base = scale / 16.;
+                let mut codes = [0.; 256];
+                for _ in 0..2 {
+                    let mut xy = 0.;
+                    let mut yy = 0.;
+                    for (i, &v) in chunk.iter().enumerate() {
+                        let f = factors[i / 16];
+                        codes[i] = (v / (base * f)).round().clamp(-127., 127.) * f;
+                        let q = f64::from(codes[i]);
+                        xy += f64::from(v) * q;
+                        yy += q * q;
                     }
-                    let fits = codes.as_chunks::<16>().0.iter().all(|group| {
-                        let sum = group.iter().map(|&v| v as i32).sum::<i32>();
-                        i16::try_from(sum).is_ok()
-                    });
-                    fits.then_some((base, codes))
-                };
-                let (base, codes) = fit(32).or_else(|| fit(16)).unwrap();
+                    base = (xy / yy) as f32;
+                }
                 for (value, q) in chunk.iter_mut().zip(codes) {
                     *value = base * q;
                 }

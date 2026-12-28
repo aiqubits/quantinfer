@@ -62,8 +62,8 @@ impl AffineQ8K {
         Self::grouped::<true, 8>(isa, rows)
     }
 
-    /// Use 32 possible factors for each 16-input partial sum if all
-    /// corrections fit signed words, otherwise use the original 16.
+    /// Give each 16-input partial sum its own scale without changing the
+    /// packed format or the 16-step limit on the integer correction.
     /// Fit a common scale, round again, then refit once with those codes.
     pub fn quantize_halves(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
         Self::grouped::<true, 16>(isa, rows)
@@ -157,7 +157,7 @@ impl AffineQ8K {
                     base = Self::refit_scale(base, num, den);
                 }
             }
-            (bytes, base)
+            Self::pack_grouped(bytes, base, factors)
         })
     }
 
@@ -178,7 +178,7 @@ impl AffineQ8K {
             {
                 *dst = crate::activation::encode_avx2(src, base * f32::from(factors[2 * i]));
             }
-            (bytes, base)
+            Self::pack_grouped(bytes, base, factors)
         })
     }
 
@@ -187,14 +187,13 @@ impl AffineQ8K {
     // Eight independent lanes give the same summation order on every ISA.
     #[inline(always)]
     fn refit_scale(base: f32, numerator: [f32; 8], denominator: [i32; 8]) -> f32 {
-        // A lane has 32 products and fits i32. The sum of eight
-        // lanes can reach 4,228,120,576, so widen before reducing.
-        let norm = denominator.into_iter().map(i64::from).sum::<i64>();
+        // Even the full reduction is bounded by 256 * (16 * 127)^2 < 2^31.
+        let norm = denominator.into_iter().sum::<i32>();
         if norm == 0 {
             return base;
         }
         let fitted = base + numerator.into_iter().sum::<f32>() / norm as f32;
-        if fitted >= f32::MIN_POSITIVE && (fitted * 32.).is_finite() {
+        if fitted >= f32::MIN_POSITIVE && (fitted * 16.).is_finite() {
             fitted
         } else {
             base
@@ -219,7 +218,7 @@ impl AffineQ8K {
     #[inline(always)]
     fn encode<const FINE: bool, const COUNT: usize>(
         rows: &[[f32; 256]],
-        pack: impl Fn(&[f32; 256], f32, [i16; 16]) -> ([i8; 256], f32),
+        pack: impl Fn(&[f32; 256], f32, [i16; 16]) -> Self,
     ) -> Option<Vec<Self>> {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -229,19 +228,6 @@ impl AffineQ8K {
                 let (bytes, scale) = crate::activation::quantize(row)?;
                 out.push(Self::pack(bytes, scale));
                 continue;
-            }
-            // Q4_K has one scale per 16-value sum. Try a finer grid
-            // only when all corrected offsets fit the existing signed
-            // words. Otherwise encode this block on the original grid.
-            if COUNT == 16 && base >= 2. * f32::MIN_POSITIVE {
-                let grid = std::array::from_fn(|i| {
-                    ((f32::from_bits(peaks[i]) / peak) * 32.).ceil().max(1.) as i16
-                });
-                let (bytes, fitted) = pack(row, base * 0.5, grid);
-                if let Some(block) = Self::try_pack_halves(bytes, fitted, grid) {
-                    out.push(block);
-                    continue;
-                }
             }
             let grid = peaks.map(|bits| {
                 let max = f32::from_bits(bits);
@@ -261,23 +247,11 @@ impl AffineQ8K {
             // One factor per 16 signed values. A 32-value group repeats
             // its factor for the two independently corrected half sums.
             let factors: [i16; 16] = std::array::from_fn(|i| grid[i / (16 / COUNT)]);
-            let (bytes, fitted) = pack(row, base, factors);
-            out.push(Self::pack_grouped(bytes, fitted, factors));
+            out.push(pack(row, base, factors));
         }
         Some(out)
     }
 
-    #[inline(always)]
-    fn try_pack_halves(bytes: [i8; 256], base: f32, factors: [i16; 16]) -> Option<Self> {
-        let mut block = Self::pack(bytes, base);
-        for (sum, factor) in block.sums.iter_mut().zip(factors) {
-            *sum = sum.checked_mul(factor)?;
-        }
-        block.factors = factors;
-        Some(block)
-    }
-
-    // The coarser grids cannot exceed 16 * 127 * 16 = 32512.
     fn pack_grouped(bytes: [i8; 256], base: f32, factors: [i16; 16]) -> Self {
         let mut block = Self::pack(bytes, base);
         for (s, f) in block.sums.iter_mut().zip(factors) {
@@ -511,7 +485,7 @@ mod x86 {
     }
 
     // Affine codes and scales are at most 31 and 63. With a maximum
-    // local factor of 32 the scaled sum is at most 256*31*127*63*32,
+    // local factor of 16 the scaled sum is at most 256*31*127*63*16,
     // which fits i32. Uniform Q6 has no local factors.
     #[target_feature(enable = "avx2")]
     fn local_scales<const N: usize>(a: &ActivationQ8K<N>, scales: __m256i) -> __m256i {
@@ -1085,12 +1059,12 @@ mod activation_tests {
                 && std::arch::is_x86_feature_detected!("avx512vnni")
         );
         let mut seed = 913u32;
-        for case in 0..102 {
+        for case in 0..100 {
             let mut byte = || {
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 match case {
                     0 => 0,
-                    1 | 2 | 100 | 101 => 255,
+                    1 | 2 => 255,
                     _ => (seed >> 24) as u8,
                 }
             };
@@ -1119,15 +1093,7 @@ mod activation_tests {
             };
             let x: [_; 4] = std::array::from_fn(|r| {
                 let mut x = AffineQ8K::pack(
-                    std::array::from_fn(|i| match r {
-                        _ if case >= 100 => {
-                            let v = if i % 16 < 8 { 127 } else { 1 };
-                            if r % 2 == 0 {
-                                -v
-                            } else {
-                                v - 1
-                            }
-                        }
+                    std::array::from_fn(|_| match r {
                         0 => 127,
                         1 => -127,
                         2 => 0,
@@ -1139,8 +1105,6 @@ mod activation_tests {
                     let f = match case {
                         0 => 1,
                         1 => 16,
-                        100 => 32,
-                        101 => 32 - (i as i16 % 2),
                         2 => {
                             if i % 2 == 0 {
                                 16
@@ -1270,9 +1234,7 @@ mod activation_tests {
         let mut after = 0.;
         for (row, block) in rows.iter().zip(&portable) {
             let peak = row.iter().map(|v| v.abs()).fold(0f32, f32::max);
-            let levels = *block.factors.iter().max().unwrap();
-            assert!(matches!(levels, 16 | 32));
-            let base = peak / 127. / f32::from(levels);
+            let base = peak / 127. / 16.;
             let mut xy = 0.;
             let mut yy = 0.;
             for (i, &v) in row.iter().enumerate() {
@@ -1305,44 +1267,6 @@ mod activation_tests {
     }
 
     #[test]
-    fn half_grids_widen_the_norm_and_retry_overflowing_corrections() {
-        // A balanced row has zero corrections but a squared norm above i32::MAX.
-        let balanced = std::array::from_fn(|i| if i % 2 == 0 { 127. } else { -127. });
-        let mut edge = balanced;
-        edge[240..248].fill(127.);
-        edge[248..].fill(1.);
-        // The last sum of 1024, multiplied by 32, fits only when negative.
-        let mut below = edge;
-        below[255] = 0.;
-        let mut past = edge;
-        past[255] = 2.;
-        let rows = [balanced, below, edge, edge.map(|x| -x), past.map(|x| -x)];
-        for isa in [SimdIsa::Neon, SimdIsa::Avx2, SimdIsa::Avx512] {
-            let blocks = AffineQ8K::quantize_halves(isa, &rows).unwrap();
-            for (i, &(factor, last)) in [
-                (32, 0),
-                (32, 32736),
-                (16, 16384),
-                (32, i16::MIN),
-                (16, -16400),
-            ]
-            .iter()
-            .enumerate()
-            {
-                let b = &blocks[i];
-                assert_eq!(b.factors, [factor; 16]);
-                assert_eq!(b.sums[..15], [0; 15]);
-                assert_eq!(b.sums[15], last);
-                assert_eq!(b.scale, 1. / f32::from(factor));
-                assert_eq!(b.bytes, rows[i].map(|x| x as i8));
-            }
-        }
-        let lane = 32 * (32_i32 * 127).pow(2);
-        let correction = AffineQ8K::refit_scale(1., [lane as f32; 8], [lane; 8]);
-        assert_eq!(correction, 2.);
-    }
-
-    #[test]
     fn half_grids_use_independent_factors_and_signed_corrections() {
         // Exact binary steps expose swapped halves and ties of either sign.
         let input: [f32; 256] = std::array::from_fn(|i| {
@@ -1372,9 +1296,9 @@ mod activation_tests {
             let x = &blocks[0];
             // Each group contributes -22 to the residual dot product and
             // 32424 to the squared code norm, both times factor squared.
-            assert_eq!(x.scale, (1. - 22. / 32424.) * 0.5);
+            assert_eq!(x.scale, 1. - 22. / 32424.);
             for (i, codes) in x.bytes.as_chunks::<16>().0.iter().enumerate() {
-                let factor = 2 * (i as i16 + 1);
+                let factor = i as i16 + 1;
                 assert_eq!(x.factors[i], factor);
                 assert_eq!(
                     codes,

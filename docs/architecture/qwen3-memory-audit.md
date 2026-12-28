@@ -5,12 +5,21 @@ Rust 请求的存活字节及高水位。unsafe 仅用于此测试的 GlobalAllo
 Kernel、Runtime 和生产二进制的 allocator 不变。计数包含 Tensor/Vec/Arc 等
 经过 Rust allocator 的临时分配，不仅是缓存 API 暴露的保留容量。
 
-首次模型测量前冻结 `tests/fixtures/qwen3-memory/protocol.json`：固定 F32 native
-SINGLE-none 的文件摘要、F32 KV、x86_64 Linux、单线程，英文 26-token 的完整/7-token
-分块，以及 2048-token/32-token 分块。加载模型、参考数据和创建空 cache 在窗口外；
+`tests/fixtures/qwen3-memory/protocol.json` 固定了 F32 native SINGLE-none
+的文件摘要、F32 KV、x86_64 Linux 和单线程。26 token 英文输入按 26、7、1
+分块，2048 token 输入按 32、64、128 分块。加载模型、参考数据和创建空 cache 在窗口外，
 prefill、teacher-forced decode 和释放最后 logits 在窗口内。每个 workload 再清空
 cache 重复一次，基线加回已保留的 KV/attention 容量，避免复用缓存使结果虚降。
-两次均核对独立参考 logits、greedy token 和完整 KV 状态。
+两次均核对独立参考 logits、greedy token 和完整 KV 状态。报告中每层的键、值
+各有一份 SHA-256 摘要，覆盖实际序列中的所有 F32 小端字节。长输入的两个
+新分块还必须逐层匹配同一进程的 32 行结果。哈希计算在测量窗口外执行。
+
+在 AVX2 和 AVX‑512 上，`ordered_gqa_rows` 仅统计提示词中有序 SIMD 内核
+完成的行数，`wide_gqa_rows` 是其中由 AVX‑512 宽内核完成的部分。三组长输入
+均需完成 2048 × 28 行。AVX‑512 的 128 行分块还必须全部命中宽内核。
+单块 26 token 每层有 24 行命中，其余两种短分块不命中预填充分块内核。
+手动执行 `qwen3-memory.yml` 时可指定 `avx2_only=true` 验证窄内核。
+此时缺少 AVX2 会直接失败。默认仍按主机能力选择指令集。
 
 实际请求峰值须小于非权重 generation MemoryPlan 加固定 64 KiB 元数据余量；
 结束时存活分配与 KV/工作区容量计数的差值也不得超过该余量。失败结果保留在

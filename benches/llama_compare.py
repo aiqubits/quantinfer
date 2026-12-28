@@ -270,6 +270,24 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError(f'unexpected Q4 projections in {phase}')
 
 
+def verify_tied_head(metrics, decoded):
+    # This benchmark pins Qwen3-0.6B. Its shared F32 embedding is exactly
+    # representable by BF16 panels, including for quantized projections.
+    # matmul_dispatch describes the logical fallback, not actual head calls.
+    cpu = metrics['cpu_execution']
+    isa = cpu.get('effective_isa')
+    elements = 151936 * 1024
+    if (isa not in ('Avx2', 'Avx512') or metrics.get('shared_lm_head_bytes') != elements * 4
+            or cpu.get('tied_bf16_bytes') != elements * 2
+            or any(k.startswith('independent_bf16_') for k in cpu)):
+        raise ValueError('expected a shared Qwen3 BF16 vocabulary panel')
+    for phase, calls in [('prefill', 1), ('decode', decoded)]:
+        hit = cpu.get('tied_bf16_' + phase)
+        if (hit != dict(isa=isa, kernel='tied_bf16_128', calls=calls)
+                or type(hit['calls']) is not int):
+            raise ValueError(f'incomplete Qwen3 BF16 head dispatch in {phase}: {hit}')
+
+
 def verify_attention(cpu, prompt_length, decoded, threads, *, online):
     # The CLI uses 128-row chunks and F32 KV for every comparison. In
     # particular a short prompt still uses AVX2 on an AVX-512 host.
@@ -314,6 +332,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             report = json.loads(dest.with_suffix('.json').read_text())
             row = report['metrics']
             row['tokens'] = generated_tokens(result.stdout)
+            verify_tied_head(row, count)
             verify_attention(row['cpu_execution'], len(prompt), count, threads, online=args.online_attention)
             verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
                             len(prompt), count, online=args.online_attention, require_amx=args.require_amx,

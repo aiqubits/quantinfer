@@ -8,7 +8,7 @@ use quantinfer::{
     format::{sha256_hex, sha256_reader, GgmlType},
     runtime::{select_token, DecoderModel, GenerationConfig, MemoryPlan},
 };
-use quantinfer_backend_cpu::{CpuRuntimeConfig, CpuScalar};
+use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
 use serde_json::{json, Value};
 use std::{env, fs, path::Path};
 
@@ -62,7 +62,13 @@ fn qwen3_requested_heap_fits_generation_plan() {
         .all(|t| !reader.matrix_uses_output_rows(&t.name).unwrap()));
     let spec = CpuModel::spec_from_gguf(&reader, None).unwrap();
     assert_eq!(spec.architecture, "qwen3");
-    let config = CpuRuntimeConfig::default();
+    let avx2_only = env::var("QUANTINFER_QWEN3_AVX2_ONLY").as_deref() == Ok("true");
+    let mut config = CpuRuntimeConfig::default();
+    if avx2_only {
+        config.isa = CpuIsa::Avx2;
+        assert_eq!(config.isa.effective(), CpuIsa::Avx2, "AVX2 unavailable");
+    }
+    let isa = config.isa.effective();
     assert_eq!(config.threads, 1);
     assert!(config.workspace_reuse);
     let model = CpuModel::with_backend(CpuScalar::with_config(config), &reader, None).unwrap();
@@ -70,6 +76,7 @@ fn qwen3_requested_heap_fits_generation_plan() {
     let allowance = protocol["metadata_allowance_bytes"].as_u64().unwrap() as usize;
     let mut records = Vec::new();
     let mut failures = Vec::new();
+    let mut long_state = None;
     for workload in protocol["cases"].as_array().unwrap() {
         let case = reference["cases"]
             .as_array()
@@ -100,8 +107,13 @@ fn qwen3_requested_heap_fits_generation_plan() {
             cache.clear();
             let retained_before = cache.allocated_bytes() + cache.workspace_allocated_bytes();
             let mut maximum = 0.0_f64;
+            let before = (CpuScalar::gqa_prefill_rows(), CpuScalar::gqa_wide_rows());
             let baseline = heap::begin();
             let mut logits = model.prefill_last(&prompt, &mut cache, chunk).unwrap();
+            // Count only the prompt. The reference may also supply multi-token
+            // continuations that exercise a different kernel.
+            let ordered = CpuScalar::gqa_prefill_rows().wrapping_sub(before.0);
+            let wide = CpuScalar::gqa_wide_rows().wrapping_sub(before.1);
             for (i, step) in steps.iter().enumerate() {
                 if i > 0 {
                     logits = model.forward_last(&inputs[i - 1], &mut cache).unwrap();
@@ -138,7 +150,38 @@ fn qwen3_requested_heap_fits_generation_plan() {
             if let Some(first) = &first_state {
                 assert_eq!(&state, first);
             } else {
+                if workload["name"] == "long_prefill" {
+                    if let Some(expected) = &long_state {
+                        if expected != &state {
+                            failures.push(format!(
+                                "KV state differs across chunk sizes for {workload}"
+                            ));
+                        }
+                    } else {
+                        assert_eq!(chunk, 32);
+                        long_state = Some(state.clone());
+                    }
+                }
                 first_state = Some(state);
+            }
+            if matches!(isa, CpuIsa::Avx2 | CpuIsa::Avx512) {
+                // The 26-token single chunk has a two-row scalar suffix.
+                // Tiny chunks borrow output space only beyond 256 tokens.
+                let expected = match chunk {
+                    1 | 7 => 0,
+                    26 => 24,
+                    32 | 64 | 128 => prompt.len(),
+                    _ => panic!("unregistered GQA audit chunk {chunk}"),
+                } as u64
+                    * spec.layers.len() as u64;
+                let expected_wide = if isa == CpuIsa::Avx512 && chunk == 128 {
+                    expected
+                } else {
+                    0
+                };
+                if (ordered, wide) != (expected, expected_wide) {
+                    failures.push(format!("{workload} repeat{repetition}: ordered/wide rows {ordered}/{wide}, expected {expected}/{expected_wide}"));
+                }
             }
             if peak > planned + allowance {
                 failures.push(format!(
@@ -157,6 +200,7 @@ fn qwen3_requested_heap_fits_generation_plan() {
             }
             println!("qwen3_heap_audited case={} chunk={chunk} repetition={repetition} peak={peak} plan={planned} retained={retained}", workload["name"]);
             records.push(json!({"workload":workload,"repetition":repetition,
+                "ordered_gqa_rows":ordered,"wide_gqa_rows":wide,"layer_kv_sha256":first_state,
                 "context_tokens":context,"plan":plan,"non_weight_plan_bytes":planned,
                 "peak_requested_bytes":peak,"retained_requested_bytes":retained,
                 "kv_allocated_bytes":cache.allocated_bytes(),"workspace_allocated_bytes":cache.workspace_allocated_bytes(),
@@ -170,7 +214,7 @@ fn qwen3_requested_heap_fits_generation_plan() {
         "test_source_sha256":sha256_hex(include_bytes!("qwen3_memory_audit.rs")),
         "allocator_source_sha256":sha256_hex(include_bytes!("support/heap.rs")),
         "source_revision":pinned["source_revision"],"requested_isa":format!("{:?}",config.isa),
-        "effective_isa":format!("{:?}",config.isa.effective()),"effective_threads":config.threads,
+        "avx2_only":avx2_only,"effective_isa":format!("{isa:?}"),"effective_threads":config.threads,
         "records":records,"failures":failures});
     fs::write(report_path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
     assert!(failures.is_empty(), "{failures:?}");

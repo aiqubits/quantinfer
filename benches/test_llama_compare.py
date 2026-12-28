@@ -7,6 +7,26 @@ from llama_compare import LLAMA, METRICS, summarize
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_tied_head_checks_physical_storage_and_every_phase(self):
+        from llama_compare import verify_tied_head
+        for isa in ('Avx2', 'Avx512'):
+            for count in (8, 128):
+                head = dict(isa=isa, kernel='tied_bf16_128', calls=1)
+                cpu = dict(effective_isa=isa, tied_bf16_bytes=311164928,
+                           tied_bf16_prefill=head, tied_bf16_decode=dict(head, calls=count))
+                row = dict(cpu_execution=cpu, shared_lm_head_bytes=622329856)
+                verify_tied_head(row, count)
+                with self.assertRaises(ValueError):
+                    verify_tied_head(dict(row, shared_lm_head_bytes=0), count)
+                for change in [dict(effective_isa='Scalar'), dict(tied_bf16_bytes=0),
+                               dict(tied_bf16_prefill=None), dict(independent_bf16_decode=head),
+                               dict(tied_bf16_prefill=dict(head, calls=True)),
+                               dict(tied_bf16_prefill=dict(head, isa='Scalar')),
+                               dict(tied_bf16_decode=dict(head, calls=count - 1)),
+                               dict(tied_bf16_decode=dict(head, calls=count, kernel='f32_output_dot'))]:
+                    with self.assertRaises(ValueError):
+                        verify_tied_head(dict(row, cpu_execution={**cpu, **change}), count)
+
     def test_ordered_attention_counts_short_avx2_tiles_and_wide_chunks(self):
         from llama_compare import verify_attention
         decode = dict(kernel='gqa_1x2', isa='Avx512', calls=224, query_rows=224)

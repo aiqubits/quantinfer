@@ -2,6 +2,11 @@ name: Qwen3 Memory Plan Audit
 
 on:
   workflow_dispatch:
+    inputs:
+      avx2_only:
+        description: Require AVX2 dispatch even on an AVX-512 host
+        type: boolean
+        default: false
   schedule:
     - cron: '30 8 * * 5'
   pull_request:
@@ -67,6 +72,7 @@ jobs:
       - name: Audit fresh and reused heap, memory plans and independent numerical state
         shell: bash
         env:
+          QUANTINFER_QWEN3_AVX2_ONLY: ${{ inputs.avx2_only || false }}
           QUANTINFER_QWEN3_SEQUENCE_MODEL: ${{ github.workspace }}/qwen3-sequence-f32.qif
           QUANTINFER_QWEN3_SEQUENCE_REFERENCE: ${{ github.workspace }}/sequence-reference.json
           QUANTINFER_QWEN3_MEMORY_REPORT: ${{ github.workspace }}/memory-quality.json
