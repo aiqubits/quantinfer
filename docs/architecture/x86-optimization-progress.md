@@ -11,7 +11,7 @@
 | P0 默认严格 Q4_0 | [4dfe91f 同机 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52299675289) 相对 9d102ac 双线程 2048 首字降低 15.17%，增量通过。[97f0fbd 限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52380994915) 七组及 [13bf08b 同型主机](https://github.com/aiqubits/quantinfer/actions/runs/52384216338) 六组全请求通过，均为 Xeon 6975P-C | [6884ff0 限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52303871617) 首字耗时比 1.269～1.572，仍超过 1.10，六组解码达标。[b298007 严格 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52305129937) 首字比 1.259～1.558。[cc19610](https://github.com/aiqubits/quantinfer/actions/runs/52310205092) 首字比 1.393～2.477。两次六组解码均达标。[5d9d136 两端限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52333204885) 的 26 两组全请求通过，256 和 2048 首字仍超限。[b9b23d1](https://github.com/aiqubits/quantinfer/actions/runs/52345006585) 在 EPYC 9V74 上六组首字和 26 单线程解码超限。[9978f75 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52357963939) 逐次复核解码通过，首字比 1.386～2.482。[同版 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52357957302) 首字比 1.373～1.581，短输入解码和稳定性仍有不足。[7279519 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52361778245) 六组解码和稳定性通过，首字比 1.444～1.703。[c1b52c8 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52365944132) 解码达标，首字比 1.265～1.541。[7641f80 末层取行](https://github.com/aiqubits/quantinfer/actions/runs/52370374364) AVX‑512 首字比 1.241～1.504，六组解码通过。[同版 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52370368348) 首字比 1.323～1.541，26 单线程解码仅 0.941。[23a2b39 Xeon 6975P-C](https://github.com/aiqubits/quantinfer/actions/runs/52373818451) 七组解码通过，首字比 1.356～2.432。[97f0fbd Xeon 8573C](https://github.com/aiqubits/quantinfer/actions/runs/52381001340) 七组解码速度达标，首字比 1.290～2.328，256 双线程不稳定 |
 | P0 显式量化和在线注意力 | 校准 Q4_0 的 VNNI 和 [限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52264917964) 各有八组整机通过记录。[3bf3a53 的 Q4_K](https://github.com/aiqubits/quantinfer/actions/runs/52266263478) 在线组合通过扩展质量和整机六组 | 32 档 Q4_K 两组扩展质量失败，恢复 16 档后在线组合扩展质量和两端 AVX2 六组对标通过。[双网格有序组合](https://github.com/aiqubits/quantinfer/actions/runs/52331230322) 归一化 PIQA 达到 182/256，复核通过。严格 K 系列及部分 VNNI 预填充仍落后 |
 | P1 浮点与 KV | [2a7d7ee F32 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52274723753) 解码通过。F16 和 Q8_0 KV 有独立数值、任务和内存记录。[c398c3d 限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52385690885) 的严格 F32 在 EPYC 9V45 六组全请求通过 | [同版 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52385697133) 26 单线程计时不稳。[5d9d136 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52336804154) 和 [caf32fd AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52337641466) 的 F32 FMA 与在线注意力均通过六组全请求，严格 AVX‑512 的六组首字仍超限。紧凑浮点在不同主机上结果不一致。短输入分块的内存、F16 与 Q8_0 KV 专项已通过。长输入两种指令集的 32、64、128 行均通过 F32 内存与数值专项，首字性能仍待改进 |
-| P2 服务和硬件 | [单核 AVX2 校准在线组合](https://github.com/aiqubits/quantinfer/actions/runs/52350646844)、[2048 输入在线服务](https://github.com/aiqubits/quantinfer/actions/runs/52365957442)、单节点分页服务及 [c573c99 原生 AMX](https://github.com/aiqubits/quantinfer/actions/runs/52250045525) 有通过记录 | [7641f80 严格单核服务](https://github.com/aiqubits/quantinfer/actions/runs/52370380418) 四组首字和吞吐均超限。双服务核需要独立压测核和稳定的 CPU 时间。多 NUMA 仍缺真实跨节点吞吐、带宽和尾延迟 |
+| P2 服务和硬件 | [单核 AVX2 校准在线组合](https://github.com/aiqubits/quantinfer/actions/runs/52350646844)、[2048 输入在线服务](https://github.com/aiqubits/quantinfer/actions/runs/52365957442)、单节点分页服务及 [c573c99 原生 AMX](https://github.com/aiqubits/quantinfer/actions/runs/52250045525) 有通过记录 | [a84cffa 严格单核服务](https://github.com/aiqubits/quantinfer/actions/runs/52397847332) 四组首字均超限，256 token 一、四路吞吐未达标。双服务核需要独立压测核和稳定的 CPU 时间。多 NUMA 仍缺真实跨节点吞吐、带宽和尾延迟 |
 | 全量回归 | 各小节保留当时的原始数据与限定条件 | 待关键失败项关闭后，在同一版源码核对质量、内存、单请求与服务回归 |
 
 ## 发布构建的本地验证
@@ -2577,6 +2577,27 @@ Xeon 8370C 的四种 K×N 为 1024×1024、1024×3072、2048×1024、3072×1024�
 - [b28a8d3 严格与整数配对复验](https://github.com/aiqubits/quantinfer/actions/runs/52396460419)，产物 18093390782、18090359977、18093062313、18091314436。单线程 AVX‑512，Q4_K、Q5_K、Q6_K 三个控制组各 542603 投影行，136+1 探针各有 26656/25981 行、一次选中查询和 114 份状态摘要。四对各复算 1024 个预测、32 道 PIQA。按上述顺序再加 Q8_0，严格/整数困惑度分别为 62.63250/62.68393、58.54936/58.54662、52.57170/53.27587、52.19213/51.99772。各对原始与归一化正确题数均一致，分别为 24/23、23/22、22/22、22/22。全部通过。
 - [37d8ed3 Q8_0 KV](https://github.com/aiqubits/quantinfer/actions/runs/52394872107)，产物 18092751665，EPYC 7763。四组完整和分块状态、九份进程报告与 token 原始日志复验通过。相对 F32 的首字耗时比 0.958、解码速度比 1.213、峰值 RSS 比 0.839。
 - 本次四包 Rust 单测 241 通过、44 忽略，集成 24 通过，格式及五包 Clippy 通过。增加 F32、F16 与 Q8_0 的 255、256、257 位置覆盖，并验证跨边界的 Q8_0 分块。
+
+### Qwen3 严格合批在末层每个请求只计算一个查询
+
+- 对 cbafe21，限连续 F32 KV、16/8/128、最多两线程、末层七个投影均使用相同类型的严格面板，且批中至少一个请求有多行。保留全部 K/V，在请求各自的最终绝对位置取 Q 及对应的 RoPE 行。每次注意力调用只借用对应请求的缓存和输出行。纯解码批次、校准观测、适配器、动态量化、分页或含紧凑 KV 的混合批次保留原路径。
+- 单层非零 GGUF，严格 F32、Q4_0、Q4_K、Q5_K、Q6_K 分别在 AVX2、AVX‑512 一、二线程下对照全量前向。三个前缀长度为 2、5、0 的请求合批输入 1、9、19 行，末层执行三次单行查询。再续写一个 token。两次 logits 和缓存均逐位相同。Q4_0 另覆盖中间请求为 F16，保留所有预填充行。
+- 本地真实校准 Q4_0，模型 5ab343f758ea，双线程，前缀 1、3、5、7 后分别输入 1、9、19、26 个 token，随后两步贪心解码。两种指令集各核对改动前后 12 份全词表、12 个贪心 token 和 336 对逐层 K/V，四份序列化记录 SHA‑256 均为 `ec6c623dbef0428eb66cc715c526446b73bcf898cfdab68c951d34ca7ada90ad`。首次前向单行查询从 28 变为 31，完整块行数从 1120 降至 1080，后续两步仍各 112 次单行查询。单次进程含载入，不用于性能判断。
+- 单层合成 F32 和 Q4_0，隐藏宽度 128。两种指令集、四种缓存组合和六种请求形状共 96 项，所有 logits 和缓存摘要相同。AVX2 四路各 26 行，F32 累计申请从 7892976 降至 6219904 字节，Q4_0 从 4515472 降至 2789632 字节。Q4_0 两路共三行、四路共五行各多一次申请，但总申请字节减少。这里统计申请量，不等同于峰值。
+- [a84cffa 堆审计](https://github.com/aiqubits/quantinfer/actions/runs/52397828427)，产物 18093171863，AVX‑512 单线程 F32，12 组通过。峰值请求堆上限实测 477561056 字节，最小预算余量 2439148，独立 logits 最大误差 8.488×10⁻⁵。[校准 Q4_0 严格和 AVX2 整数在线配对](https://github.com/aiqubits/quantinfer/actions/runs/52397841183) 产物 18092928498，各命中 20384 次相应投影，在线 68320 行。1024 个预测困惑度 59.64171/60.21015，两组 PIQA 原始与归一化都是 23/22，质量通过。
+- [a84cffa 严格服务](https://github.com/aiqubits/quantinfer/actions/runs/52397847332)，产物 18092449981，Xeon 6975P-C。26 一、四路和 256 一、四路的吞吐比 1.109、0.969、0.728、0.763，首字 p95 比 1.352、1.312、1.653、1.352，后续 token p95 比 0.731、0.951、0.689、1.424。均未通过，与 EPYC 的记录不可直接计算相对改进。
+- [a84cffa 的 x86 SIMD 检查](https://github.com/aiqubits/quantinfer/actions/runs/52397823316/job/162078532987) 通过，日志注明 AMX 不可用，仅验证了布局及安全回退。常规 CI 工作流整体因后续推送取消。
+- Xeon 8370C 单线程，分别从 cbafe21 和本次源码以相同选项单独编译运行时，在同一进程内交错执行上述单层模型的完整批前向，不含建模和前缀。核 0、1、2 各预热后 19 对，核对逐位输出。下表按 57 对线程 CPU 时间比取中位数。四路五行的 F32 反向遍历核心，每核追加 101 对，303 对中位数 AVX2 为 0.9099，AVX‑512 为 0.8953，首次小幅变慢未复现。单层受益不能外推至 28 层服务。
+
+| 请求各自输入的行数 | F32 AVX2 | F32 AVX‑512 | Q4_0 AVX2 | Q4_0 AVX‑512 |
+| --- | ---: | ---: | ---: | ---: |
+| 1、2 | 0.9123 | 0.8970 | 0.8635 | 0.8136 |
+| 1、1、1、2 | 0.8974 | 1.0195 | 0.7849 | 0.7881 |
+| 1、7、2、11 | 0.7203 | 0.7137 | 0.4923 | 0.4619 |
+| 1、9、19、26 | 0.5618 | 0.5416 | 0.4369 | 0.3745 |
+| 26、26、26、26 | 0.5994 | 0.5403 | 0.4297 | 0.3431 |
+
+- 六包 Rust 单测 260 通过、44 忽略，集成 24、服务 7 通过，质量辅助 6 通过、1 忽略。Python 基准 142、一致性 37 通过，格式、Clippy、无 SIMD 编译和工作流静态检查通过。
 
 ## 分阶段进度
 

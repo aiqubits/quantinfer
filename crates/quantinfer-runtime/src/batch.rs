@@ -332,7 +332,16 @@ pub(crate) fn last_hidden_rows(hidden: &Tensor, batch: &[DecodeBatchItem<'_>]) -
             "batched hidden rows are missing".to_owned(),
         ));
     }
-    let values = hidden.as_f32()?;
+    let output = last_batch_rows(hidden.as_f32()?, width, batch)?;
+    Ok(Tensor::from_f32(vec![batch.len(), width], output)?)
+}
+
+/// Gather one row per request from a concatenated hidden state or RoPE table.
+pub(crate) fn last_batch_rows(
+    values: &[f32],
+    width: usize,
+    batch: &[DecodeBatchItem<'_>],
+) -> Result<Vec<f32>> {
     let output_capacity = batch.len().checked_mul(width).ok_or_else(|| {
         RuntimeError::InvalidInput("batched logits size overflows usize".to_owned())
     })?;
@@ -353,7 +362,7 @@ pub(crate) fn last_hidden_rows(hidden: &Tensor, batch: &[DecodeBatchItem<'_>]) -
             RuntimeError::InvalidInput("batched hidden rows are missing".to_owned())
         })?);
     }
-    Ok(Tensor::from_f32(vec![batch.len(), width], output)?)
+    Ok(output)
 }
 
 #[cfg(test)]

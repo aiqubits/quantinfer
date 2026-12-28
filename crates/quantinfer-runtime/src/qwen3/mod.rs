@@ -2,7 +2,7 @@ use quantinfer_core::{DType, Shape, Tensor};
 use quantinfer_kernel::KernelBackend;
 use quantinfer_model::{Qwen3Config, TensorRole};
 
-use crate::batch::{last_hidden_rows, DenseAttention, DenseBatchLimits};
+use crate::batch::{last_batch_rows, last_hidden_rows, DenseAttention, DenseBatchLimits};
 use crate::calibration::{ProjectionObserver, ProjectionTrace};
 use crate::linear::{add, LinearWeight};
 use crate::operators::timed;
@@ -169,7 +169,7 @@ impl Qwen3LayerWeights {
         hidden: &Tensor,
         tables: &(Vec<f32>, Vec<f32>),
         layer: usize,
-        cache: &mut KvCache,
+        batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
         let input = timed("input_rms", || {
             backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)
@@ -191,12 +191,38 @@ impl Qwen3LayerWeights {
         let key = timed("k_norm_rope", || {
             backend.rms_norm_rope(key, &self.k_norm, config.rms_norm_eps, &tables.0, &tables.1)
         })?;
-        timed("kv_append", || cache.append(layer, &key, &value))?;
+        timed("kv_append", || {
+            if let [request] = batch {
+                return request.cache.append(layer, &key, &value);
+            }
+            let heads = config.num_key_value_heads;
+            let dim = config.effective_head_dim();
+            if key.shape() != value.shape() {
+                return Err(RuntimeError::InvalidInput(
+                    "invalid batched key shape after RoPE".into(),
+                ));
+            }
+            let (keys, values) = (key.as_f32()?, value.as_f32()?);
+            let mut offset = 0;
+            for request in batch {
+                let count = request.tokens.len();
+                // DenseBatchLimits validated the concatenated row count.
+                let end = offset + count * heads * dim;
+                request.cache.append_rows(
+                    layer,
+                    [count, heads, dim],
+                    &keys[offset..end],
+                    &values[offset..end],
+                )?;
+                offset = end;
+            }
+            Ok(())
+        })?;
         Ok(input)
     }
 
-    // All K/V positions must remain visible. Only the last prompt query
-    // contributes to the requested logits, at the absolute end of this cache.
+    // K/V includes the entire prompt. Only each request's final query
+    // contributes to its logits, at the absolute end of its own cache.
     fn attend_last(
         &self,
         backend: &impl KernelBackend,
@@ -204,36 +230,55 @@ impl Qwen3LayerWeights {
         normalized: &Tensor,
         tables: &(Vec<f32>, Vec<f32>),
         layer: usize,
-        request: &mut DecodeBatchItem<'_>,
+        batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
         let dim = config.effective_head_dim();
-        let row = last_hidden_rows(normalized, std::slice::from_ref(request))?;
-        let q = timed("q_proj", || self.q_proj.matmul(backend, &row))?
-            .into_shape(Shape::from(vec![1, config.num_attention_heads, dim]))?;
-        let offset = tables.0.len() - dim / 2;
+        let rows = last_hidden_rows(normalized, batch)?;
+        let q = timed("q_proj", || self.q_proj.matmul(backend, &rows))?.into_shape(Shape::from(
+            vec![batch.len(), config.num_attention_heads, dim],
+        ))?;
+        let selected;
+        let (cos, sin) = if batch.len() == 1 {
+            let offset = tables.0.len() - dim / 2;
+            (&tables.0[offset..], &tables.1[offset..])
+        } else {
+            selected = (
+                last_batch_rows(&tables.0, dim / 2, batch)?,
+                last_batch_rows(&tables.1, dim / 2, batch)?,
+            );
+            (selected.0.as_slice(), selected.1.as_slice())
+        };
         let q = timed("q_norm_rope", || {
-            backend.rms_norm_rope(
-                q,
-                &self.q_norm,
-                config.rms_norm_eps,
-                &tables.0[offset..],
-                &tables.1[offset..],
-            )
+            backend.rms_norm_rope(q, &self.q_norm, config.rms_norm_eps, cos, sin)
         })?;
-        let position = request.cache.sequence_length(layer)? - 1;
-        Ok(timed("gqa", || {
-            crate::attention::gqa_attention(
-                &q,
-                request.cache,
-                layer,
-                config.num_attention_heads,
-                config.num_key_value_heads,
-                dim,
-                position,
-                backend,
-            )
-        })?
-        .into_shape(Shape::from(vec![1, config.query_projection_size()]))?)
+        if q.shape().dims() != [batch.len(), config.num_attention_heads, dim] {
+            return Err(RuntimeError::InvalidInput(
+                "invalid selected query shape after RoPE".into(),
+            ));
+        }
+        let width = config.query_projection_size();
+        let queries = q.as_f32()?;
+        let mut output = vec![0.; queries.len()];
+        for ((request, query), dst) in batch
+            .iter_mut()
+            .zip(queries.chunks_exact(width))
+            .zip(output.chunks_exact_mut(width))
+        {
+            let position = request.cache.sequence_length(layer)? - 1;
+            timed("gqa", || {
+                crate::attention::gqa_attention_into(
+                    query,
+                    [1, config.num_attention_heads, dim],
+                    request.cache,
+                    layer,
+                    config.num_key_value_heads,
+                    position,
+                    backend,
+                    dst,
+                )
+            })?;
+        }
+        Ok(Tensor::from_f32(vec![batch.len(), width], output)?)
     }
 
     fn forward<B: KernelBackend>(
@@ -246,7 +291,7 @@ impl Qwen3LayerWeights {
         batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
         let attended = match (&attention.prepared_rope, &mut *batch) {
-            (Some(tables), [request])
+            (Some(tables), requests)
                 if input.select_last
                     && (
                         attention.query_heads,
@@ -255,10 +300,12 @@ impl Qwen3LayerWeights {
                     ) == (16, 8, 128)
                     && backend.supports_last_query_prefill(self.o_proj.dtype())
                     && self.same_panel_type(&[&self.q_proj, &self.k_proj, &self.v_proj])
-                    && matches!(
-                        request.cache.layers[trace.layer].keys,
-                        crate::cache::KvValues::F32(_)
-                    ) =>
+                    && requests.iter().all(|request| {
+                        matches!(
+                            request.cache.layers[trace.layer].keys,
+                            crate::cache::KvValues::F32(_)
+                        )
+                    }) =>
             {
                 let normalized = self.append_final_kv(
                     backend,
@@ -266,9 +313,9 @@ impl Qwen3LayerWeights {
                     input.hidden,
                     tables,
                     trace.layer,
-                    request.cache,
+                    requests,
                 )?;
-                self.attend_last(backend, config, &normalized, tables, trace.layer, request)?
+                self.attend_last(backend, config, &normalized, tables, trace.layer, requests)?
             }
             _ => {
                 let normalized = timed("input_rms", || {
@@ -603,7 +650,7 @@ impl<B: KernelBackend> Qwen3Model<B> {
                             &hidden,
                             tables,
                             index,
-                            batch[0].cache,
+                            batch,
                         )?;
                         // HiddenOutput::Cache discards the hidden state.
                         break;

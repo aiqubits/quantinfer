@@ -1016,6 +1016,72 @@ fn avx2_affine_profile_records_only_completed_column_tiles() {
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+fn check_ragged_queries(model: &quantinfer::cpu::CpuModel, prompt: &[usize], dtype: DType) {
+    // Different absolute positions and chunk lengths, including
+    // a simultaneous decode. Compare with all-query forwards.
+    use quantinfer::cpu::CpuScalar;
+    use quantinfer::runtime::{DecodeBatchItem, DecoderModel, KvCache, KvStorage};
+    fn equal_bits(x: &[f32], y: &[f32]) {
+        assert_eq!(x.len(), y.len());
+        for (index, (a, b)) in x.iter().zip(y).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "element {index}");
+        }
+    }
+    for compact in [false, true] {
+        if compact && dtype != DType::Q4_0 {
+            continue;
+        }
+        let mut caches: Vec<_> = [2, 5, 0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, prefix)| {
+                let mut cache = model.new_cache(32).unwrap();
+                if compact && i == 1 {
+                    cache.set_storage(KvStorage::F16).unwrap();
+                }
+                if prefix > 0 {
+                    model.forward(&prompt[..prefix], &mut cache).unwrap();
+                }
+                cache
+            })
+            .collect();
+        let mut controls = caches.clone();
+        let chunks = [&prompt[..1], &prompt[2..11], prompt];
+        let mut batch: Vec<_> = chunks
+            .iter()
+            .zip(&mut caches)
+            .map(|(tokens, cache)| DecodeBatchItem { tokens, cache })
+            .collect();
+        let before = CpuScalar::gqa_decode_rows();
+        let selected = model.forward_batch(&mut batch);
+        assert_eq!(selected.len(), chunks.len());
+        assert_eq!(
+            CpuScalar::gqa_decode_rows() - before,
+            if compact { 1 } else { 3 }
+        );
+        for (i, result) in selected.into_iter().enumerate() {
+            let reference = model.forward(chunks[i], &mut controls[i]).unwrap();
+            equal_bits(
+                result.unwrap().as_f32().unwrap(),
+                &reference.as_f32().unwrap()[(chunks[i].len() - 1) * 4..],
+            );
+            for step in 0..=1 {
+                if step == 1 {
+                    let x = model.forward_last(&[3], &mut caches[i]).unwrap();
+                    let y = model.forward_last(&[3], &mut controls[i]).unwrap();
+                    equal_bits(x.as_f32().unwrap(), y.as_f32().unwrap());
+                }
+                for get in [KvCache::keys, KvCache::values] {
+                    let x = get(&caches[i], 0).unwrap();
+                    let y = get(&controls[i], 0).unwrap();
+                    equal_bits(x.as_f32().unwrap(), y.as_f32().unwrap());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
 fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
     use quantinfer::cpu::{CpuIsa, CpuModel, CpuRuntimeConfig, CpuScalar, ModelSource};
@@ -1086,6 +1152,7 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                     assert_eq!(full.key_values(0).unwrap(), last.key_values(0).unwrap());
                     assert_eq!(full.value_values(0).unwrap(), last.value_values(0).unwrap());
                 }
+                check_ragged_queries(&model, &prompt, dtype);
                 if dtype == DType::Q4_0 {
                     use quantinfer::runtime::KvStorage;
                     for storage in [KvStorage::F16, KvStorage::Q8_0, KvStorage::F32] {
