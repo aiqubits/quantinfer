@@ -1,6 +1,6 @@
 //! Shared dense attention helpers.
 
-use quantinfer_core::{Shape, Tensor};
+use quantinfer_core::Tensor;
 use quantinfer_kernel::{GqaPrefill, KernelBackend};
 
 use crate::{KvCache, Result, RuntimeError};
@@ -65,15 +65,46 @@ pub(crate) fn gqa_attention(
     start_position: usize,
     backend: &impl KernelBackend,
 ) -> Result<Tensor> {
+    let dims = query.shape().dims();
+    if dims.len() != 3 || dims[1..] != [query_heads, head_dim] {
+        return Err(RuntimeError::InvalidInput(
+            "invalid attention query shape".into(),
+        ));
+    }
+    let values = query.as_f32()?;
+    let mut output = vec![0.; values.len()];
+    gqa_attention_into(
+        values,
+        [dims[0], query_heads, head_dim],
+        cache,
+        layer_index,
+        key_value_heads,
+        start_position,
+        backend,
+        &mut output,
+    )?;
+    Ok(Tensor::from_f32(query.shape().clone(), output)?)
+}
+
+/// Attend one request into its zero-initialized part of the layer output.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gqa_attention_into(
+    query_values: &[f32],
+    [query_tokens, query_heads, head_dim]: [usize; 3],
+    cache: &mut KvCache,
+    layer_index: usize,
+    key_value_heads: usize,
+    start_position: usize,
+    backend: &impl KernelBackend,
+    output: &mut [f32],
+) -> Result<()> {
     let layer = cache
         .layers
         .get(layer_index)
         .ok_or_else(|| RuntimeError::InvalidInput("KV layer index is out of bounds".to_owned()))?;
     let key_tokens = layer.sequence_length;
-    let query_dims = query.shape().dims();
-    if query_dims.len() != 3
-        || query_dims[1] != query_heads
-        || query_dims[2] != head_dim
+    if cache.head_dim != head_dim
+        || cache.num_key_value_heads != key_value_heads
         || key_tokens == 0
         || key_value_heads == 0
         || key_tokens
@@ -87,8 +118,6 @@ pub(crate) fn gqa_attention(
             "invalid Qwen3 GQA tensor shapes".to_owned(),
         ));
     }
-    let query_values = query.as_f32()?;
-    let query_tokens = query_dims[0];
     let query_end = start_position.checked_add(query_tokens).ok_or_else(|| {
         RuntimeError::InvalidInput("attention position range overflows usize".to_owned())
     })?;
@@ -105,7 +134,11 @@ pub(crate) fn gqa_attention(
         .ok_or_else(|| {
             RuntimeError::InvalidInput("attention output size overflows usize".to_owned())
         })?;
-    let mut output = vec![0.0; output_elements];
+    if output.len() != output_elements || query_values.len() != output_elements {
+        return Err(RuntimeError::InvalidInput(
+            "invalid attention row lengths".into(),
+        ));
+    }
     let mut local_scores = Vec::new();
     let scores = if backend.reuse_workspace() {
         &mut cache.attention_scores
@@ -124,7 +157,7 @@ pub(crate) fn gqa_attention(
                 head_dim,
                 start_position,
             },
-            &mut output,
+            output,
             scores,
         )?,
         (KvValues::Q8_0(keys), KvValues::Q8_0(values)) => backend.gqa_q8_0(
@@ -137,7 +170,7 @@ pub(crate) fn gqa_attention(
                 head_dim,
                 start_position,
             },
-            &mut output,
+            output,
             scores,
         )?,
         _ => false,
@@ -149,10 +182,7 @@ pub(crate) fn gqa_attention(
             // the much larger prefill buffer once, on the first layer.
             *scores = Vec::new();
         }
-        return Ok(Tensor::from_f32(
-            Shape::from(vec![query_tokens, query_heads, head_dim]),
-            output,
-        )?);
+        return Ok(());
     }
     let (key_values, value_values, completed) =
         if let (crate::cache::KvValues::Paged(k), crate::cache::KvValues::Paged(v)) =
@@ -167,12 +197,9 @@ pub(crate) fn gqa_attention(
                 head_dim,
                 start_position,
             };
-            if backend.gqa_paged(input, &mut output, scores)? {
+            if backend.gqa_paged(input, output, scores)? {
                 scores.clear();
-                return Ok(Tensor::from_f32(
-                    vec![query_tokens, query_heads, head_dim],
-                    output,
-                )?);
+                return Ok(());
             }
             (Rows::Paged(k), Rows::Paged(v), 0)
         } else {
@@ -195,8 +222,8 @@ pub(crate) fn gqa_attention(
             };
             let n = match query_tokens {
                 0 => 0,
-                1 => usize::from(backend.gqa_decode(input, &mut output)?),
-                _ => backend.gqa_prefill_with_scratch(input, &mut output, scores)?,
+                1 => usize::from(backend.gqa_decode(input, output)?),
+                _ => backend.gqa_prefill_with_scratch(input, output, scores)?,
             };
             (Rows::Dense(key_values), Rows::Dense(value_values), n)
         };
@@ -212,10 +239,7 @@ pub(crate) fn gqa_attention(
         if query_tokens == 1 {
             *scores = Vec::new();
         }
-        return Ok(Tensor::from_f32(
-            vec![query_tokens, query_heads, head_dim],
-            output,
-        )?);
+        return Ok(());
     }
     if scores.capacity() < key_tokens {
         let target = key_tokens
@@ -258,10 +282,7 @@ pub(crate) fn gqa_attention(
             }
         }
     }
-    Ok(Tensor::from_f32(
-        Shape::from(vec![query_tokens, query_heads, head_dim]),
-        output,
-    )?)
+    Ok(())
 }
 
 #[cfg(test)]

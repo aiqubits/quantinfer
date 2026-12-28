@@ -121,57 +121,68 @@ impl DenseAttention {
             return attend(&mut query, &mut key, value, request.cache);
         }
 
-        let mut output =
-            Vec::with_capacity(query.shape().num_elements().map_err(RuntimeError::Core)?);
+        // RoPE has already been applied to the concatenated rows. Give each
+        // request disjoint slices, retaining its own position and KV format.
+        let rows = query.shape().dims()[0];
+        let kv_shape = [rows, self.key_value_heads, self.head_dim];
+        if query.shape().dims() != [rows, self.query_heads, self.head_dim]
+            || key.shape().dims() != kv_shape
+            || value.shape().dims() != kv_shape
+            || batch
+                .iter()
+                .try_fold(0usize, |n, r| n.checked_add(r.tokens.len()))
+                != Some(rows)
+        {
+            return Err(RuntimeError::InvalidInput(
+                "invalid batched attention rows".into(),
+            ));
+        }
+        let mut output = vec![0.; query.as_f32()?.len()];
         let mut offset = 0;
         for request in batch {
             let count = request.tokens.len();
-            let attended = attend(
-                &mut token_rows(&query, offset, count)?,
-                &mut token_rows(&key, offset, count)?,
-                &token_rows(value, offset, count)?,
-                request.cache,
-            )?;
-            output.extend_from_slice(attended.as_f32()?);
-            offset = offset.checked_add(count).ok_or_else(|| {
-                RuntimeError::InvalidInput("batched attention offset overflows usize".to_owned())
+            let end = offset + count;
+            // Total rows and tensor shapes were checked above. Both ranges
+            // are bounded by the corresponding tensor element counts.
+            let q =
+                offset * self.query_heads * self.head_dim..end * self.query_heads * self.head_dim;
+            let kv = offset * self.key_value_heads * self.head_dim
+                ..end * self.key_value_heads * self.head_dim;
+            if request.cache.storage() == KvStorage::Q8_0 {
+                if let Some(scales) = &balance {
+                    timed("qk_balance", || {
+                        scales.apply_rows(
+                            &mut query.as_f32_mut()?[q.clone()],
+                            &mut key.as_f32_mut()?[kv.clone()],
+                        )
+                    })?;
+                }
+            }
+            let start = request.cache.sequence_length(layer)?;
+            timed("kv_append", || {
+                request.cache.append_rows(
+                    layer,
+                    [count, self.key_value_heads, self.head_dim],
+                    &key.as_f32()?[kv.clone()],
+                    &value.as_f32()?[kv],
+                )
             })?;
+            timed("gqa", || {
+                crate::attention::gqa_attention_into(
+                    &query.as_f32()?[q.clone()],
+                    [count, self.query_heads, self.head_dim],
+                    request.cache,
+                    layer,
+                    self.key_value_heads,
+                    start,
+                    backend,
+                    &mut output[q],
+                )
+            })?;
+            offset = end;
         }
         Ok(Tensor::from_f32(query.shape().clone(), output)?)
     }
-}
-
-fn token_rows(tensor: &Tensor, offset: usize, count: usize) -> Result<Tensor> {
-    let &[tokens, heads, head_dim] = tensor.shape().dims() else {
-        return Err(RuntimeError::InvalidInput(
-            "invalid batched attention shape".to_owned(),
-        ));
-    };
-    if offset > tokens || count > tokens - offset {
-        return Err(RuntimeError::InvalidInput(
-            "batched attention rows are missing".to_owned(),
-        ));
-    }
-    let width = heads.checked_mul(head_dim).ok_or_else(|| {
-        RuntimeError::InvalidInput("attention row width overflows usize".to_owned())
-    })?;
-    let start = offset.checked_mul(width).ok_or_else(|| {
-        RuntimeError::InvalidInput("attention row offset overflows usize".to_owned())
-    })?;
-    let end = offset
-        .checked_add(count)
-        .and_then(|rows| rows.checked_mul(width))
-        .ok_or_else(|| {
-            RuntimeError::InvalidInput("attention row end overflows usize".to_owned())
-        })?;
-    let values = tensor
-        .as_f32()?
-        .get(start..end)
-        .ok_or_else(|| RuntimeError::InvalidInput("attention row data is truncated".to_owned()))?;
-    Ok(Tensor::from_f32(
-        vec![count, heads, head_dim],
-        values.to_vec(),
-    )?)
 }
 
 pub(crate) struct DenseBatchLimits {
@@ -253,6 +264,10 @@ impl DenseBatchLimits {
                 return Err(RuntimeError::InvalidInput(
                     "invalid batched logits shape".to_owned(),
                 ));
+            }
+            if batch_size == 1 {
+                logits.as_f32()?;
+                return Ok(vec![logits.into_shape(self.vocab_size)?]);
             }
             logits
                 .as_f32()?
@@ -344,6 +359,106 @@ pub(crate) fn last_hidden_rows(hidden: &Tensor, batch: &[DecodeBatchItem<'_>]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_rows_match_individual_requests_across_offsets_storage_and_page_boundaries() {
+        use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
+        let fixture = |start: usize, count: usize, heads: usize, seed: usize| {
+            let width = heads * 128;
+            Tensor::from_f32(
+                vec![count, heads, 128],
+                (start * width..(start + count) * width)
+                    .map(|i| ((i * 37 + seed) % 257) as f32 / 113. - 1.)
+                    .collect(),
+            )
+            .unwrap()
+        };
+        let norm =
+            Tensor::from_f32(vec![128], (0..128).map(|i| 0.5 + i as f32 / 128.).collect()).unwrap();
+        let check = |x: &Tensor, y: &Tensor| {
+            assert_eq!(x.shape(), y.shape());
+            assert!(x
+                .as_f32()
+                .unwrap()
+                .iter()
+                .zip(y.as_f32().unwrap())
+                .all(|(a, b)| a.is_finite() && a.to_bits() == b.to_bits()));
+        };
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads: 2,
+                workspace_reuse: true,
+            });
+            let op = DenseAttention {
+                query_heads: 16,
+                key_value_heads: 8,
+                head_dim: 128,
+                rope_theta: 10000.,
+                prepared_rope: None,
+            };
+            let mut batched: Vec<_> = (0..4)
+                .map(|i| {
+                    let mut c = KvCache::new(1, 48, 8, 128).unwrap();
+                    match i {
+                        1 => c.set_storage(KvStorage::Q8_0).unwrap(),
+                        2 => c.set_page_tokens(4).unwrap(),
+                        3 => c.set_storage(KvStorage::F16).unwrap(),
+                        _ => (),
+                    }
+                    c.append(0, &fixture(0, 5 + i, 8, i), &fixture(0, 5 + i, 8, 13 + i))
+                        .unwrap();
+                    c
+                })
+                .collect();
+            let mut separate = batched.clone();
+            for sizes in [[1, 9, 15, 3], [1; 4]] {
+                let run = |batch: &mut [DecodeBatchItem<'_>], offset, n| {
+                    op.apply(
+                        &cpu,
+                        (fixture(offset, n, 16, 1), fixture(offset, n, 8, 137)),
+                        Some((&norm, &norm, 1e-6)),
+                        &fixture(offset, n, 8, 51),
+                        0,
+                        batch,
+                    )
+                    .unwrap()
+                };
+                let ids = [0; 15];
+                let mut batch = batched
+                    .iter_mut()
+                    .zip(sizes)
+                    .map(|(cache, n)| DecodeBatchItem {
+                        tokens: &ids[..n],
+                        cache,
+                    })
+                    .collect::<Vec<_>>();
+                let output = run(&mut batch, 0, sizes.iter().sum());
+                let mut offset = 0;
+                let mut expected = Vec::new();
+                for (i, n) in sizes.into_iter().enumerate() {
+                    let mut item = [DecodeBatchItem {
+                        cache: &mut separate[i],
+                        tokens: &ids[..n],
+                    }];
+                    expected.extend_from_slice(run(&mut item, offset, n).as_f32().unwrap());
+                    check(&batched[i].keys(0).unwrap(), &separate[i].keys(0).unwrap());
+                    check(
+                        &batched[i].values(0).unwrap(),
+                        &separate[i].values(0).unwrap(),
+                    );
+                    offset += n;
+                }
+                check(
+                    &output,
+                    &Tensor::from_f32(vec![offset, 16, 128], expected).unwrap(),
+                );
+            }
+        }
+    }
 
     #[test]
     fn shared_rotations_respect_each_prefix_and_calibration_layer() {

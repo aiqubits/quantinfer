@@ -167,24 +167,41 @@ impl KvCache {
     }
 
     pub fn append(&mut self, layer: usize, key: &Tensor, value: &Tensor) -> Result<()> {
+        match key.shape().dims() {
+            &[tokens, heads, dim] if value.shape() == key.shape() => {
+                self.append_rows(layer, [tokens, heads, dim], key.as_f32()?, value.as_f32()?)
+            }
+            _ => Err(RuntimeError::InvalidInput(
+                "KV tensors must have shape [tokens, num_kv_heads, head_dim]".to_owned(),
+            )),
+        }
+    }
+
+    /// Append a validated token slice without first materializing two tensors.
+    pub(crate) fn append_rows(
+        &mut self,
+        layer: usize,
+        [tokens, heads, dim]: [usize; 3],
+        key_values: &[f32],
+        value_values: &[f32],
+    ) -> Result<()> {
         let layer_cache = self.layers.get_mut(layer).ok_or_else(|| {
             RuntimeError::InvalidInput("KV layer index is out of bounds".to_owned())
         })?;
-        let expected = [self.num_key_value_heads, self.head_dim];
-        let key_dims = key.shape().dims();
-        let value_dims = value.shape().dims();
-        if key_dims.len() != 3
-            || value_dims != key_dims
-            || key_dims[1..] != expected
-            || key_dims[0] == 0
+        if heads != self.num_key_value_heads
+            || dim != self.head_dim
+            || tokens == 0
+            || key_values.len() != value_values.len()
+            || tokens
+                .checked_mul(self.num_key_value_heads)
+                .and_then(|n| n.checked_mul(self.head_dim))
+                != Some(key_values.len())
         {
-            return Err(RuntimeError::InvalidInput(
-                "KV tensors must have shape [tokens, num_kv_heads, head_dim]".to_owned(),
-            ));
+            return Err(RuntimeError::InvalidInput("incomplete KV rows".into()));
         }
         let new_length = layer_cache
             .sequence_length
-            .checked_add(key_dims[0])
+            .checked_add(tokens)
             .ok_or_else(|| {
                 RuntimeError::InvalidInput("KV cache sequence length overflows usize".to_owned())
             })?;
@@ -193,8 +210,6 @@ impl KvCache {
                 "KV cache capacity is smaller than the requested sequence".to_owned(),
             ));
         }
-        let key_values = key.as_f32()?;
-        let value_values = value.as_f32()?;
         layer_cache.keys.validate_append(key_values)?;
         layer_cache.values.validate_append(value_values)?;
         let width = self
@@ -312,6 +327,25 @@ impl KvCache {
 mod tests {
     use super::KvCache;
     use quantinfer_core::Tensor;
+
+    #[test]
+    fn borrowed_kv_requires_complete_matching_rows_before_mutating_the_cache() {
+        let mut cache = KvCache::new(1, 4, 2, 4).unwrap();
+        let row = [1.; 8];
+        for (dims, k, v) in [
+            ([1, 1, 8], 8, 8),
+            ([1, 2, 4], 8, 7),
+            ([1, 2, 4], 7, 7),
+            ([0, 2, 4], 0, 0),
+            ([usize::MAX, 2, 4], 8, 8),
+        ] {
+            assert!(cache.append_rows(0, dims, &row[..k], &row[..v]).is_err());
+            assert_eq!(cache.sequence_length(0).unwrap(), 0);
+            assert_eq!(cache.allocated_bytes(), 0);
+        }
+        cache.append_rows(0, [1, 2, 4], &row, &row).unwrap();
+        assert_eq!(cache.sequence_length(0).unwrap(), 1);
+    }
 
     #[test]
     fn rejects_partially_advanced_kv_layers() {

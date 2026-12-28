@@ -62,8 +62,10 @@ impl Balance {
     pub(super) fn apply(&self, query: &mut Tensor, key: &mut Tensor) -> Result<()> {
         // (Q / s) dot (K * s) preserves the unquantized scores. Apply
         // before appending so old and new keys use the same coordinates.
-        let q = query.as_f32_mut()?;
-        let k = key.as_f32_mut()?;
+        self.apply_rows(query.as_f32_mut()?, key.as_f32_mut()?)
+    }
+
+    pub(super) fn apply_rows(&self, q: &mut [f32], k: &mut [f32]) -> Result<()> {
         if !q.len().is_multiple_of(HEAD_DIM) || !k.len().is_multiple_of(HEAD_DIM) {
             return Err(RuntimeError::InvalidInput(
                 "incomplete Q8_0 attention head".into(),
