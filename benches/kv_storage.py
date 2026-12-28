@@ -39,7 +39,7 @@ def compare(rows, protocol):
             for start in range(0, length, chunk):
                 n = min(chunk, length - start)
                 full_tile = ((kind == 'f32' and n == 128) or
-                             (kind == 'f16' and n >= 32 and n % 8 == 0))
+                             (kind == compact and n >= 32 and n % 8 == 0))
                 if execution['effective_isa'] == 'Avx512' and full_tile:
                     wide += n
                 else:
@@ -60,13 +60,13 @@ def compare(rows, protocol):
             m = sample['metrics']
             if m['workspace_allocated_bytes'] < 0:
                 raise ValueError('invalid workspace accounting')
-            if dtype == 'f16' and 'gqa_prefill_wide' in expected[dtype]:
+            if dtype == compact and 'gqa_prefill_wide' in expected[dtype]:
                 # One 16-lane score span per worker. A short final chunk
                 # may leave the previous, larger allocation live.
                 limit = protocol['long_prompt_tokens'] * 16 * 4 * min(2, paired['threads'])
                 retained = m.get('prefill_workspace_allocated_bytes')
                 if type(retained) is not int or not 0 < retained <= limit:
-                    raise ValueError('invalid wide F16 prefill workspace')
+                    raise ValueError(f'invalid wide {dtype.upper()} prefill workspace')
             if (m['kv_cache_dtype'] != dtype or m['cpu_execution'] != expected[dtype]
                     or sample['tokens'] != tokens or len(tokens) != paired['decode_tokens']
                     or m['max_sequence_length'] != protocol['long_prompt_tokens'] + paired['decode_tokens']

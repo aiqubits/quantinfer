@@ -644,11 +644,15 @@ fn q8_kv_matches_explicit_decoded_prefix_for_tiles_tails_and_decode() {
         (8, 1),
         (17, 3),
         (143, 26),
+        (121, 32),
+        (118, 40),
+        (108, 41),
         (131, 128),
     ] {
         let query = tensor(count, 16, start as u32 + 100);
         let reference = run(&query, &mut control, start, &backend(CpuIsa::Scalar, true));
         for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let before = CpuScalar::gqa_wide_rows();
             let out = run(
                 &query,
                 &mut quantized,
@@ -658,7 +662,13 @@ fn q8_kv_matches_explicit_decoded_prefix_for_tiles_tails_and_decode() {
             equal_bits(&reference, &out);
             if isa.effective() == isa && CpuIsa::Avx2.effective() == CpuIsa::Avx2 {
                 assert!(quantized.decoded_keys.is_empty() && quantized.decoded_values.is_empty());
-                assert!(quantized.workspace_allocated_bytes() <= (start + count) * 16 * 4);
+                let wide = isa == CpuIsa::Avx512 && matches!(count, 32 | 40 | 128);
+                assert_eq!(
+                    CpuScalar::gqa_wide_rows() - before,
+                    if wide { count as u64 } else { 0 }
+                );
+                let lanes = if wide { 32 } else { 16 };
+                assert!(quantized.workspace_allocated_bytes() <= (start + count) * lanes * 4);
             }
             quantized = cache(271, KvStorage::Q8_0);
         }

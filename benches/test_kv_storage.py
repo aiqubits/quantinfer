@@ -69,6 +69,29 @@ class KvStorageGateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             compare(self.rows, self.protocol)
 
+    def test_q8_wide_rows_require_the_correct_stride_and_score_budget(self):
+        protocol = json.loads((Path(__file__).parents[1] / 'tests/fixtures/qwen3-kv/q8_0.json').read_text())
+        self.rows['q8_0'] = self.rows.pop('f16')
+        for kind, samples in self.rows.items():
+            wide = kind == 'q8_0'
+            for sample in samples:
+                m = sample['metrics']
+                m.update(kv_cache_dtype=kind, prefill_workspace_allocated_bytes=2048 * (16 if wide else 8) * 4)
+                for field in ('kv_cache_bytes', 'kv_cache_allocated_bytes', 'kv_cache_capacity_bytes'):
+                    m[field] = 900 if wide else 3200
+                cpu = m['cpu_execution']
+                cpu.update(effective_isa='Avx512',
+                           gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
+                if wide:
+                    cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=2048 * 28)
+                else:
+                    cpu.update(grouped_gqa_rows=112,
+                               gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=2048 * 28))
+        self.assertTrue(compare(self.rows, protocol)['passed'])
+        self.rows['q8_0'][0]['metrics']['prefill_workspace_allocated_bytes'] += 1
+        with self.assertRaisesRegex(ValueError, 'wide Q8_0 prefill workspace'):
+            compare(self.rows, protocol)
+
     def test_missing_pair_rejected(self):
         self.rows['f16'].pop()
         with self.assertRaises(ValueError): compare(self.rows, self.protocol)

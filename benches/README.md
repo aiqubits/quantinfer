@@ -489,10 +489,10 @@ tile. A second worker can use a separate span. The F32 path may borrow
 an output suffix on short prompts, or batch multiple spans on long
 prompts with up to 2 MiB per worker for grouped tiles.
 
-F16 KV uses AVX-512 for chunks of at least 32 positions divisible by
+F16 and Q8_0 KV use AVX-512 for chunks of at least 32 positions divisible by
 eight. Other chunks retain four-position AVX2 tiles and per-token tails.
-The KV acceptance driver verifies both dispatch counts and the F16 wide
-prefill workspace bound. Single-token decode converts eight half keys at
+The KV acceptance driver verifies dispatch counts and the compact wide
+prefill workspace bound. Q8_0 addresses 32 physical blocks per row. Single-token decode converts eight half keys at
 a time with F16C and accumulates converted values directly with AVX-512
 or AVX2 plus F16C. Short tails and CPUs missing the corresponding
 instructions use the portable conversion path. No layer copy is needed.

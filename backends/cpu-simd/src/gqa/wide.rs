@@ -18,11 +18,11 @@ pub fn gqa_wide<T: KvElement>(
 ) -> Option<usize> {
     let rows = queries.len() / Q;
     let end = start.checked_add(rows)?;
-    if T::ROW != KV
+    if !matches!(T::ROW, KV | 32)
         || !queries.len().is_multiple_of(ROWS * Q)
-        || !keys.len().is_multiple_of(KV)
+        || !keys.len().is_multiple_of(T::ROW)
         || keys.len() != values.len()
-        || keys.len() / KV < end
+        || keys.len() / T::ROW < end
         || queries.len() != output.len()
         || scores.len() < end.checked_mul(WIDTH)?
     {
@@ -33,20 +33,35 @@ pub fn gqa_wide<T: KvElement>(
         // SAFETY: the runtime ISA check covers all AVX-512 operations. Full
         // query tiles, KV visibility, and scratch extents are verified above.
         unsafe {
-            let kernel =
-                if T::BATCH_PREFILL && rows >= ROWS * 2 && scores.len() / (end * WIDTH) >= 2 {
+            let q = queries.as_chunks::<Q>().0;
+            let out = output.as_chunks_mut::<Q>().0;
+            let scratch = scores.as_chunks_mut::<WIDTH>().0;
+            if T::ROW == 32 {
+                // Q8_0 keeps 32 blocks of 32 elements per physical row.
+                // Only the current head tile is expanded by KvElement.
+                x86::run(
+                    q,
+                    keys.as_chunks::<32>().0,
+                    values.as_chunks::<32>().0,
+                    start,
+                    out,
+                    scratch,
+                );
+            } else {
+                let kernel = if T::BATCH_PREFILL && rows >= ROWS * 2 && scratch.len() / end >= 2 {
                     batched::run::<T>
                 } else {
-                    x86::run::<T>
+                    x86::run::<T, KV>
                 };
-            kernel(
-                queries.as_chunks::<Q>().0,
-                keys.as_chunks::<KV>().0,
-                values.as_chunks::<KV>().0,
-                start,
-                output.as_chunks_mut::<Q>().0,
-                scores.as_chunks_mut::<WIDTH>().0,
-            )
+                kernel(
+                    q,
+                    keys.as_chunks::<KV>().0,
+                    values.as_chunks::<KV>().0,
+                    start,
+                    out,
+                    scratch,
+                );
+            }
         };
         return Some(rows);
     }
@@ -71,10 +86,10 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx512f")]
-    pub(super) fn run<T: KvElement>(
+    pub(super) fn run<T: KvElement, const STRIDE: usize>(
         queries: &[[f32; Q]],
-        keys: &[[T; KV]],
-        values: &[[T; KV]],
+        keys: &[[T; STRIDE]],
+        values: &[[T; STRIDE]],
         start: usize,
         output: &mut [[f32; Q]],
         scores: &mut [[f32; WIDTH]],
@@ -102,10 +117,10 @@ mod x86 {
                     let scores = &mut scores[..end];
                     let full = end / 4 * 4;
                     for k in (0..full).step_by(4) {
-                        dot::<4, _>(&q, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
+                        dot::<4, _, STRIDE>(&q, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
                     }
                     for k in full..end {
-                        dot::<1, _>(&q, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
+                        dot::<1, _, STRIDE>(&q, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
                     }
                     normalize(scores);
                     reduce_values(&values[..end], offset, scores, out);
@@ -115,9 +130,9 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx512f")]
-    pub(super) fn dot<const N: usize, T: KvElement>(
+    pub(super) fn dot<const N: usize, T: KvElement, const STRIDE: usize>(
         q: &[__m512; DIM],
-        keys: &[[T; KV]],
+        keys: &[[T; STRIDE]],
         offset: usize,
         scores: &mut [[f32; WIDTH]],
     ) {
@@ -187,8 +202,8 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx512f")]
-    fn reduce_values<T: KvElement>(
-        values: &[[T; KV]],
+    fn reduce_values<T: KvElement, const STRIDE: usize>(
+        values: &[[T; STRIDE]],
         offset: usize,
         scores: &[[f32; WIDTH]],
         out: &mut [[f32; Q]; ROWS],
@@ -381,6 +396,54 @@ mod tests {
         )
         .is_none());
     }
+    #[test]
+    fn q8_stride_and_triangular_mask_match_narrow_tiles() {
+        use quantinfer_core::Q8_0Block;
+        if !std::arch::is_x86_feature_detected!("avx512f")
+            || !std::arch::is_x86_feature_detected!("avx2")
+        {
+            return;
+        }
+        let queries = data(ROWS * Q);
+        let compact: Vec<_> = (0..3 * ROWS * 32)
+            .map(|i| Q8_0Block {
+                scale: (1 + i % 7) as f32 / 111.,
+                values: std::array::from_fn(|j| (i * 17 + j * 113) as i8),
+            })
+            .collect();
+        let mut scratch = vec![f32::NAN; 3 * ROWS * WIDTH];
+        let mut expected = vec![0.; queries.len()];
+        let mut actual = expected.clone();
+        for tail in 1..=ROWS {
+            let start = ROWS + tail;
+            let mut blocks = compact.clone();
+            for b in &mut blocks[(start + tail) * 32..] {
+                b.scale = f32::NAN;
+            }
+            let keys = &blocks[..blocks.len() - 1];
+            assert!(gqa_wide(&queries, keys, keys, start, &mut actual, &mut scratch).is_none());
+            assert_eq!(
+                gqa_with_buffer(
+                    &queries,
+                    &blocks,
+                    &blocks,
+                    start,
+                    &mut expected,
+                    &mut scratch
+                ),
+                Some(ROWS)
+            );
+            assert_eq!(
+                gqa_wide(&queries, &blocks, &blocks, start, &mut actual, &mut scratch),
+                Some(ROWS)
+            );
+            for (a, b) in actual[..tail * Q].iter().zip(&expected) {
+                assert!(a.is_finite());
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        }
+    }
+
     #[test]
     fn compact_panels_mask_every_future_key_and_value_in_the_tail() {
         if !std::arch::is_x86_feature_detected!("avx512f")

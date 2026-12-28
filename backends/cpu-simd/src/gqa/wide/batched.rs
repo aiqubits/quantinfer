@@ -61,17 +61,17 @@ pub(super) fn run<T: KvElement>(
                     .zip(buf.chunks_exact_mut(end))
                     .skip(paired)
                 {
-                    dot::<STEP, _>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
+                    dot::<STEP, _, KV>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
             }
             for (i, (q, score)) in transposed.iter().zip(buf.chunks_exact_mut(end)).enumerate() {
                 let n = begin + (i + 1) * ROWS;
                 let tail_end = n / STEP * STEP;
                 for k in (full..tail_end).step_by(STEP) {
-                    dot::<STEP, _>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
+                    dot::<STEP, _, KV>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
                 for k in tail_end..n {
-                    dot::<1, _>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
+                    dot::<1, _, KV>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
                 }
                 normalize(&mut score[..n]);
             }

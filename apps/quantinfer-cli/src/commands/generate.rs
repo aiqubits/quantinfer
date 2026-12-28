@@ -70,7 +70,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         return Err("Compact KV storage currently requires the CPU backend".into());
     }
     if kv_storage == KvStorage::Q8_0 {
-        eprintln!("warning: experimental Q8_0 KV failed Qwen3 logit and PIQA quality checks. Use the default F32 KV for validated accuracy.");
+        eprintln!("warning: experimental Q8_0 KV changes logits and may change generated tokens. Use the default F32 KV to avoid cache quantization.");
     }
     let path = options
         .value("--input")

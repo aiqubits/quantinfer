@@ -48,7 +48,7 @@ fn main() {
 #[tokio::main]
 async fn run(settings: Settings) -> Result<(), String> {
     if settings.kv_storage == quantinfer::runtime::KvStorage::Q8_0 {
-        eprintln!("warning: experimental Q8_0 KV failed Qwen3 logit and PIQA quality checks. Use the default F32 KV for validated accuracy.");
+        eprintln!("warning: experimental Q8_0 KV changes logits and may change generated tokens. Use the default F32 KV to avoid cache quantization.");
     }
     let listener = TcpListener::bind(&settings.bind)
         .await

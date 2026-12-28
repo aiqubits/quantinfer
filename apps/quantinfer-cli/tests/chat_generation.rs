@@ -184,6 +184,8 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
         ("f16", 288, 288),
         ("f16", 289, 288),
         ("q8_0", 264, 264),
+        ("q8_0", 288, 288),
+        ("q8_0", 289, 288),
     ] {
         let report = root.path().join(format!("profile-{dtype}-{count}.json"));
         let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
@@ -206,6 +208,11 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
             .arg(&report)
             .output()
             .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            stderr.contains("experimental Q8_0 KV changes logits"),
+            dtype == "q8_0"
+        );
         assert_eq!(tokens(&output, "generated_tokens=").len(), 1);
         let profile: serde_json::Value =
             serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
@@ -231,9 +238,9 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
         let wide = if cpu["effective_isa"] == "Avx512" {
             match (dtype, count) {
                 ("f32", _) => count / 128 * 128,
-                ("f16", 288) => 288,
-                ("f16", _) => 256,
-                _ => 0,
+                ("f16" | "q8_0", 288) => 288,
+                ("f16" | "q8_0", _) => 256,
+                _ => unreachable!(),
             }
         } else {
             0
