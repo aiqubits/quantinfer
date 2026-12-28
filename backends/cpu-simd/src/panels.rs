@@ -101,9 +101,12 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         // The AVX2 input reorder amortizes at eight rows. AVX-512
         // shares the unpacked weights directly across up to eight rows.
         let (minimum, limit) = if self.lanes == 8 {
-            // 32 rows of 1024 inputs occupy 128 KiB, less than the
-            // existing 192 KiB limit. Keep smaller tiles for larger pools.
-            if inner == 1024 && (1..=2).contains(&threads) && rows / threads >= 24 {
+            // Reorder at most 1024 inputs per row of a wide tile. Keep
+            // the original scheduling for larger pools and other depths.
+            if matches!(inner, 1024 | 2048 | 3072)
+                && (1..=2).contains(&threads)
+                && rows / threads >= 24
+            {
                 (8, 32)
             } else {
                 (8, 16)
@@ -161,8 +164,12 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         assert!(!panels.is_empty() && panels.len().is_multiple_of(n));
         let blocks = panels.len() / n;
         if rows > 16 {
-            // The sliced AVX2 kernel has scratch space for 16 rows.
-            assert_eq!(blocks, 32, "wide AVX2 tiles require 1024 inputs");
+            // Wide AVX2 tiles are limited to one, two or three
+            // complete 1024-channel passes.
+            assert!(
+                matches!(blocks, 32 | 64 | 96),
+                "unsupported wide AVX2 depth"
+            );
         }
         assert_eq!(
             blocks.checked_mul(rows).and_then(|v| v.checked_mul(32)),
@@ -483,14 +490,30 @@ mod x86 {
         // Keep the contiguous reorder below 192 KiB per worker.
         // Split deeper projections instead of decoding each output
         // panel once per four rows.
-        if rows >= 8 && x.len() > rows * 3072 {
-            strict256_sliced(
+        if rows > 16 && x.len() > rows * 1024 {
+            // Work on 1024 input channels at a time. A larger tile still
+            // needs only 128 KiB of reorder storage at 32 rows.
+            let mut scratch = Vec::new();
+            if scratch.try_reserve_exact(rows * 32).is_err() {
+                let inner = x.len() / rows;
+                let cols = dst.len() / rows;
+                // Fall back directly to the allocation-free kernel.
+                for (inputs, out) in x.chunks(4 * inner).zip(dst.chunks_mut(4 * cols)) {
+                    strict256(inputs, a, panels, out, inputs.len() / inner);
+                }
+                return;
+            }
+            scratch.resize(rows * 32, [0.; 32]);
+            strict256_sliced::<32>(
                 x.as_chunks::<32>().0,
                 panels,
                 dst,
                 rows,
                 x.len() / rows / 32,
+                &mut scratch,
             );
+        } else if rows >= 8 && x.len() > rows * 3072 {
+            strict256_deep(x, panels, dst, rows);
         } else {
             strict256_rows(x, a, panels, dst, rows);
         }
@@ -528,19 +551,32 @@ mod x86 {
         strict256_blocks::<false>(&reordered, panels, dst, rows, blocks, 0);
     }
 
+    // Keep the 8 KiB stack allocation out of decode and common depths.
     #[target_feature(enable = "avx2")]
     #[inline(never)]
-    fn strict256_sliced(
+    fn strict256_deep(x: &[f32], panels: &[Q4Panel], dst: &mut [f32], rows: usize) {
+        strict256_sliced::<4>(
+            x.as_chunks::<32>().0,
+            panels,
+            dst,
+            rows,
+            x.len() / rows / 32,
+            &mut [[0.; 32]; 16 * 4],
+        );
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[inline(never)]
+    fn strict256_sliced<const DEPTH: usize>(
         values: &[[f32; 32]],
         panels: &[Q4Panel],
         dst: &mut [f32],
         rows: usize,
         blocks: usize,
+        scratch: &mut [[f32; 32]],
     ) {
-        // At most 8 KiB on the worker stack. Only the last slice may
-        // contain fewer than four complete 32-input blocks.
-        const DEPTH: usize = 4;
-        let mut scratch = [[0.; 32]; 16 * DEPTH];
+        // Reload partial sums only after the first pass. Even a short
+        // last pass resumes at the next block in the original order.
         for start in (0..blocks).step_by(DEPTH) {
             let depth = (blocks - start).min(DEPTH);
             for k in 0..depth {
@@ -1082,10 +1118,12 @@ mod tests {
         for rows in 1..=256 {
             for threads in 1..=16 {
                 let tile = kernel.tile_rows(rows, threads);
-                for depth in [992, 1056, 3072, 4096] {
+                for depth in [992, 1056, 2016, 2080, 3040, 3104, 4096] {
                     assert_eq!(kernel.tile_rows_for_depth(rows, threads, depth), tile);
                 }
                 let expanded = kernel.tile_rows_for_depth(rows, threads, 1024);
+                assert_eq!(kernel.tile_rows_for_depth(rows, threads, 2048), expanded);
+                assert_eq!(kernel.tile_rows_for_depth(rows, threads, 3072), expanded);
                 assert!(expanded == tile || (threads <= 2 && (17..=32).contains(&expanded)));
                 assert!(expanded == 4 || rows.div_ceil(expanded) >= threads);
                 assert!((4..=16).contains(&tile));
@@ -1117,7 +1155,9 @@ mod tests {
                     (128, 2, 8),
                 ] {
                     assert_eq!(wide.tile_rows(rows, threads), expected);
-                    assert_eq!(wide.tile_rows_for_depth(rows, threads, 1024), expected);
+                    for depth in [1024, 2048, 3072] {
+                        assert_eq!(wide.tile_rows_for_depth(rows, threads, depth), expected);
+                    }
                 }
                 for rows in 1usize..=256 {
                     for threads in 1..=16 {
@@ -1130,7 +1170,9 @@ mod tests {
         }
         if let Some(dynamic) = PanelKernel::select(SimdIsa::Avx2, true) {
             assert_eq!(dynamic.tile_rows(128, 2), 4);
-            assert_eq!(dynamic.tile_rows_for_depth(128, 2, 1024), 4);
+            for depth in [1024, 2048, 3072] {
+                assert_eq!(dynamic.tile_rows_for_depth(128, 2, depth), 4);
+            }
         }
     }
 
@@ -1155,7 +1197,7 @@ mod tests {
         let Some(kernel) = PanelKernel::select(SimdIsa::Avx2, false) else {
             return;
         };
-        for blocks in [31, 33, 97] {
+        for blocks in [31, 33, 63, 65, 95, 97] {
             let panels = vec![
                 Q4Panel {
                     groups: [[0; 64]; 4],
@@ -1183,7 +1225,11 @@ mod tests {
                 scales: std::array::from_fn(|_| next() as i32 as f32 / 1.7e10),
             })
             .collect::<Vec<_>>();
-        let max_rows = if blocks == 32 { 32 } else { 16 };
+        let max_rows = if matches!(blocks, 32 | 64 | 96) {
+            32
+        } else {
+            16
+        };
         let input: Vec<_> = (0..max_rows * 32 * blocks)
             .map(|i| next() as i32 as f32 * [1e-10, 1e-14, 1e-6, 1e-11][i % 4])
             .collect();

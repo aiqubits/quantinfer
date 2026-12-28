@@ -187,9 +187,71 @@ def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None
             "local_mapped_fraction": memory[node] / sum(memory.values())}
 
 
+# Three complete responses and one first token from the disconnected stream.
+TOKENS_PER_ROUND = 3 * 8 + 1
+
+
 def delivered_tokens(row):
-    # Three complete 8-token responses and one first token per round.
-    return 25 * row["rounds"]
+    return TOKENS_PER_ROUND * row["rounds"]
+
+
+def worker_ticks(pid, workers, proc=Path("/proc")):
+    """Read per-thread user + system CPU ticks and the Linux task start time."""
+    result = []
+    for thread in (proc / str(pid) / "task").iterdir():
+        try:
+            stat = (thread / "stat").read_text()
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+        # The parenthesized comm can itself contain spaces or parentheses.
+        head, sep, tail = stat.rpartition(") ")
+        tid, _, name = head.partition(" (")
+        if not name.startswith("quantinfer-cpu-"):
+            continue
+        # tail[0] is field 3 (state). utime, stime and starttime are 14, 15, 22.
+        fields = tail.split()
+        if not sep or tid != thread.name or len(fields) < 20:
+            raise ValueError("invalid CPU worker stat")
+        user, system, start = (int(fields[i]) for i in (11, 12, 19))
+        if min(user, system, start) < 0:
+            raise ValueError("invalid CPU worker ticks")
+        result.append(dict(tid=int(tid), start_ticks=start, cpu_ticks=user + system))
+    if len(result) != workers:
+        raise ValueError(f"expected CPU time from {workers} workers, found {len(result)}")
+    return sorted(result, key=lambda v: v["tid"])
+
+
+def worker_activity(before, after, tids, rounds, hz):
+    """Exclude the first round, which can create the inference pool lazily."""
+    ordered = sorted(tids)
+    if (type(hz) is not int or hz <= 0 or type(rounds) is not int or rounds < 2
+            or not tids or len(set(tids)) != len(tids)
+            or any([v["tid"] for v in sample] != ordered for sample in (before, after))):
+        raise ValueError("incomplete worker CPU evidence")
+    elapsed = []
+    for a, b in zip(before, after):
+        if (any(type(v[k]) is not int or v[k] < 0
+                for v in (a, b) for k in ("start_ticks", "cpu_ticks"))
+                or a["start_ticks"] != b["start_ticks"]
+                or b["cpu_ticks"] <= a["cpu_ticks"]):
+            raise ValueError("replaced or inactive CPU worker")
+        elapsed.append((b["cpu_ticks"] - a["cpu_ticks"]) / hz)
+    return dict(after_first_round=before, after_last_round=after, ticks_per_second=hz,
+                seconds_by_tid=[dict(tid=t, seconds=s) for t, s in zip(ordered, elapsed)],
+                seconds_per_delivered_token=sum(elapsed) / (TOKENS_PER_ROUND * (rounds - 1)))
+
+
+def worker_cost(row):
+    numa = row["numa"]
+    stats = numa.get("worker_activity")
+    tids = numa.get("loaded", {}).get("cpu_pool_tids", [])
+    if not stats or len(tids) != numa["service_threads"]:
+        raise ValueError("missing worker CPU evidence")
+    actual = worker_activity(stats["after_first_round"], stats["after_last_round"], tids,
+                             row["rounds"], stats["ticks_per_second"])
+    if stats != actual:
+        raise ValueError("inconsistent worker CPU evidence")
+    return actual["seconds_per_delivered_token"]
 
 
 def run_replicas(plan, sample_dir, run):
@@ -275,6 +337,8 @@ def scaling_ratios(isolated, concurrent):
         if (solo["kv_page_tokens"], solo["concurrency"]) != (both["kv_page_tokens"], both["concurrency"]):
             raise ValueError(f"service settings changed on node {node}")
         metrics = {"delivered_tokens_per_second": ratio(rate(both), rate(solo))}
+        if solo["numa"]["service_threads"] > 1:
+            metrics["worker_cpu_seconds_per_token"] = ratio(worker_cost(both), worker_cost(solo))
         metrics.update(paired_latency(solo, both))
         first, baseline = imc_rates(solo["numa"])
         second, measured = imc_rates(both["numa"])

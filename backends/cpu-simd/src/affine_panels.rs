@@ -296,7 +296,21 @@ pub(crate) mod x86 {
         let mut sum = [_mm256_setzero_ps(); 2];
         // SAFETY: AVX2, FMA and F16C are enabled, output has exactly sixteen lanes.
         unsafe {
-            for (a, b) in x.iter().zip(panels) {
+            for (k, (a, b)) in x.iter().zip(panels).enumerate() {
+                if H == 32 {
+                    // The low nibbles stream in order. Bring in the next
+                    // Q5_K block's parameters and separate fifth-bit plane
+                    // early, within the same sixteen output columns.
+                    if let Some(next) = panels.get(k + 1) {
+                        _mm_prefetch::<_MM_HINT_T0>(next.scale.as_ptr().cast());
+                        for row in next.params.iter().step_by(4) {
+                            _mm_prefetch::<_MM_HINT_T0>(row.as_ptr().cast());
+                        }
+                        for row in next.high.iter().step_by(4) {
+                            _mm_prefetch::<_MM_HINT_T0>(row.as_ptr().cast());
+                        }
+                    }
+                }
                 unpack256::<H, true>(b, |i, v| {
                     let input = _mm256_set1_ps(a[i]);
                     for (s, w) in sum.iter_mut().zip(v) {
@@ -686,6 +700,31 @@ mod tests {
                     f32::from(code).to_bits(),
                     "i={i}, lane={lane}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn avx2_q5_decode_uses_only_the_selected_depth_blocks() {
+        let Some(kernel) = StrictAffineK::<32>::for_isa(SimdIsa::Avx2) else {
+            return;
+        };
+        let panels: Vec<_> = (0..12)
+            .map(|b| AffineKPanel {
+                scale: [0x3c00; 16],
+                min: [0; 16],
+                params: [[1; 16]; 16],
+                low: [[b | b << 4; 16]; 128],
+                high: [std::array::from_fn(|i| if i == usize::from(b) { 255 } else { 0 }); 32],
+            })
+            .collect();
+        let x = [[1.; 256]; 12];
+        for blocks in [1, 2, 3, 4, 8, 12] {
+            let mut output = [f32::NAN; 16];
+            kernel.row(&x[..blocks], &panels[..blocks], &mut output);
+            for (lane, value) in output.into_iter().enumerate() {
+                let codes = blocks * (blocks - 1) / 2 + if lane < blocks { 16 } else { 0 };
+                assert_eq!(value.to_bits(), ((codes * 256) as f32).to_bits());
             }
         }
     }

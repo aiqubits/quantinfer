@@ -572,6 +572,9 @@ checks the host before downloading the model. The driver records the
 pinned reference's compiled CPU features and checks the selected kernel and
 both phases of every QuantInfer report, including warmups. A missing
 feature or dispatch mismatch leaves this configuration unmeasured.
+The reference uses its native build for this option. It can also report
+AMX or VNNI support. These flags describe compiled capabilities and cannot
+identify which instructions executed a particular reference projection.
 
 For strict Q4_0 on AVX2 use
 `gh workflow run llama-cpu.yml --ref main -f avx2_only=true -f accept=true`.
@@ -595,8 +598,9 @@ on AVX-512F, the single-row kernel reads two coordinates in each 32-byte
 load, selects the group's low or high nibbles, then feeds the two rows
 to separate multiplications and additions in depth order. Strict Q5_K
 on AVX2 reads two coordinates at a time from both bit planes and extracts
-each group's high bit with a fixed shift. Integer activations use separate
-kernels.
+each group's high bit with a fixed shift. While consuming a block it
+prefetches the next block's parameters and fifth-bit plane within the
+same 16 output columns. Integer activations use separate kernels.
 
 On two CPU workers, strict K panels share a pool submission across QKV
 and another across gate/up for single input rows. Both workers may take
@@ -863,6 +867,17 @@ physical service core. The report records one feasible assignment under
 `loaded.possible_cpu_by_worker`. This checks CPU eligibility only. The
 scheduler chooses the actual CPU for each worker.
 
+With at least two fixed service threads per node, the driver also reads
+user and system CPU ticks for each Linux inference thread after the first
+and last rounds. Round one can create the pool and is excluded from this
+counter. The worker IDs and task start times must persist, and each worker
+must accumulate CPU time. Each replica's `numa.worker_activity` includes
+both snapshots, the clock tick frequency and the CPU seconds per thread.
+The `worker_cpu_seconds_per_token` scaling ratio uses the sum of these
+seconds divided by the tokens delivered after round one (25 per round).
+This covers pool threads only. It cannot establish which cores ran them or
+how long their execution overlapped.
+
 The optional `numa_scaling` report keeps each pair and the medians of
 its ratios. The aggregate rate counts delivered tokens over the entire
 concurrent interval. Efficiency divides that rate by the sum of the
@@ -996,10 +1011,13 @@ Use `strict_avx512_panel_probe` in the same command for AVX-512F.
 Each pair uses identical packed weights and inputs, checks every output
 bit and prints the two tile heights. On AVX2 the probe includes activation
 reordering. For more than 16 rows it compares the original 16-row limit
-with the depth-aware traversal and skips identical choices. At depth 1024,
-workers can share a panel across up to 32 rows when the pool has one or
-two workers and averages at least 24 rows each. Smaller AVX2 tests and
-all AVX-512F tests use a four-row baseline.
+with the depth-aware traversal and skips identical choices. At depths
+1024, 2048 and 3072, workers can share a panel across up to 32 rows
+when the pool has one or two workers and averages at least 24 rows each.
+Wide tiles reorder only 1024 inputs per pass, using at most 128 KiB of
+temporary storage per worker. The next pass resumes the same ordered sum.
+A failed reservation falls back to smaller tiles. Smaller AVX2 tests
+and all AVX-512F tests use a four-row baseline.
 AVX-512F shares decoded weights directly across five to eight input rows
 and retains the same reduction tree and block order.
 

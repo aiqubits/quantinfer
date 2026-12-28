@@ -249,6 +249,73 @@ class NumaScalingTests(unittest.TestCase):
                                            tpot_ms=scale * 6, duration_ms=scale * 7)
                                       for i in range(20)])
 
+    def test_worker_activity_uses_linux_stat_fields_and_stable_task_ids(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from numa_service import worker_ticks, worker_activity
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            task = root / "42/task"
+            for tid in [42, 45, 44, 43]:
+                (task / str(tid)).mkdir(parents=True)
+
+            def record(tid, user, system, start, name="quantinfer-cpu-"):
+                fields = ["S"] + ["0"] * 10 + [str(user), str(system)] + ["0"] * 6 + [str(start)]
+                (task / str(tid) / "stat").write_text(f"{tid} ({name}) " + " ".join(fields))
+
+            record(42, 55, 11, 2, "server (leader)")
+            record(44, 30, 2, 10)
+            record(43, 12, 2, 7, "quantinfer-cpu-0 )")
+            # 45 exited after the directory listing.
+            before = worker_ticks(42, 2, root)
+            self.assertEqual(before, [dict(tid=43, start_ticks=7, cpu_ticks=14),
+                                      dict(tid=44, start_ticks=10, cpu_ticks=32)])
+            record(43, 60, 4, 7)
+            with self.assertRaisesRegex(ValueError, "inactive"):
+                worker_activity(before, worker_ticks(42, 2, root), [43, 44], 3, 100)
+            record(44, 120, 12, 10)
+            after = worker_ticks(42, 2, root)
+            stats = worker_activity(before, after, [43, 44], 3, 100)
+            self.assertEqual(stats["seconds_by_tid"], [dict(tid=43, seconds=.5), dict(tid=44, seconds=1.)])
+            self.assertEqual(stats["seconds_per_delivered_token"], 1.5 / 50)
+            for tids, rounds, hz in [([44, 45], 3, 100), ([43, 44], 1, 100), ([43, 44], 3, 0)]:
+                with self.assertRaises(ValueError):
+                    worker_activity(before, after, tids, rounds, hz)
+            record(44, 120, 12, 11)
+            with self.assertRaisesRegex(ValueError, "replaced"):
+                worker_activity(before, worker_ticks(42, 2, root), [43, 44], 3, 100)
+            with self.assertRaises(ValueError):
+                worker_ticks(42, 3, root)
+            record(44, -1, 0, 0)
+            with self.assertRaises(ValueError):
+                worker_ticks(42, 2, root)
+
+    def test_scaling_recomputes_multithread_cpu_cost_from_each_phase(self):
+        import json
+        from numa_service import scaling_ratios, worker_activity
+        solo = {node: self.sample(node) for node in (0, 1)}
+        both = {node: self.sample(node) for node in (0, 1)}
+        for runs, scale in [(solo, 1), (both, 2)]:
+            for node, row in runs.items():
+                tids = [100 * scale + node * 2 + i for i in (0, 1)]
+                before = [dict(tid=t, start_ticks=5, cpu_ticks=10) for t in tids]
+                after = [dict(v, cpu_ticks=10 + 30 * scale) for v in before]
+                activity = worker_activity(before, after, tids, row["rounds"], 100)
+                row["numa"].update(service_threads=2, allowed_cpus=[node, node + 4],
+                                   loaded=dict(cpu_pool_tids=tids), worker_activity=activity)
+        concurrent = dict(replicas=both, overlap_seconds=10, aggregate_delivered_tokens_per_second=50)
+        result = scaling_ratios(solo, concurrent)
+        self.assertEqual(result["per_node"][1]["worker_cpu_seconds_per_token"], 2.)
+        for key in ("seconds_per_delivered_token", "seconds_by_tid"):
+            stale = json.loads(json.dumps(both[0]["numa"]))
+            stale["worker_activity"][key] = 0
+            with self.assertRaisesRegex(ValueError, "inconsistent"):
+                scaling_ratios(solo, dict(concurrent, replicas={**both, 0: dict(both[0], numa=stale)}))
+        del both[0]["numa"]["worker_activity"]
+        with self.assertRaisesRegex(ValueError, "missing"):
+            scaling_ratios(solo, concurrent)
+
     def test_tail_latency_uses_matching_streams_and_checks_complete_inputs(self):
         from numa_service import paired_latency
         first, second = self.sample(0), self.sample(0, 2)
