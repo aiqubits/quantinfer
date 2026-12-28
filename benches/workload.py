@@ -51,7 +51,14 @@ def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=
                                   or (storage != 'f32' and n >= 32 and n % 8 == 0)):
             wide += n * layers
         else:
-            narrow += n // 4 * 4 * layers
+            # Short ordered F32 chunks borrow their output suffix for scores
+            # (8 lanes per visible key, 2048 floats per query). Single-row
+            # suffixes are neither complete tiles nor generation steps.
+            end = start + n
+            tiled = n
+            if storage == 'f32' and n < 16 and end <= 2048:
+                tiled = 0 if end <= 256 else max(0, n - (end + 255) // 256)
+            narrow += tiled // 4 * 4 * layers
     if narrow:
         dispatch['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow)
     if wide:

@@ -2,6 +2,7 @@
 import json
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -56,6 +57,48 @@ def check_compact_coverage(control, candidate):
             raise ValueError('wrong compact prefill arithmetic')
 
 
+def check_intermediate_chunk(row):
+    """Verify the independent 128 + 8 prefill and one-token continuation."""
+    variant = row['variant']
+    report = row.get('intermediate_chunk')
+    counts_rows = variant in ('q4_k_ggml', 'q5_k_ggml', 'q6_k_ggml')
+    if not counts_rows and variant not in ('f32_ggml', 'q4_ggml'):
+        if report is not None:
+            raise ValueError('unexpected strict intermediate chunk on a different path')
+        return
+    isa, workers = row['effective_isa'], row['effective_threads']
+    if (isa not in ('Avx2', 'Avx512') or type(workers) is not int or workers <= 0
+            or not isinstance(report, dict)):
+        raise ValueError('missing strict intermediate chunk or invalid execution')
+    single = workers <= 2
+    paired = variant == 'q4_k_ggml' and isa == 'Avx2' and single
+    expected = dict(prompt_tokens=136, chunk_tokens=128, vocabulary=151936,
+                    selected_queries=int(single), paired_q4_k_gemv_prefill=5 if paired else 0,
+                    paired_q4_k_gemv_decode=196 if paired else 0)
+    if counts_rows:
+        # The first 128 rows skip final Q/O/MLP. On the last eight rows
+        # the larger pool keeps all Q rows but uses just one O/MLP row.
+        expected.update(counter='panel_rows', full=136*196, optimized=136*191 + (5 if single else 12))
+    else:
+        expected.update(counter='panel_calls', full=392, optimized=387)
+    for field, value in expected.items():
+        if type(report.get(field)) is not type(value) or report[field] != value:
+            raise ValueError(f'invalid intermediate chunk {field}')
+    digests = [report.get('logits_sha256'), report.get('continuation_sha256')]
+    for phase in ('prefill_kv', 'decode_kv'):
+        cache = report.get(phase)
+        if not isinstance(cache, list) or len(cache) != 28:
+            raise ValueError(f'incomplete intermediate chunk {phase}')
+        for index, layer in enumerate(cache):
+            if (not isinstance(layer, dict) or type(layer.get('layer')) is not int
+                    or layer['layer'] != index):
+                raise ValueError(f'invalid intermediate chunk {phase} layer')
+            digests.extend([layer.get('keys_sha256'), layer.get('values_sha256')])
+    if (any(not isinstance(d, str) or not re.fullmatch('[0-9a-f]{64}', d) for d in digests)
+            or len(set(digests)) != len(digests)):
+        raise ValueError('missing or reused intermediate chunk state digest')
+
+
 def compare(control, candidate, *, kv_q8=False):
     pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in INTEGER_DTYPES}
     avx2_q4 = candidate['variant'] == 'q4_0_integer'
@@ -74,6 +117,8 @@ def compare(control, candidate, *, kv_q8=False):
                 'test_executable_sha256', 'effective_isa', 'effective_threads', 'baseline', 'protocol'):
         if not control[key] or control[key] != candidate[key]:
             raise ValueError(f'paired quality runs differ or lack {key}')
+    check_intermediate_chunk(control)
+    check_intermediate_chunk(candidate)
     if compact:
         check_compact_coverage(control, candidate)
     if avx2_q4:

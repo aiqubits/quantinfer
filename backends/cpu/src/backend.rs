@@ -187,7 +187,7 @@ impl CpuScalar {
             return Ok(false);
         }
         if input.queries.len() == 2048 {
-            let hit = self.decode_group(input, output)?;
+            let hit = self.decode_group(input, output, true)?;
             if hit {
                 DECODE_ROWS.set(DECODE_ROWS.get().wrapping_add(1));
             }
@@ -202,26 +202,49 @@ impl CpuScalar {
         if wide {
             GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));
         }
-        for (i, dst) in output.chunks_mut(2048).enumerate().skip(rows) {
-            let single = quantinfer_kernel::GqaPrefill {
-                queries: &input.queries[i * 2048..(i + 1) * 2048],
-                start_position: input.start_position + i,
-                ..input
-            };
-            if !self.decode_group(single, dst)? {
-                return Err(KernelError::InvalidInput(
-                    "unavailable compact GQA tail".into(),
-                ));
-            }
+        if self.gqa_tail(input, output, rows)? != count {
+            return Err(KernelError::InvalidInput(
+                "unavailable compact GQA tail".into(),
+            ));
         }
         GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
         Ok(true)
+    }
+
+    // The tile kernels have already validated the full causal range and
+    // restored any output borrowed as scratch. Count only complete tiles
+    // in GQA_ROWS and keep these single-row calls out of decode telemetry.
+    fn gqa_tail<T: quantinfer_backend_cpu_simd::KvElement>(
+        &self,
+        input: quantinfer_kernel::GqaPrefill<'_, T>,
+        output: &mut [f32],
+        rows: usize,
+    ) -> Result<usize> {
+        let queries = input.queries.as_chunks::<2048>().0;
+        for (i, dst) in output
+            .as_chunks_mut::<2048>()
+            .0
+            .iter_mut()
+            .enumerate()
+            .skip(rows)
+        {
+            let single = quantinfer_kernel::GqaPrefill {
+                queries: &queries[i],
+                start_position: input.start_position + i,
+                ..input
+            };
+            if !self.decode_group(single, dst, false)? {
+                return Ok(i);
+            }
+        }
+        Ok(output.len() / 2048)
     }
 
     fn decode_group<T: quantinfer_backend_cpu_simd::KvElement>(
         &self,
         input: quantinfer_kernel::GqaPrefill<'_, T>,
         output: &mut [f32],
+        count_decode: bool,
     ) -> Result<bool> {
         use super::CpuIsa;
         use quantinfer_backend_cpu_simd::{GqaDecode, SimdIsa};
@@ -274,7 +297,7 @@ impl CpuScalar {
         } else {
             output.chunks_mut(width).enumerate().for_each(compute);
         }
-        if heads == 4 {
+        if count_decode && heads == 4 {
             GROUPED_DECODE_ROWS.set(GROUPED_DECODE_ROWS.get().wrapping_add(1));
         }
 
@@ -567,7 +590,7 @@ impl KernelBackend for CpuScalar {
                 .dense_gqa(input, output, &mut Vec::new())
                 .map(|n| n == 1);
         }
-        let hit = self.decode_group(input, output)?;
+        let hit = self.decode_group(input, output, true)?;
         if hit {
             DECODE_ROWS.set(DECODE_ROWS.get().wrapping_add(1));
         }
@@ -605,31 +628,33 @@ impl KernelBackend for CpuScalar {
         if (input.query_heads, input.key_value_heads, input.head_dim) != (16, 8, 128) {
             return self.dense_gqa(input, output, scores);
         }
-        if self.online {
-            let rows = self.online_prefill(input, output)?;
-            ONLINE_ROWS.set(ONLINE_ROWS.get().wrapping_add(rows as u64));
-            return Ok(rows);
-        }
-        // Tiny chunks can still borrow the uncomputed output suffix.
-        // For larger ones reserve scores so that every full tile uses SIMD.
-        if input.queries.len() / 2048 < 16
-            && input
-                .start_position
-                .saturating_add(input.queries.len() / 2048)
-                <= 2048
-        {
-            return self.gqa_prefill_prefix(input, output);
-        }
-        if !matches!(self.config.isa.effective(), CpuIsa::Avx2 | CpuIsa::Avx512) {
+        let isa = self.config.isa.effective();
+        if !matches!(isa, CpuIsa::Avx2 | CpuIsa::Avx512) {
             return Ok(0);
         }
-        let wide =
-            self.config.isa.effective() == CpuIsa::Avx512 && input.queries.len() == 128 * 2048;
-        let rows = self.tiled_prefill(input, output, scores, wide)?;
-        if wide {
-            GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));
+        let count = input.queries.len() / 2048;
+        let end = input.start_position.saturating_add(count);
+        let rows = if self.online {
+            let rows = self.online_prefill(input, output)?;
+            ONLINE_ROWS.set(ONLINE_ROWS.get().wrapping_add(rows as u64));
+            rows
+        } else if count < 16 && end <= 2048 {
+            // Tiny chunks can borrow the uncomputed output suffix.
+            self.gqa_prefill_prefix(input, output)?
+        } else {
+            let wide = isa == CpuIsa::Avx512 && count == 128;
+            let rows = self.tiled_prefill(input, output, scores, wide)?;
+            if wide {
+                GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));
+            }
+            GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
+            rows
+        };
+        // Avoid the single-row setup cost on very short prompts, and
+        // avoid allocating per-head heap scores beyond the stack limit.
+        if rows < count && (16..=4096).contains(&end) {
+            return self.gqa_tail(input, output, rows);
         }
-        GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
         Ok(rows)
     }
 

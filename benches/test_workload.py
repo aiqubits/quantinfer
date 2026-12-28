@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from workload import (MEMORY, TIMINGS, compare, digest, generated_tokens, host_glibc, inventory,
-                      sample_pair, steal_fraction, validate_sample)
+from workload import (MEMORY, TIMINGS, compare, digest, generated_tokens, gqa_dispatch, host_glibc,
+                      inventory, sample_pair, steal_fraction, validate_sample)
 
 
 def row():
@@ -24,6 +24,24 @@ def pairs():
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_short_f32_chunks_borrow_score_rows_only_through_2048(self):
+        for isa in ('Avx2', 'Avx512'):
+            for length, tiled in [(8, 0), (15, 0), (16, 16), (136, 128), (264, 260),
+                                  (269, 264), (520, 516), (1032, 1024), (2040, 2040),
+                                  (2056, 2056)]:
+                with self.subTest(isa=isa, length=length):
+                    for strict in (False, True):
+                        result = gqa_dispatch(isa, length, 128, 8, 2, kv_only=strict)
+                        total = sum(result.get(k, {}).get('query_rows', 0)
+                                    for k in ('gqa_prefill', 'gqa_prefill_wide'))
+                        self.assertEqual(total, tiled * (27 if strict else 28))
+                        self.assertEqual(result['gqa_decode']['calls'], 8 * 28)
+            for storage in ('f16', 'q8_0'):
+                result = gqa_dispatch(isa, 264, 128, 1, 1, storage=storage)
+                self.assertEqual(result['gqa_prefill']['query_rows'], (264 if isa == 'Avx2' else 8) * 28)
+            online = gqa_dispatch(isa, 264, 128, 1, 1, online=True)
+            self.assertEqual(online['gqa_online']['query_rows'], 264 * 28)
+
     def test_host_glibc_version_is_reported_only_if_available(self):
         with patch("workload.os.confstr", create=True, return_value="glibc 2.43") as confstr:
             self.assertEqual(host_glibc(), "glibc 2.43")

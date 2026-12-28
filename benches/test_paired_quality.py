@@ -6,7 +6,25 @@ import sys
 import tempfile
 import unittest
 
-from paired_quality import compare, host_has_vnni, host_supports_pair, main, qualified_integer_formats
+from paired_quality import check_intermediate_chunk, compare, host_has_vnni, host_supports_pair, main, qualified_integer_formats
+
+
+def chunk_record(variant, isa='Avx512', workers=1):
+    """Synthetic state from the pinned Qwen3-0.6B cross-chunk probe."""
+    if variant not in ('q4_ggml', 'f32_ggml', 'q4_k_ggml', 'q5_k_ggml', 'q6_k_ggml'):
+        return None
+    ids = iter(f'{i:064x}' for i in range(114))
+    def state():
+        return [dict(layer=i, keys_sha256=next(ids), values_sha256=next(ids)) for i in range(28)]
+    paired = variant == 'q4_k_ggml' and isa == 'Avx2' and workers <= 2
+    k = '_k_' in variant
+    return dict(prompt_tokens=136, chunk_tokens=128, vocabulary=151936,
+                selected_queries=int(workers <= 2), paired_q4_k_gemv_prefill=5 if paired else 0,
+                paired_q4_k_gemv_decode=196 if paired else 0,
+                counter='panel_rows' if k else 'panel_calls', full=26656 if k else 392,
+                optimized=(25981 if workers <= 2 else 25988) if k else 387,
+                logits_sha256=next(ids), continuation_sha256=next(ids),
+                prefill_kv=state(), decode_kv=state())
 
 
 class QualityPair(unittest.TestCase):
@@ -18,13 +36,45 @@ class QualityPair(unittest.TestCase):
                             baseline={'correct': 22}, protocol={'version': 1}, perplexity_ratio=1.12,
                             actual={'correct': 22, 'token_normalized_correct': 23})
         self.test = dict(self.control, variant='q4_vnni')
+        self.control['intermediate_chunk'] = chunk_record('q4_ggml')
+
+    def test_strict_pair_requires_complete_disjoint_intermediate_state(self):
+        import copy
+        for variant in ('q4_ggml', 'f32_ggml', 'q4_k_ggml', 'q5_k_ggml', 'q6_k_ggml'):
+            for isa, workers in [('Avx2', 1), ('Avx512', 2), ('Avx2', 3)]:
+                report = chunk_record(variant, isa, workers)
+                row = dict(self.control, effective_isa=isa, effective_threads=workers,
+                           variant=variant, intermediate_chunk=report)
+                check_intermediate_chunk(row)
+                for field in report:
+                    partial = dict(report)
+                    del partial[field]
+                    with self.assertRaisesRegex(ValueError, 'intermediate chunk'):
+                        check_intermediate_chunk(dict(row, intermediate_chunk=partial))
+                for field in ('selected_queries', 'paired_q4_k_gemv_prefill',
+                              'paired_q4_k_gemv_decode', 'optimized', 'full'):
+                    wrong = dict(report, **{field: report[field] + 1})
+                    with self.assertRaises(ValueError):
+                        check_intermediate_chunk(dict(row, intermediate_chunk=wrong))
+        report = self.control['intermediate_chunk']
+        for broken in (None, dict(report, selected_queries=True), dict(report, logits_sha256='x'*64),
+                       dict(report, prefill_kv=report['prefill_kv'][:-1]), dict(report, decode_kv=report['prefill_kv'])):
+            with self.assertRaisesRegex(ValueError, 'intermediate chunk'):
+                compare(dict(self.control, intermediate_chunk=broken), self.test)
+        wrong = copy.deepcopy(self.control)
+        wrong['intermediate_chunk']['prefill_kv'][4]['layer'] = 3
+        with self.assertRaises(ValueError):
+            compare(wrong, self.test)
+        with self.assertRaises(ValueError):
+            compare(self.control, dict(self.test, intermediate_chunk=report))
 
     def test_q4_avx2_needs_calibration_and_complete_disjoint_coverage(self):
         from llama_compare import verified_integer, verified_vnni
         control = dict(self.control, context_cache_chunks=0, strict_q4_panel_calls=392, avx2_q4_panel_calls=0,
                        vnni_q4_panel_calls=0, amx_panels=0,
                        actual=dict(self.control['actual'], predicted_perplexity_tokens=256))
-        candidate = dict(control, variant='q4_0_integer', strict_q4_panel_calls=0, avx2_q4_panel_calls=392)
+        candidate = dict(control, variant='q4_0_integer', intermediate_chunk=None,
+                         strict_q4_panel_calls=0, avx2_q4_panel_calls=392)
         compare(control, candidate)
         long_control = dict(control, context_cache_chunks=2, strict_q4_panel_calls=4*196 - 10)
         long_candidate = dict(candidate, context_cache_chunks=2, avx2_q4_panel_calls=4*196)
@@ -71,7 +121,7 @@ class QualityPair(unittest.TestCase):
         for dtype, candidate in [('f16', 'f16_fma'), ('bf16', 'bf16_fma'), ('bf16', 'bf16_dot')]:
             inventory = {f'blk.{i}.weight': dict(dtype=dtype.upper(), shape=[64, 32], output_rows=True)
                          for i in range(196)}
-            control = dict(self.control, variant=dtype + '_ggml', inventory=inventory,
+            control = dict(self.control, variant=dtype + '_ggml', inventory=inventory, intermediate_chunk=None,
                            actual=dict(self.control['actual'], predicted_perplexity_tokens=1024),
                            eligible_prefill_projections=9*196, compact_projection_calls=10*196,
                            native_bf16_calls=0, fused_float_calls=0, online_attention=False)
@@ -127,7 +177,8 @@ class QualityPair(unittest.TestCase):
             for key in ('requested_isa', 'effective_isa'):
                 for isa in ('Avx2', 'Avx512'):
                     for path, variant in zip(paths, ('q6_k_ggml', 'q6_k_integer')):
-                        row = dict(self.control, variant=variant, requested_isa='Avx2', effective_isa='Avx2')
+                        row = dict(self.control, variant=variant, intermediate_chunk=chunk_record(variant, 'Avx2'),
+                                   requested_isa='Avx2', effective_isa='Avx2')
                         row[key] = isa
                         Path(path).write_text(json.dumps(row))
                     if isa == 'Avx2':
@@ -141,7 +192,7 @@ class QualityPair(unittest.TestCase):
         gate = dict(gates=dict(maximum_f32_token_nll_error=.01))
         control = dict(self.control, variant='f32_ggml', maximum_independent_token_nll_error=.001,
                        protocol=gate, fused_float_calls=0)
-        fused = dict(control, variant='f32_fma', fused_float_calls=8*196,
+        fused = dict(control, variant='f32_fma', intermediate_chunk=None, fused_float_calls=8*196,
                      actual=dict(control['actual'], predicted_perplexity_tokens=1024))
         compare(control, fused)
         for change in (dict(fused_float_calls=0), dict(fused_float_calls=7*196),
@@ -210,8 +261,9 @@ class QualityPair(unittest.TestCase):
         self.assertFalse(host_supports_pair('flags : avx2 fma\nflags : avx2', online=True, vnni=False))
         self.assertTrue(host_supports_pair('flags : avx2', online=False, vnni=False))
         for isa in ['Avx2', 'Avx512', 'Scalar']:
-            control = dict(self.control, effective_isa=isa, variant='q6_k_ggml')
-            online = dict(control, variant='q6_k_integer', online_attention=True,
+            control = dict(self.control, effective_isa=isa, variant='q6_k_ggml',
+                           intermediate_chunk=chunk_record('q6_k_ggml', isa))
+            online = dict(control, variant='q6_k_integer', online_attention=True, intermediate_chunk=None,
                           online_query_rows=1024*28, actual=dict(control['actual'], predicted_perplexity_tokens=1024))
             if isa == 'Scalar':
                 with self.assertRaises(ValueError):
@@ -262,7 +314,7 @@ class QualityPair(unittest.TestCase):
         control = dict(self.control, kv_storage='f32', actual=dict(self.control['actual'], perplexity=50),
                        protocol={'gates': {'maximum_raw_accuracy_lost_questions': 2,
                                            'maximum_token_normalized_accuracy_lost_questions': 2}})
-        candidate = dict(control, variant='q4_q8_kv', kv_storage='q8_0',
+        candidate = dict(control, variant='q4_q8_kv', kv_storage='q8_0', intermediate_chunk=None,
                          actual=dict(control['actual'], perplexity=51))
         compare(control, candidate, kv_q8=True)
         with self.assertRaises(ValueError):
@@ -279,7 +331,7 @@ class QualityPair(unittest.TestCase):
 
     def test_no_cross_format_integer_evidence(self):
         for name in ('q4_k', 'q5_k', 'q6_k', 'q8_0'):
-            control = dict(self.control, variant=name + '_ggml')
+            control = dict(self.control, variant=name + '_ggml', intermediate_chunk=chunk_record(name + '_ggml'))
             candidate = dict(self.test, variant=name + '_integer')
             compare(control, candidate)
             with self.assertRaises(ValueError):

@@ -1,4 +1,4 @@
-//! Compare whole causal chunks, including the scalar suffix, on identical decoded KV.
+//! Compare whole causal chunks, including single-row suffixes, on identical decoded KV.
 use super::*;
 use crate::KvStorage;
 use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
@@ -54,7 +54,11 @@ fn equal_bits(expected: &Tensor, actual: &Tensor) {
 #[test]
 fn gqa_prefill_matches_scalar_bits_with_offsets_suffixes_and_half_storage() {
     for (start, count, reuse, storage, optimized) in [
+        (0, 15, true, KvStorage::F32, 0),
+        (128, 8, true, KvStorage::F32, 0),
         (248, 8, false, KvStorage::F32, 0),
+        (256, 8, true, KvStorage::F32, 4),
+        (1022, 3, true, KvStorage::F32, 0),
         (248, 9, true, KvStorage::F32, 4),
         (257, 13, false, KvStorage::F16, 12),
         (257, 17, true, KvStorage::F16, 16),

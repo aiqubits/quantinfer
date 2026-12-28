@@ -6,6 +6,7 @@ from pathlib import Path
 import unittest
 
 from llama_compare import LLAMA, METRICS, summarize
+from test_paired_quality import chunk_record
 
 
 class ComparisonTests(unittest.TestCase):
@@ -738,7 +739,8 @@ class VnniEvidenceTests(unittest.TestCase):
             root = Path(work)
             for variant, name in [('q4_ggml', 'control.json'), ('q4_vnni', 'task-quality.json')]:
                 (root / name).write_text(json.dumps(dict(
-                    variant=variant, status='passed', quality_status='passed', failures=[],
+                    variant=variant, intermediate_chunk=chunk_record(variant),
+                    status='passed', quality_status='passed', failures=[],
                     source_commit='abc', artifact_sha256='sha', artifact_verification_complete=True,
                     reference_sha256='ref', test_executable_sha256='exe', inventory={'w': 'q4'},
                     baseline={'correct': 22}, protocol={'version': 1}, effective_isa='Avx512',
@@ -869,7 +871,9 @@ class IntegerEvidenceTests(unittest.TestCase):
                           actual={'correct': 23, 'token_normalized_correct': 22})
             for dtype in INTEGER_DTYPES:
                 for mode, name in [('ggml', 'control.json'), ('integer', 'task-quality.json')]:
-                    (root / name).write_text(json.dumps(dict(common, variant=f'{dtype}_{mode}')))
+                    variant = f'{dtype}_{mode}'
+                    (root / name).write_text(json.dumps(dict(common, variant=variant,
+                                                             intermediate_chunk=chunk_record(variant, 'Avx2'))))
                 evidence = verified_integer(root, 'abc', 'sha', dtype)
                 self.assertEqual(evidence['mode'], 'integer')
                 self.assertFalse(evidence['online_attention'])

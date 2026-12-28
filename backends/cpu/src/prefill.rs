@@ -243,7 +243,7 @@ impl CpuScalar {
 }
 
 #[test]
-fn short_gqa_uses_bounded_grouped_scores_and_preserves_output_tail() {
+fn short_gqa_completes_tails_without_retaining_scores() {
     use crate::{CpuIsa, CpuRuntimeConfig};
     use quantinfer_kernel::KernelBackend;
     if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
@@ -276,13 +276,81 @@ fn short_gqa_uses_bounded_grouped_scores_and_preserves_output_tail() {
             let n = cpu
                 .gqa_prefill_with_scratch(input, &mut out, &mut scores)
                 .unwrap();
-            assert_eq!(n, rows / 4 * 4);
+            assert_eq!(n, rows);
             assert_eq!(scores.len(), end * lanes);
             if end <= 32 {
                 assert_eq!(scores.capacity(), 0);
             }
-            assert!(out[..n * 2048].iter().all(|x| (*x - 0.25).abs() < 1e-6));
-            assert!(out[n * 2048..].iter().all(|x| x.is_nan()));
+            assert!(out.iter().all(|x| (*x - 0.25).abs() < 1e-6));
+        }
+    }
+}
+
+#[test]
+fn gqa_prefill_suffix_respects_stack_bounds_causality_and_phase_counters() {
+    use crate::{CpuIsa, CpuRuntimeConfig};
+    use quantinfer_kernel::KernelBackend;
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    let q = vec![0.; 26 * 2048];
+    let mut kv = vec![0.25; 4098 * 1024];
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa {
+            continue;
+        }
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        });
+        for (start, count, tiles, expected) in [
+            (7, 8, 0, 0),
+            (8, 8, 0, 8),
+            (0, 26, 24, 26),
+            (256, 8, 4, 8),
+            (1022, 3, 0, 3),
+            (4094, 2, 0, 2),
+            (4095, 2, 0, 0),
+        ] {
+            let end = start + count;
+            // Even when the cache includes later rows, the last visible
+            // value must only contribute to the final query.
+            kv[(end - 1) * 1024..end * 1024].fill(1.);
+            kv[end * 1024..(end + 1) * 1024].fill(f32::NAN);
+            let input = GqaPrefill {
+                queries: &q[..count * 2048],
+                keys: &kv,
+                values: &kv,
+                query_heads: 16,
+                key_value_heads: 8,
+                head_dim: 128,
+                start_position: start,
+            };
+            let mut out = vec![0.; count * 2048];
+            let before = (
+                CpuScalar::gqa_prefill_rows(),
+                CpuScalar::gqa_decode_rows(),
+                CpuScalar::gqa_grouped_decode_rows(),
+            );
+            let done = cpu
+                .gqa_prefill_with_scratch(input, &mut out, &mut Vec::new())
+                .unwrap();
+            assert_eq!(done, expected);
+            assert_eq!(CpuScalar::gqa_prefill_rows().wrapping_sub(before.0), tiles);
+            assert_eq!(CpuScalar::gqa_decode_rows(), before.1);
+            assert_eq!(CpuScalar::gqa_grouped_decode_rows(), before.2);
+            for (i, row) in out.as_chunks::<2048>().0.iter().enumerate() {
+                let value = if i >= done {
+                    0.
+                } else if i + 1 == count {
+                    0.25 + 0.75 / end as f32
+                } else {
+                    0.25
+                };
+                assert!(row.iter().all(|x| (*x - value).abs() < 1e-5));
+            }
+            kv[(end - 1) * 1024..(end + 1) * 1024].fill(0.25);
         }
     }
 }

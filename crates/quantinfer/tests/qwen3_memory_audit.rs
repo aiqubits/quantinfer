@@ -165,7 +165,7 @@ fn qwen3_requested_heap_fits_generation_plan() {
                 first_state = Some(state);
             }
             if matches!(isa, CpuIsa::Avx2 | CpuIsa::Avx512) {
-                // The 26-token single chunk has a two-row scalar suffix.
+                // Single-row suffixes are excluded from complete tile counts.
                 // Tiny chunks borrow output space only beyond 256 tokens.
                 let expected = match chunk {
                     1 | 7 => 0,
