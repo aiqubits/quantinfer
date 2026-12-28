@@ -57,10 +57,44 @@ impl VnniDot {
         None
     }
     pub fn apply(self, a: &[ActivationQ8], b: &[PackedQ4_0Block]) -> f32 {
+        Q4Q8Dot::from(self).apply(a, b)
+    }
+}
+
+/// Checked dynamic Q4_0 product for packed rows, including narrow tails.
+#[derive(Clone, Copy, Debug)]
+pub struct Q4Q8Dot {
+    run: Dot,
+    vnni: bool,
+}
+impl From<VnniDot> for Q4Q8Dot {
+    fn from(dot: VnniDot) -> Self {
+        Self {
+            run: dot.0,
+            vnni: true,
+        }
+    }
+}
+impl Q4Q8Dot {
+    pub fn avx2() -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return Some(Self {
+                run: x86::avx2,
+                vnni: false,
+            });
+        }
+        None
+    }
+    pub fn uses_vnni(self) -> bool {
+        self.vnni
+    }
+
+    pub fn apply(self, a: &[ActivationQ8], b: &[PackedQ4_0Block]) -> f32 {
         assert_eq!(a.len(), b.len());
         // SAFETY: runtime dispatch checked all target features. Fixed-size
         // fields provide 32 signed activation and 16 packed weight bytes.
-        unsafe { (self.0)(a, b) }
+        unsafe { (self.run)(a, b) }
     }
 }
 
@@ -104,6 +138,14 @@ mod x86 {
         _mm256_dpbusd_epi32
     );
     dot!(avx, "avx2,avxvnni", _mm256_dpbusd_avx_epi32);
+
+    #[target_feature(enable = "avx2")]
+    fn dp_avx2(acc: __m256i, codes: __m256i, x: __m256i) -> __m256i {
+        // One adjacent pair has magnitude at most 2 * 15 * 127.
+        let pairs = _mm256_maddubs_epi16(codes, x);
+        _mm256_add_epi32(acc, _mm256_madd_epi16(pairs, _mm256_set1_epi16(1)))
+    }
+    dot!(avx2, "avx2", dp_avx2);
 }
 
 #[cfg(test)]
@@ -135,6 +177,10 @@ mod tests {
                 .map(|j| (i32::from(b.code(j)) - 8) * i32::from(x.bytes[j]))
                 .sum::<i32>();
             expected += dot as f32 * (x.scale * b.scale);
+        }
+        if let Some(kernel) = Q4Q8Dot::avx2() {
+            assert!(!kernel.uses_vnni());
+            assert_eq!(kernel.apply(&q, &w).to_bits(), expected.to_bits());
         }
         for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
             if let Some(kernel) = VnniDot::for_isa(isa) {

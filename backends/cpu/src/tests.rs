@@ -1732,6 +1732,57 @@ mod output_panels {
             assert_eq!(a.to_bits(), b.to_bits(), "output {i}: {a} vs {b}");
         }
     }
+    #[test]
+    fn avx2_q4_groups_match_integer_rows_without_using_vnni_or_amx() {
+        use quantinfer_core::DType;
+
+        assert!(CpuScalar::new().with_avx2_q8_activations().is_err());
+        if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+            return;
+        }
+        let (_, _, narrow) = fixture(1, 160, 32);
+        let (_, _, wrong) = fixture(1, 96, 64);
+        let vnni = CpuScalar::with_config(CpuRuntimeConfig::default()).with_q8_activations();
+        for rows in [1, 2, 3, 4, 5, 16, 26, 32, 128] {
+            let (x, q, p) = fixture(rows, 160, 64);
+            for threads in [1, 2] {
+                let strict = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa: CpuIsa::Avx2,
+                    threads,
+                    workspace_reuse: true,
+                });
+                let cpu = strict.with_avx2_q8_activations().unwrap();
+                let info = cpu.kernel_info(DType::Q4_0, true);
+                assert_eq!(info.name, "q4_0_q8_avx2");
+                assert_eq!(info.isa, CpuIsa::Avx2);
+                assert_ne!(strict.kernel_info(DType::Q4_0, true).name, info.name);
+                let before = CpuScalar::avx2_q4_panel_calls();
+                let other = CpuScalar::ggml_panel_calls();
+                let amx = CpuScalar::amx_panels();
+                check(cpu, &x, &q, &p);
+                let weights = [&p, &narrow, &p];
+                let result = cpu.matmul_q4_panel_group(&x, &weights).unwrap();
+                assert_eq!(result.len(), weights.len());
+                assert!(cpu.matmul_q4_panel_group(&x, &[&p, &wrong]).is_err());
+                assert_eq!(CpuScalar::avx2_q4_panel_calls() - before, 4);
+                assert_eq!(CpuScalar::ggml_panel_calls(), other);
+                assert_eq!(CpuScalar::amx_panels(), amx);
+                if let Ok(reference) = &vnni {
+                    let expected = reference.matmul_q4_panel_group(&x, &weights).unwrap();
+                    for (a, b) in result.iter().zip(expected) {
+                        assert_eq!(a.shape(), b.shape());
+                        assert!(a
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(b.as_f32().unwrap())
+                            .all(|(x, y)| x.to_bits() == y.to_bits()));
+                    }
+                }
+            }
+        }
+    }
+
     #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
     #[test]
     fn dynamic_q8_group_keeps_decode_panels_and_discards_partial_tiles() {

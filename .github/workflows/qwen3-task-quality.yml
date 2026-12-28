@@ -26,9 +26,9 @@ on:
         type: boolean
         default: false
       integer_only:
-        description: Paired GGML strict and AVX2 integer activations for selected projection formats
+        description: Pair strict and integer projections (all covers K and Q8, q4_0 selects calibrated AVX2)
         type: choice
-        options: [none, all, q4_k, q5_k, q6_k, q8_0]
+        options: [none, all, q4_0, q4_k, q5_k, q6_k, q8_0]
         default: none
       max_prompt:
         description: Extend the CPU comparison with longer two-thread prompts
@@ -230,7 +230,7 @@ jobs:
         shell: bash
         env:
           VARIANT: ${{ matrix.variant }}
-          CALIBRATE: ${{ matrix.variant == 'q4_ggml' || matrix.variant == 'q4_q8_kv' || inputs.vnni_imatrix || inputs.k_imatrix }}
+          CALIBRATE: ${{ matrix.variant == 'q4_0_integer' || matrix.variant == 'q4_ggml' || matrix.variant == 'q4_q8_kv' || inputs.vnni_imatrix || inputs.k_imatrix }}
         run: |
           set -euo pipefail
           convert=(target/release/quantinfer-convert --config qwen3/config.json \
@@ -294,7 +294,7 @@ jobs:
             f32_fma) control=f32_ggml ;;
             f16_fma) control=f16_ggml ;;
             bf16_fma|bf16_dot) control=bf16_ggml ;;
-            q4_vnni) control=q4_ggml ;;
+            q4_vnni|q4_0_integer) control=q4_ggml ;;
             q4_q8_kv) control=q4_ggml; compare_args=(--kv-q8) ;;
             *_integer) control="${QUANTINFER_QWEN3_TASK_VARIANT%_integer}_ggml" ;;
           esac
@@ -391,6 +391,7 @@ jobs:
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: ${{ matrix.dtype }}
+      q4_avx2: ${{ inputs.integer_only == 'q4_0' }}
       compact_prefill: ${{ inputs.compact_prefill }}
       require_amx: ${{ inputs.require_amx }}
       k_imatrix: ${{ inputs.k_imatrix }}

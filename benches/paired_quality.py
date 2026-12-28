@@ -58,7 +58,8 @@ def check_compact_coverage(control, candidate):
 
 def compare(control, candidate, *, kv_q8=False):
     pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in INTEGER_DTYPES}
-    pairs['q4_ggml'] = 'q4_vnni'
+    avx2_q4 = candidate['variant'] == 'q4_0_integer'
+    pairs['q4_ggml'] = 'q4_0_integer' if avx2_q4 else 'q4_vnni'
     pairs['f32_ggml'] = 'f32_fma'
     if kv_q8:
         pairs = {'q4_ggml': 'q4_q8_kv'}
@@ -75,7 +76,21 @@ def compare(control, candidate, *, kv_q8=False):
             raise ValueError(f'paired quality runs differ or lack {key}')
     if compact:
         check_compact_coverage(control, candidate)
+    if avx2_q4:
+        calls = control.get('strict_q4_panel_calls')
+        tokens = control['actual'].get('predicted_perplexity_tokens')
+        if (control['effective_isa'] not in ('Avx2', 'Avx512') or type(calls) is not int or calls % 196
+                or type(tokens) is not int or tokens <= 0 or calls < 196 * math.ceil(tokens / 128)
+                or candidate['actual'].get('predicted_perplexity_tokens') != tokens):
+            raise ValueError('incomplete Q4_0 AVX2 quality control')
+        for row, strict, avx2 in ((control, calls, 0), (candidate, 0, calls)):
+            for field, expected in [('strict_q4_panel_calls', strict), ('avx2_q4_panel_calls', avx2),
+                                    ('vnni_q4_panel_calls', 0), ('amx_panels', 0)]:
+                if type(row.get(field)) is not int or row[field] != expected:
+                    raise ValueError(f'inconsistent Q4_0 AVX2 coverage for {field}')
     for row in (control, candidate):
+        if not avx2_q4 and row.get('avx2_q4_panel_calls', 0) != 0:
+            raise ValueError('unexpected Q4_0 AVX2 projections')
         for field in ('compact_projection_calls', 'native_bf16_calls'):
             if type(row.get(field, 0)) is not int or (not compact and row.get(field, 0) != 0):
                 raise ValueError(f'unexpected {field}')
@@ -126,8 +141,7 @@ def compare(control, candidate, *, kv_q8=False):
 
 
 def host_supports_pair(cpuinfo, *, online, vnni, fused=False, avx2_only=False, compact=None):
-    # Test each CPU separately. Integer K and Q8_0 projections require
-    # AVX2, while Q4_0 x Q8 also requires a VNNI product.
+    # Test each CPU separately. Only the VNNI-specific Q4_0 path requires VNNI.
     flags = [set(line.split(':', 1)[1].split()) for line in cpuinfo.splitlines()
              if line.partition(':')[0].strip() == 'flags' and ':' in line]
     if compact == 'bf16_dot':
@@ -170,7 +184,7 @@ def main(args):
     labels = ('F32 KV control', 'Q8 KV candidate') if kv_q8 else ('F32 control', 'activation candidate')
     for label, name in zip(labels, args):
         if not Path(name).is_file():
-            if rows and not kv_q8 and rows[0]['variant'] == 'q4_ggml':
+            if rows and not kv_q8 and rows[0]['variant'] == 'q4_ggml' and os.getenv('QUANTINFER_QWEN3_TASK_VARIANT') != 'q4_0_integer':
                 label = 'VNNI candidate'
             raise SystemExit(f'::error title=Incomplete evaluation::{label} report is missing. Check the scorer log.')
         rows.append(json.loads(Path(name).read_text()))

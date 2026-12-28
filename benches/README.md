@@ -587,6 +587,24 @@ without VNNI cannot satisfy this check. The first uncalibrated Q4 × Q8
 run failed both PIQA accuracy thresholds. See the [quality report](../docs/architecture/qwen3-public-quality.md)
 for results and the separate validation-only calibration command.
 
+### Experimental AVX2 Q4 × Q8
+
+On x86-64 with AVX2, use `generate --backend cpu --q4-activation-q8-avx2`
+with the same GGML layout, SIMD build, and restrictions as the VNNI mode.
+The AVX2 kernel uses pairwise byte products, identical activation rounding
+and the same signed correction. It is selected explicitly even on wider
+hosts. The CLI rejects combining the two Q4 flags or adding
+`--integer-activations`. The latter selects K and Q8_0 projections only.
+
+To evaluate calibrated Q4_0 and online attention, run
+`gh workflow run qwen3-task-quality.yml --ref main -f integer_only=q4_0 -f online_attention=true -f compare_cpu=true`.
+This first scores a strict control on the same GGUF. Both prefill and
+decode must report exactly the expected `avx2_calls` on the candidate,
+zero VNNI and strict calls, and no AMX tiles. Only Q4 products are forced
+to AVX2. To also constrain the rest of the model to AVX2 in both quality
+runs, replace `-f compare_cpu=true` with `-f avx2_only=true`.
+The existing `integer_only=all` matrix continues to cover K and Q8_0.
+
 ### Calibrated VNNI HTTP comparison
 
 With a `cpu-simd` server build, specify `--model qwen3=model.gguf

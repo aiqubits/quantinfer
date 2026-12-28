@@ -37,8 +37,8 @@ def verified_fused(directory, revision, model_sha, dtype, compact=None):
 
 def verified_integer(directory, revision, model_sha, dtype):
     """Require both sides of the public task pair for this exact model."""
-    if dtype not in INTEGER_DTYPES or not revision:
-        raise ValueError('integer comparison requires K or Q8_0 weights and the source commit')
+    if dtype not in (*INTEGER_DTYPES, 'q4_0') or not revision:
+        raise ValueError('integer comparison requires Q4_0, K or Q8_0 weights and the source commit')
     control, candidate = (json.loads((directory / name).read_text())
                           for name in ('control.json', 'task-quality.json'))
     compare(control, candidate)
@@ -47,13 +47,16 @@ def verified_integer(directory, revision, model_sha, dtype):
         raise ValueError('quality evidence does not cover this source, format and GGUF')
     calibration = directory / 'imatrix.sha256'
     metadata = {}
+    if dtype == 'q4_0' and not calibration.is_file():
+        raise ValueError('calibrated AVX2 Q4_0 imatrix identity is missing')
     if calibration.is_file():
         fields = calibration.read_text().split()
-        if (dtype not in ('q4_k', 'q5_k') or len(fields) != 2 or fields[1] != 'imatrix.json'
+        if (dtype not in ('q4_k', 'q5_k', 'q4_0') or len(fields) != 2 or fields[1] != 'imatrix.json'
                 or len(fields[0]) != 64 or any(c not in '0123456789abcdef' for c in fields[0])):
-            raise ValueError('invalid calibrated K identity')
+            raise ValueError('invalid calibrated integer identity')
         metadata['imatrix_sha256'] = fields[0]
-    return dict(mode='integer', **metadata, online_attention=candidate.get('online_attention', False),
+    return dict(mode='q8_avx2' if dtype == 'q4_0' else 'integer', **metadata,
+                online_attention=candidate.get('online_attention', False),
                 control_sha256=digest(directory / 'control.json'),
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'])
@@ -79,17 +82,24 @@ def verified_vnni(directory, revision, model_sha, dtype):
 
 
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False, require_amx=False):
-    dynamic = mode == 'q8_vnni'
+    avx2_q4 = mode == 'q8_avx2'
+    dynamic = mode == 'q8_vnni' or avx2_q4
     integer = mode == 'integer'
     compact = mode in COMPACT_MODES
     fused = mode == 'fused' or (compact and mode.endswith('_fma'))
-    if (mode not in ('strict', 'q8_vnni', 'integer', 'fused', *COMPACT_MODES) or (dynamic and dtype != 'q4_0')
+    if (mode not in ('strict', 'q8_vnni', 'q8_avx2', 'integer', 'fused', *COMPACT_MODES)
+            or (dynamic and dtype != 'q4_0')
             or (mode == 'fused' and dtype != 'f32')
             or (compact and (COMPACT_MODES[mode] != dtype or online))
             or (not compact and dtype in COMPACT_MODES.values())
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
+    if avx2_q4:
+        kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
+        expected = dict(dtype='Q4_0', layout='output_rows', isa='Avx2', kernel='q4_0_q8_avx2')
+        if kernels != [expected]:
+            raise ValueError(f'invalid AVX2 Q4_0 dispatch: {kernels}')
     if compact:
         kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
         expected = dict(dtype=dtype.upper(), layout='row_major', isa=isa, kernel='float16_tile_f32_accumulate')
@@ -137,7 +147,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     # on VNNI, as do all decode calls. Count stripes separately from calls.
     vnni_tail = 0
     if require_amx:
-        if not dynamic or isa not in ('Avx2', 'Avx512'):
+        if mode != 'q8_vnni' or isa not in ('Avx2', 'Avx512'):
             raise ValueError('AMX requires calibrated dynamic Q4_0 with VNNI')
         chunks, tail = divmod(prompt_length, 128)
         vnni_tail = int(tail % 16 != 0)
@@ -204,9 +214,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                     if f'ggml_q4_{phase}' in cpu:
                         raise ValueError('unexpected VNNI projections during AMX prefill')
                     continue
-            if (isa not in ('Avx2', 'Avx512') or counters.get('isa') != isa
+            if (isa not in ('Avx2', 'Avx512') or counters.get('isa') != ('Avx2' if avx2_q4 else isa)
                     or counters.get('output_channels') != 16
-                    or counters.get('vnni_calls') != (expected_calls if dynamic else 0)
+                    or counters.get('vnni_calls') != (expected_calls if mode == 'q8_vnni' else 0)
+                    or counters.get('avx2_calls', 0) != (expected_calls if avx2_q4 else 0)
                     or counters.get('strict_calls') != (0 if dynamic else expected_calls)):
                 raise ValueError(f'incomplete {mode} Q4 panel coverage in {phase}: {counters}')
         elif counters:
@@ -234,7 +245,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             elif args.vnni_quality:
                 command.append('--q4-activation-q8')
             elif args.integer_quality:
-                command.append('--integer-activations')
+                command.append('--q4-activation-q8-avx2' if args.activation_mode == 'q8_avx2'
+                               else '--integer-activations')
             if args.online_attention:
                 command.append('--online-attention')
             if trace:
@@ -335,7 +347,7 @@ def main():
     parser.add_argument('--dtype', choices=('q4_0','q8_0','q4_k','q5_k','q6_k','f32','f16','bf16'), default='q4_0')
     parser.add_argument('--max-prompt', type=int, choices=(2048, 4096, 8192), default=2048)
     quality = parser.add_mutually_exclusive_group()
-    quality.add_argument('--integer-quality', type=Path, help='paired GGML K or Q8_0 quality evidence')
+    quality.add_argument('--integer-quality', type=Path, help='paired GGML integer quality evidence (Q4_0 AVX2, K or Q8_0)')
     quality.add_argument('--fused-quality', type=Path, help='paired floating prefill quality evidence')
     parser.add_argument('--compact-prefill', choices=tuple(COMPACT_MODES))
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')

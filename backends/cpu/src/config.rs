@@ -122,7 +122,7 @@ pub struct CpuScalar {
     #[cfg(feature = "simd")]
     pub(crate) float_prefill: FloatPrefill,
     #[cfg(feature = "simd")]
-    pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::VnniDot>,
+    pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::Q4Q8Dot>,
     #[cfg(feature = "simd")]
     pub(crate) integer_dot: Option<quantinfer_backend_cpu_simd::IntegerDot>,
 }
@@ -235,13 +235,30 @@ impl CpuScalar {
             };
             if let Some(dot) = isa.and_then(VnniDot::for_isa) {
                 return Ok(Self {
-                    q8_dot: Some(dot),
+                    q8_dot: Some(dot.into()),
                     ..self
                 });
             }
         }
         Err(KernelError::Unsupported(
             "Q8 activations require x86 VNNI and the cpu-simd feature".into(),
+        ))
+    }
+
+    /// Opt into the same per-block Q4_0 activation rounding using AVX2
+    /// pairwise products. Never selects VNNI or AMX for these projections.
+    pub fn with_avx2_q8_activations(self) -> Result<Self> {
+        #[cfg(feature = "simd")]
+        if self.float_isa().is_some() {
+            if let Some(dot) = quantinfer_backend_cpu_simd::Q4Q8Dot::avx2() {
+                return Ok(Self {
+                    q8_dot: Some(dot),
+                    ..self
+                });
+            }
+        }
+        Err(KernelError::Unsupported(
+            "AVX2 Q8 activations require AVX2 and cpu-simd".into(),
         ))
     }
 
@@ -320,6 +337,12 @@ impl CpuScalar {
                         }
                     }
                     (DType::Q8_0, true) => Some("q8_0_output_dot"),
+                    (DType::Q4_0, true) if self.q8_dot.is_some_and(|dot| !dot.uses_vnni()) => {
+                        return CpuKernelInfo {
+                            isa: CpuIsa::Avx2,
+                            name: "q4_0_q8_avx2",
+                        };
+                    }
                     (DType::Q4_0, true) if self.q8_dot.is_some() => Some("q4_0_q8_vnni"),
                     (DType::Q4_0, true) => Some("q4_0_output_dot"),
                     (DType::Q4_K | DType::Q5_K | DType::Q6_K, true)

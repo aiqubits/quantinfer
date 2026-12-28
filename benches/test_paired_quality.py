@@ -19,6 +19,36 @@ class QualityPair(unittest.TestCase):
                             actual={'correct': 22, 'token_normalized_correct': 23})
         self.test = dict(self.control, variant='q4_vnni')
 
+    def test_q4_avx2_needs_calibration_and_complete_disjoint_coverage(self):
+        from llama_compare import verified_integer, verified_vnni
+        control = dict(self.control, strict_q4_panel_calls=392, avx2_q4_panel_calls=0,
+                       vnni_q4_panel_calls=0, amx_panels=0,
+                       actual=dict(self.control['actual'], predicted_perplexity_tokens=256))
+        candidate = dict(control, variant='q4_0_integer', strict_q4_panel_calls=0, avx2_q4_panel_calls=392)
+        compare(control, candidate)
+        for field in ('strict_q4_panel_calls', 'avx2_q4_panel_calls', 'vnni_q4_panel_calls', 'amx_panels'):
+            with self.assertRaises(ValueError):
+                compare(control, dict(candidate, **{field: 1}))
+            incomplete = control.copy()
+            del incomplete[field]
+            with self.assertRaises(ValueError):
+                compare(incomplete, candidate)
+        with self.assertRaises(ValueError):
+            compare(dict(control, strict_q4_panel_calls=196), dict(candidate, avx2_q4_panel_calls=196))
+        with self.assertRaises(ValueError):
+            compare(control, dict(candidate, variant='q4_vnni'))
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'control.json').write_text(json.dumps(control))
+            (root / 'task-quality.json').write_text(json.dumps(candidate))
+            args = root, 'ref', 'a', 'q4_0'
+            with self.assertRaises(ValueError):
+                verified_integer(*args)
+            (root / 'imatrix.sha256').write_text('d' * 64 + '  imatrix.json\n')
+            self.assertEqual(verified_integer(*args)['mode'], 'q8_avx2')
+            with self.assertRaises(ValueError):
+                verified_vnni(*args)
+
     def test_compact_projection_requires_matching_hardware(self):
         cpuinfo = 'flags: avx2 fma avx512f avx512bw avx512_bf16'
         for mode in ('f16_fma', 'bf16_fma', 'bf16_dot'):

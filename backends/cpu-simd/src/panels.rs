@@ -18,6 +18,20 @@ pub struct PanelKernel<const GROUPS: usize = 4> {
 }
 
 impl PanelKernel {
+    /// Explicit AVX2 Q4 by Q8 products. The VNNI-only selector
+    /// continues to decline hosts without native dot-product support.
+    pub fn q4_avx2() -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return Some(Self {
+                run: x86::q4_avx2,
+                quantized: true,
+                lanes: 8,
+            });
+        }
+        None
+    }
+
     pub fn select(isa: SimdIsa, quantized: bool) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
         if isa != SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
@@ -493,6 +507,78 @@ mod x86 {
         }
     }
 
+    // A Q4 code is at most 15 and a signed activation at most 127
+    // in magnitude. Eight pair sums stay within 8*2*15*127=30480.
+    // Widen once, before adding the two halves and subtracting the
+    // per-row zero point. No signed i16 saturation or wrap is possible.
+    #[target_feature(enable = "avx2")]
+    pub(super) fn q4_avx2(
+        _x: &[f32],
+        a: &[ActivationQ8],
+        panels: &[Q4Panel],
+        dst: &mut [f32],
+        rows: usize,
+    ) {
+        #[target_feature(enable = "avx2")]
+        fn tile<const M: usize>(a: &[ActivationQ8], panels: &[Q4Panel], dst: &mut [f32]) {
+            let blocks = a.len() / M;
+            let columns = dst.len() / M;
+            let mask = _mm256_set1_epi8(15);
+            for (group, weights) in panels.chunks_exact(blocks).enumerate() {
+                for lane in [0, 8] {
+                    let mut sums = [_mm256_setzero_ps(); M];
+                    for (k, w) in weights.iter().enumerate() {
+                        let input: [_; M] = std::array::from_fn(|r| &a[r * blocks + k]);
+                        let mut acc = [_mm256_setzero_si256(); M];
+                        for (g, codes) in w.groups.iter().enumerate() {
+                            // SAFETY: the 64-byte group holds both 32-byte halves.
+                            let packed =
+                                unsafe { _mm256_loadu_si256(codes.as_ptr().add(lane * 4).cast()) };
+                            let lo = _mm256_and_si256(packed, mask);
+                            let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(packed), mask);
+                            for (v, x) in acc.iter_mut().zip(input) {
+                                let words = x.bytes.as_chunks::<4>().0;
+                                let broadcast = |i: usize| {
+                                    _mm256_set1_epi32(i32::from_le_bytes(words[i].map(|v| v as u8)))
+                                };
+                                let low = _mm256_maddubs_epi16(lo, broadcast(g));
+                                let high = _mm256_maddubs_epi16(hi, broadcast(g + 4));
+                                *v = _mm256_add_epi16(*v, _mm256_add_epi16(low, high));
+                            }
+                        }
+                        // SAFETY: each block has sixteen independent output scales.
+                        let scale = unsafe { _mm256_loadu_ps(w.scales.as_ptr().add(lane)) };
+                        for ((sum, v), x) in sums.iter_mut().zip(acc).zip(input) {
+                            let raw = _mm256_madd_epi16(v, _mm256_set1_epi16(1));
+                            let dot = _mm256_sub_epi32(raw, _mm256_set1_epi32(x.correction));
+                            let factors = _mm256_mul_ps(scale, _mm256_set1_ps(x.scale));
+                            *sum = _mm256_add_ps(
+                                *sum,
+                                _mm256_mul_ps(_mm256_cvtepi32_ps(dot), factors),
+                            );
+                        }
+                    }
+                    for (r, sum) in sums.into_iter().enumerate() {
+                        // SAFETY: apply checked that each row spans all output groups.
+                        unsafe {
+                            _mm256_storeu_ps(
+                                dst.as_mut_ptr().add(r * columns + group * 16 + lane),
+                                sum,
+                            )
+                        };
+                    }
+                }
+            }
+        }
+        match rows {
+            1 => tile::<1>(a, panels, dst),
+            2 => tile::<2>(a, panels, dst),
+            3 => tile::<3>(a, panels, dst),
+            4 => tile::<4>(a, panels, dst),
+            _ => unreachable!(),
+        }
+    }
+
     macro_rules! vnni {
         ($name:ident,$isa:literal,$width:literal,$load:ident,$set:ident,$seti:ident,
          $shr:ident,$and:ident,$dot:ident,$addi:ident,$cvt:ident,$mul:ident,$add:ident,$loadf:ident,$store:ident) => {
@@ -632,7 +718,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vnni_tiles_match_signed_scalar_products_and_block_order() {
+    fn q4_avx2_and_vnni_tiles_match_signed_scalar_products_and_block_order() {
         let panels: Vec<_> = (0..6)
             .map(|p| Q4Panel {
                 groups: std::array::from_fn(|g| {
@@ -655,8 +741,12 @@ mod tests {
             .iter()
             .map(|v| ActivationQ8::quantize(v).unwrap())
             .collect();
-        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
-            let Some(kernel) = PanelKernel::select(isa, true) else {
+        for (isa, kernel) in [
+            ("avx2", PanelKernel::q4_avx2()),
+            ("avx-vnni", PanelKernel::select(SimdIsa::Avx2, true)),
+            ("avx512-vnni", PanelKernel::select(SimdIsa::Avx512, true)),
+        ] {
+            let Some(kernel) = kernel else {
                 continue;
             };
             for rows in 1..=4 {
@@ -684,6 +774,25 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn avx2_q4_pair_accumulators_reach_both_extremes_without_saturation() {
+        let Some(kernel) = PanelKernel::q4_avx2() else {
+            return;
+        };
+        let panel = Q4Panel {
+            groups: [[0xff; 64]; 4],
+            scales: [1.; 16],
+        };
+        let values = [127., -127., 0., 127.];
+        let x: Vec<_> = values.iter().flat_map(|&v| [v; 32]).collect();
+        let a = values.map(|v| ActivationQ8::quantize(&[v; 32]).unwrap());
+        let mut out = [0.; 64];
+        kernel.apply(&x, &a, &[panel], &mut out, 4);
+        for (row, v) in out.as_chunks::<16>().0.iter().zip(values) {
+            assert_eq!(*row, [v * 7. * 32.; 16]);
         }
     }
 

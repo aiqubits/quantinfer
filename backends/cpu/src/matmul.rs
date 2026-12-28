@@ -46,6 +46,7 @@ thread_local! {
     static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FUSED_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static AVX2_Q4_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -270,6 +271,11 @@ impl CpuScalar {
         Ok(Tensor::from_f32(vec![rows, outputs], result)?)
     }
 
+    /// Completed Q4_0 projections using AVX2 pairwise integer products.
+    pub fn avx2_q4_panel_calls() -> u64 {
+        AVX2_Q4_PANELS.get()
+    }
+
     /// Successful strict and VNNI output-panel calls on this submitting thread.
     pub fn ggml_panel_calls() -> (u64, u64) {
         GGML_PANELS.get()
@@ -294,6 +300,9 @@ impl CpuScalar {
             CpuIsa::Avx512 => SimdIsa::Avx512,
             _ => return None,
         };
+        if self.q8_dot.is_some_and(|dot| !dot.uses_vnni()) {
+            return PanelKernel::q4_avx2();
+        }
         PanelKernel::select(isa, self.q8_dot.is_some())
     }
 
@@ -314,7 +323,7 @@ impl CpuScalar {
         }
         let input = self.panel_input(lhs, weights, kernel)?;
         #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
-        if kernel.quantizes_input()
+        if self.q8_dot.is_some_and(|dot| dot.uses_vnni())
             && input.rows >= 16
             && input.rows.is_multiple_of(16)
             && quantinfer_backend_cpu_simd::amx_int8_available()
@@ -332,11 +341,11 @@ impl CpuScalar {
         let outputs = self.project_panels(input, weights, kernel)?;
         let (strict, vnni) = GGML_PANELS.get();
         let n = outputs.len() as u64;
-        GGML_PANELS.set(if self.q8_dot.is_none() {
-            (strict.wrapping_add(n), vnni)
-        } else {
-            (strict, vnni.wrapping_add(n))
-        });
+        match self.q8_dot {
+            None => GGML_PANELS.set((strict.wrapping_add(n), vnni)),
+            Some(dot) if dot.uses_vnni() => GGML_PANELS.set((strict, vnni.wrapping_add(n))),
+            Some(_) => AVX2_Q4_PANELS.set(AVX2_Q4_PANELS.get().wrapping_add(n)),
+        }
         Ok(outputs)
     }
 
@@ -519,7 +528,8 @@ impl CpuScalar {
             if let Some(dot) = self.q8_dot {
                 let activations = self.quantize_q8(left)?;
                 #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
-                if rows >= 16
+                if dot.uses_vnni()
+                    && rows >= 16
                     && rows.is_multiple_of(16)
                     && columns > 0
                     && columns.is_multiple_of(16)

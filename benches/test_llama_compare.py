@@ -119,6 +119,33 @@ class VnniEvidenceTests(unittest.TestCase):
                                            vnni_calls=count if mode == 'q8_vnni' else 0)
         return cpu
 
+    def test_avx2_q4_requires_exclusive_kernel_and_panels(self):
+        from llama_compare import verify_dispatch
+        for isa in ('Avx2', 'Avx512'):
+            cpu = self.panels(isa, 'q8_avx2', 196, 1568)
+            kernel = dict(dtype='Q4_0', layout='output_rows', isa='Avx2', kernel='q4_0_q8_avx2')
+            cpu['matmul_dispatch'] = [kernel]
+            for phase, count in [('prefill', 196), ('decode', 1568)]:
+                cpu[f'ggml_q4_{phase}'].update(isa='Avx2', avx2_calls=count)
+            verify_dispatch(cpu, 'q4_0', 'q8_avx2', 26, 8)
+            for mode in ('strict', 'q8_vnni', 'integer'):
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, 'q4_0', mode, 26, 8)
+            with self.assertRaises(ValueError):
+                verify_dispatch(cpu, 'q4_0', 'q8_avx2', 26, 8, require_amx=True)
+            for dispatch in ([], [dict(kernel, kernel='q4_0_q8_vnni')], [dict(kernel, isa='Avx512')]):
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(cpu, matmul_dispatch=dispatch), 'q4_0', 'q8_avx2', 26, 8)
+            for key in ('ggml_q4_prefill', 'ggml_q4_decode'):
+                for change in (dict(isa='Avx512'), dict(avx2_calls=195), dict(strict_calls=1), dict(vnni_calls=1)):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, key: {**cpu[key], **change}}, 'q4_0', 'q8_avx2', 26, 8)
+                for mode in ('strict', 'q8_vnni'):
+                    mixed = self.panels(isa, mode, 196, 1568)
+                    mixed[key]['avx2_calls'] = 1
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(mixed, 'q4_0', mode, 26, 8)
+
     def test_requires_complete_panel_coverage_in_both_phases(self):
         from llama_compare import verify_dispatch
         for mode in ('strict', 'q8_vnni'):

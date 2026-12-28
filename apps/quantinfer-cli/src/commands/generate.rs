@@ -51,6 +51,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--fused-prefill", false),
             ("--bf16-prefill", false),
             ("--q4-activation-q8", false),
+            ("--q4-activation-q8-avx2", false),
             ("--integer-activations", false),
             ("--inference-profile", true),
             ("--chat", false),
@@ -356,14 +357,20 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    let avx2_q4 = options.has("--q4-activation-q8-avx2");
+    let vnni_q4 = options.has("--q4-activation-q8");
+    if avx2_q4 && vnni_q4 {
+        return Err("select only one Q4_0 activation mode".into());
+    }
     let dynamic = if options.has("--integer-activations") {
         use quantinfer_format::GgmlType;
-        if options.has("--q4-activation-q8")
+        if avx2_q4
+            || vnni_q4
             || backend != Backend::Cpu
             || inference_profile.is_some()
             || memory_budget_bytes.is_some()
         {
-            return Err("--integer-activations requires CPU without a memory budget, inference profile or --q4-activation-q8".into());
+            return Err("--integer-activations requires CPU without a memory budget, inference profile or a Q4_0 activation mode".into());
         }
         let mut found = false;
         for matrix in reader.tensors().iter().filter(|t| {
@@ -392,12 +399,16 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         eprintln!("warning: experimental integer activations change logits and require separate quality validation");
         Some(cpu)
-    } else if options.has("--q4-activation-q8") {
+    } else if avx2_q4 || vnni_q4 {
+        let mode = if avx2_q4 {
+            "--q4-activation-q8-avx2"
+        } else {
+            "--q4-activation-q8"
+        };
         if backend != Backend::Cpu || inference_profile.is_some() || memory_budget_bytes.is_some() {
-            return Err(
-                "--q4-activation-q8 requires an unprofiled CPU model without a memory budget"
-                    .into(),
-            );
+            return Err(format!(
+                "{mode} requires an unprofiled CPU model without a memory budget"
+            ));
         }
         let mut found = false;
         for matrix in reader.tensors().iter().filter(|t| {
@@ -409,16 +420,20 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 .matrix_uses_output_rows(&matrix.name)
                 .map_err(|e| e.to_string())?
             {
-                return Err("--q4-activation-q8 requires GGML output-row Q4_0 projections".into());
+                return Err(format!("{mode} requires GGML output-row Q4_0 projections"));
             }
             found = true;
         }
         if !found {
-            return Err("--q4-activation-q8 requires Q4_0 projections".into());
+            return Err(format!("{mode} requires Q4_0 projections"));
         }
-        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?
-            .with_q8_activations()
-            .map_err(|e| e.to_string())?;
+        let cpu = crate::backend::resolve_cpu(&reader, manifest, None, threads)?;
+        let cpu = if avx2_q4 {
+            cpu.with_avx2_q8_activations()
+        } else {
+            cpu.with_q8_activations()
+        }
+        .map_err(|e| e.to_string())?;
         eprintln!("warning: experimental Q8 activations change logits. Uncalibrated Qwen3 GGML Q4 × Q8 failed the PIQA quality gates.");
         Some(cpu)
     } else {
@@ -623,7 +638,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_bf16 = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
-    let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_panels = q4_panels();
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -720,16 +735,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
         report_integer_calls(report, "integer_prefill", before_integer);
         report_q8_panels(report, "ggml_q8_prefill", before_q8_panels);
-        let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
-        let (strict, vnni) = (
-            strict.wrapping_sub(before_panels.0),
-            vnni.wrapping_sub(before_panels.1),
-        );
-        if strict > 0 || vnni > 0 {
-            report["ggml_q4_prefill"] = serde_json::json!({
-              "output_channels":16,"strict_calls":strict,"vnni_calls":vnni,"isa":report["effective_isa"]
-            });
-        }
+        report_q4_panels(report, "ggml_q4_prefill", before_panels);
     }
     if let (Some(report), Some(before)) = (&mut cpu_execution, before_amx) {
         let panels = quantinfer::cpu::CpuScalar::amx_panels().wrapping_sub(before);
@@ -751,7 +757,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
-    let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_panels = q4_panels();
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -841,16 +847,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         }
         report_integer_calls(report, "integer_decode", before_integer);
         report_q8_panels(report, "ggml_q8_decode", before_q8_panels);
-        let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
-        let (strict, vnni) = (
-            strict.wrapping_sub(before_panels.0),
-            vnni.wrapping_sub(before_panels.1),
-        );
-        if strict > 0 || vnni > 0 {
-            report["ggml_q4_decode"] = serde_json::json!({
-              "output_channels":16,"strict_calls":strict,"vnni_calls":vnni,"isa":report["effective_isa"]
-            });
-        }
+        report_q4_panels(report, "ggml_q4_decode", before_panels);
     }
     if let (Some(report), Some((q4, f32_head))) = (&mut cpu_execution, before_gemv) {
         let after = quantinfer::cpu::CpuScalar::gemv_calls();
@@ -1128,6 +1125,31 @@ fn check_memory_plan(
         storage,
     )
     .map_err(|error| format!("memory budget check failed: {error}"))
+}
+
+fn q4_panels() -> (u64, u64, u64) {
+    let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    (
+        strict,
+        vnni,
+        quantinfer::cpu::CpuScalar::avx2_q4_panel_calls(),
+    )
+}
+
+fn report_q4_panels(report: &mut serde_json::Value, key: &str, before: (u64, u64, u64)) {
+    let (strict, vnni, avx2) = q4_panels();
+    let strict = strict.wrapping_sub(before.0);
+    let vnni = vnni.wrapping_sub(before.1);
+    let avx2 = avx2.wrapping_sub(before.2);
+    if strict != 0 || vnni != 0 || avx2 != 0 {
+        report[key] = serde_json::json!({
+            "output_channels":16,"strict_calls":strict,"vnni_calls":vnni,"isa":report["effective_isa"]
+        });
+        if avx2 != 0 {
+            report[key]["avx2_calls"] = avx2.into();
+            report[key]["isa"] = "Avx2".into();
+        }
+    }
 }
 
 fn report_q8_panels(report: &mut serde_json::Value, key: &str, before: (u64, u64)) {

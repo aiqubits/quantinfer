@@ -124,7 +124,7 @@ fn paired_dtype(variant: &str) -> Option<GgmlType> {
         "f16_ggml" | "f16_fma" => Some(GgmlType::F16),
         "bf16_ggml" | "bf16_fma" | "bf16_dot" => Some(GgmlType::BF16),
         "f32_ggml" | "f32_fma" => Some(GgmlType::F32),
-        "q4_vnni" | "q4_ggml" | "q4_q8_kv" => Some(GgmlType::Q4_0),
+        "q4_vnni" | "q4_0_integer" | "q4_ggml" | "q4_q8_kv" => Some(GgmlType::Q4_0),
         "q4_k_integer" | "q4_k_ggml" => Some(GgmlType::Q4_K),
         "q5_k_integer" | "q5_k_ggml" => Some(GgmlType::Q5_K),
         "q6_k_integer" | "q6_k_ggml" => Some(GgmlType::Q6_K),
@@ -384,6 +384,10 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         backend
             .with_fused_prefill()
             .expect("fused prefill requires AVX-512F or AVX2 with FMA")
+    } else if variant == "q4_0_integer" {
+        backend
+            .with_avx2_q8_activations()
+            .expect("AVX2 required for Q4_0 integer panels")
     } else if variant.ends_with("_integer") {
         backend
             .with_integer_activations()
@@ -415,7 +419,9 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let before_compact = quantinfer::cpu::CpuScalar::compact_projection_calls();
     let before_native = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
-    let before_strict = quantinfer::cpu::CpuScalar::ggml_panel_calls().0;
+    let (before_strict, before_vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_avx2 = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls();
+    let before_amx = quantinfer::cpu::CpuScalar::amx_panels();
     let before_k = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let scores = score(&model, &reference, storage);
@@ -447,18 +453,41 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         0
     };
     assert_eq!(k_batches, expected_k, "unexpected K activation batches");
-    let strict_calls = quantinfer::cpu::CpuScalar::ggml_panel_calls()
-        .0
-        .wrapping_sub(before_strict);
-    if avx2_only && variant == "q4_ggml" {
+    let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let strict_calls = strict.wrapping_sub(before_strict);
+    let vnni_calls = vnni.wrapping_sub(before_vnni);
+    let avx2_calls = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls().wrapping_sub(before_avx2);
+    let amx_panels = quantinfer::cpu::CpuScalar::amx_panels().wrapping_sub(before_amx);
+    // Quality is scored without AMX. Native AMX is verified separately against VNNI.
+    assert_eq!(amx_panels, 0);
+    let q4_projections = batches.len() as u64 * 28 * 7;
+    assert_eq!(
+        avx2_calls,
+        if variant == "q4_0_integer" {
+            q4_projections
+        } else {
+            0
+        }
+    );
+    assert_eq!(
+        vnni_calls,
+        if variant == "q4_vnni" {
+            q4_projections
+        } else {
+            0
+        }
+    );
+    if matches!(
+        variant.as_str(),
+        "q4_ggml" | "q4_q8_kv" | "q4_0_integer" | "q4_vnni"
+    ) && matches!(
+        backend.config().isa.effective(),
+        quantinfer::cpu::CpuIsa::Avx2 | quantinfer::cpu::CpuIsa::Avx512
+    ) {
         assert_eq!(
-            backend.config().isa.effective(),
-            quantinfer::cpu::CpuIsa::Avx2
-        );
-        assert_eq!(
-            strict_calls,
-            batches.len() as u64 * 28 * 7,
-            "incomplete forced AVX2 Q4_0 projections"
+            strict_calls + avx2_calls + vnni_calls,
+            q4_projections,
+            "incomplete Q4_0 panel coverage"
         );
     }
     let fused_calls =
@@ -575,6 +604,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "compact_projection_calls":compact_calls,"native_bf16_calls":native_calls,
         "eligible_prefill_projections":eligible,
         "fused_float_calls":fused_calls,"strict_q4_panel_calls":strict_calls,
+        "avx2_q4_panel_calls":avx2_calls,"vnni_q4_panel_calls":vnni_calls,"amx_panels":amx_panels,
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
         "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});

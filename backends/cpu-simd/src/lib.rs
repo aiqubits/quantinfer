@@ -30,7 +30,7 @@ mod integer;
 pub use integer::{ActivationQ8K, AffineQ8K, IntegerDot, KDecoder, KRows32};
 
 mod vnni;
-pub use vnni::{ActivationQ8, VnniDot};
+pub use vnni::{ActivationQ8, Q4Q8Dot, VnniDot};
 
 mod norm;
 pub use norm::{rms_norm_rope, rms_norm_rows};
