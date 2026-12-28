@@ -1,5 +1,5 @@
 use crate::{KernelError, Result};
-use quantinfer_core::QuantizedTensor4;
+use quantinfer_core::{PackedQ4_0Block, QuantizedTensor4, Shape};
 
 /// Immutable packed snapshot. Mutating the source Core tensor later does not
 /// change this prepared object; applications may share it across requests.
@@ -12,52 +12,80 @@ pub struct Lut4Weights {
 
 impl Lut4Weights {
     pub fn from_output_rows(rhs: &QuantizedTensor4) -> Result<Self> {
-        let [k, n] = rhs.shape().dims() else {
+        let mut blocks = rhs.blocks().iter();
+        Self::pack(rhs.shape(), |_, _| {
+            let block = blocks.next().expect("validated Q4_0 block count");
+            if block.values.iter().any(|&code| code > 15) {
+                return Err(KernelError::InvalidInput(
+                    "LUT4 requires valid four-bit codes".into(),
+                ));
+            }
+            Ok((
+                block.scale,
+                std::array::from_fn(|g| transpose(block.values.as_chunks::<4>().0[g])),
+            ))
+        })
+    }
+
+    /// Stream packed GGML blocks in logical output-row order. The callback
+    /// receives the output channel and the block index within that channel.
+    pub fn from_packed_output_blocks(
+        shape: &Shape,
+        mut read: impl FnMut(usize, usize) -> PackedQ4_0Block,
+    ) -> Result<Self> {
+        Self::pack(shape, |row, index| {
+            let block = read(row, index);
+            Ok((block.scale, packed_planes(block.values)))
+        })
+    }
+
+    fn pack(
+        shape: &Shape,
+        mut read: impl FnMut(usize, usize) -> Result<(f32, [u16; 8])>,
+    ) -> Result<Self> {
+        let &[k, n] = shape.dims() else {
             return Err(KernelError::InvalidInput(
                 "LUT4 RHS must be a matrix".into(),
             ));
         };
-        if *k == 0 || *n == 0 || !k.is_multiple_of(32) {
+        if k == 0 || n == 0 || !k.is_multiple_of(32) {
             return Err(KernelError::InvalidInput(
                 "LUT4 requires nonempty output rows and K divisible by 32".into(),
             ));
         }
-        let count = rhs
-            .blocks()
-            .len()
-            .checked_mul(8)
-            .ok_or_else(|| KernelError::InvalidInput("LUT4 packed length overflows".into()))?;
+        let count = shape.num_elements()? / 32;
         let mut planes = Vec::new();
         let mut scales = Vec::new();
         planes
-            .try_reserve_exact(count)
+            .try_reserve_exact(count * 8)
             .map_err(|_| KernelError::InvalidInput("cannot allocate LUT4 bit planes".into()))?;
         scales
-            .try_reserve_exact(rhs.blocks().len())
+            .try_reserve_exact(count)
             .map_err(|_| KernelError::InvalidInput("cannot allocate LUT4 scales".into()))?;
 
-        planes.resize(count, 0);
-        scales.resize(rhs.blocks().len(), 0.);
+        planes.resize(count * 8, 0);
+        scales.resize(count, 0.);
         let blocks = k / 32;
         // Adjacent output columns share the same activation tables. Keep
         // incomplete groups in the original single-column layout.
-        for (column, weights) in rhs.blocks().chunks_exact(blocks).enumerate() {
-            let (base, lane, width) = layout(column, *n);
-            for (b, block) in weights.iter().enumerate() {
-                if !block.scale.is_finite() || block.values.iter().any(|&code| code > 15) {
+        for column in 0..n {
+            let (base, lane, width) = layout(column, n);
+            for b in 0..blocks {
+                let (scale, groups) = read(column, b)?;
+                if !scale.is_finite() {
                     return Err(KernelError::InvalidInput(
-                        "LUT4 requires finite scales and valid four-bit codes".into(),
+                        "LUT4 requires finite scales".into(),
                     ));
                 }
                 let offset = base * blocks + b * width;
-                scales[offset + lane] = block.scale;
-                for (g, group) in block.values.as_chunks::<4>().0.iter().enumerate() {
-                    planes[8 * offset + width * g + lane] = transpose(*group);
+                scales[offset + lane] = scale;
+                for (g, group) in groups.into_iter().enumerate() {
+                    planes[8 * offset + width * g + lane] = group;
                 }
             }
         }
         Ok(Self {
-            shape: rhs.shape().clone(),
+            shape: shape.clone(),
             planes,
             scales,
         })
@@ -130,6 +158,18 @@ fn layout(column: usize, n: usize) -> (usize, usize, usize) {
     }
 }
 
+// Low and high nibbles represent separate halves, sixteen inputs apart.
+// Keep the eight groups independent so LLVM can vectorize the bit swaps.
+fn packed_planes(bytes: [u8; 16]) -> [u16; 8] {
+    let chunks = bytes.as_chunks::<4>().0;
+    std::array::from_fn(|g| {
+        let word = u32::from_le_bytes(chunks[g % 4]);
+        let nibbles = (word >> (4 * (g / 4))) & 0x0f0f_0f0f;
+        let pairs = (nibbles | (nibbles >> 4)) & 0x00ff_00ff;
+        swap_axes(((pairs | (pairs >> 8)) as u16) ^ 0x8888)
+    })
+}
+
 // Convert offset binary to signed 4-bit codes, then transpose the 4 x 4
 // bit matrix. Exchange the low index bits and then the high index bits.
 fn transpose(codes: [u8; 4]) -> u16 {
@@ -156,4 +196,52 @@ fn all_code_groups_preserve_the_original_signed_planes() {
         }
         assert_eq!(transpose(codes), reference);
     }
+}
+
+#[test]
+fn packed_blocks_match_logical_planes_and_tail_columns() {
+    for n in [1, 7, 8, 9, 16, 31] {
+        let shape = Shape::from(vec![96, n]);
+        let src = quantinfer_core::PackedQuantizedTensor4::from_blocks(
+            shape.clone(),
+            (0..n * 3)
+                .map(|i| PackedQ4_0Block {
+                    values: std::array::from_fn(|j| (i * 43 + j * 71) as u8),
+                    scale: [-0., -0.5, 0.75][i % 3],
+                })
+                .collect(),
+        )
+        .unwrap();
+        let logical = src.unpack().unwrap();
+        let expected = Lut4Weights::from_output_rows(&logical).unwrap();
+        let actual = Lut4Weights::from_packed_output_blocks(&shape, |row, b| {
+            src.blocks()[row * 3 + b].clone()
+        })
+        .unwrap();
+        assert_eq!(expected.planes(), actual.planes());
+        assert!(expected
+            .scales()
+            .iter()
+            .zip(actual.scales())
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        assert_eq!(actual.output_rows().unwrap(), logical);
+    }
+    for dims in [
+        vec![],
+        vec![32],
+        vec![16, 2],
+        vec![32, 0],
+        vec![32, usize::MAX],
+    ] {
+        assert!(
+            Lut4Weights::from_packed_output_blocks(&dims.into(), |_, _| unreachable!()).is_err()
+        );
+    }
+    assert!(
+        Lut4Weights::from_packed_output_blocks(&vec![32, 1].into(), |_, _| PackedQ4_0Block {
+            values: [0; 16],
+            scale: f32::INFINITY,
+        })
+        .is_err()
+    );
 }

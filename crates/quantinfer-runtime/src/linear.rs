@@ -239,6 +239,13 @@ pub(crate) fn load_linear_for_backend(
         {
             return crate::ggml::load_ggml_q8_panels(reader, name, rope_heads);
         }
+        if info.dtype == GgmlType::Q4_0
+            && backend.supports_lut4()
+            && !reader.uses_legacy_quant_block_layout()?
+            && matches!(info.shape.as_slice(), [k,_] if *k != 0 && k.is_multiple_of(32))
+        {
+            return crate::ggml::load_ggml_lut4(reader, name, rope_heads);
+        }
         let loaded = crate::ggml::load_ggml_linear(reader, name, rope_heads)?;
         if backend.supports_lut4() {
             if let LinearWeight::Q4_0OutputRows(w) = &loaded {

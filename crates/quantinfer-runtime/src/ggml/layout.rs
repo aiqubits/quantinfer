@@ -37,6 +37,52 @@ pub(crate) fn load_ggml_packed_q4(
     Ok(LinearWeight::PackedQ4_0OutputRows(weight))
 }
 
+fn source_rows(name: &str, n: usize, rope_heads: Option<usize>) -> Result<Option<Vec<usize>>> {
+    Ok(rope_head_dim(name, n, rope_heads)?.map(|dim| {
+        let mut source = vec![0; n];
+        for row in 0..n {
+            source[qk_channel(row, dim)] = row;
+        }
+        source
+    }))
+}
+
+/// Convert canonical Q4_0 to resident LUT bit planes without materializing
+/// unpacked codes or making a second matrix for the Q/K permutation.
+pub(crate) fn load_ggml_lut4(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    let info = reader.tensor_info(name)?;
+    let invalid = || RuntimeError::InvalidInput(format!("invalid GGML LUT4 matrix {name}"));
+    let &[k, n] = info.shape.as_slice() else {
+        return Err(invalid());
+    };
+    if info.dtype != GgmlType::Q4_0 || k == 0 || n == 0 || !k.is_multiple_of(32) {
+        return Err(invalid());
+    }
+    let data = reader.tensor_data(name)?;
+    let (blocks, tail) = data.as_chunks::<18>();
+    let stride = k / 32;
+    if !tail.is_empty() || stride.checked_mul(n) != Some(blocks.len()) {
+        return Err(invalid());
+    }
+    let permutation = source_rows(name, n, rope_heads)?;
+    let lut = quantinfer_kernel::Lut4Weights::from_packed_output_blocks(
+        &info.shape.clone().into(),
+        |row, index| {
+            let physical = permutation.as_ref().map_or(row, |p| p[row]);
+            let bytes = &blocks[physical * stride + index];
+            quantinfer_core::PackedQ4_0Block {
+                scale: half::f16::from_le_bytes([bytes[0], bytes[1]]).to_f32(),
+                values: bytes[2..].try_into().expect("16-byte Q4_0 payload"),
+            }
+        },
+    )?;
+    Ok(LinearWeight::Lut4OutputRows(lut))
+}
+
 /// Decode GGML blocks straight into the resident W8A8 layout. Only the
 /// Q/K source row indices need temporary storage, never a decoded matrix.
 pub(crate) fn load_ggml_q8_panels(
@@ -64,13 +110,7 @@ pub(crate) fn load_ggml_q8_panels(
     if !tail.is_empty() || stride.checked_mul(n) != Some(blocks.len()) {
         return Err(invalid());
     }
-    let permutation = rope_head_dim(name, n, rope_heads)?.map(|dim| {
-        let mut source = vec![0; n];
-        for row in 0..n {
-            source[qk_channel(row, dim)] = row;
-        }
-        source
-    });
+    let permutation = source_rows(name, n, rope_heads)?;
     let panels = Q8OutputPanels::from_output_blocks(&info.shape.clone().into(), |row, index| {
         let physical = permutation.as_ref().map_or(row, |p| p[row]);
         let bytes = &blocks[physical * stride + index];

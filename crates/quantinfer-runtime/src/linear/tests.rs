@@ -614,3 +614,36 @@ fn k_group_keeps_distinct_adapters_and_unmodified_middle_projection() {
         }
     }
 }
+
+#[test]
+fn lut4_streaming_matches_ggml_decode_before_and_after_rotary_permutation() {
+    for (n, heads) in [
+        (7, None),
+        (8, None),
+        (10, Some(1)),
+        (16, Some(2)),
+        (36, Some(3)),
+    ] {
+        let k = 96;
+        let values: Vec<_> = (0..k * n)
+            .map(|i| ((i * 17 % 71) as f32 - 30.) / 13.)
+            .collect();
+        let (reader, _) = fixture(DType::Q4_0, &[k, n], &values, true, true);
+        assert!(!reader.uses_legacy_quant_block_layout().unwrap());
+        let LinearWeight::Q4_0OutputRows(raw) =
+            crate::ggml::load_ggml_linear(&reader, "weight", heads).unwrap()
+        else {
+            panic!("expected logical Q4_0")
+        };
+        let LinearWeight::Lut4OutputRows(lut) =
+            crate::ggml::load_ggml_lut4(&reader, "weight", heads).unwrap()
+        else {
+            panic!("expected prepared LUT4")
+        };
+        let expected = quantinfer_kernel::Lut4Weights::from_output_rows(&raw).unwrap();
+        assert_eq!(lut.planes(), expected.planes());
+        assert_eq!(lut.scales(), expected.scales());
+        assert_eq!(lut.output_rows().unwrap(), raw);
+        assert!(crate::ggml::load_ggml_lut4(&reader, "weight", Some(0)).is_err());
+    }
+}

@@ -159,7 +159,8 @@ impl PackedTensorReader {
         gguf_uses_ggml_rows(&self.metadata, &self.tensors)
     }
 
-    pub(crate) fn uses_legacy_quant_block_layout(&self) -> Result<bool> {
+    /// Whether direct GGML block access would misinterpret legacy QuantInfer codes.
+    pub fn uses_legacy_quant_block_layout(&self) -> Result<bool> {
         if self.embedded_manifest.is_some() {
             return Ok(false);
         }
