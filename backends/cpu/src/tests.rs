@@ -283,7 +283,7 @@ fn ordered_k_decode_matches_scalar_for_full_groups_and_tails() {
 
 #[cfg(feature = "simd")]
 #[test]
-fn ordered_k_tiles_reuse_one_decode_per_sixteen_rows_and_match_scalar() {
+fn ordered_k_tiles_reuse_one_decode_per_group_and_match_scalar() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (k, n) = (768, 24);
     let shape = quantinfer_core::Shape::new(vec![k, n]).unwrap();
@@ -335,7 +335,11 @@ fn ordered_k_tiles_reuse_one_decode_per_sixteen_rows_and_match_scalar() {
                         super::k_blocks::q4(&a.blocks()[block], out);
                     })
                     .unwrap();
-                    assert_eq!(calls.load(Ordering::Relaxed), m.div_ceil(16) * n * k / 256);
+                    let height = if isa == CpuIsa::Avx512 { 32 } else { 16 };
+                    assert_eq!(
+                        calls.load(Ordering::Relaxed),
+                        m.div_ceil(height) * n * k / 256
+                    );
                 }
             }
         }

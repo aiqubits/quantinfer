@@ -2,12 +2,12 @@
 //! one output per lane. Both preserve ascending K order.
 use super::SimdIsa;
 
-type Inputs = [[f32; 16]; 256];
+type Inputs<const R: usize = 16> = [[f32; R]; 256];
 type Weights = [[f32; 256]; 8];
-type Sums = [[f32; 16]; 8];
+type Sums<const R: usize = 16> = [[f32; R]; 8];
 
 #[derive(Clone, Copy, Debug)]
-pub struct OrderedKTile(unsafe fn(&Inputs, &Weights, &mut Sums));
+pub struct OrderedKTile<const R: usize = 16>(unsafe fn(&Inputs<R>, &Weights, &mut Sums<R>));
 
 impl OrderedKTile {
     pub fn for_isa(isa: SimdIsa) -> Option<Self> {
@@ -24,10 +24,23 @@ impl OrderedKTile {
         let _ = isa;
         None
     }
+}
 
-    /// Advance an existing 16-token by eight-output sum by one K block.
-    pub fn accumulate(self, x: &Inputs, w: &Weights, y: &mut Sums) {
-        // SAFETY: the only constructor checks the ISA of this function.
+impl OrderedKTile<32> {
+    pub fn wide_for_isa(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
+            return Some(Self(x86::paired));
+        }
+        let _ = isa;
+        None
+    }
+}
+
+impl<const R: usize> OrderedKTile<R> {
+    /// Advance R independent tokens by one K block for eight outputs.
+    pub fn accumulate(self, x: &Inputs<R>, w: &Weights, y: &mut Sums<R>) {
+        // SAFETY: the constructors check the ISA and select the matching height.
         unsafe { (self.0)(x, w, y) }
     }
 }
@@ -72,6 +85,34 @@ mod x86 {
         }
         // SAFETY: store exactly eight floats into y.
         unsafe { _mm256_storeu_ps(y.as_mut_ptr(), sums) };
+    }
+
+    // Share each broadcast across two 16-token vectors. AVX-512 has
+    // enough registers for all sixteen independent running sums.
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn paired(x: &Inputs<32>, w: &Weights, y: &mut Sums<32>) {
+        // SAFETY: Each row holds two complete 16-lane vectors.
+        unsafe {
+            let mut sums = y.each_ref().map(|r| {
+                [
+                    _mm512_loadu_ps(r.as_ptr()),
+                    _mm512_loadu_ps(r.as_ptr().add(16)),
+                ]
+            });
+            for (i, row) in x.iter().enumerate() {
+                let a = _mm512_loadu_ps(row.as_ptr());
+                let b = _mm512_loadu_ps(row.as_ptr().add(16));
+                for col in 0..8 {
+                    let v = _mm512_set1_ps(w[col][i]);
+                    sums[col][0] = _mm512_add_ps(sums[col][0], _mm512_mul_ps(a, v));
+                    sums[col][1] = _mm512_add_ps(sums[col][1], _mm512_mul_ps(b, v));
+                }
+            }
+            for (row, [a, b]) in y.iter_mut().zip(sums) {
+                _mm512_storeu_ps(row.as_mut_ptr(), a);
+                _mm512_storeu_ps(row.as_mut_ptr().add(16), b);
+            }
+        }
     }
 
     macro_rules! kernel {

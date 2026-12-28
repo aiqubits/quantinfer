@@ -1560,8 +1560,8 @@ impl CpuScalar {
     // One 256-element K block at a time. Transpose each activation slice
     // once for all outputs. No persistent copy of the decoded weights.
     #[cfg(feature = "simd")]
-    fn ordered_k_rows(
-        tile: quantinfer_backend_cpu_simd::OrderedKTile,
+    fn ordered_k_rows<const ROWS: usize>(
+        tile: quantinfer_backend_cpu_simd::OrderedKTile<ROWS>,
         x: &[f32],
         y: &mut [f32],
         inner: usize,
@@ -1569,9 +1569,9 @@ impl CpuScalar {
         decode: &impl Fn(usize, &mut [f32; 256]),
     ) {
         let blocks = inner / 256;
-        let mut inputs = [[0.; 16]; 256];
+        let mut inputs = [[0.; ROWS]; 256];
         let mut weights = [[0.; 256]; 8];
-        for (src, dst) in x.chunks(16 * inner).zip(y.chunks_mut(16 * outputs)) {
+        for (src, dst) in x.chunks(ROWS * inner).zip(y.chunks_mut(ROWS * outputs)) {
             for block in 0..blocks {
                 for (row, values) in src.chunks_exact(inner).enumerate() {
                     for (a, &v) in inputs.iter_mut().zip(&values[block * 256..][..256]) {
@@ -1579,7 +1579,7 @@ impl CpuScalar {
                     }
                 }
                 for first in (0..outputs).step_by(8) {
-                    let mut sums = [[0.; 16]; 8];
+                    let mut sums = [[0.; ROWS]; 8];
                     for (col, w) in weights.iter_mut().enumerate() {
                         decode((first + col) * blocks + block, w);
                     }
@@ -1680,19 +1680,46 @@ impl CpuScalar {
             let tile = self
                 .float_isa()
                 .and_then(quantinfer_backend_cpu_simd::OrderedKTile::for_isa);
+            #[cfg(feature = "simd")]
+            let paired = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::OrderedKTile::wide_for_isa);
             let compute = |start_row: usize, result: &mut [f32]| {
                 let group_rows = result.len() / outputs;
                 #[cfg(feature = "simd")]
                 if let Some(tile) = tile.filter(|_| group_rows >= 8 && outputs.is_multiple_of(8)) {
                     let start = start_row * inner;
-                    return Self::ordered_k_rows(
-                        tile,
-                        &left[start..start + group_rows * inner],
-                        result,
-                        inner,
-                        outputs,
-                        &decode,
-                    );
+                    let input = &left[start..start + group_rows * inner];
+                    // A remainder of up to sixteen rows only needs one
+                    // vector. Keep that work on the original small tile.
+                    let mut full = 0;
+                    if let Some(wide) = paired.filter(|_| group_rows > 16) {
+                        let tail = group_rows % 32;
+                        full = if tail <= 16 {
+                            group_rows - tail
+                        } else {
+                            group_rows
+                        };
+                        Self::ordered_k_rows(
+                            wide,
+                            &input[..full * inner],
+                            &mut result[..full * outputs],
+                            inner,
+                            outputs,
+                            &decode,
+                        );
+                    }
+                    if full < group_rows {
+                        Self::ordered_k_rows(
+                            tile,
+                            &input[full * inner..],
+                            &mut result[full * outputs..],
+                            inner,
+                            outputs,
+                            &decode,
+                        );
+                    }
+                    return;
                 }
                 for row in (0..group_rows).step_by(4) {
                     let count = (group_rows - row).min(4);
