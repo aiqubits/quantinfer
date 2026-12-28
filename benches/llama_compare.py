@@ -35,7 +35,8 @@ def verified_integer(directory, revision, model_sha, dtype):
                 or len(fields[0]) != 64 or any(c not in '0123456789abcdef' for c in fields[0])):
             raise ValueError('invalid calibrated K identity')
         metadata['imatrix_sha256'] = fields[0]
-    return dict(mode='integer', **metadata, control_sha256=digest(directory / 'control.json'),
+    return dict(mode='integer', **metadata, online_attention=candidate.get('online_attention', False),
+                control_sha256=digest(directory / 'control.json'),
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'])
 
@@ -80,8 +81,9 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError(f'invalid K integer projection dispatch: {kernels}')
     if online:
         rows = prompt_length // 8 * 8 * 28
-        expected = dict(kernel='gqa_online_8x2', isa='Avx512', query_rows=rows)
-        if (not dynamic or not rows or isa != 'Avx512' or cpu.get('gqa_online') != expected
+        kernels = {'Avx2': 'gqa_online_4x2', 'Avx512': 'gqa_online_8x2'}
+        expected = dict(kernel=kernels.get(isa), isa=isa, query_rows=rows)
+        if (not (dynamic or integer) or not rows or isa not in kernels or cpu.get('gqa_online') != expected
                 or cpu.get('gqa_prefill') or cpu.get('gqa_prefill_wide')):
             raise ValueError('online prefill did not cover the expected Qwen3 query rows')
     elif 'gqa_online' in cpu:

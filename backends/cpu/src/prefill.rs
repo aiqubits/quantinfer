@@ -41,9 +41,12 @@ impl CpuScalar {
         let (rows, end) = validate_views(&input, output)?;
         let start = input.start_position;
         let threads = self.effective_threads();
-        let run = |q: &[f32], pos, out: &mut [f32]| {
-            quantinfer_backend_cpu_simd::gqa_online(q, input.keys, input.values, pos, out)
+        let kernel = match self.config().isa.effective() {
+            crate::CpuIsa::Avx512 => quantinfer_backend_cpu_simd::gqa_online,
+            crate::CpuIsa::Avx2 => quantinfer_backend_cpu_simd::gqa_online_avx2,
+            _ => return Err(invalid()),
         };
+        let run = |q: &[f32], pos, out: &mut [f32]| kernel(q, input.keys, input.values, pos, out);
         if rows < 16 || end < 128 || threads == 1 {
             return run(input.queries, start, output).ok_or_else(invalid);
         }

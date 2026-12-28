@@ -5,7 +5,7 @@ mod dense;
 pub use dense::DenseAttention;
 
 mod online;
-pub use online::gqa_online;
+pub use online::{gqa_online, gqa_online_avx2};
 
 mod wide;
 pub use wide::gqa_wide;

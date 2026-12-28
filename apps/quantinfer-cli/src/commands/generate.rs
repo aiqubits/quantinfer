@@ -769,7 +769,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     if let (Some(report), Some(rows)) = (&mut cpu_execution, gqa_rows) {
         if online_rows > 0 {
-            report["gqa_online"] = serde_json::json!({"kernel":"gqa_online_8x2","isa":"Avx512","query_rows":online_rows});
+            let kernel = match report["effective_isa"].as_str() {
+                Some("Avx512") => "gqa_online_8x2",
+                Some("Avx2") => "gqa_online_4x2",
+                _ => return Err("unexpected online attention ISA".into()),
+            };
+            report["gqa_online"] = serde_json::json!({"kernel":kernel,"isa":report["effective_isa"],"query_rows":online_rows});
         }
         let prefill = after_dense.wrapping_sub(before_dense);
         let decode = quantinfer::cpu::CpuScalar::gqa_dense_rows().wrapping_sub(after_dense);

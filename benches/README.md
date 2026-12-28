@@ -526,6 +526,25 @@ missing projection calls or missing multi-request batches invalidate a run.
 See `results/service.json` in the `qwen3-llama-service` artifact for the
 raw streams and the throughput, p95 TTFT and p95 TPOT gates.
 
+### Online prefill with integer activations
+
+For GGML Q8_0 and K projections the CLI accepts
+`--integer-activations --online-attention`. This combination changes
+rounding. Validate it separately from ordered attention, using
+`gh workflow run qwen3-task-quality.yml --ref main -f integer_only=q8_0 -f online_attention=true -f compare_cpu=true`.
+Replace `q8_0` with a K dtype for a single-format pair. The strict control
+keeps F32 activations and ordered attention. A performance run uses the
+candidate's attention mode only after the pair passes on the exact GGUF.
+
+The AVX2 + FMA kernel processes four query rows and two heads per tile,
+in pairs of complete tiles. The AVX-512F kernel processes eight rows per
+tile. Both use 64-key blocks, F32 KV, and ordered attention for the
+remaining rows and decode. The profile must report `gqa_online_4x2` or
+`gqa_online_8x2` for the effective ISA. The CPU comparison checks both
+attention and projection counts in the same sample. Run
+`cargo test --release --locked -p quantinfer-backend-cpu-simd --lib avx2_online_probe -- --ignored --nocapture --test-threads=1`
+for the isolated one-layer comparison.
+
 ### Experimental VNNI Q4 × Q8
 
 Use `generate --backend cpu --q4-activation-q8` with a CPU SIMD build and
@@ -573,7 +592,7 @@ Only a passing calibration and public quality pair enables HTTP timing.
 The driver checks the exact source commit, model hash and actual VNNI
 dispatch. Both servers consume the same calibrated GGUF and use F32 KV.
 
-For online AVX-512F attention add `--online-attention qwen3` to the
+For online attention on AVX-512F or AVX2 with FMA, add `--online-attention qwen3` to the
 server command with `--q4-activation-q8 qwen3`. Both flags must name the same
 fixed model. Every layer needs 16 query heads, 8 KV heads and width 128.
 Use contiguous F32 KV and at least eight context and batch tokens. This

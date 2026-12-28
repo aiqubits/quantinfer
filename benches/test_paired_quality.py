@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from paired_quality import compare, host_has_vnni, main, qualified_integer_formats
+from paired_quality import compare, host_has_vnni, host_supports_pair, main, qualified_integer_formats
 
 
 class QualityPair(unittest.TestCase):
@@ -52,6 +52,25 @@ class QualityPair(unittest.TestCase):
             subprocess.run([sys.executable, root / 'benches/paired_quality.py', *paths],
                            cwd=root / 'crates/quantinfer', check=True, capture_output=True)
 
+    def test_online_pair_checks_each_cpu_and_never_substitutes_the_kv_candidate(self):
+        self.assertTrue(host_has_vnni('flags : avx2 fma avx_vnni', online=True))
+        self.assertFalse(host_has_vnni('flags : avx2 fma', online=True))
+        self.assertTrue(host_supports_pair('flags : avx2 fma', online=True, vnni=False))
+        self.assertFalse(host_supports_pair('flags : avx2 fma\nflags : avx2', online=True, vnni=False))
+        self.assertTrue(host_supports_pair('flags : avx2', online=False, vnni=False))
+        for isa in ['Avx2', 'Avx512', 'Scalar']:
+            control = dict(self.control, effective_isa=isa, variant='q6_k_ggml')
+            online = dict(control, variant='q6_k_integer', online_attention=True,
+                          online_query_rows=1024*28, actual=dict(control['actual'], predicted_perplexity_tokens=1024))
+            if isa == 'Scalar':
+                with self.assertRaises(ValueError):
+                    compare(control, online)
+            else:
+                compare(control, online)
+            with self.assertRaises(ValueError):
+                compare(dict(control, variant='q4_ggml', kv_storage='f32'),
+                        dict(online, variant='q4_q8_kv', kv_storage='q8_0'), kv_q8=True)
+
     def test_online_attention_requires_real_candidate_dispatch(self):
         self.assertFalse(host_has_vnni('flags : avx2 avx_vnni', online=True))
         self.assertTrue(host_has_vnni('flags : avx2 avx512f avx512vl avx512_vnni', online=True))
@@ -83,6 +102,9 @@ class QualityPair(unittest.TestCase):
             first = Path(work) / 'control.json'
             first.write_text(json.dumps(self.control))
             with self.assertRaisesRegex(SystemExit, 'VNNI candidate report is missing'):
+                main([first, Path(work) / 'missing.json'])
+            first.write_text(json.dumps(dict(self.control, variant='q6_k_ggml')))
+            with self.assertRaisesRegex(SystemExit, 'activation candidate report is missing'):
                 main([first, Path(work) / 'missing.json'])
 
     def test_q8_kv_is_separate_from_activation_quality(self):

@@ -330,12 +330,12 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         backend
     };
-    let online = variant == "q4_vnni"
+    let online = (variant == "q4_vnni" || variant.ends_with("_integer"))
         && env::var("QUANTINFER_QWEN3_ONLINE_ATTENTION").as_deref() == Ok("true");
     let backend = if online {
         backend
             .with_online_attention()
-            .expect("online prefill requires AVX-512F")
+            .expect("online prefill requires AVX-512F or AVX2 with FMA")
     } else {
         backend
     };

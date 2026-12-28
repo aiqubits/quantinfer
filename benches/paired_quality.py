@@ -49,7 +49,7 @@ def compare(control, candidate, *, kv_q8=False):
             raise ValueError('invalid online attention dispatch')
         if online:
             tokens = row['actual'].get('predicted_perplexity_tokens')
-            if (row is control or row['variant'] != 'q4_vnni' or row['effective_isa'] != 'Avx512'
+            if (row is control or kv_q8 or row['effective_isa'] not in ('Avx2', 'Avx512')
                     or type(tokens) is not int or tokens <= 0 or rows < 28 * tokens or rows % (8 * 28)):
                 raise ValueError('inconsistent online attention coverage')
     failed = []
@@ -77,13 +77,19 @@ def compare(control, candidate, *, kv_q8=False):
         raise ValueError(f'quality or verification failed for {failed}')
 
 
-def host_has_vnni(cpuinfo, online=False):
-    # Linux spellings for the two runtime-dispatched dot-product paths.
-    # Require a supported ISA on every CPU available to the runner.
+def host_supports_pair(cpuinfo, *, online, vnni):
+    # Test each CPU separately. Integer K and Q8_0 projections require
+    # AVX2, while Q4_0 x Q8 also requires a VNNI product.
     flags = [set(line.split(':', 1)[1].split()) for line in cpuinfo.splitlines()
              if line.partition(':')[0].strip() == 'flags' and ':' in line]
-    return bool(flags) and all((not online or 'avx512f' in f) and 'avx2' in f and ('avx_vnni' in f or
-                               {'avx512f', 'avx512vl', 'avx512_vnni'} <= f) for f in flags)
+    return bool(flags) and all(
+        'avx2' in f and (not online or 'avx512f' in f or 'fma' in f)
+        and (not vnni or 'avx_vnni' in f or {'avx512f', 'avx512vl', 'avx512_vnni'} <= f)
+        for f in flags)
+
+
+def host_has_vnni(cpuinfo, online=False):
+    return host_supports_pair(cpuinfo, online=online, vnni=True)
 
 
 def main(args):
@@ -92,9 +98,9 @@ def main(args):
         print(json.dumps(formats, separators=(',', ':')))
         return
     online = os.environ.get('QUANTINFER_QWEN3_ONLINE_ATTENTION') == 'true'
-    if args == ['--check-host']:
-        if not host_has_vnni(Path('/proc/cpuinfo').read_text(), online):
-            raise SystemExit('::error title=Unsupported CPU::Required VNNI or online AVX-512F unavailable. No quality pair was measured.')
+    if args in (['--check-host'], ['--check-integer-host']):
+        if not host_supports_pair(Path('/proc/cpuinfo').read_text(), online=online, vnni=args == ['--check-host']):
+            raise SystemExit('::error title=Unsupported CPU::Required activation or attention ISA unavailable. No quality pair was measured.')
         return
     kv_q8 = args[:1] == ['--kv-q8']
     if kv_q8:
@@ -102,9 +108,11 @@ def main(args):
     if len(args) != 2:
         raise SystemExit('expected control and candidate report paths')
     rows = []
-    labels = ('F32 KV control', 'Q8 KV candidate') if kv_q8 else ('F32 control', 'VNNI candidate')
+    labels = ('F32 KV control', 'Q8 KV candidate') if kv_q8 else ('F32 control', 'activation candidate')
     for label, name in zip(labels, args):
         if not Path(name).is_file():
+            if rows and not kv_q8 and rows[0]['variant'] == 'q4_ggml':
+                label = 'VNNI candidate'
             raise SystemExit(f'::error title=Incomplete evaluation::{label} report is missing. Check the scorer log.')
         rows.append(json.loads(Path(name).read_text()))
     if online and rows[1].get('online_attention') is not True:

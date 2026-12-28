@@ -175,6 +175,14 @@ class IntegerEvidenceTests(unittest.TestCase):
                 panel = dict(isa='Avx2', output_channels=16, avx2_calls=196, vnni_calls=0)
                 cpu.update(effective_isa='Avx2', ggml_q8_prefill=panel, ggml_q8_decode=panel)
             verify_dispatch(cpu, dtype, 'integer', 26, 1)
+            hit = dict(kernel='gqa_online_4x2', isa='Avx2', query_rows=24*28)
+            verify_dispatch(dict(cpu, gqa_online=hit), dtype, 'integer', 26, 1, online=True)
+            for wrong in [dict(hit, kernel='gqa_online_8x2'), dict(hit, isa='Avx512'),
+                          dict(hit, query_rows=26*28), {}]:
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(cpu, gqa_online=wrong), dtype, 'integer', 26, 1, online=True)
+            with self.assertRaises(ValueError):
+                verify_dispatch(dict(cpu, gqa_online=hit), dtype, 'integer', 26, 1)
             with self.assertRaises(ValueError):
                 verify_dispatch(cpu, dtype, 'strict', 26, 1)
             with self.assertRaises(ValueError):
@@ -246,7 +254,14 @@ class IntegerEvidenceTests(unittest.TestCase):
             for dtype in INTEGER_DTYPES:
                 for mode, name in [('ggml', 'control.json'), ('integer', 'task-quality.json')]:
                     (root / name).write_text(json.dumps(dict(common, variant=f'{dtype}_{mode}')))
-                self.assertEqual(verified_integer(root, 'abc', 'sha', dtype)['mode'], 'integer')
+                evidence = verified_integer(root, 'abc', 'sha', dtype)
+                self.assertEqual(evidence['mode'], 'integer')
+                self.assertFalse(evidence['online_attention'])
+                candidate = dict(common, variant=f'{dtype}_integer', online_attention=True,
+                                 online_query_rows=1024*28,
+                                 actual=dict(common['actual'], predicted_perplexity_tokens=1024))
+                (root / 'task-quality.json').write_text(json.dumps(candidate))
+                self.assertTrue(verified_integer(root, 'abc', 'sha', dtype)['online_attention'])
                 imatrix = root / 'imatrix.sha256'
                 imatrix.write_text('a' * 64 + '  imatrix.json\n')
                 if dtype in ('q4_k', 'q5_k'):

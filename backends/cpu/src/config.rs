@@ -155,14 +155,19 @@ impl CpuScalar {
     /// of dense F32 16/8/128 GQA. Changes rounding. Decode is unchanged.
     pub fn with_online_attention(self) -> Result<Self> {
         #[cfg(feature = "simd")]
-        if self.config.isa.effective() == CpuIsa::Avx512 {
+        if match self.config.isa.effective() {
+            CpuIsa::Avx512 => true,
+            #[cfg(target_arch = "x86_64")]
+            CpuIsa::Avx2 => std::arch::is_x86_feature_detected!("fma"),
+            _ => false,
+        } {
             return Ok(Self {
                 online: true,
                 ..self
             });
         }
         Err(KernelError::Unsupported(
-            "online attention requires AVX-512F and cpu-simd".into(),
+            "online attention requires cpu-simd with AVX-512F or AVX2 and FMA".into(),
         ))
     }
 

@@ -23,7 +23,7 @@ on:
         options: ['2048', '4096', '8192']
         default: '2048'
       online_attention:
-        description: Pair online AVX-512F prefill with calibrated VNNI on main (optional CPU and HTTP comparisons)
+        description: Online prefill on main with calibrated Q4_0 VNNI or integer projections (HTTP requires Q4_0)
         type: boolean
         default: false
       compare_service:
@@ -102,7 +102,8 @@ jobs:
           inputs.k_imatrix && inputs.integer_only != 'q4_k' && inputs.integer_only != 'q5_k' ||
           (inputs.max_prompt == '4096' || inputs.max_prompt == '8192') && !inputs.compare_cpu ||
           (inputs.online_attention || inputs.compare_service) && (github.ref != 'refs/heads/main' ||
-          !inputs.vnni_imatrix || inputs.integer_only != 'none' || inputs.kv_q8 || inputs.vnni_only) ||
+          inputs.kv_q8 || inputs.vnni_only || ((inputs.integer_only == 'none') != inputs.vnni_imatrix)) ||
+          inputs.compare_service && !inputs.vnni_imatrix ||
           inputs.compare_cpu && (github.ref != 'refs/heads/main' || inputs.kv_q8 || inputs.vnni_only ||
           ((inputs.integer_only == 'none') != inputs.vnni_imatrix))
         run: exit 1
@@ -171,6 +172,11 @@ jobs:
       - name: Reject conflicting activation modes
         if: endsWith(matrix.variant, '_integer') && (inputs.vnni_only || inputs.vnni_imatrix)
         run: exit 1
+      - name: Check integer activation and attention support before building
+        if: endsWith(matrix.variant, '_integer')
+        env:
+          QUANTINFER_QWEN3_ONLINE_ATTENTION: ${{ inputs.online_attention || false }}
+        run: python3 benches/paired_quality.py --check-integer-host
       - name: Check VNNI availability before building either half of a pair
         if: matrix.variant == 'q4_vnni'
         env:

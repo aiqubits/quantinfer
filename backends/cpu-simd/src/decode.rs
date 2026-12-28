@@ -164,6 +164,12 @@ pub(crate) mod x86 {
         let x: [__m256; 8] = std::array::from_fn(|i| unsafe {
             _mm256_loadu_ps(rows.as_ptr().add(i * stride + start))
         });
+        transpose_registers(x)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    pub(crate) fn transpose_registers(x: [__m256; 8]) -> [__m256; 8] {
         let a = _mm256_unpacklo_ps(x[0], x[1]);
         let b = _mm256_unpackhi_ps(x[0], x[1]);
         let c = _mm256_unpacklo_ps(x[2], x[3]);

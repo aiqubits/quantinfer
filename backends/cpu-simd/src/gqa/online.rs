@@ -2,6 +2,9 @@
 //! the running maximum, denominator, and unnormalized weighted values.
 use super::{DIM, KV, Q};
 #[cfg(target_arch = "x86_64")]
+mod avx2;
+
+#[cfg(target_arch = "x86_64")]
 const ROWS: usize = 8;
 #[cfg(target_arch = "x86_64")]
 const LANES: usize = 16;
@@ -20,6 +23,30 @@ pub fn gqa_online(
     start: usize,
     out: &mut [f32],
 ) -> Option<usize> {
+    dispatch(queries, keys, values, start, out, false)
+}
+
+/// AVX2 and FMA variant of [`gqa_online`]. It processes two four-row
+/// tiles at a time and leaves the same partial eight-row suffix untouched.
+/// Fixed working storage is about 130 KiB per worker, independent of context.
+pub fn gqa_online_avx2(
+    queries: &[f32],
+    keys: &[f32],
+    values: &[f32],
+    start: usize,
+    out: &mut [f32],
+) -> Option<usize> {
+    dispatch(queries, keys, values, start, out, true)
+}
+
+fn dispatch(
+    queries: &[f32],
+    keys: &[f32],
+    values: &[f32],
+    start: usize,
+    out: &mut [f32],
+    _avx2: bool,
+) -> Option<usize> {
     let rows = queries.len() / Q;
     if !queries.len().is_multiple_of(Q)
         || queries.len() != out.len()
@@ -30,19 +57,32 @@ pub fn gqa_online(
         return None;
     }
     #[cfg(target_arch = "x86_64")]
-    if rows >= ROWS && std::arch::is_x86_feature_detected!("avx512f") {
-        // SAFETY: runtime feature detection and complete Q/K/V rows above.
-        // Each tile's last visible key is within the checked causal prefix.
-        unsafe {
-            x86::run(
-                queries.as_chunks::<Q>().0,
-                keys.as_chunks::<KV>().0,
-                values.as_chunks::<KV>().0,
-                start,
-                out.as_chunks_mut::<Q>().0,
-            );
+    if rows >= ROWS {
+        let complete = rows / ROWS * ROWS;
+        let queries = &queries.as_chunks::<Q>().0[..complete];
+        let keys = keys.as_chunks::<KV>().0;
+        let values = values.as_chunks::<KV>().0;
+        let out = &mut out.as_chunks_mut::<Q>().0[..complete];
+        // SAFETY: each branch checks all target features before entry.
+        // Only complete, validated query tiles and causal KV views reach it.
+        if _avx2 {
+            if !std::arch::is_x86_feature_detected!("avx2")
+                || !std::arch::is_x86_feature_detected!("fma")
+            {
+                return Some(0);
+            }
+            unsafe {
+                avx2::run(queries, keys, values, start, out);
+            }
+        } else {
+            if !std::arch::is_x86_feature_detected!("avx512f") {
+                return Some(0);
+            }
+            unsafe {
+                x86::run(queries, keys, values, start, out);
+            }
         }
-        return Some(rows / ROWS * ROWS);
+        return Some(complete);
     }
     Some(0)
 }

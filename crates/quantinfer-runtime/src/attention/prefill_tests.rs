@@ -837,14 +837,25 @@ fn dense_attention_probe() {
 
 #[test]
 fn online_prefill_keeps_tail_strict_and_needs_no_score_workspace_for_complete_tiles() {
-    for isa in [CpuIsa::Scalar, CpuIsa::Avx2] {
-        assert!(backend(isa, true).with_online_attention().is_err());
+    assert!(backend(CpuIsa::Scalar, true)
+        .with_online_attention()
+        .is_err());
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let cpu = backend(isa, true);
+        #[cfg(target_arch = "x86_64")]
+        let supported = isa.effective() == isa
+            && (isa == CpuIsa::Avx512 || std::arch::is_x86_feature_detected!("fma"));
+        #[cfg(not(target_arch = "x86_64"))]
+        let supported = false;
+        if supported {
+            check_online_tiles(cpu);
+        } else {
+            assert!(cpu.with_online_attention().is_err());
+        }
     }
-    let cpu = backend(CpuIsa::Avx512, true);
-    if CpuIsa::Avx512.effective() != CpuIsa::Avx512 {
-        assert!(cpu.with_online_attention().is_err());
-        return;
-    }
+}
+
+fn check_online_tiles(cpu: CpuScalar) {
     let online = cpu.with_online_attention().unwrap();
     for (start, n) in [(0, 8), (0, 26), (117, 19), (1920, 128)] {
         let q = tensor(n, 16, 134);
