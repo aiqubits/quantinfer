@@ -19,6 +19,30 @@ class ComparisonTests(unittest.TestCase):
         # One argument on Linux may occupy at most 32 pages, including NUL.
         self.assertLess(len(','.join(map(str, FIXTURE['LONG_PATTERN'] * 1024))), 131072)
 
+    def test_compact_pairs_count_resident_bytes_and_arithmetic_in_each_phase(self):
+        from llama_compare import COMPACT_MODES, verify_dispatch
+        for mode, dtype in COMPACT_MODES.items():
+            for isa in ('Avx512', 'Avx2'):
+                cpu = dict(effective_isa=isa, compact_projection_bytes=880803840,
+                           prefill_float_tile_calls=392, decode_float_tile_calls=1568,
+                           matmul_dispatch=[dict(dtype=dtype.upper(), layout='row_major', isa=isa,
+                                                 kernel='float16_tile_f32_accumulate')])
+                key = 'prefill_bf16_dot_calls' if mode == 'bf16_dot' else 'prefill_fused_float_calls'
+                cpu[key] = 196  # 128 full rows plus a strict four-row tail
+                if mode == 'bf16_dot' and isa == 'Avx2':
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(cpu, dtype, mode, 132, 8)
+                    continue
+                verify_dispatch(cpu, dtype, mode, 132, 8)
+                for change in ({key: 392}, {key: 0}, {'matmul_dispatch': []},
+                               {'decode_float_tile_calls': 0}, {'prefill_float_tile_calls': 391},
+                               {'compact_projection_bytes': 880803838}, {'decode_bf16_dot_calls': 1},
+                               {'decode_fused_float_calls': 1}, {'prefill_row_gemv_calls': 1}):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, **change}, dtype, mode, 132, 8)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, dtype, mode, 132, 8, online=True)
+
     def test_pinned_revision(self):
         root = Path(__file__).resolve().parents[1]
         for name in ('gguf-interop', 'llama-cpu'):

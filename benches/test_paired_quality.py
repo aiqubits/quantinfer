@@ -41,6 +41,20 @@ class QualityPair(unittest.TestCase):
             key = 'native_bf16_calls' if candidate == 'bf16_dot' else 'fused_float_calls'
             test = dict(control, variant=candidate, **{key: 9*196})
             compare(control, test)
+            from llama_compare import verified_fused
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / 'control.json').write_text(json.dumps(control))
+                (root / 'task-quality.json').write_text(json.dumps(test))
+                self.assertEqual(verified_fused(root, 'ref', 'a', dtype, candidate)['mode'], candidate)
+                for args in [('stale', 'a', dtype, candidate), ('ref', 'wrong', dtype, candidate),
+                             ('ref', 'a', 'f32', candidate), ('ref', 'a', dtype, None)]:
+                    with self.assertRaises(ValueError):
+                        verified_fused(root, *args)
+                if dtype == 'bf16':
+                    wrong = 'bf16_dot' if candidate == 'bf16_fma' else 'bf16_fma'
+                    with self.assertRaises(ValueError):
+                        verified_fused(root, 'ref', 'a', dtype, wrong)
             for change in ({key: 8*196}, {key: 9*196+1}, dict(compact_projection_calls=9*196),
                            dict(eligible_prefill_projections=7*196), dict(online_attention=True),
                            dict(artifact_sha256='other')):

@@ -111,7 +111,9 @@ pub(super) fn run(x: &[f32], w: &[u16], y: &mut [f32], k: usize, n: usize) {
             3 => tile::<3>(left, w, out, k, n),
             4 => tile::<4>(left, w, out, k, n),
             8 => tile::<8>(left, w, out, k, n),
-            _ => unreachable!("FloatTile divides rows into groups of 16 and tails of up to four"),
+            _ => {
+                unreachable!("FloatTile divides rows into groups of eight and tails of up to four")
+            }
         }
     }
 }

@@ -1156,6 +1156,9 @@ impl CpuScalar {
         let block = match (k, rows / threads) {
             (64.., 32..) => 32,
             (64.., 16..) => 16,
+            // Balance short prompts across workers. Eight rows share a
+            // weight pass. A 26-row prompt uses two 13-row jobs on two CPUs.
+            (64.., 8..) if tile.minimum_group_rows() == 8 => rows.div_ceil(threads),
             _ => 4,
         };
         let compute = |(i, out): (usize, &mut [f32])| {

@@ -17,16 +17,19 @@ METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
-def verified_fused(directory, revision, model_sha, dtype):
-    if dtype != 'f32' or not revision:
-        raise ValueError('fused prefill requires F32 and the source commit')
+COMPACT_MODES = {'f16_fma': 'f16', 'bf16_fma': 'bf16', 'bf16_dot': 'bf16'}
+
+
+def verified_fused(directory, revision, model_sha, dtype, compact=None):
+    if not revision or dtype != (COMPACT_MODES.get(compact) if compact else 'f32'):
+        raise ValueError('floating prefill requires matching weights and the source commit')
     control, candidate = (json.loads((directory / name).read_text())
                           for name in ('control.json', 'task-quality.json'))
     compare(control, candidate)
-    if (candidate['variant'] != 'f32_fma' or candidate['source_commit'] != revision
+    if (candidate['variant'] != (compact or 'f32_fma') or candidate['source_commit'] != revision
             or candidate['artifact_sha256'] != model_sha):
-        raise ValueError('quality evidence does not cover this F32 model and commit')
-    return dict(mode='fused', online_attention=candidate.get('online_attention', False),
+        raise ValueError('quality evidence does not cover this floating model, mode and commit')
+    return dict(mode=compact or 'fused', online_attention=candidate.get('online_attention', False),
                 control_sha256=digest(directory / 'control.json'),
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'])
@@ -78,12 +81,23 @@ def verified_vnni(directory, revision, model_sha, dtype):
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False, require_amx=False):
     dynamic = mode == 'q8_vnni'
     integer = mode == 'integer'
-    fused = mode == 'fused'
-    if (mode not in ('strict', 'q8_vnni', 'integer', 'fused') or (dynamic and dtype != 'q4_0')
-            or (fused and dtype != 'f32')
+    compact = mode in COMPACT_MODES
+    fused = mode == 'fused' or (compact and mode.endswith('_fma'))
+    if (mode not in ('strict', 'q8_vnni', 'integer', 'fused', *COMPACT_MODES) or (dynamic and dtype != 'q4_0')
+            or (mode == 'fused' and dtype != 'f32')
+            or (compact and (COMPACT_MODES[mode] != dtype or online))
+            or (not compact and dtype in COMPACT_MODES.values())
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
+    if compact:
+        kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
+        expected = dict(dtype=dtype.upper(), layout='row_major', isa=isa, kernel='float16_tile_f32_accumulate')
+        # Q/K/V/O plus gate/up/down contain 15 * 1024**2 weights per layer.
+        if (isa not in ('Avx2', 'Avx512') or kernels != [expected]
+                or (mode == 'bf16_dot' and isa != 'Avx512')
+                or cpu.get('compact_projection_bytes') != 2 * 28 * 15 * 1024**2):
+            raise ValueError('incomplete compact residency or SIMD dispatch')
     k_panel_rows = 0
     if integer and dtype.endswith('_k'):
         # The effective float ISA can be AVX-512 on a host without VNNI.
@@ -142,7 +156,14 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     w8_isa = cpu.get('ggml_q8_prefill', {}).get('isa')
     for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
         expected_calls = steps * 28 * 7
-        expected_fused = expected_calls if fused and phase == 'prefill' else 0
+        # A final prefill chunk below eight rows uses ordered F32 arithmetic.
+        eligible = (steps - int(0 < prompt_length % 128 < 8)) * 196 if phase == 'prefill' else 0
+        expected_fused = eligible if fused else 0
+        if cpu.get(f'{phase}_bf16_dot_calls', 0) != (eligible if mode == 'bf16_dot' else 0):
+            raise ValueError(f'unexpected native BF16 projection coverage in {phase}')
+        if compact and (cpu.get(f'{phase}_float_tile_calls') != expected_calls
+                        or cpu.get(f'{phase}_row_gemv_calls', 0) != 0):
+            raise ValueError(f'incomplete compact projections in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':
@@ -205,7 +226,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
                        '--kv-cache-dtype', 'f32', '--temperature', '0', '--ignore-eos',
                        '--prefill-chunk-size', '128', '--profile-report', dest.with_suffix('.json')]
             if args.fused_quality:
-                command.append('--fused-prefill')
+                command.append('--bf16-prefill' if args.activation_mode == 'bf16_dot' else '--fused-prefill')
             elif args.vnni_quality:
                 command.append('--q4-activation-q8')
             elif args.integer_quality:
@@ -307,17 +328,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ('cli', 'llama', 'model', 'output'):
         parser.add_argument('--' + key, type=Path, required=True)
-    parser.add_argument('--dtype', choices=('q4_0','q8_0','q4_k','q5_k','q6_k','f32'), default='q4_0')
+    parser.add_argument('--dtype', choices=('q4_0','q8_0','q4_k','q5_k','q6_k','f32','f16','bf16'), default='q4_0')
     parser.add_argument('--max-prompt', type=int, choices=(2048, 4096, 8192), default=2048)
     quality = parser.add_mutually_exclusive_group()
     quality.add_argument('--integer-quality', type=Path, help='paired GGML K or Q8_0 quality evidence')
-    quality.add_argument('--fused-quality', type=Path, help='paired strict and fused F32 quality evidence')
+    quality.add_argument('--fused-quality', type=Path, help='paired floating prefill quality evidence')
+    parser.add_argument('--compact-prefill', choices=tuple(COMPACT_MODES))
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
     parser.add_argument('--require-amx', action='store_true',
                         help='require native AMX for every aligned Q4_0 prefill chunk')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
     parser.add_argument('--trace', action='store_true', help='extra untimed QuantInfer operator profile')
     args = parser.parse_args()
+    if (args.dtype in COMPACT_MODES.values() or args.compact_prefill) and (
+            not args.fused_quality or COMPACT_MODES.get(args.compact_prefill) != args.dtype):
+        parser.error('compact comparison requires matching --dtype, --compact-prefill and --fused-quality')
     if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     args.cli_hash = digest(args.cli)
@@ -334,9 +359,13 @@ def main():
                   binary_sha256={k: digest(getattr(args, k)) for k in ('cli', 'llama')}, cases=[])
     report['activation'] = dict(mode='strict')
     if args.vnni_quality or args.integer_quality or args.fused_quality:
-        verify = verified_fused if args.fused_quality else verified_vnni if args.vnni_quality else verified_integer
-        report['activation'] = verify(args.vnni_quality or args.integer_quality or args.fused_quality,
-                                      report['source_commit'], args.hash, args.dtype)
+        if args.fused_quality:
+            report['activation'] = verified_fused(args.fused_quality, report['source_commit'], args.hash,
+                                                  args.dtype, args.compact_prefill)
+        else:
+            verify = verified_vnni if args.vnni_quality else verified_integer
+            report['activation'] = verify(args.vnni_quality or args.integer_quality,
+                                          report['source_commit'], args.hash, args.dtype)
         report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
     args.activation_mode = report['activation']['mode']
     args.online_attention = report['activation'].get('online_attention', False)

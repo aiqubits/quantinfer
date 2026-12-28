@@ -6,6 +6,9 @@ on:
       dtype:
         type: string
         required: true
+      compact_prefill:
+        type: string
+        default: none
       max_prompt:
         type: string
         default: '2048'
@@ -78,7 +81,8 @@ jobs:
       QUALITY_RUN: ${{ inputs.paired_quality && github.run_id || inputs.vnni_quality_run }}
       K_IMATRIX: ${{ inputs.k_imatrix || false }}
       FUSED: ${{ inputs.paired_quality && inputs.dtype == 'f32' || false }}
-      INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' && inputs.dtype != 'f32' || false }}
+      INTEGER: ${{ inputs.paired_quality && contains(fromJSON('["q4_k","q5_k","q6_k","q8_0"]'), inputs.dtype) || false }}
+      COMPACT_PREFILL: ${{ inputs.compact_prefill || 'none' }}
       DTYPE: ${{ inputs.dtype }}
       MAX_PROMPT: ${{ inputs.max_prompt }}
       SERVICE: ${{ inputs.service_only || false }}
@@ -134,7 +138,7 @@ jobs:
         if: inputs.paired_quality
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ inputs.dtype == 'f32' && 'qwen3-public-quality-f32_fma' || inputs.dtype == 'q4_0' && 'qwen3-public-quality-q4_vnni-imatrix' || format('qwen3-public-quality-{0}_integer', inputs.dtype) }}
+          name: ${{ inputs.compact_prefill != 'none' && format('qwen3-public-quality-{0}', inputs.compact_prefill) || inputs.dtype == 'f32' && 'qwen3-public-quality-f32_fma' || inputs.dtype == 'q4_0' && 'qwen3-public-quality-q4_vnni-imatrix' || format('qwen3-public-quality-{0}_integer', inputs.dtype) }}
           path: quality
           digest-mismatch: error
       - name: Fetch the same independent reference
@@ -161,13 +165,18 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
-          [[ "$DTYPE" =~ ^(f32|q4_0|q4_k|q5_k|q6_k|q8_0)$ ]]
+          [[ "$DTYPE" =~ ^(f16|bf16|f32|q4_0|q4_k|q5_k|q6_k|q8_0)$ ]]
           python3 benches/paired_quality.py quality/control.json quality/task-quality.json
           test "$(sha256sum reference/reference.json | cut -d' ' -f1)" = "$(jq -r .reference_sha256 quality/control.json)"
           host_check=--check-integer-host
           if [[ "$DTYPE" == q4_0 ]]; then host_check=--check-host; fi
           online=$(jq -r '.online_attention // false' quality/task-quality.json)
           if [[ "$FUSED" == true ]]; then host_check=--check-fused-host; fi
+          if [[ "$COMPACT_PREFILL" != none ]]; then
+            [[ "$COMPACT_PREFILL" =~ ^(f16_fma|bf16_fma|bf16_dot)$ && "${COMPACT_PREFILL%_*}" == "$DTYPE" ]]
+            test "$(jq -r .variant quality/task-quality.json)" = "$COMPACT_PREFILL"
+            host_check=--check-compact-host
+          fi
           QUANTINFER_QWEN3_ONLINE_ATTENTION="$online" python3 benches/paired_quality.py "$host_check"
           if [[ "$DTYPE" == q4_0 || "$K_IMATRIX" == true ]]; then
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
@@ -224,7 +233,11 @@ jobs:
             --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json)
           options=(--dtype "$DTYPE" --max-prompt "$MAX_PROMPT")
           extra=()
-          if [[ "$FUSED" == true ]]; then
+          format=(--quantize "$DTYPE")
+          if [[ "$COMPACT_PREFILL" != none ]]; then
+            format=(--projection-dtype "$DTYPE")
+            options+=(--fused-quality quality --compact-prefill "$COMPACT_PREFILL")
+          elif [[ "$FUSED" == true ]]; then
             options+=(--fused-quality quality)
           elif [[ "$INTEGER" == true ]]; then
             options+=(--integer-quality quality)
@@ -239,7 +252,7 @@ jobs:
             test "$(sha256sum imatrix.json)" = "$(cat quality/imatrix.sha256)"
             extra=(--imatrix imatrix.json)
           fi
-          "${convert[@]}" --quantize "$DTYPE" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
+          "${convert[@]}" "${format[@]}" --output-format gguf --gguf-layout ggml --tokenizer-pre qwen2 \
             "${extra[@]}" --output model.gguf
           if [[ "$SERVICE" == true ]]; then
             service_options=(--profile "$SERVICE_PROFILE")

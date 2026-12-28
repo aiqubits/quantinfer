@@ -8,9 +8,15 @@ use quantinfer_core::DType;
 
 type Run<T> = unsafe fn(&[f32], &[T], &mut [f32], usize, usize);
 #[derive(Clone, Copy, Debug)]
-pub struct FloatTile<T>(Run<T>, Run<T>);
+pub struct FloatTile<T>(Run<T>, Run<T>, usize);
 
 impl<T> FloatTile<T> {
+    /// Minimum row count that reuses weights across a K block. AVX2
+    /// compact ordered projections keep the 16-row crossover.
+    pub fn minimum_group_rows(&self) -> usize {
+        self.2
+    }
+
     /// Multiply up to 32 contiguous rows by the same row-major weight
     /// matrix. All columns must form complete 32-column groups.
     pub fn apply(&self, lhs: &[f32], rhs: &[T], out: &mut [f32], inner: usize, columns: usize) {
@@ -26,9 +32,9 @@ impl<T> FloatTile<T> {
             unsafe { (self.0)(lhs, rhs, out, inner, columns) };
             return;
         }
-        // Only full groups of 16 enter the wide loop. A partial final
+        // Only complete groups enter the wide loop. A partial final
         // job uses the original register tiles and never pads a query.
-        let full = m / 16 * 16;
+        let full = m / self.2 * self.2;
         if full > 0 {
             // SAFETY: full <= m, so these are complete input and output rows.
             unsafe {
@@ -56,10 +62,10 @@ impl FloatTile<f32> {
         #[cfg(target_arch = "x86_64")]
         match isa {
             SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
-                return Some(Self(x86::f32_512::<false>, x86::f32_512::<true>))
+                return Some(Self(x86::f32_512::<false>, x86::f32_512::<true>, 8))
             }
             SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => {
-                return Some(Self(x86::f32_256::<false>, x86::f32_256::<true>))
+                return Some(Self(x86::f32_256::<false>, x86::f32_256::<true>, 8))
             }
             _ => {}
         }
@@ -72,13 +78,13 @@ impl FloatTile<f32> {
         #[cfg(target_arch = "x86_64")]
         match isa {
             SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
-                return Some(Self(x86::fma32_512::<false>, x86::fma32_512::<true>))
+                return Some(Self(x86::fma32_512::<false>, x86::fma32_512::<true>, 8))
             }
             SimdIsa::Avx2
                 if std::arch::is_x86_feature_detected!("avx2")
                     && std::arch::is_x86_feature_detected!("fma") =>
             {
-                return Some(Self(x86::fma32_256::<false>, x86::fma32_256::<true>))
+                return Some(Self(x86::fma32_256::<false>, x86::fma32_256::<true>, 8))
             }
             _ => {}
         }
@@ -97,7 +103,7 @@ impl FloatTile<u16> {
             && std::arch::is_x86_feature_detected!("avx512bw")
             && std::arch::is_x86_feature_detected!("avx512bf16")
         {
-            return Some(Self(bf16::run, bf16::run));
+            return Some(Self(bf16::run, bf16::run, 8));
         }
         let _ = isa;
         None
@@ -107,15 +113,15 @@ impl FloatTile<u16> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
             return match dtype {
-                DType::BF16 => Some(Self(x86::bf16_512::<false>, x86::bf16_512::<true>)),
-                DType::F16 => Some(Self(x86::f16_512::<false>, x86::f16_512::<true>)),
+                DType::BF16 => Some(Self(x86::bf16_512::<false>, x86::bf16_512::<true>, 8)),
+                DType::F16 => Some(Self(x86::f16_512::<false>, x86::f16_512::<true>, 8)),
                 _ => None,
             };
         } else if isa == SimdIsa::Avx2 && std::arch::is_x86_feature_detected!("avx2") {
             return match dtype {
-                DType::BF16 => Some(Self(x86::bf16_256::<false>, x86::bf16_256::<true>)),
+                DType::BF16 => Some(Self(x86::bf16_256::<false>, x86::bf16_256::<true>, 16)),
                 DType::F16 if std::arch::is_x86_feature_detected!("f16c") => {
-                    Some(Self(x86::f16_256::<false>, x86::f16_256::<true>))
+                    Some(Self(x86::f16_256::<false>, x86::f16_256::<true>, 16))
                 }
                 _ => None,
             };
@@ -129,17 +135,21 @@ impl FloatTile<u16> {
         #[cfg(target_arch = "x86_64")]
         if FloatTile::full_fma(isa).is_some() {
             return match (isa, dtype) {
-                (SimdIsa::Avx512, DType::BF16) => {
-                    Some(Self(x86::fma_bf16_512::<false>, x86::fma_bf16_512::<true>))
-                }
+                (SimdIsa::Avx512, DType::BF16) => Some(Self(
+                    x86::fma_bf16_512::<false>,
+                    x86::fma_bf16_512::<true>,
+                    8,
+                )),
                 (SimdIsa::Avx512, DType::F16) => {
-                    Some(Self(x86::fma_f16_512::<false>, x86::fma_f16_512::<true>))
+                    Some(Self(x86::fma_f16_512::<false>, x86::fma_f16_512::<true>, 8))
                 }
-                (SimdIsa::Avx2, DType::BF16) => {
-                    Some(Self(x86::fma_bf16_256::<false>, x86::fma_bf16_256::<true>))
-                }
+                (SimdIsa::Avx2, DType::BF16) => Some(Self(
+                    x86::fma_bf16_256::<false>,
+                    x86::fma_bf16_256::<true>,
+                    8,
+                )),
                 (SimdIsa::Avx2, DType::F16) if std::arch::is_x86_feature_detected!("f16c") => {
-                    Some(Self(x86::fma_f16_256::<false>, x86::fma_f16_256::<true>))
+                    Some(Self(x86::fma_f16_256::<false>, x86::fma_f16_256::<true>, 8))
                 }
                 _ => None,
             };

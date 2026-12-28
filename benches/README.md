@@ -809,3 +809,17 @@ the final emitted token to KV, so decode has 32 forward calls.
 steal above 1% or a measured timing spread above 1.25. Require median
 load, prefill, TTFT, decode time and RSS ratios at most 1.10 and decode
 throughput at least 0.95. This gate covers internal regressions only.
+
+### Compact floating-point projections against llama.cpp
+
+Run `gh workflow run qwen3-task-quality.yml --ref main -f compact_prefill=f16_fma -f compare_cpu=true`.
+The other paired modes are `bf16_fma` and `bf16_dot`. Each checks both
+the ordered control and the requested arithmetic on the same compact
+GGML projection weights. Only a successful pair can launch the six-case
+comparison. The comparison rebuilds the GGUF, checks its SHA-256 and
+source commit against the pair, checks SIMD availability on the timing
+host, and requires all 196 projections with 880803840 bytes of compact
+resident weights. Every eligible prefill call must use the selected
+arithmetic, and every decode call must use ordered accumulation. As with
+F32, the non-Q4 gate covers decode only. Check the separate prefill,
+TTFT and request ratios for full-request performance.

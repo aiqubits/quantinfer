@@ -53,7 +53,7 @@ on:
         type: boolean
         default: false
       compare_cpu:
-        description: Run five same-GGUF CPU pairs after fused F32, integer or calibrated VNNI quality passes on main
+        description: Run five same-GGUF CPU pairs after floating, integer or calibrated VNNI quality passes on main
         type: boolean
         default: false
       kv_q8:
@@ -118,7 +118,7 @@ jobs:
           inputs.compact_prefill && inputs.compact_prefill != 'none' &&
           (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' || inputs.fused_prefill ||
           inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8 || inputs.online_attention ||
-          inputs.compare_cpu || inputs.compare_service || (inputs.compact_prefill == 'bf16_dot' && inputs.avx2_only)) ||
+          inputs.compare_service || (inputs.compact_prefill == 'bf16_dot' && inputs.avx2_only)) ||
           inputs.require_amx && (!inputs.compare_cpu || !inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.avx2_only && (inputs.compare_cpu || inputs.compare_service ||
           inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8) ||
@@ -131,7 +131,7 @@ jobs:
           inputs.kv_q8 || inputs.vnni_only || (!inputs.fused_prefill && ((inputs.integer_only == 'none') != inputs.vnni_imatrix))) ||
           inputs.compare_service && !inputs.vnni_imatrix ||
           inputs.compare_cpu && (github.ref != 'refs/heads/main' || inputs.kv_q8 || inputs.vnni_only ||
-          (!inputs.fused_prefill && ((inputs.integer_only == 'none') != inputs.vnni_imatrix)))
+          (!inputs.fused_prefill && inputs.compact_prefill == 'none' && ((inputs.integer_only == 'none') != inputs.vnni_imatrix)))
         run: exit 1
       - name: Check standard and extended token windows
         run: python3 -m unittest discover -s tests/conformance -p test_qwen3_task_reference.py
@@ -387,10 +387,11 @@ jobs:
       fail-fast: false
       matrix:
         dtype: >-
-          ${{ fromJSON(inputs.fused_prefill && '["f32"]' || inputs.vnni_imatrix && '["q4_0"]' || inputs.integer_only == 'all' && needs.integer-formats.outputs.formats || format('["{0}"]', inputs.integer_only)) }}
+          ${{ fromJSON(inputs.compact_prefill == 'f16_fma' && '["f16"]' || startsWith(inputs.compact_prefill, 'bf16_') && '["bf16"]' || inputs.fused_prefill && '["f32"]' || inputs.vnni_imatrix && '["q4_0"]' || inputs.integer_only == 'all' && needs.integer-formats.outputs.formats || format('["{0}"]', inputs.integer_only)) }}
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: ${{ matrix.dtype }}
+      compact_prefill: ${{ inputs.compact_prefill }}
       require_amx: ${{ inputs.require_amx }}
       k_imatrix: ${{ inputs.k_imatrix }}
       max_prompt: ${{ inputs.max_prompt }}
