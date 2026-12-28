@@ -33,30 +33,15 @@ impl<T> FloatTile<T> {
             unsafe { (self.0)(lhs, rhs, out, inner, columns) };
             return;
         }
-        // A five-to-seven-row tail would stream the entire weight matrix
-        // twice more. Process it alongside the full tiles in each K block.
-        // Keep the original thresholds for complete groups and small jobs.
-        let full = if m >= self.2 && m % 8 > 4 {
-            m
-        } else {
-            m / self.2 * self.2
-        };
-        if full > 0 {
-            // SAFETY: full <= m, so these are complete input and output rows.
-            unsafe {
-                (self.1)(
-                    &lhs[..full * inner],
-                    rhs,
-                    &mut out[..full * columns],
-                    inner,
-                    columns,
-                )
-            };
+        // Include the final incomplete register tile in each depth block
+        // so even one to four remaining rows reuse the same weight slice.
+        if m >= self.2 {
+            // SAFETY: constructors checked the ISA. The blocked entry point
+            // handles all remaining row counts and complete column groups.
+            unsafe { (self.1)(lhs, rhs, out, inner, columns) };
+            return;
         }
-        for (x, y) in lhs[full * inner..]
-            .chunks(4 * inner)
-            .zip(out[full * columns..].chunks_mut(4 * columns))
-        {
+        for (x, y) in lhs.chunks(4 * inner).zip(out.chunks_mut(4 * columns)) {
             // SAFETY: both slices have the same remaining row count, 1..=4.
             unsafe { (self.0)(x, rhs, y, inner, columns) };
         }

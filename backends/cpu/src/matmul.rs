@@ -1243,6 +1243,9 @@ impl CpuScalar {
         // one job per worker. Small matrices retain four-row scheduling.
         let block = match (k, rows / threads) {
             (64.., 32..) => 32,
+            // One worker can reuse each weight slice for the entire
+            // short prompt, including the rows beyond the first sixteen.
+            (64.., 16..=31) if threads == 1 => rows,
             (64.., 16..) => 16,
             // Balance short prompts across workers. Eight rows share a
             // weight pass. A 26-row prompt uses two 13-row jobs on two CPUs.

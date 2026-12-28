@@ -3720,10 +3720,15 @@ fn fused_float_prefill_preserves_k_order_with_one_rounding_and_skips_decode() {
     let n = 64;
     let data = |i: usize| ((i * 911 + 137) % 3041) as f32 / 1301. - 1.;
     let weights: Vec<_> = (0..k * n).map(data).collect();
-    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+    for (isa, threads) in [
+        (CpuIsa::Avx2, 1),
+        (CpuIsa::Avx2, 2),
+        (CpuIsa::Avx512, 1),
+        (CpuIsa::Avx512, 2),
+    ] {
         let strict = CpuScalar::with_config(CpuRuntimeConfig {
             isa,
-            threads: 2,
+            threads,
             workspace_reuse: true,
         });
         let Ok(fused) = strict.with_fused_prefill() else {
@@ -3749,7 +3754,7 @@ fn fused_float_prefill_preserves_k_order_with_one_rounding_and_skips_decode() {
             if dtype != DType::F32 && !strict.supports_compact_float(dtype, &[k, n]) {
                 continue;
             }
-            for rows in [1, 7, 8, 13, 26, 28, 30, 32, 65] {
+            for rows in [1, 7, 8, 9, 10, 12, 13, 17, 19, 24, 26, 28, 30, 31, 32, 65] {
                 let x = (0..rows * k).map(|i| data(i * 3 + 11)).collect::<Vec<_>>();
                 let input = Tensor::from_f32(vec![rows, k], x.clone()).unwrap();
                 let run = |cpu: CpuScalar| {
@@ -3781,7 +3786,7 @@ fn fused_float_prefill_preserves_k_order_with_one_rounding_and_skips_decode() {
                     assert_eq!(
                         value.to_bits(),
                         expected.to_bits(),
-                        "{isa:?} {dtype:?} {rows} {index}"
+                        "{isa:?} {threads} {dtype:?} {rows} {index}"
                     );
                 }
             }

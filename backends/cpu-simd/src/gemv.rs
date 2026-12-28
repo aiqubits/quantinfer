@@ -151,6 +151,16 @@ mod x86 {
                         // and a full output vector within each row's stride.
                         unsafe {
                             let p = w.as_ptr().add(base + j * $lanes);
+                            // Compact weights consume only half a cache line
+                            // or less per vector. Fetch the matching columns
+                            // of the next four rows while this group is hot.
+                            // i + 1 must still name a complete input group,
+                            // so every address is inside the weight slice.
+                            if size_of::<$t>() == 2 && i + 1 < x.len() / 4 {
+                                for row in 4..8 {
+                                    _mm_prefetch::<_MM_HINT_T0>(p.add(row * stride).cast());
+                                }
+                            }
                             let t = $load(out.as_ptr());
                             let t = $add(t, $mul(a, $read(p)));
                             let t = $add(t, $mul(b, $read(p.add(stride))));
