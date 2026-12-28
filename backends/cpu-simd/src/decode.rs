@@ -1,4 +1,4 @@
-//! Single-token 16:8:128 GQA. Each task owns the two outputs for one KV head.
+//! Single-token 16:8:128 GQA. Each KV head feeds two adjacent query outputs.
 //! Keys are transposed eight at a time, so every lane reduces in scalar order.
 use super::SimdIsa;
 const D: usize = 128;
@@ -70,6 +70,90 @@ impl GqaDecode {
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = self.isa;
+    }
+
+    /// For long contiguous F32 contexts, reuse a 32-row span of KV pages
+    /// across four adjacent KV heads. Two disjoint tasks cover the layer.
+    /// Retain independent heads for more workers or compact storage.
+    pub fn pairs_per_task<T: crate::KvElement>(rows: usize, workers: usize) -> usize {
+        if workers <= 2
+            && (1024..=STACK_ROWS).contains(&rows)
+            && T::ROW == KV
+            && size_of::<T>() == size_of::<f32>()
+        {
+            4
+        } else {
+            1
+        }
+    }
+
+    /// Decode four adjacent pairs with one normalization over the entire
+    /// visible sequence for each query. No copy of keys or values.
+    #[inline(never)]
+    pub fn four_pairs<T: crate::KvElement>(
+        self,
+        first: usize,
+        q: &[f32],
+        k: &[T],
+        v: &[T],
+        out: &mut [f32],
+    ) {
+        const TILE: usize = 32;
+        assert!(first <= 4 && q.len() == 8 * D && out.len() == 8 * D);
+        assert!(T::ROW == KV && !k.is_empty() && k.len().is_multiple_of(KV) && k.len() == v.len());
+        let n = k.len() / KV;
+        assert!(n <= STACK_ROWS);
+        // At most 128 KiB per active worker. Keep this stack frame separate
+        // from short decodes and the compact/paged fallbacks.
+        let mut scratch = [0.; 8 * STACK_ROWS];
+        let scores = &mut scratch[..8 * n];
+        for (tile, rows) in k.chunks(TILE * KV).enumerate() {
+            let start = tile * TILE;
+            let end = start + rows.len() / KV;
+            for (j, pair) in scores.chunks_exact_mut(2 * n).enumerate() {
+                let (s, t) = pair.split_at_mut(n);
+                let query = &q[2 * j * D..][..2 * D];
+                // SAFETY: construction checked AVX2. Each tile contains
+                // complete visible KV rows and two matching score slices.
+                #[cfg(target_arch = "x86_64")]
+                unsafe {
+                    x86::dots(
+                        query,
+                        rows,
+                        (first + j) * D,
+                        &mut [&mut s[start..end], &mut t[start..end]],
+                    )
+                };
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = (query, s, t, start, end);
+            }
+        }
+        for pair in scores.chunks_exact_mut(2 * n) {
+            let (s, t) = pair.split_at_mut(n);
+            Self::normalize(&mut [s, t]);
+        }
+        for (tile, rows) in v.chunks(TILE * KV).enumerate() {
+            let start = tile * TILE;
+            let end = start + rows.len() / KV;
+            for (j, pair) in scores.chunks_exact_mut(2 * n).enumerate() {
+                let (s, t) = pair.split_at_mut(n);
+                let weights = [&mut s[start..end], &mut t[start..end]];
+                let offset = (first + j) * D;
+                let dst = &mut out[2 * j * D..][..2 * D];
+                // SAFETY: same bounds and checked ISA as pair(). Each tile
+                // resumes exactly the preceding tile's ordered accumulators.
+                #[cfg(target_arch = "x86_64")]
+                unsafe {
+                    match self.isa {
+                        SimdIsa::Avx512 => x86::values512(rows, offset, weights, dst, start != 0),
+                        SimdIsa::Avx2 => x86::values256(rows, offset, weights, dst, start != 0),
+                        _ => unreachable!(),
+                    }
+                }
+                #[cfg(not(target_arch = "x86_64"))]
+                let _ = (weights, offset, dst);
+            }
+        }
     }
 
     fn normalize(scores: &mut [&mut [f32]; 2]) {
@@ -517,6 +601,46 @@ mod tests {
         assert_eq!(a.len(), b.len());
         for (i, (a, b)) in a.iter().zip(b).enumerate() {
             assert_eq!(a.to_bits(), b.to_bits(), "element {i}");
+        }
+    }
+
+    #[test]
+    fn grouped_decode_matches_both_pairs_with_short_and_full_tiles() {
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(1023, 1), 1);
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(1024, 2), 4);
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(2048, 3), 1);
+        assert_eq!(GqaDecode::pairs_per_task::<half::f16>(2048, 1), 1);
+        assert_eq!(
+            GqaDecode::pairs_per_task::<quantinfer_core::Q8_0Block>(2048, 1),
+            1
+        );
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(STACK_ROWS, 1), 4);
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(STACK_ROWS + 1, 1), 1);
+        let q = data(2 * KV, 47);
+        let k = data(STACK_ROWS * KV, 13);
+        let v = data(k.len(), 125);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = GqaDecode::for_isa(isa) else {
+                continue;
+            };
+            for n in [1, 7, 8, 31, 32, 33, 1024, 1031, 2049, 2080, STACK_ROWS] {
+                let k = &k[..n * KV];
+                let v = &v[..n * KV];
+                let mut expected = [0.; 2 * KV];
+                let mut got = [f32::NAN; 2 * KV];
+                for (head, dst) in expected
+                    .as_chunks_mut::<{ 2 * D }>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
+                    kernel.pair(head, &q[head * 2 * D..][..2 * D], k, v, dst);
+                }
+                for (i, dst) in got.as_chunks_mut::<KV>().0.iter_mut().enumerate() {
+                    kernel.four_pairs(4 * i, &q[i * KV..][..KV], k, v, dst);
+                }
+                equal_bits(&expected, &got);
+            }
         }
     }
 

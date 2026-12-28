@@ -16,6 +16,7 @@ thread_local! {
     static Q8_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static LORA_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAGED_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static GROUPED_DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GQA_WIDE:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
     static ONLINE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -92,6 +93,11 @@ impl CpuScalar {
     /// Successful single-query calls, summed across layers on the caller.
     pub fn gqa_decode_rows() -> u64 {
         DECODE_ROWS.get()
+    }
+
+    /// Decode rows which traversed four adjacent F32 KV heads at a time.
+    pub fn gqa_grouped_decode_rows() -> u64 {
+        GROUPED_DECODE_ROWS.get()
     }
 
     /// Completed AVX-512 8x2 rows, a subset of gqa_prefill_rows.
@@ -213,25 +219,31 @@ impl CpuScalar {
         {
             return Err(invalid());
         }
-        let pair = |(head, out): (usize, &mut [f32])| {
-            kernel.pair(
-                head,
-                &input.queries[head * 256..(head + 1) * 256],
-                &input.keys[..end],
-                &input.values[..end],
-                out,
-            );
-        };
         let threads = if input.start_position >= 511 {
             self.effective_threads()
         } else {
             1
         };
+        let heads = GqaDecode::pairs_per_task::<T>(end / T::ROW, threads);
+        let width = heads * 256;
+        let compute = |(i, out): (usize, &mut [f32])| {
+            let q = &input.queries[i * width..][..width];
+            let k = &input.keys[..end];
+            let v = &input.values[..end];
+            if heads == 4 {
+                kernel.four_pairs(i * heads, q, k, v, out);
+            } else {
+                kernel.pair(i, q, k, v, out);
+            }
+        };
         if threads > 1 {
             Self::pool_for(threads)?
-                .install(|| output.par_chunks_mut(256).enumerate().for_each(pair));
+                .install(|| output.par_chunks_mut(width).enumerate().for_each(compute));
         } else {
-            output.chunks_mut(256).enumerate().for_each(pair);
+            output.chunks_mut(width).enumerate().for_each(compute);
+        }
+        if heads == 4 {
+            GROUPED_DECODE_ROWS.set(GROUPED_DECODE_ROWS.get().wrapping_add(1));
         }
 
         Ok(true)

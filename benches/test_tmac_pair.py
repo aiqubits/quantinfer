@@ -4,11 +4,12 @@ import unittest
 from tmac_pair import DECODE, FIXED, METRICS, assess, check_dispatch
 
 
-def fixture():
-    def phase(calls, rows, elements):
-        return dict(projections=calls, rows=rows, output_elements=dict(
-            avx512x16=elements, avx2x8=0, avx2x1=0, neon=0, scalar=0))
+def phase(calls, rows, elements):
+    return dict(projections=calls, rows=rows, output_elements=dict(
+        avx512x16=elements, avx2x8=0, avx2x1=0, neon=0, scalar=0))
 
+
+def fixture():
     metrics = dict.fromkeys((*METRICS, *FIXED), 1)
     metrics.update(cpu_execution=None, kv_cache_dtype="f32", prefill_chunk_size=26,
                    decode_tokens=DECODE, max_sequence_length=26+DECODE+8, shared_lm_head_bytes=622329856)
@@ -40,6 +41,18 @@ class TmacTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_dispatch(trace, 26, True)
         check_dispatch(trace, 26, False)
+
+    def test_long_decode_requires_all_grouped_gqa_rows(self):
+        for length, grouped in [(1022, 31), (2048, 32), (4095, 1)]:
+            trace = fixture()["current"][0]["metrics"]["tmac_execution"]
+            trace["prefill"] = phase(((length+127)//128)*196, length*196, length*28*12288)
+            with self.assertRaisesRegex(ValueError, "decode"):
+                check_dispatch(trace, length, True)
+            trace["decode"]["grouped_gqa_rows"] = grouped * 28
+            check_dispatch(trace, length, True)
+            trace["decode"]["grouped_gqa_rows"] -= 1
+            with self.assertRaisesRegex(ValueError, "decode"):
+                check_dispatch(trace, length, True)
 
     def test_reject_kv_changes_missing_pairs_and_unstable_runs(self):
         for side in ("reference", "current"):

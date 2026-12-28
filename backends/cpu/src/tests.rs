@@ -5,6 +5,60 @@ use quantinfer_core::{
 };
 use quantinfer_kernel::KernelBackend;
 
+#[cfg(feature = "simd")]
+#[test]
+fn grouped_gqa_counts_only_visible_f32_decode_rows() {
+    use quantinfer_kernel::GqaPrefill;
+    let mut kv = vec![0.25; 1025 * 1024];
+    kv[1024 * 1024..].fill(f32::NAN);
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+            continue;
+        }
+        for threads in [1, 2] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            });
+            let input = GqaPrefill {
+                queries: &[0.; 2048],
+                keys: &kv,
+                values: &kv,
+                query_heads: 16,
+                key_value_heads: 8,
+                head_dim: 128,
+                start_position: 1023,
+            };
+            let before = CpuScalar::gqa_grouped_decode_rows();
+            let mut dst = [f32::NAN; 2048];
+            assert!(cpu
+                .gqa_decode(
+                    GqaPrefill {
+                        start_position: 1022,
+                        ..input
+                    },
+                    &mut dst
+                )
+                .unwrap());
+            assert_eq!(CpuScalar::gqa_grouped_decode_rows(), before);
+            assert!(cpu.gqa_decode(input, &mut dst).unwrap());
+            assert_eq!(CpuScalar::gqa_grouped_decode_rows() - before, 1);
+            assert_eq!(dst, [0.25; 2048]);
+            assert!(cpu
+                .gqa_decode(
+                    GqaPrefill {
+                        start_position: 1025,
+                        ..input
+                    },
+                    &mut dst
+                )
+                .is_err());
+            assert_eq!(CpuScalar::gqa_grouped_decode_rows() - before, 1);
+        }
+    }
+}
+
 /// Opt-in measurement of the actual K output-row kernels. Save every output bit
 /// when comparing revisions; timings alone cannot establish a safe optimization.
 #[test]

@@ -768,6 +768,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_decode = cpu_execution
         .as_ref()
         .map(|_| quantinfer::cpu::CpuScalar::gqa_decode_rows());
+    let before_grouped = quantinfer::cpu::CpuScalar::gqa_grouped_decode_rows();
     let decode_started = Instant::now();
     for step in 0..generation_config.max_new_tokens {
         let next = select_token_at(&last_logits(&logits)?, &generation_config, step)
@@ -788,6 +789,8 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
+    let grouped_rows =
+        quantinfer::cpu::CpuScalar::gqa_grouped_decode_rows().wrapping_sub(before_grouped);
     #[cfg(feature = "tmac")]
     let tmac_execution = lut_prefill.map(|(prefill, before)| {
         let phase = |c: quantinfer::tmac::Lut4Counts| {
@@ -804,10 +807,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             }
             result
         };
-        serde_json::json!({
-            "prefill": phase(prefill),
-            "decode": phase(quantinfer::tmac::Lut4Counts::current().since(before))
-        })
+        let mut decode = phase(quantinfer::tmac::Lut4Counts::current().since(before));
+        if grouped_rows != 0 {
+            decode["grouped_gqa_rows"] = grouped_rows.into();
+        }
+        serde_json::json!({"prefill": phase(prefill), "decode": decode})
     });
     #[cfg(not(feature = "tmac"))]
     let tmac_execution: Option<serde_json::Value> = None;
@@ -867,6 +871,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     if let (Some(report), Some(before)) = (&mut cpu_execution, before_decode) {
         let rows = quantinfer::cpu::CpuScalar::gqa_decode_rows().wrapping_sub(before);
         if rows != 0 {
+            if grouped_rows != 0 {
+                report["grouped_gqa_rows"] = grouped_rows.into();
+            }
             report["gqa_decode"] = serde_json::json!({
                 "kernel":"gqa_1x2", "isa":report["effective_isa"], "query_rows":rows, "calls":rows
             });

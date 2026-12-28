@@ -826,6 +826,16 @@ and output elements by kernel. Every eligible output must use the host's
 16-column AVX-512F or 8-column AVX2 implementation. The CLI profiler writes
 the final emitted token to KV, so decode has 32 forward calls.
 
+For contiguous F32 KV at 1024 through 4096 visible tokens, one or two
+workers traverse four KV heads per task in 32-token tiles. Each query
+still normalizes over all visible tokens. The decode stage reports
+`grouped_gqa_rows` for this subset of the single-token GQA calls.
+The paired T-MAC check requires all 896 layer calls in the 2048-token
+case to use the grouped traversal and no such calls at 26 or 256 tokens.
+Short prompts, larger worker pools, compact KV, and paged KV keep the
+per-head path. The grouped score buffer is bounded at 128 KiB per worker
+on the stack and does not change the KV layout or allocate a heap buffer.
+
 Native-axis Q4_0 groups 32 output channels in a block. When the T-MAC
 backend selects the packed CPU fallback for this layout, the phase report
 includes `native_q4_cpu_calls` separately. LUT4 projection, row and output

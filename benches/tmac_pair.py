@@ -25,6 +25,10 @@ def check_dispatch(trace, length, wide):
         outputs = dict.fromkeys(("avx512x16", "avx2x8", "avx2x1", "neon", "scalar"), 0)
         outputs["avx512x16" if wide else "avx2x8"] = tokens * 28 * (2048 + 2*1024 + 1024 + 2*3072 + 1024)
         expected = dict(projections=forwards*196, rows=tokens*196, output_elements=outputs)
+        if phase == "decode":
+            grouped = sum(1024 <= length + step <= 4096 for step in range(1, DECODE + 1))
+            if grouped:
+                expected["grouped_gqa_rows"] = grouped * 28
         if not trace or trace.get(phase) != expected:
             raise ValueError(f"incomplete or unexpected LUT4 {phase} dispatch")
 
