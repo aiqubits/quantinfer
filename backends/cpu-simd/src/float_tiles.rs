@@ -678,6 +678,34 @@ mod tests {
     }
 
     #[test]
+    fn native_bf16_reused_weights_match_fresh_tiles_bit_for_bit() {
+        let Some(kernel) = FloatTile::native_bf16(SimdIsa::Avx512) else {
+            return;
+        };
+        // Non-dyadic fractions exercise activation rounding. Run an odd
+        // tail after two full blocks, across three different column groups.
+        let (k, n) = (139, 96);
+        let w: Vec<_> = (0..k * n)
+            .map(|i| half::bf16::from_f32(((i * 43 % 211) as f32 - 105.) / 37.).to_bits())
+            .collect();
+        let x: Vec<_> = (0..32 * k)
+            .map(|i| ((i * 139 % 317) as f32 - 158.) / 29.)
+            .collect();
+        for m in 9..=32 {
+            let mut expected = vec![f32::NAN; m * n];
+            let mut actual = vec![f32::NAN; m * n];
+            for (src, dst) in x[..m * k].chunks(8 * k).zip(expected.chunks_mut(8 * n)) {
+                kernel.apply(src, &w, dst, k, n);
+            }
+            kernel.apply(&x[..m * k], &w, &mut actual, k, n);
+            for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                assert!(a.is_finite());
+                assert_eq!(a.to_bits(), b.to_bits(), "m={m}, element {i}");
+            }
+        }
+    }
+
+    #[test]
     fn native_bf16_keeps_columns_and_depth_tails_in_order() {
         let Some(kernel) = FloatTile::native_bf16(SimdIsa::Avx512) else {
             return;
