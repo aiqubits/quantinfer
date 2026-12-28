@@ -117,6 +117,37 @@ def resident_kib(numa_maps):
     return totals, anonymous
 
 
+def pool_assignment(pool, masks):
+    """Find a possible distinct CPU for each worker, without changing affinity."""
+    # Each requested CPU represents one physical core in isolate_cores.
+    # Counting workers or taking a union misses overlapping restrictions.
+    owners, assigned = {}, {}
+    for tid in sorted(pool):
+        queue, via = [tid], {}
+        for worker in queue:
+            for cpu in masks[worker]:
+                if cpu in via:
+                    continue
+                via[cpu] = worker
+                if cpu in owners:
+                    queue.append(owners[cpu])
+                    continue
+                # Follow the alternating path back to the new worker.
+                while cpu is not None:
+                    worker = via[cpu]
+                    previous = assigned.get(worker)
+                    owners[cpu] = worker
+                    assigned[worker] = cpu
+                    cpu = previous
+                break
+            else:
+                continue
+            break
+        else:
+            raise ValueError("CPU pool workers cannot run on distinct service cores")
+    return assigned
+
+
 def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None):
     task = proc / str(pid)
     affinity = os.sched_getaffinity if affinity is None else affinity
@@ -145,8 +176,11 @@ def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None
     memory, anonymous = resident_kib((task / "numa_maps").read_text())
     if not anonymous.get(node):
         raise ValueError(f"no resident anonymous memory on selected node {node}")
-    return {**({"cpu_pool_tids": sorted(pool)} if workers is not None else {}),
-            "thread_affinity": masks, "thread_mems_allowed": allowed_memory,
+    placement = {}
+    if workers is not None:
+        placement = {"cpu_pool_tids": sorted(pool),
+                     "possible_cpu_by_worker": pool_assignment(pool, masks)}
+    return {**placement, "thread_affinity": masks, "thread_mems_allowed": allowed_memory,
             "anonymous_kib_by_node": anonymous,
             "local_anonymous_fraction": anonymous[node] / sum(anonymous.values()),
             "mapped_kib_by_node": memory,

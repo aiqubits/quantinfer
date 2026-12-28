@@ -563,11 +563,13 @@ Q5_K decode one 16 KiB panel into the ordered 6×16 kernel for 8–128
 rows per worker. Q5_K retains the token kernel for exactly 16 rows.
 `avx2_affine_rows_prefill` counts only completed 6×16 projections by
 row, so a 33-token Q5_K chunk on two workers contributes 17 rows per
-projection. These counts exclude single-token decode. For strict Q5_K
-on AVX2, the single-row kernel loads two coordinates at a time from both
-bit planes. It extracts each group's high bit with a fixed shift and
-consumes the two vectors in input order. The integer activation path
-uses separate kernels.
+projection. These counts exclude single-token decode. For strict Q4_K
+on AVX-512F, the single-row kernel reads two coordinates in each 32-byte
+load, selects the group's low or high nibbles, then feeds the two rows
+to separate multiplications and additions in depth order. Strict Q5_K
+on AVX2 reads two coordinates at a time from both bit planes and extracts
+each group's high bit with a fixed shift. Integer activations use separate
+kernels.
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in
@@ -798,7 +800,11 @@ soak. Each node needs two physical service cores and a separate client
 core for this example. Each pair runs every replica by itself and then all
 replicas concurrently, reversing the phase order on alternate pairs. The
 duration and minimum number of rounds apply to every phase on each node.
-The default service checks run once before the pairs.
+The default service checks run once before the pairs. After loading, the
+driver verifies that the pool masks allow each worker to use a distinct
+physical service core. The report records one feasible assignment under
+`loaded.possible_cpu_by_worker`. This checks CPU eligibility only. The
+scheduler chooses the actual CPU for each worker.
 
 The optional `numa_scaling` report keeps each pair and the medians of
 its ratios. The aggregate rate counts delivered tokens over the entire

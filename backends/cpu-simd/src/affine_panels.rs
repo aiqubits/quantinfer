@@ -148,6 +148,33 @@ pub(crate) mod x86 {
                     b.params[j].as_ptr().cast(),
                 )))
             };
+            if H == 0 && ORDERED {
+                // Each 32-byte load supplies two consecutive inputs across
+                // 16 outputs. Only the low or high nibble belongs to the
+                // current group. Feed GEMV the two rows in depth order.
+                for g in 0..8 {
+                    let scale = _mm512_mul_ps(d, param(g));
+                    let offset = _mm512_mul_ps(m, param(g + 8));
+                    let rows = &b.low[g / 2 * 32..][..32];
+                    for (j, pair) in rows.as_chunks::<2>().0.iter().enumerate() {
+                        let bytes = _mm256_loadu_si256(pair.as_ptr().cast());
+                        let bits = if g % 2 == 0 {
+                            bytes
+                        } else {
+                            _mm256_srli_epi16::<4>(bytes)
+                        };
+                        let codes = _mm256_and_si256(bits, _mm256_set1_epi8(15));
+                        let mut emit = |i, raw| {
+                            let q = _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(raw));
+                            consume(i, _mm512_fmsub_ps(scale, q, offset));
+                        };
+                        let i = g * 32 + 2 * j;
+                        emit(i, _mm256_castsi256_si128(codes));
+                        emit(i + 1, _mm256_extracti128_si256::<1>(codes));
+                    }
+                }
+                return;
+            }
             for pair in 0..4 {
                 let g = pair * 2;
                 let scales = [g, g + 1].map(|i| _mm512_mul_ps(d, param(i)));
@@ -626,11 +653,18 @@ mod tests {
     }
 
     #[test]
-    fn q5_avx2_decode_isolates_every_high_bit_and_nibble() {
-        let Some(kernel) = StrictQ5K::for_isa(SimdIsa::Avx2) else {
+    fn affine_decode_isolates_every_high_bit_and_nibble() {
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            check_one_hot::<0>(isa);
+            check_one_hot::<32>(isa);
+        }
+    }
+
+    fn check_one_hot<const H: usize>(isa: SimdIsa) {
+        let Some(kernel) = StrictAffineK::<H>::for_isa(isa) else {
             return;
         };
-        let panel = AffineKPanel::<32> {
+        let panel = AffineKPanel::<H> {
             scale: [0x3c00; 16],
             min: [0; 16],
             params: [[1; 16]; 16],
@@ -645,7 +679,7 @@ mod tests {
             for (lane, value) in out.into_iter().enumerate() {
                 let group = i / 32;
                 let low = panel.low[group / 2 * 32 + i % 32][lane];
-                let high = panel.high[i % 32][lane];
+                let high = if H == 32 { panel.high[i % 32][lane] } else { 0 };
                 let code = ((low >> (group % 2 * 4)) & 15) | (((high >> group) & 1) << 4);
                 assert_eq!(
                     value.to_bits(),

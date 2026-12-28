@@ -143,6 +143,35 @@ class NumaServiceTests(unittest.TestCase):
                     with launch_isolated(service(), mask, client):
                         self.fail('invalid placement admitted')
 
+    def test_distinct_cores_require_a_feasible_worker_assignment(self):
+        from numa_service import pool_assignment
+        self.assertEqual(pool_assignment([], {}), {})
+        # The first worker can move to CPU 3 to give the second worker CPU 2.
+        masks = {11: [2, 3], 12: [2], 13: [3, 7]}
+        self.assertEqual(pool_assignment(masks, masks), {11: 3, 12: 2, 13: 7})
+        # Three CPUs in the union, but two workers can only run on CPU 2.
+        with self.assertRaisesRegex(ValueError, "distinct service cores"):
+            pool_assignment(masks, {11: [2], 12: [2], 13: [3, 7]})
+
+    def test_snapshot_rejects_a_collapsed_pool_on_the_correct_node(self):
+        from pathlib import Path
+        from numa_service import snapshot
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for tid in (11, 12, 13):
+                task = root / f"11/task/{tid}"
+                task.mkdir(parents=True)
+                (task / "status").write_text("Mems_allowed_list: 0\n")
+                (task / "comm").write_text("server" if tid == 11 else "quantinfer-cpu-")
+            (root / "11/numa_maps").write_text("0 default anon=4 N0=4 kernelpagesize_kB=4\n")
+            masks = {11: {2, 3}, 12: {2}, 13: {2}}
+            with self.assertRaisesRegex(ValueError, "distinct service cores"):
+                snapshot(11, 0, {2, 3}, root, masks.get, workers=2)
+            masks[13] = {2, 3}
+            loaded = snapshot(11, 0, {2, 3}, root, masks.get, workers=2)
+            self.assertEqual(loaded["possible_cpu_by_worker"], {12: 2, 13: 3})
+
     def test_thread_masks_and_mixed_page_sizes(self):
         from pathlib import Path
         from numa_service import snapshot, resident_kib
