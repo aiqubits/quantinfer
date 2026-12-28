@@ -181,6 +181,50 @@ pub(crate) mod x86 {
             let mul = |a: [__m256; 2], b: [__m256; 2]| {
                 [_mm256_mul_ps(a[0], b[0]), _mm256_mul_ps(a[1], b[1])]
             };
+            if H == 32 && ORDERED {
+                // A pair of adjacent input coordinates spans 32 bytes of
+                // each plane. Align group g's high bits with bit 4 of each
+                // byte. The mask discards any carry from a neighboring byte.
+                let low = b.low.as_chunks::<2>().0;
+                let high = b.high.as_chunks::<2>().0;
+                macro_rules! group {
+                    ($g:literal, $shift:ident, $amount:literal) => {{
+                        let [d0, d1] = mul(d, param($g));
+                        let [m0, m1] = mul(m, param($g + 8));
+                        let lo = &low[($g / 2) * 16..][..16];
+                        for (j, (a, h)) in lo.iter().zip(high).enumerate() {
+                            // SAFETY: each pair contains two complete 16-byte rows.
+                            let a = _mm256_loadu_si256(a.as_ptr().cast());
+                            let h = _mm256_loadu_si256(h.as_ptr().cast());
+                            let bits = _mm256_srli_epi16::<{ ($g % 2) * 4 }>(a);
+                            let codes = _mm256_or_si256(
+                                _mm256_and_si256(bits, _mm256_set1_epi8(15)),
+                                _mm256_and_si256($shift::<$amount>(h), _mm256_set1_epi8(16)),
+                            );
+                            // Keep both halves in ascending input order for GEMV.
+                            let mut emit = |i, raw| {
+                                let [l, r] = halves(raw);
+                                consume(
+                                    i,
+                                    [_mm256_fmsub_ps(d0, l, m0), _mm256_fmsub_ps(d1, r, m1)],
+                                );
+                            };
+                            let i = $g * 32 + 2 * j;
+                            emit(i, _mm256_castsi256_si128(codes));
+                            emit(i + 1, _mm256_extracti128_si256::<1>(codes));
+                        }
+                    }};
+                }
+                group!(0, _mm256_slli_epi16, 4);
+                group!(1, _mm256_slli_epi16, 3);
+                group!(2, _mm256_slli_epi16, 2);
+                group!(3, _mm256_slli_epi16, 1);
+                group!(4, _mm256_srli_epi16, 0);
+                group!(5, _mm256_srli_epi16, 1);
+                group!(6, _mm256_srli_epi16, 2);
+                group!(7, _mm256_srli_epi16, 3);
+                return;
+            }
             for pair in 0..4 {
                 let g = pair * 2;
                 let scales = [g, g + 1].map(|i| mul(d, param(i)));
@@ -578,6 +622,37 @@ mod tests {
                 .iter()
                 .zip(&expected)
                 .all(|(a, b)| a.to_bits() == b.to_bits()));
+        }
+    }
+
+    #[test]
+    fn q5_avx2_decode_isolates_every_high_bit_and_nibble() {
+        let Some(kernel) = StrictQ5K::for_isa(SimdIsa::Avx2) else {
+            return;
+        };
+        let panel = AffineKPanel::<32> {
+            scale: [0x3c00; 16],
+            min: [0; 16],
+            params: [[1; 16]; 16],
+            low: std::array::from_fn(|j| std::array::from_fn(|lane| (j * 37 + lane * 59) as u8)),
+            high: std::array::from_fn(|j| std::array::from_fn(|lane| (j * 16 + lane) as u8)),
+        };
+        for i in 0..256 {
+            let mut x = [0.; 256];
+            x[i] = 1.;
+            let mut out = [f32::NAN; 16];
+            kernel.row(&[x], std::slice::from_ref(&panel), &mut out);
+            for (lane, value) in out.into_iter().enumerate() {
+                let group = i / 32;
+                let low = panel.low[group / 2 * 32 + i % 32][lane];
+                let high = panel.high[i % 32][lane];
+                let code = ((low >> (group % 2 * 4)) & 15) | (((high >> group) & 1) << 4);
+                assert_eq!(
+                    value.to_bits(),
+                    f32::from(code).to_bits(),
+                    "i={i}, lane={lane}"
+                );
+            }
         }
     }
 

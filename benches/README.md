@@ -563,7 +563,11 @@ Q5_K decode one 16 KiB panel into the ordered 6×16 kernel for 8–128
 rows per worker. Q5_K retains the token kernel for exactly 16 rows.
 `avx2_affine_rows_prefill` counts only completed 6×16 projections by
 row, so a 33-token Q5_K chunk on two workers contributes 17 rows per
-projection. Integer activations and single-token decode are unchanged.
+projection. These counts exclude single-token decode. For strict Q5_K
+on AVX2, the single-row kernel loads two coordinates at a time from both
+bit planes. It extracts each group's high bit with a fixed shift and
+consumes the two vectors in input order. The integer activation path
+uses separate kernels.
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in
@@ -578,7 +582,11 @@ requests. Other formats retain their decode throughput, output and stability
 gates. For all formats `full_request_accepted` also requires prefill, TTFT and
 total request time at most 1.10 times the reference on every case. Per-case
 `latency_over_limit` lists any missed latency targets. Diagnostics never
-receive either acceptance flag.
+receive either acceptance flag. The Actions step summary shows the gate
+result and full-request result together with each latency and throughput
+ratio. Finalization verifies the entire ordered workload matrix, fixed
+prompt IDs, generated lengths, medians and gates against the paired
+samples, including the extra inputs selected by `--max-prompt`.
 
 For the pinned Qwen3-0.6B GGUF, every measured process and trace must
 report all seven projections in all 28 layers for every prefill chunk and
@@ -922,8 +930,13 @@ This selection does not request a timing comparison.
 For the isolated strict kernel comparison on AVX2, run
 `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib strict_avx2_panel_probe -- --ignored --nocapture --test-threads=1`.
 Use `strict_avx512_panel_probe` in the same command for AVX-512F.
-Each pair compares the same packed weights and input against the four-row
-traversal and checks every output bit. AVX2 includes activation reordering.
+Each pair uses identical packed weights and inputs, checks every output
+bit and prints the two tile heights. On AVX2 the probe includes activation
+reordering. For more than 16 rows it compares the original 16-row limit
+with the depth-aware traversal and skips identical choices. At depth 1024,
+workers can share a panel across up to 32 rows when the pool has one or
+two workers and averages at least 24 rows each. Smaller AVX2 tests and
+all AVX-512F tests use a four-row baseline.
 AVX-512F shares decoded weights directly across five to eight input rows
 and retains the same reduction tree and block order.
 
