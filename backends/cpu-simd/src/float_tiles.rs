@@ -262,7 +262,10 @@ pub(crate) mod x86 {
                                         ($read(p), $read(p.add($lanes)))
                                     };
                                     for (r, s) in sums.iter_mut().enumerate() {
-                                        let v = $set(x[r * k + i]);
+                                        // SAFETY: apply checks complete k-wide rows.
+                                        // Each group has M rows, including the
+                                        // specialized tail. r < M and i < stop <= k.
+                                        let v = $set(unsafe { *x.get_unchecked(r * k + i) });
                                         s[0] = $madd(v, a, s[0]);
                                         s[1] = $madd(v, b, s[1]);
                                     }
@@ -495,7 +498,7 @@ mod tests {
             let Some(kernel) = FloatTile::continuing(isa) else {
                 continue;
             };
-            for m in [13, 14, 15, 21, 22, 23, 29, 30, 31] {
+            for m in 1..=32 {
                 let mut actual: Vec<_> = (0..m * n).map(|i| (i % 13) as f32 / 11.).collect();
                 let mut expected = actual.clone();
                 for (input, output) in x.chunks_exact(k).zip(expected.chunks_exact_mut(n)) {
@@ -513,6 +516,37 @@ mod tests {
                         .all(|(a, b)| a.to_bits() == b.to_bits()),
                     "{isa:?} rows={m}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn native_bf16_keeps_columns_and_depth_tails_in_order() {
+        let Some(kernel) = FloatTile::native_bf16(SimdIsa::Avx512) else {
+            return;
+        };
+        // Dyadic operands keep every scalar sum exact. A partial sum in
+        // the internal lane order must not escape the last depth slice.
+        const N: usize = 96;
+        for k in [1, 63, 64, 65, 128, 129, 255] {
+            let w: Vec<_> = (0..k * N)
+                .map(|i| half::bf16::from_f32((i * 47 % 113) as f32 / 32. - 2.).to_bits())
+                .collect();
+            let x: Vec<_> = (0..32 * k)
+                .map(|i| (i * 91 % 137) as f32 / 64. - 1.)
+                .collect();
+            let mut expected = vec![0.; 32 * N];
+            for (input, output) in x.chunks_exact(k).zip(expected.as_chunks_mut::<N>().0) {
+                for (&v, weights) in input.iter().zip(w.as_chunks::<N>().0) {
+                    for (out, &weight) in output.iter_mut().zip(weights) {
+                        *out += v * half::bf16::from_bits(weight).to_f32();
+                    }
+                }
+            }
+            for m in 1..=32 {
+                let mut actual = vec![f32::NAN; m * N];
+                kernel.apply(&x[..m * k], &w, &mut actual, k, N);
+                assert_eq!(actual, expected[..m * N], "m={m} k={k}");
             }
         }
     }

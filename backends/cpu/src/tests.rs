@@ -4029,61 +4029,64 @@ fn native_bf16_prefill_probe() {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
         state as i32 as f32 / (1u32 << 31) as f32
     };
-    let (k, n) = (1024, 1024);
-    let weights = (0..k * n)
-        .map(|_| bf16::from_f32(random()).to_bits())
-        .collect::<Vec<_>>();
-    for threads in [1, 2] {
-        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
-            isa: CpuIsa::Avx512,
-            threads,
-            workspace_reuse: true,
-        });
-        assert_eq!(cpu.effective_threads(), threads);
-        let methods = [
-            cpu.with_fused_prefill().unwrap(),
-            cpu.with_bf16_prefill()
-                .expect("native AVX-512 BF16 hardware required"),
-        ];
-        for m in [8, 26, 128] {
-            let input =
-                Tensor::from_f32(vec![m, k], (0..m * k).map(|_| random()).collect()).unwrap();
-            let mut times = [[0u128; 7]; 2];
-            let mut relative = 0.;
-            for i in 0..8 {
-                let mut results = [None, None];
-                for j in [i % 2, 1 - i % 2] {
-                    let start = Instant::now();
-                    let before = CpuScalar::bf16_prefill_calls();
-                    let y = methods[j]
-                        .matmul_compact_float(&input, DType::BF16, &[k, n], &weights)
-                        .unwrap();
-                    let elapsed = start.elapsed().as_nanos();
-                    assert_eq!(
-                        CpuScalar::bf16_prefill_calls().wrapping_sub(before),
-                        j as u64
-                    );
-                    if i > 0 {
-                        times[j][i - 1] = elapsed;
+    // Include both expansion and reduction in the FFN. The three
+    // strides exercise different cache footprints at the same row count.
+    for (k, n) in [(1024, 1024), (1024, 3072), (3072, 1024)] {
+        let weights = (0..k * n)
+            .map(|_| bf16::from_f32(random()).to_bits())
+            .collect::<Vec<_>>();
+        for threads in [1, 2] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa: CpuIsa::Avx512,
+                threads,
+                workspace_reuse: true,
+            });
+            assert_eq!(cpu.effective_threads(), threads);
+            let methods = [
+                cpu.with_fused_prefill().unwrap(),
+                cpu.with_bf16_prefill()
+                    .expect("native AVX-512 BF16 hardware required"),
+            ];
+            for m in [8, 26, 128] {
+                let input =
+                    Tensor::from_f32(vec![m, k], (0..m * k).map(|_| random()).collect()).unwrap();
+                let mut times = [[0u128; 7]; 2];
+                let mut relative = 0.;
+                for i in 0..8 {
+                    let mut results = [None, None];
+                    for j in [i % 2, 1 - i % 2] {
+                        let start = Instant::now();
+                        let before = CpuScalar::bf16_prefill_calls();
+                        let y = methods[j]
+                            .matmul_compact_float(&input, DType::BF16, &[k, n], &weights)
+                            .unwrap();
+                        let elapsed = start.elapsed().as_nanos();
+                        assert_eq!(
+                            CpuScalar::bf16_prefill_calls().wrapping_sub(before),
+                            j as u64
+                        );
+                        if i > 0 {
+                            times[j][i - 1] = elapsed;
+                        }
+                        results[j] = Some(black_box(y));
                     }
-                    results[j] = Some(black_box(y));
+                    let [Some(a), Some(b)] = results else {
+                        unreachable!()
+                    };
+                    let mut err = 0f64;
+                    let mut norm = 0f64;
+                    for (&x, &y) in a.as_f32().unwrap().iter().zip(b.as_f32().unwrap()) {
+                        err += f64::from(x - y).powi(2);
+                        norm += f64::from(x).powi(2);
+                    }
+                    relative = (err / norm).sqrt();
+                    assert!(relative < 0.005);
                 }
-                let [Some(a), Some(b)] = results else {
-                    unreachable!()
-                };
-                let mut err = 0f64;
-                let mut norm = 0f64;
-                for (&x, &y) in a.as_f32().unwrap().iter().zip(b.as_f32().unwrap()) {
-                    err += f64::from(x - y).powi(2);
-                    norm += f64::from(x).powi(2);
+                for t in &mut times {
+                    t.sort_unstable();
                 }
-                relative = (err / norm).sqrt();
-                assert!(relative < 0.005);
+                eprintln!("BF16 threads={threads} m={m} k={k} n={n} fma_ns={} native_ns={} relative_l2={relative:.6}",times[0][3],times[1][3]);
             }
-            for t in &mut times {
-                t.sort_unstable();
-            }
-            eprintln!("BF16 threads={threads} m={m} k={k} n={n} fma_ns={} native_ns={} relative_l2={relative:.6}",times[0][3],times[1][3]);
         }
     }
 }
