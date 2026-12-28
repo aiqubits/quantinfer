@@ -4,9 +4,7 @@
 use super::{ActivationQ8, SimdIsa};
 use quantinfer_core::OutputPanel;
 #[cfg(any(test, target_arch = "x86_64"))]
-use quantinfer_core::Q4Panel;
-#[cfg(target_arch = "x86_64")]
-use quantinfer_core::Q8Panel;
+use quantinfer_core::{Q4Panel, Q8Panel};
 
 type Kernel<const GROUPS: usize> =
     unsafe fn(&[f32], &[ActivationQ8], &[OutputPanel<GROUPS>], &mut [f32], usize);
@@ -98,9 +96,12 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         // shares the unpacked weights directly across up to eight rows.
         let (minimum, limit) = if self.lanes == 8 {
             (8, 16)
+        } else if threads == 2 && rows <= 48 {
+            // Share a panel across up to eight rows for one to three
+            // tiles per worker. 26 rows use 7/7/7/5 instead of 4/.../4/2.
+            (8, 8)
         } else if threads > 1 {
-            // Keep at least four full tiles per worker on the wide path.
-            // Short parallel prefills need finer-grained work stealing.
+            // Retain finer work stealing below four full tiles per worker.
             (32, 8)
         } else {
             (5, 8)
@@ -236,6 +237,16 @@ mod x86 {
             for (group, weights) in panels.chunks_exact(blocks).enumerate() {
                 let mut sums = [[_mm256_setzero_ps(); M]; 2];
                 for (k, w) in weights.iter().enumerate() {
+                    // Single-row W8A8 streams both halves of a 576-byte
+                    // block. Stay inside the current worker's output slice.
+                    if M == 1 {
+                        if let Some(next) = panels.get(group * blocks + k + 8) {
+                            for codes in &next.groups {
+                                _mm_prefetch::<_MM_HINT_T0>(codes.as_ptr().cast());
+                            }
+                            _mm_prefetch::<_MM_HINT_T0>(next.scales.as_ptr().cast());
+                        }
+                    }
                     for (half, sums) in sums.iter_mut().enumerate() {
                         let mut acc = [_mm256_setzero_si256(); M];
                         for (g, bytes) in w.groups.iter().enumerate() {
@@ -842,6 +853,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn q8_decode_keeps_signed_extremes_and_stays_in_each_worker_slice() {
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = PanelKernel::select_q8(isa) else {
+                continue;
+            };
+            for blocks in [1, 2, 3, 4, 5, 7, 8, 9, 32, 96] {
+                let panels: Vec<_> = (0..3 * blocks)
+                    .map(|p| Q8Panel {
+                        groups: std::array::from_fn(|g| {
+                            std::array::from_fn(|i| match (i / 4) % 4 {
+                                0 => 0,
+                                1 => 255,
+                                2 => {
+                                    if g % 2 == 0 {
+                                        255
+                                    } else {
+                                        0
+                                    }
+                                }
+                                _ => (p * 53 + g * 89 + i * 71) as u8,
+                            })
+                        }),
+                        scales: std::array::from_fn(|i| ((p * 16 + i) as f32 - 77.) / 113.),
+                    })
+                    .collect();
+                let x: Vec<f32> = (0..blocks * 32)
+                    .map(|i| match i / 32 {
+                        0 => -127.,
+                        1 => 127.,
+                        2 => 0.,
+                        _ => (i * 59 % 255) as f32 - 127.,
+                    })
+                    .collect();
+                let acts: Vec<_> = x
+                    .as_chunks::<32>()
+                    .0
+                    .iter()
+                    .map(|row| ActivationQ8::quantize(row).unwrap())
+                    .collect();
+                let mut out = [f32::NAN; 48];
+                for (dst, weights) in out.chunks_mut(32).zip(panels.chunks(2 * blocks)) {
+                    kernel.apply(&x, &acts, weights, dst, 1);
+                }
+                for (i, &v) in out.iter().enumerate() {
+                    let lane = i % 16;
+                    let mut expected = 0f32;
+                    for (k, act) in acts.iter().enumerate() {
+                        let w = &panels[i / 16 * blocks + k];
+                        let dot: i32 = act
+                            .bytes
+                            .iter()
+                            .enumerate()
+                            .map(|(d, &a)| {
+                                let code = w.groups[d / 4][lane * 4 + d % 4];
+                                (i32::from(code) - 128) * i32::from(a)
+                            })
+                            .sum();
+                        expected += dot as f32 * (act.scale * w.scales[lane]);
+                    }
+                    assert_eq!(
+                        v.to_bits(),
+                        expected.to_bits(),
+                        "{isa:?} blocks={blocks} col={i}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn q4_avx2_and_vnni_tiles_match_signed_scalar_products_and_block_order() {
         let panels: Vec<_> = (0..6)
             .map(|p| Q4Panel {
@@ -984,7 +1065,15 @@ mod tests {
                     (10, 2, 4),
                     (13, 1, 7),
                     (26, 1, 7),
-                    (26, 2, 4),
+                    (15, 2, 4),
+                    (16, 2, 8),
+                    (17, 2, 5),
+                    (24, 2, 6),
+                    (26, 2, 7),
+                    (32, 2, 8),
+                    (34, 2, 6),
+                    (48, 2, 8),
+                    (49, 2, 4),
                     (63, 2, 4),
                     (64, 2, 8),
                     (95, 3, 4),
