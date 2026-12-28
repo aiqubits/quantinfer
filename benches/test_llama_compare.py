@@ -84,7 +84,10 @@ class ComparisonTests(unittest.TestCase):
             cpu = {'effective_isa': 'Avx512', 'effective_threads': 1,
                    'paired_k_rows_prefill': 128 * 191, key + '_prefill': 128 * 191 + 196, key + '_decode': 8 * 196}
             verify_dispatch(cpu, dtype, 'strict', 129, 8)
-            verify_dispatch(dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0, avx2_affine_rows_prefill=128 * 191), dtype, 'strict', 129, 8)
+            narrow = dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0, avx2_affine_rows_prefill=128 * 191)
+            if dtype == 'q4_k':
+                narrow.update(paired_q4_k_gemv_prefill=196, paired_q4_k_gemv_decode=196 * 8)
+            verify_dispatch(narrow, dtype, 'strict', 129, 8)
             verify_dispatch(dict(effective_isa='Scalar'), dtype, 'strict', 129, 8)
             with self.assertRaises(ValueError):
                 verify_dispatch(dict(effective_isa='Avx2'), dtype, 'strict', 129, 8)
@@ -448,7 +451,14 @@ class VnniEvidenceTests(unittest.TestCase):
                 if dtype != 'q6_k':
                     active = 128 if tokens == 129 or (tokens == 141 and threads == 2) else tokens
                     cpu['avx2_affine_rows_prefill'] = active * 192 - cached * 128
+                if dtype == 'q4_k':
+                    cpu.update(paired_q4_k_gemv_prefill=196 if tokens == 129 else 4, paired_q4_k_gemv_decode=196 * 8)
                 verify_dispatch(cpu, dtype, 'strict', tokens, 8, require_avx2=True)
+                for phase in ('prefill', 'decode'):
+                    key = 'paired_q4_k_gemv_' + phase
+                    for count in ([0, cpu[key] - 1, cpu[key] + 1] if key in cpu else [1]):
+                        with self.assertRaisesRegex(ValueError, 'paired Q4_K GEMV'):
+                            verify_dispatch({**cpu, key: count}, dtype, 'strict', tokens, 8, require_avx2=True)
                 for bad in (dict(requested_isa='Auto'), dict(effective_isa='Avx512'),
                             dict(matmul_dispatch=[]), dict(matmul_dispatch=[dict(kernel, kernel='k_q8_k_avx2')]),
                             dict(ordered_k_tile_rows_prefill=1), dict(ordered_k_tile_rows_decode=1),
@@ -467,6 +477,8 @@ class VnniEvidenceTests(unittest.TestCase):
                 cpu['decode_k_panel_row_groups'] = 8 * 56 if workers == 2 else 0
                 cpu[key + '_prefill'] = 128 * 191 + tail * 192 + 4
                 cpu[key + '_decode'] = 8 * 196
+                if dtype == 'q4_k':
+                    cpu.update(paired_q4_k_gemv_prefill=4, paired_q4_k_gemv_decode=196 * 8)
                 verify_dispatch(cpu, dtype, 'strict', 128 + tail, 8)
                 for change in (dict(avx2_affine_rows_prefill=0), dict(avx2_affine_rows_prefill=rows * 192 + 1),
                                dict(avx2_affine_rows_decode=1), dict(paired_k_rows_prefill=196)):

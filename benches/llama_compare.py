@@ -274,6 +274,14 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         k_groups = single_rows * 56 + (steps - single_rows - skipped)
         if cpu.get(f'{phase}_k_panel_row_groups', 0) != (k_groups if strict_k else 0):
             raise ValueError(f'unexpected strict K row groups in {phase}')
+        # Q4_K on AVX2 shares a single activation across two output panels.
+        # Count completed projections, including O and the final MLP for
+        # every multi-row chunk that actually computes its last logits.
+        paired_gemv = 0
+        if mode == 'strict' and dtype == 'q4_k' and isa == 'Avx2':
+            paired_gemv = single_rows * 196 + (steps - skipped - single_rows) * 4
+        if cpu.get(f'paired_q4_k_gemv_{phase}', 0) != paired_gemv:
+            raise ValueError(f'unexpected paired Q4_K GEMV coverage in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':

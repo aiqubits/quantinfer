@@ -42,6 +42,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static PAIRED_Q4_K_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AVX2_AFFINE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAIRED_K_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static ORDERED_K_TILE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1159,6 +1160,16 @@ impl CpuScalar {
         })
     }
 
+    /// Successful 32-column AVX2 Q4_K single-row projections on this thread.
+    pub fn paired_q4_k_gemv_calls() -> u64 {
+        PAIRED_Q4_K_GEMV.get()
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn record_paired_q4_k_gemv(count: usize) {
+        PAIRED_Q4_K_GEMV.set(PAIRED_Q4_K_GEMV.get().wrapping_add(count as u64));
+    }
+
     /// Strict Q4_K and Q5_K rows processed by the AVX2 output-column kernel.
     pub fn avx2_affine_rows() -> u64 {
         AVX2_AFFINE_ROWS.get()
@@ -1805,6 +1816,13 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    pub(crate) fn pair_q4_k_decode(&self, dims: &[usize]) -> bool {
+        self.effective_threads() <= 2
+            && matches!(dims, [1024, 1024 | 2048 | 3072] | [2048 | 3072, 1024])
+            && self.float_isa() == Some(quantinfer_backend_cpu_simd::SimdIsa::Avx2)
+    }
+
+    #[cfg(feature = "simd")]
     pub(crate) fn strict_affine_panels<const H: usize>(
         &self,
         lhs: &Tensor,
@@ -1815,6 +1833,19 @@ impl CpuScalar {
                 "affine K panels require strict AVX-512F or AVX2 with FMA and F16C".into(),
             )
         })?;
+        if matches!(lhs.shape().dims(), [1, k] if *k == rhs.shape().dims()[0])
+            && kernel.pairs_decode_columns()
+            && self.pair_q4_k_decode(rhs.shape().dims())
+        {
+            let x = self.f32_values(lhs, "lhs")?;
+            let output =
+                self.ordered_k_decode(x, rhs.shape().dims()[1], |start, blocks, sums| {
+                    let first = start / 16;
+                    kernel.row_pair(blocks, &rhs.panels()[first..first + 2 * blocks.len()], sums);
+                })?;
+            Self::record_paired_q4_k_gemv(1);
+            return Ok(output);
+        }
         self.strict_k_panels(
             lhs,
             rhs.shape(),
@@ -1852,12 +1883,12 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
-    pub(crate) fn strict_k_row_group<W: Sync, P: Sync>(
+    pub(crate) fn strict_k_row_group<W: Sync, P: Sync, const WIDTH: usize>(
         &self,
         lhs: &Tensor,
         weights: &[&W],
         view: impl Fn(&W) -> (&Shape, &[P]) + Sync,
-        row: impl Fn(&[[f32; 256]], &[P], &mut [f32; 16]) + Sync,
+        row: impl Fn(&[[f32; 256]], &[P], &mut [f32; WIDTH]) + Sync,
     ) -> Result<Option<Vec<Tensor>>> {
         let (rows, k) = self.expect_matrix(lhs, "lhs")?;
         if rows != 1 || self.effective_threads() != 2 || !matches!(weights.len(), 2 | 3) {
@@ -1865,7 +1896,7 @@ impl CpuScalar {
         }
         for w in weights {
             let dims = view(w).0.dims();
-            if dims[0] != k || k.saturating_mul(dims[1]) < 32768 {
+            if dims[0] != k || !dims[1].is_multiple_of(WIDTH) || k.saturating_mul(dims[1]) < 32768 {
                 return Ok(None);
             }
         }
@@ -1879,10 +1910,10 @@ impl CpuScalar {
             .collect::<Vec<_>>();
         Self::pool_for(2)?.install(|| {
             output.par_iter_mut().zip(weights).for_each(|(out, w)| {
-                out.as_chunks_mut::<16>()
+                out.as_chunks_mut::<WIDTH>()
                     .0
                     .par_iter_mut()
-                    .zip_eq(view(w).1.par_chunks_exact(x.len()))
+                    .zip_eq(view(w).1.par_chunks_exact(x.len() * (WIDTH / 16)))
                     .for_each(|(dst, panels)| row(x, panels, dst));
             });
         });

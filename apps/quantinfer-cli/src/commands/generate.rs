@@ -679,6 +679,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
+    let before_q4_pair = quantinfer::cpu::CpuScalar::paired_q4_k_gemv_calls();
     let before_q4_k_panels = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
     let before_avx2_affine = quantinfer::cpu::CpuScalar::avx2_affine_rows();
@@ -797,6 +798,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if rows != 0 {
             report["q4_k_panel_rows_prefill"] = rows.into();
         }
+        let calls =
+            quantinfer::cpu::CpuScalar::paired_q4_k_gemv_calls().wrapping_sub(before_q4_pair);
+        if calls != 0 {
+            report["paired_q4_k_gemv_prefill"] = calls.into();
+        }
         let rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5_panels);
         if rows != 0 {
             report["q5_panel_rows_prefill"] = rows.into();
@@ -844,6 +850,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
+    let before_q4_pair = quantinfer::cpu::CpuScalar::paired_q4_k_gemv_calls();
     let before_q4_k_panels = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
     let before_avx2_affine = quantinfer::cpu::CpuScalar::avx2_affine_rows();
@@ -958,6 +965,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let rows = quantinfer::cpu::CpuScalar::q4_k_panel_rows().wrapping_sub(before_q4_k_panels);
         if rows != 0 {
             report["q4_k_panel_rows_decode"] = rows.into();
+        }
+        let calls =
+            quantinfer::cpu::CpuScalar::paired_q4_k_gemv_calls().wrapping_sub(before_q4_pair);
+        if calls != 0 {
+            report["paired_q4_k_gemv_decode"] = calls.into();
         }
         let rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5_panels);
         if rows != 0 {

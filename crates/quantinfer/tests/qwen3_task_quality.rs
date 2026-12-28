@@ -78,13 +78,22 @@ fn check_intermediate_chunk(
     let mut full = model.new_cache(137).unwrap();
     let mut selected = model.new_cache(137).unwrap();
 
+    let paired = dtype == DType::Q4_K
+        && backend.config().isa.effective() == quantinfer::cpu::CpuIsa::Avx2
+        && backend.effective_threads() <= 2;
+    let pairs = CpuScalar::paired_q4_k_gemv_calls;
+    let initial_pairs = pairs();
     let start = counter();
     drop(model.forward(&prompt[..128], &mut full).unwrap());
     let expected = model.forward(&prompt[128..], &mut full).unwrap();
     let middle = counter();
+    assert_eq!(pairs(), initial_pairs);
     let actual = model.prefill_last(&prompt, &mut selected, 128).unwrap();
     let complete = middle.wrapping_sub(start);
     let optimized = counter().wrapping_sub(middle);
+    let after_prefill = pairs();
+    let prefill_pairs = after_prefill.wrapping_sub(initial_pairs);
+    assert_eq!(prefill_pairs, if paired { 4 } else { 0 });
     let counts_rows = matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K);
     let counts = if counts_rows {
         (136 * 196, 128 * 191 + 8 * 192 + 4)
@@ -98,11 +107,16 @@ fn check_intermediate_chunk(
     );
     let prefill_kv = check_matching_cache(&full, &selected, 136);
     let expected = model.forward(&next[8..9], &mut full).unwrap();
+    let decode_pairs = pairs().wrapping_sub(after_prefill);
+    assert_eq!(decode_pairs, if paired { 196 } else { 0 });
+    let before_selected = pairs();
     let actual = model.forward_last(&next[8..9], &mut selected).unwrap();
+    assert_eq!(pairs().wrapping_sub(before_selected), decode_pairs);
     let continuation = identical_f32(expected.as_f32().unwrap(), actual.as_f32().unwrap());
     let decode_kv = check_matching_cache(&full, &selected, 137);
     json!({"prompt_tokens":136,"chunk_tokens":128,"vocabulary":width,
            "counter": if counts_rows {"panel_rows"} else {"panel_calls"},
+           "paired_q4_k_gemv_prefill":prefill_pairs, "paired_q4_k_gemv_decode":decode_pairs,
            "full":complete,"optimized":optimized,"logits_sha256":logits,
            "continuation_sha256":continuation,"prefill_kv":prefill_kv,"decode_kv":decode_kv})
 }

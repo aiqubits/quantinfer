@@ -2163,6 +2163,109 @@ mod output_panels {
         }
     }
     #[test]
+    fn strict_q4_k_single_and_grouped_projection_pairs_preserve_order() {
+        use quantinfer_core::{Q4KOutputPanels, Shape};
+        use quantinfer_kernel::KPanelGroup;
+        let mut state = 29u32;
+        let raw: Vec<[u8; 144]> = (0..257)
+            .map(|_| {
+                let mut block = std::array::from_fn(|_| {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (state >> 24) as u8
+                });
+                block[1] = 0x25;
+                block[3] = 0x22;
+                block
+            })
+            .collect();
+        for threads in [1, 2] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                threads,
+                isa: CpuIsa::Avx2,
+                ..Default::default()
+            });
+            let Some(kernel) = cpu.strict_affine_kernel::<0>() else {
+                return;
+            };
+            if !kernel.pairs_decode_columns() {
+                return;
+            }
+            for (k, widths) in [
+                (1024, &[2048, 1024, 1024][..]),
+                (1024, &[3072, 3072]),
+                (2048, &[1024]),
+                (3072, &[1024]),
+                (1024, &[1024, 1040]),
+                (256, &[512, 512]),
+            ] {
+                let x = Tensor::from_f32(
+                    vec![1, k],
+                    (0..k).map(|i| (i as f32 - 127.) / 53.).collect(),
+                )
+                .unwrap();
+                let blocks = x.as_f32().unwrap().as_chunks::<256>().0;
+                let mut expected = Vec::new();
+                let mut weights = Vec::new();
+                for (index, &n) in widths.iter().enumerate() {
+                    let w = Q4KOutputPanels::from_ggml_blocks(&Shape::from(vec![k, n]), |i, b| {
+                        &raw[(i * 31 + b + index * 17) % raw.len()]
+                    })
+                    .unwrap();
+                    let mut values = vec![0.; n];
+                    for (dst, p) in values
+                        .as_chunks_mut::<16>()
+                        .0
+                        .iter_mut()
+                        .zip(w.panels().chunks_exact(k / 256))
+                    {
+                        kernel.row(blocks, p, dst);
+                    }
+                    let before = CpuScalar::paired_q4_k_gemv_calls();
+                    let got = cpu.matmul_q4_k_panels(&x, &w).unwrap();
+                    assert_eq!(
+                        CpuScalar::paired_q4_k_gemv_calls() - before,
+                        u64::from(k != 256 && n != 1040)
+                    );
+                    assert!(got
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(&values)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                    weights.push(w);
+                    expected.push(values);
+                }
+                let refs = weights.iter().collect::<Vec<_>>();
+                let before = CpuScalar::paired_q4_k_gemv_calls();
+                let got = cpu
+                    .try_k_panel_row_group(&x, KPanelGroup::Q4(&refs))
+                    .unwrap();
+                if threads == 1 || widths.len() == 1 {
+                    assert!(got.is_none());
+                    assert_eq!(CpuScalar::paired_q4_k_gemv_calls(), before);
+                    continue;
+                }
+                let got = got.unwrap();
+                let paired = k != 256 && !widths.contains(&1040);
+                assert_eq!(
+                    CpuScalar::paired_q4_k_gemv_calls() - before,
+                    if paired { widths.len() as u64 } else { 0 }
+                );
+                assert_eq!(got.len(), expected.len());
+                for (t, values) in got.iter().zip(&expected) {
+                    assert_eq!(t.as_f32().unwrap().len(), values.len());
+                    assert!(t
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(values)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn q4_row_selection_is_limited_to_strict_simd_panels() {
         assert!(!CpuScalar::new().supports_q4_panel_row_selection());
         for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {

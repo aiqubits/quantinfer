@@ -392,7 +392,7 @@ impl KernelBackend for CpuScalar {
         use quantinfer_kernel::KPanelGroup;
 
         macro_rules! project {
-            ($weights:ident, $kernel:expr, $counter:ident) => {{
+            ($weights:ident, $kernel:expr, $counter:ident, $row:ident) => {{
                 let Some(kernel) = $kernel else {
                     return Ok(None);
                 };
@@ -400,19 +400,35 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     $weights,
                     |w| (w.shape(), w.panels()),
-                    |x, w, y| kernel.row(x, w, y),
+                    |x, w, y| kernel.$row(x, w, y),
                 )?;
                 if let Some(rows) = &output {
                     $counter.set($counter.get().wrapping_add(rows.len() as u64));
                     K_ROW_GROUPS.set(K_ROW_GROUPS.get().wrapping_add(1));
                 }
-                Ok(output)
+                Ok::<_, KernelError>(output)
             }};
         }
         match weights {
-            KPanelGroup::Q4(w) => project!(w, self.strict_affine_kernel::<0>(), Q4_K_PANEL_ROWS),
-            KPanelGroup::Q5(w) => project!(w, self.strict_affine_kernel::<32>(), Q5_PANEL_ROWS),
-            KPanelGroup::Q6(w) => project!(w, self.strict_q6_kernel(), Q6_PANEL_ROWS),
+            KPanelGroup::Q4(w) if w.iter().all(|p| self.pair_q4_k_decode(p.shape().dims())) => {
+                let output = project!(
+                    w,
+                    self.strict_affine_kernel::<0>(),
+                    Q4_K_PANEL_ROWS,
+                    row_pair
+                )?;
+                if let Some(rows) = &output {
+                    Self::record_paired_q4_k_gemv(rows.len());
+                }
+                Ok(output)
+            }
+            KPanelGroup::Q4(w) => {
+                project!(w, self.strict_affine_kernel::<0>(), Q4_K_PANEL_ROWS, row)
+            }
+            KPanelGroup::Q5(w) => {
+                project!(w, self.strict_affine_kernel::<32>(), Q5_PANEL_ROWS, row)
+            }
+            KPanelGroup::Q6(w) => project!(w, self.strict_q6_kernel(), Q6_PANEL_ROWS, row),
         }
     }
 

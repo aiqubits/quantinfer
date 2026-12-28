@@ -1023,7 +1023,7 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
     let path = root.path().join("panels.gguf");
     let prompt = [0, 1, 2, 3, 1, 2, 1, 0, 3, 1, 0, 3, 2, 3, 1, 0, 2, 1, 3];
     for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K, DType::F32] {
-        let (heads, width) = if dtype == DType::F32 {
+        let (heads, width) = if matches!(dtype, DType::F32 | DType::Q4_K) {
             (16, 1024)
         } else {
             (4, 256)
@@ -1046,10 +1046,25 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                 let reference = model.forward(&prompt, &mut full).unwrap();
                 let expected = &reference.as_f32().unwrap()[(prompt.len() - 1) * 4..];
                 assert!(expected.iter().any(|x| *x != 0.0));
+                let paired = dtype == DType::Q4_K && isa == CpuIsa::Avx2;
+                let before = CpuScalar::paired_q4_k_gemv_calls();
                 let a = model.forward_last(&[2], &mut full).unwrap();
+                assert_eq!(
+                    CpuScalar::paired_q4_k_gemv_calls() - before,
+                    if paired { 7 } else { 0 }
+                );
                 for chunk in [9, 11, 16, 19] {
+                    let before = CpuScalar::paired_q4_k_gemv_calls();
                     let mut last = model.new_cache(32).unwrap();
                     let logits = model.prefill_last(&prompt, &mut last, chunk).unwrap();
+                    let calls = if !paired {
+                        0
+                    } else if prompt.len() % chunk == 1 {
+                        7
+                    } else {
+                        4
+                    };
+                    assert_eq!(CpuScalar::paired_q4_k_gemv_calls() - before, calls);
                     assert!(
                         expected
                             .iter()
