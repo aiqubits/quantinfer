@@ -952,7 +952,7 @@ impl KernelBackend for CpuScalar {
         local_q4_four,
         0,
         AffineQ8K,
-        quantize_q4
+        quantize_affine
     );
     #[cfg(feature = "simd")]
     k_integer_group!(
@@ -963,7 +963,7 @@ impl KernelBackend for CpuScalar {
         local_q5_four,
         1,
         AffineQ8K,
-        quantize_grouped
+        quantize_affine
     );
     #[cfg(feature = "simd")]
     k_integer_group!(
@@ -990,7 +990,7 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::AffineQ8K::quantize_q4,
+                    quantinfer_backend_cpu_simd::AffineQ8K::quantize_affine,
                     |x, w| dot.local_q4(x, w),
                     |x, w| dot.local_q4_four(x, w),
                 )
@@ -1021,7 +1021,7 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::AffineQ8K::quantize_grouped,
+                    quantinfer_backend_cpu_simd::AffineQ8K::quantize_affine,
                     |x, w| dot.local_q5(x, w),
                     |x, w| dot.local_q5_four(x, w),
                 )

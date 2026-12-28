@@ -2603,27 +2603,43 @@ fn integer_dot_matches_independent_block_decode() {
         x.copy_from_slice(orig.as_f32().unwrap());
         for chunk in x.chunks_mut(if kind == 3 { 32 } else { 256 }) {
             let scale = chunk.iter().map(|v| v.abs()).fold(0., f32::max) / 127.;
-            if scale > 0. {
-                for group in chunk.chunks_mut(32) {
-                    let peak = group.iter().map(|v| v.abs()).fold(0., f32::max);
-                    let mut step = scale;
-                    if kind == 0 {
-                        let factor = (1..=16)
-                            .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
-                            .unwrap_or(16);
-                        step = scale * factor as f32 / 16.;
-                    } else if kind == 1 {
-                        for _ in 0..3 {
-                            if peak <= 127. * step * 0.5 {
-                                step *= 0.5;
-                            }
-                        }
+            if scale == 0. {
+                continue;
+            }
+            if kind >= 2 {
+                for value in chunk {
+                    *value = (*value / scale).round().clamp(-127., 127.) * scale;
+                }
+                continue;
+            }
+            // Compute both reconstructions from scratch and compare their
+            // errors in f64, independently of SIMD packing and half sums.
+            let mut decoded = [[0.; 256]; 2];
+            let mut error = [0f64; 2];
+            let mut offset_error = [0f64; 2];
+            for (g, group) in chunk.as_chunks::<32>().0.iter().enumerate() {
+                let peak = group.iter().map(|v| v.abs()).fold(0., f32::max);
+                let factor = (1..=16)
+                    .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
+                    .unwrap_or(16) as f32;
+                for (candidate, base) in [scale / 16., scale / 16. * (127. / 125.)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let step = base * factor;
+                    let mut bias = 0.;
+                    for (j, &value) in group.iter().enumerate() {
+                        let result = (value / step).round().clamp(-127., 127.) * step;
+                        decoded[candidate][g * 32 + j] = result;
+                        let diff = f64::from(result) - f64::from(value);
+                        bias += diff;
+                        error[candidate] += diff * diff;
                     }
-                    for v in group {
-                        *v = (*v / step).round().clamp(-127., 127.) * step;
-                    }
+                    offset_error[candidate] += bias * bias;
                 }
             }
+            let use_trial = error[1] < error[0] && offset_error[1] < offset_error[0];
+            chunk.copy_from_slice(&decoded[usize::from(use_trial)]);
         }
         for (i, &actual) in tensor.as_f32().unwrap().iter().enumerate() {
             let start = i % n * k;
@@ -3472,10 +3488,7 @@ fn integer_tile_probe() {
         let input: Vec<_> = (0..4 * k)
             .map(|i| ((i * 433 % 271) as f32 - 123.) / 17.)
             .collect();
-        let a4 =
-            quantinfer_backend_cpu_simd::AffineQ8K::quantize_q4(SimdIsa::Avx2, input.as_chunks().0)
-                .unwrap();
-        let a = quantinfer_backend_cpu_simd::AffineQ8K::quantize_grouped(
+        let a = quantinfer_backend_cpu_simd::AffineQ8K::quantize_affine(
             SimdIsa::Avx2,
             input.as_chunks().0,
         )
@@ -3525,7 +3538,7 @@ fn integer_tile_probe() {
                 );
             }};
         }
-        measure!(q4, a4, local_q4, local_q4_four);
+        measure!(q4, a, local_q4, local_q4_four);
         measure!(q5, a, local_q5, local_q5_four);
         measure!(q6, q6_input, q6, q6_four);
         measure!(q8, b, q8, q8_four);
@@ -3889,7 +3902,7 @@ fn k_panel_probe() {
                         local_q4_four,
                         matmul_q4_k_output_rows,
                         AffineQ8K,
-                        quantize_q4
+                        quantize_affine
                     );
                     measure!(
                         q5,
@@ -3897,7 +3910,7 @@ fn k_panel_probe() {
                         local_q5_four,
                         matmul_q5_k_output_rows,
                         AffineQ8K,
-                        quantize_grouped
+                        quantize_affine
                     );
                     if isa == CpuIsa::Avx512 && m == 128 {
                         measure!(
