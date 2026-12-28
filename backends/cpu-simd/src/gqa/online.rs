@@ -1,6 +1,8 @@
 //! Experimental blockwise online softmax. For a fixed query tile keep only
 //! the running maximum, denominator, and unnormalized weighted values.
-use super::{DIM, KV, Q};
+#[cfg(target_arch = "x86_64")]
+use super::DIM;
+use super::{KV, Q};
 #[cfg(target_arch = "x86_64")]
 mod avx2;
 

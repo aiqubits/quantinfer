@@ -1,6 +1,8 @@
 //! AVX-512 GQA. Eight causal query rows share one pair of query heads.
 //! Keep the order of both reductions, including the masked triangular tail.
-use super::{KvElement, DIM, KV, Q};
+#[cfg(target_arch = "x86_64")]
+use super::DIM;
+use super::{KvElement, KV, Q};
 #[cfg(target_arch = "x86_64")]
 mod batched;
 const ROWS: usize = 8;

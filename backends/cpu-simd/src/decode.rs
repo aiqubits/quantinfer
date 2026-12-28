@@ -120,7 +120,7 @@ impl GqaDecode {
             }
         }
         #[cfg(not(target_arch = "x86_64"))]
-        let _ = self.isa;
+        let _ = (self.isa, head, q, k, v, out);
     }
 
     /// For long contiguous F32 contexts, reuse a 32-row span of KV pages
@@ -461,17 +461,61 @@ pub(crate) mod x86 {
             let last = k.len() / T::ROW - 8;
             return score_tile(q, &k[last * T::ROW..], offset, scores, last, scale);
         }
-        for (i, key) in tail.chunks_exact(T::ROW).enumerate() {
-            let mut tile = [0.; D];
-            let key = T::head(key, offset, &mut tile);
+        if !tail.is_empty() {
+            short_scores(q, tail, offset, scores, start, scale);
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    fn add_columns(q: &[f32], d: usize, cols: [__m256; 8], sums: &mut [__m256; 2]) {
+        for (j, col) in cols.into_iter().enumerate() {
             for h in 0..2 {
-                scores[h][start + i] = q[h * D..(h + 1) * D]
-                    .iter()
-                    .zip(key)
-                    .map(|(x, y)| x * y)
-                    .sum::<f32>()
-                    * scale;
+                let x = _mm256_set1_ps(q[h * D + d + j]);
+                sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
             }
+        }
+    }
+
+    // A short page, chunk or single trailing key can fill fewer than eight lanes.
+    // Borrow each complete head once, expanding compact storage only for
+    // the rows present. Unused lanes never enter normalization.
+    #[inline(never)]
+    #[target_feature(enable = "avx2")]
+    fn short_scores<T: crate::KvElement>(
+        q: &[f32],
+        rows: &[T],
+        offset: usize,
+        scores: &mut [&mut [f32]; 2],
+        start: usize,
+        scale: f32,
+    ) {
+        let mut decoded = [[0.; D]; 8];
+        let mut keys = [&[0.; D]; 8];
+        for ((slot, tmp), row) in keys
+            .iter_mut()
+            .zip(&mut decoded)
+            .zip(rows.chunks_exact(T::ROW))
+        {
+            *slot = T::head(row, offset, tmp);
+        }
+        let mut sums = [_mm256_set1_ps(-0.0); 2];
+        for d in (0..D).step_by(8) {
+            // SAFETY: all eight head references cover exactly D values.
+            let vectors = keys.map(|key| unsafe { _mm256_loadu_ps(key.as_ptr().add(d)) });
+            add_columns(q, d, transpose_registers(vectors), &mut sums);
+        }
+        let n = rows.len() / T::ROW;
+        for (dst, sum) in scores.iter_mut().zip(sums) {
+            let mut values = [0.; 8];
+            // SAFETY: values has eight elements.
+            unsafe {
+                _mm256_storeu_ps(
+                    values.as_mut_ptr(),
+                    _mm256_mul_ps(sum, _mm256_set1_ps(scale)),
+                )
+            };
+            dst[start..start + n].copy_from_slice(&values[..n]);
         }
     }
 
@@ -497,12 +541,7 @@ pub(crate) mod x86 {
             let (rows, stride, base) = T::panel(rows, offset, &mut tile);
             let mut sums = [_mm256_set1_ps(-0.0); 2];
             for d in (0..D).step_by(8) {
-                for (j, col) in transpose(rows, stride, base + d).into_iter().enumerate() {
-                    for h in 0..2 {
-                        let x = _mm256_set1_ps(q[h * D + d + j]);
-                        sums[h] = _mm256_add_ps(sums[h], _mm256_mul_ps(col, x));
-                    }
-                }
+                add_columns(q, d, transpose(rows, stride, base + d), &mut sums);
             }
             sums
         };
@@ -702,7 +741,11 @@ mod tests {
         if !std::arch::is_x86_feature_detected!("avx2") {
             return;
         }
-        let keys = data(24 * KV, 95);
+        const ROWS: usize = 33;
+        let mut keys = data(ROWS * KV, 95);
+        for (index, key) in keys.iter_mut().step_by(47).enumerate() {
+            *key = [0., -0., f32::from_bits(1), -f32::MIN_POSITIVE][index % 4];
+        }
         let queries = data(2 * D, 812);
         let half: Vec<_> = keys.iter().copied().map(half::f16::from_f32).collect();
         let quantized: Vec<_> = keys
@@ -718,11 +761,11 @@ mod tests {
 
         fn check<T: crate::KvElement>(keys: &[T], q: &[f32]) {
             let scale = (D as f32).sqrt().recip();
-            for n in 1..=24 {
+            for n in 1..=ROWS {
                 let visible = &keys[..n * T::ROW];
                 for offset in [0, 7 * D] {
-                    let mut a = [f32::NAN; 25];
-                    let mut b = [f32::NAN; 25];
+                    let mut a = [f32::NAN; ROWS + 1];
+                    let mut b = [f32::NAN; ROWS + 1];
                     // SAFETY: AVX2 checked above. The score slices cover
                     // every complete visible row and two query heads.
                     unsafe {
