@@ -669,6 +669,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_compact_groups = quantinfer::cpu::CpuScalar::compact_row_groups();
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
+    let before_f32_panels = quantinfer::cpu::CpuScalar::f32_panel_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_bf16 = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
@@ -747,6 +748,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 "kernel":if standalone { "independent_bf16_128" } else { "tied_bf16_128" }, "isa":report["effective_isa"], "calls":heads
             });
         }
+        let calls = quantinfer::cpu::CpuScalar::f32_panel_calls().wrapping_sub(before_f32_panels);
+        if calls != 0 {
+            report["prefill_f32_panel_calls"] = calls.into();
+        }
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {
             report["prefill_float_tile_calls"] = calls.into();
@@ -810,6 +815,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_compact_groups = quantinfer::cpu::CpuScalar::compact_row_groups();
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
+    let before_f32_panels = quantinfer::cpu::CpuScalar::f32_panel_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_panels = q4_panels();
@@ -886,6 +892,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             }] = serde_json::json!({
                 "kernel":if standalone { "independent_bf16_128" } else { "tied_bf16_128" }, "isa":report["effective_isa"], "calls":heads
             });
+        }
+        let calls = quantinfer::cpu::CpuScalar::f32_panel_calls().wrapping_sub(before_f32_panels);
+        if calls != 0 {
+            report["decode_f32_panel_calls"] = calls.into();
         }
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {

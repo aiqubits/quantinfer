@@ -264,6 +264,20 @@ pub trait KernelBackend {
         Ok(false)
     }
 
+    /// Keep F32 output-row weights in [columns / 16, depth, 16] order.
+    fn supports_f32_panels(&self, _shape: &[usize]) -> bool {
+        false
+    }
+
+    fn matmul_f32_panels(
+        &self,
+        _lhs: &Tensor,
+        _shape: &[usize],
+        _weights: &[[f32; 16]],
+    ) -> Result<Tensor> {
+        Err(KernelError::Unsupported("F32 projection panels".into()))
+    }
+
     /// Keep row-major projection weights as FP16 or BF16. Backends that
     /// decline continue to receive their existing F32 tensor representation.
     fn supports_compact_float(&self, _dtype: quantinfer_core::DType, _shape: &[usize]) -> bool {

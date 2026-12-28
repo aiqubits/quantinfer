@@ -846,3 +846,91 @@ fn balanced_compact_decode_groups_preserve_lora_and_fallback() {
         }
     }
 }
+
+#[test]
+fn f32_stripes_preserve_ggml_channel_order_and_backend_fallback() {
+    let (k, n) = (65, 96);
+    let src: Vec<_> = (0..k * n).map(|i| (i as f32 - 3001.) / 997.).collect();
+    let (reader, _) = fixture(DType::F32, &[k, n], &src, true, true);
+    let cpu = CpuScalar::new();
+    for heads in [None, Some(3)] {
+        let old = load_linear_for_backend(&reader, "weight", &cpu, heads).unwrap();
+        let packed = crate::ggml::load_ggml_f32_panels(&reader, "weight", heads).unwrap();
+        assert_eq!(packed.dtype(), DType::F32);
+        assert_eq!(old.shape(), packed.shape());
+        let x = Tensor::from_f32(vec![2, k], src[..2 * k].to_vec()).unwrap();
+        assert_eq!(
+            old.matmul(&cpu, &x).unwrap(),
+            packed.matmul(&cpu, &x).unwrap()
+        );
+        let LinearWeight::PanelsF32 { shape, mut panels } = packed else {
+            panic!("missing F32 panels")
+        };
+        assert_eq!(panels.len() * 16, k * n);
+        panels.pop();
+        assert!(LinearWeight::PanelsF32 { shape, panels }
+            .matmul(&cpu, &x)
+            .is_err());
+    }
+    assert!(crate::ggml::load_ggml_f32_panels(&reader, "weight", Some(0)).is_err());
+}
+
+#[test]
+fn f32_resident_panels_match_existing_fma_and_ordered_decode() {
+    use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
+    let base = CpuScalar::with_config(CpuRuntimeConfig {
+        isa: CpuIsa::Avx2,
+        threads: 2,
+        workspace_reuse: true,
+    });
+    let Ok(cpu) = base.with_fused_prefill() else {
+        return;
+    };
+    let (k, n) = (1024, 1024);
+    assert!(!base.supports_f32_panels(&[k, n]));
+    assert!(!cpu.with_threads(1).supports_f32_panels(&[k, n]));
+    if cpu.effective_threads() != 2 {
+        return;
+    }
+    assert!(cpu.supports_f32_panels(&[k, n]));
+    for shape in [[512, n], [k, 1000], [1025, n], [k, 4224]] {
+        assert!(!cpu.supports_f32_panels(&shape));
+    }
+    let src: Vec<_> = (0..k * n)
+        .map(|i| ((i * 37 % 277) as f32 - 135.) / 191.)
+        .collect();
+    let (reader, _) = fixture(DType::F32, &[k, n], &src, true, true);
+    let old = load_linear_for_backend(&reader, "weight", &base, Some(8)).unwrap();
+    let packed = load_linear_for_backend(&reader, "weight", &cpu, Some(8)).unwrap();
+    assert!(matches!(&packed, LinearWeight::PanelsF32 { .. }));
+    for m in [1, 2, 7, 8, 26, 32, 33, 128] {
+        let x = Tensor::from_f32(vec![m, k], src[..m * k].to_vec()).unwrap();
+        let expected = old.matmul(&cpu, &x).unwrap();
+        let counters = || {
+            [
+                CpuScalar::f32_panel_calls(),
+                CpuScalar::float_projection_calls(),
+                CpuScalar::fused_projection_calls(),
+                CpuScalar::row_gemv_calls(),
+            ]
+        };
+        let before = counters();
+        let actual = packed.matmul(&cpu, &x).unwrap();
+        let after = counters();
+        let fused = u64::from(m >= 8);
+        assert_eq!(
+            std::array::from_fn(|j| after[j] - before[j]),
+            [1, fused, fused, u64::from(m == 1)]
+        );
+        assert_eq!(actual.shape(), expected.shape());
+        assert!(
+            actual
+                .as_f32()
+                .unwrap()
+                .iter()
+                .zip(expected.as_f32().unwrap())
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "rows={m}"
+        );
+    }
+}

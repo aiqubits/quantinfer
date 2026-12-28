@@ -238,11 +238,19 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':
-            # F32 uses cache tiles in prefill and ordered row GEMV for decode.
-            tiles = expected_calls if phase == 'prefill' else 0
+            # Short F32 tails below eight rows retain ordered arithmetic.
+            # Only a single row uses the decode kernel.
+            tiles = eligible
+            gemv = single_rows * 196
             if (isa not in ('Avx512', 'Avx2') or cpu.get(f'{phase}_float_tile_calls', 0) != tiles
-                    or cpu.get(f'{phase}_row_gemv_calls', 0) != expected_calls - tiles):
+                    or cpu.get(f'{phase}_row_gemv_calls', 0) != gemv):
                 raise ValueError(f'unexpected F32 projection coverage in {phase}')
+        panel_key = f'{phase}_f32_panel_calls'
+        if require_avx2 or panel_key in cpu:
+            resident = (mode == 'fused' and dtype == 'f32' and isa == 'Avx2'
+                        and cpu.get('effective_threads') == 2)
+            if cpu.get(panel_key, 0) != (expected_calls if resident else 0):
+                raise ValueError(f'incomplete F32 panel coverage in {phase}')
         calls = cpu.get(f'integer_{phase}', {})
         active = {key: count for key, count in calls.items() if count != 0}
         if active != ({dtype: expected_calls} if integer else {}):

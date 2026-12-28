@@ -14,7 +14,19 @@ fn fixture_with_attention(
     dim: u32,
     bf16: bool,
 ) {
-    let hidden: usize = if bf16 { 64 } else { 8 };
+    write_fixture(path, with_template, context, heads, dim, bf16, None);
+}
+
+fn write_fixture(
+    path: &std::path::Path,
+    with_template: bool,
+    context: u32,
+    heads: u32,
+    dim: u32,
+    bf16: bool,
+    ggml_hidden: Option<usize>,
+) {
+    let hidden = ggml_hidden.unwrap_or(if bf16 { 64 } else { 8 });
     let ffn = 2 * hidden;
     let mut writer = GgufWriter::new();
     writer.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
@@ -30,7 +42,13 @@ fn fixture_with_attention(
     ] {
         writer.insert_metadata(format!("qwen3.{key}"), GgufValue::U32(value));
     }
-    writer.insert_metadata("qwen3.tie_word_embeddings", GgufValue::Bool(true));
+    let embedding = if ggml_hidden.is_some() {
+        writer.insert_metadata("qwen3.attention.key_length", GgufValue::U32(dim));
+        vec![hidden, 4]
+    } else {
+        writer.insert_metadata("qwen3.tie_word_embeddings", GgufValue::Bool(true));
+        vec![4, hidden]
+    };
     writer.insert_metadata(
         "tokenizer.ggml.tokens",
         GgufValue::Array(
@@ -53,7 +71,7 @@ fn fixture_with_attention(
     }
     let query_width = (heads * dim) as usize;
     for (name, shape) in [
-        ("token_embd.weight", vec![4, hidden]),
+        ("token_embd.weight", embedding),
         ("output_norm.weight", vec![hidden]),
         ("blk.0.attn_norm.weight", vec![hidden]),
         ("blk.0.attn_q_norm.weight", vec![dim as usize]),
@@ -722,4 +740,67 @@ fn cli_uses_model_bound_templates_for_prompt_and_structured_messages() {
     )
     .status
     .success());
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_only_on_two_workers() {
+    if !std::arch::is_x86_feature_detected!("avx2")
+        || !std::arch::is_x86_feature_detected!("fma")
+        || !std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2)
+    {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("stripe.gguf");
+    write_fixture(&model, false, 64, 16, 128, false, Some(1024));
+    let mut expected = None;
+    for workers in ["1", "2"] {
+        let report = root.path().join(format!("fma-{workers}.json"));
+        let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+            .args(["generate", "--input"])
+            .arg(&model)
+            .args([
+                "--backend",
+                "cpu",
+                "--cpu-isa",
+                "avx2",
+                "--threads",
+                workers,
+                "--fused-prefill",
+                "--online-attention",
+                "--tokens",
+            ])
+            .arg(["1"; 26].join(","))
+            .args(["--max-new-tokens", "2", "--profile-report"])
+            .arg(&report)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let generated = tokens(&output, "generated_tokens=");
+        assert_eq!(generated.len(), 2);
+        assert_eq!(
+            expected.get_or_insert_with(|| generated.clone()),
+            &generated
+        );
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        let cpu = &profile["metrics"]["cpu_execution"];
+        assert_eq!(cpu["prefill_fused_float_calls"], 7);
+        assert_eq!(cpu["decode_row_gemv_calls"], 14);
+        for (key, count) in [
+            ("prefill_f32_panel_calls", 7),
+            ("decode_f32_panel_calls", 14),
+        ] {
+            if workers == "2" {
+                assert_eq!(cpu[key], count);
+            } else {
+                assert!(cpu.get(key).is_none());
+            }
+        }
+    }
 }

@@ -25,6 +25,9 @@ pub use affine_panels::{StrictAffineK, StrictQ5K};
 mod ordered_k;
 pub use ordered_k::{OrderedKRow, OrderedKTile};
 
+mod f32_panels;
+pub use f32_panels::F32PanelKernel;
+
 mod float_tiles;
 pub use float_tiles::FloatTile;
 

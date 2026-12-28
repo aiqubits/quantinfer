@@ -46,6 +46,7 @@ thread_local! {
     static K_PANEL_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static COMPACT_GROUPS:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static F32_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FUSED_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AVX2_Q4_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -78,7 +79,12 @@ impl CpuScalar {
         ROW_GEMV.set(ROW_GEMV.get().wrapping_add(projections as u64));
     }
 
-    /// Single-row F32 and compact products using a four-row weight stream.
+    /// Completed projections with resident 16-column F32 panels.
+    pub fn f32_panel_calls() -> u64 {
+        F32_PANELS.get()
+    }
+
+    /// Completed single-row SIMD products with F32 or compact weights.
     pub fn row_gemv_calls() -> u64 {
         ROW_GEMV.get()
     }
@@ -1311,6 +1317,92 @@ impl CpuScalar {
         }
         ROW_GEMV.set(ROW_GEMV.get().wrapping_add(1));
         Ok(y)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn f32_panel_kernel(
+        &self,
+        shape: &[usize],
+    ) -> Option<quantinfer_backend_cpu_simd::F32PanelKernel> {
+        let &[k, n] = shape else { return None };
+        if self.float_prefill != super::config::FloatPrefill::Fused
+            || self.effective_threads() != 2
+            || !(1024..=4096).contains(&k)
+            || !k.is_multiple_of(512)
+            || !(1024..=4096).contains(&n)
+            || !n.is_multiple_of(128)
+        {
+            return None;
+        }
+        quantinfer_backend_cpu_simd::F32PanelKernel::for_isa(self.float_isa()?)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn project_f32_panels(
+        &self,
+        lhs: &Tensor,
+        shape: &[usize],
+        weights: &[[f32; 16]],
+    ) -> Result<Tensor> {
+        let kernel = self
+            .f32_panel_kernel(shape)
+            .ok_or_else(|| KernelError::Unsupported("F32 projection panels".into()))?;
+        let (rows, k) = self.expect_matrix(lhs, "lhs")?;
+        let n = shape[1];
+        if k != shape[0] || weights.len() != k * (n / 16) {
+            return Err(KernelError::InvalidInput(
+                "inconsistent F32 panel dimensions".into(),
+            ));
+        }
+        let size = rows
+            .checked_mul(n)
+            .ok_or_else(|| KernelError::InvalidInput("F32 panel output size overflow".into()))?;
+        let x = self.f32_values(lhs, "lhs")?;
+        let fused = rows >= 8;
+        let half = weights.len() / 2;
+        let split = |right: bool, out: &mut [f32]| {
+            let start = usize::from(right) * half;
+            kernel.apply(x, &weights[start..start + half], out, k, n / 2, fused);
+        };
+        // Each short worker reads half the weights. For large batches
+        // split complete rows to avoid retaining another output buffer.
+        let by_column = if (8..=32).contains(&rows) {
+            Self::project_column_halves(rows, n, split)?
+        } else {
+            None
+        };
+        let out = if let Some(out) = by_column {
+            out
+        } else {
+            let mut out = vec![0.; size];
+            let pool = Self::pool_for(2)?;
+            if rows == 1 {
+                let (left, right) = out.split_at_mut(n / 2);
+                pool.install(|| rayon::join(|| split(false, left), || split(true, right)));
+                ROW_GEMV.set(ROW_GEMV.get().wrapping_add(1));
+            } else if rows != 0 {
+                let chunk = rows.div_ceil(2).min(128);
+                pool.install(|| {
+                    out.par_chunks_mut(chunk * n)
+                        .enumerate()
+                        .for_each(|(i, dst)| {
+                            let start = i * chunk * k;
+                            let input = &x[start..start + dst.len() / n * k];
+                            kernel.apply(input, weights, dst, k, n, fused);
+                        })
+                });
+                if fused {
+                    FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
+                }
+            }
+            out
+        };
+        let result = Tensor::from_f32(vec![rows, n], out)?;
+        if fused {
+            FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
+        }
+        F32_PANELS.set(F32_PANELS.get().wrapping_add(1));
+        Ok(result)
     }
 
     // Two short row jobs would each stream the full F32 matrix. Instead,

@@ -344,6 +344,37 @@ pub(crate) fn load_compact_float(
     })
 }
 
+/// Keep the same checked source tensor as the ordinary F32 loader.
+/// Apply the Q/K channel permutation directly into the final stripes.
+pub(crate) fn load_ggml_f32_panels(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    let tensor = reader.tensor_f32(name)?;
+    let invalid = || RuntimeError::InvalidInput(format!("invalid F32 panel shape for {name}"));
+    let &[k, n] = tensor.shape().dims() else {
+        return Err(invalid());
+    };
+    if k == 0 || n == 0 || !n.is_multiple_of(16) {
+        return Err(invalid());
+    }
+    let head_dim = rope_head_dim(name, n, rope_heads)?;
+    let source = tensor.as_f32()?;
+    let mut panels = vec![[0.; 16]; source.len() / 16];
+    for (index, column) in source.chunks_exact(k).enumerate() {
+        let output = head_dim.map_or(index, |d| qk_channel(index, d));
+        let base = output / 16 * k;
+        for (dst, &v) in panels[base..base + k].iter_mut().zip(column) {
+            dst[output % 16] = v;
+        }
+    }
+    Ok(LinearWeight::PanelsF32 {
+        shape: tensor.shape().clone(),
+        panels,
+    })
+}
+
 pub(crate) fn load_ggml_matrix(
     reader: &GgufReader,
     name: &str,

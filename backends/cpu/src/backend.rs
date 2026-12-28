@@ -618,6 +618,21 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_f32_panels(&self, shape: &[usize]) -> bool {
+        self.f32_panel_kernel(shape).is_some()
+    }
+
+    #[cfg(feature = "simd")]
+    fn matmul_f32_panels(
+        &self,
+        lhs: &Tensor,
+        shape: &[usize],
+        weights: &[[f32; 16]],
+    ) -> Result<Tensor> {
+        self.project_f32_panels(lhs, shape, weights)
+    }
+
+    #[cfg(feature = "simd")]
     fn supports_compact_float(&self, dtype: quantinfer_core::DType, shape: &[usize]) -> bool {
         matches!(shape,[k,n] if *k>0 && *n>0 && n.is_multiple_of(32))
             && self

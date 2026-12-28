@@ -13,6 +13,11 @@ use crate::{LoraProjection, Result, RuntimeError};
 #[allow(non_camel_case_types)]
 pub enum LinearWeight {
     F32(Tensor),
+    /// GGML F32 projection stripes, physically [output / 16, input, 16].
+    PanelsF32 {
+        shape: Shape,
+        panels: Vec<[f32; 16]>,
+    },
     CompactFloat {
         dtype: DType,
         shape: Shape,
@@ -44,7 +49,7 @@ pub enum LinearWeight {
 impl LinearWeight {
     pub fn shape(&self) -> &Shape {
         match self {
-            Self::CompactFloat { shape, .. } => shape,
+            Self::CompactFloat { shape, .. } | Self::PanelsF32 { shape, .. } => shape,
             Self::PanelsQ4_0(p) => p.shape(),
             Self::PanelsQ4_K(p) => p.shape(),
             Self::PanelsQ5_K(p) => p.shape(),
@@ -64,7 +69,7 @@ impl LinearWeight {
     pub fn dtype(&self) -> DType {
         match self {
             Self::CompactFloat { dtype, .. } => *dtype,
-            Self::F32(_) => DType::F32,
+            Self::F32(_) | Self::PanelsF32 { .. } => DType::F32,
             Self::Q8_0(_) | Self::Q8_0OutputRows(_) | Self::PanelsQ8_0(_) => DType::Q8_0,
             Self::Q4_0(_)
             | Self::Q4_0OutputRows(_)
@@ -189,6 +194,30 @@ impl LinearWeight {
                 };
                 Ok(backend.matmul(input, &Tensor::from_f32(shape.clone(), values)?)?)
             }
+            Self::PanelsF32 { shape, panels } => {
+                let invalid = || RuntimeError::InvalidInput("invalid F32 projection panels".into());
+                let &[k, n] = shape.dims() else {
+                    return Err(invalid());
+                };
+                if k == 0
+                    || n == 0
+                    || !n.is_multiple_of(16)
+                    || k.checked_mul(n) != panels.len().checked_mul(16)
+                {
+                    return Err(invalid());
+                }
+                if backend.supports_f32_panels(shape.dims()) {
+                    return Ok(backend.matmul_f32_panels(input, shape.dims(), panels)?);
+                }
+                // A different backend can use the same prepared model.
+                let mut weights = vec![0.; k * n];
+                for (col, stripe) in panels.chunks_exact(k).enumerate() {
+                    for (dst, src) in weights.chunks_exact_mut(n).zip(stripe) {
+                        dst[col * 16..][..16].copy_from_slice(src);
+                    }
+                }
+                Ok(backend.matmul(input, &Tensor::from_f32(vec![k, n], weights)?)?)
+            }
             Self::F32(weight) => Ok(backend.matmul(input, weight)?),
             Self::Q8_0(weight) => Ok(backend.matmul_q8_0(input, weight)?),
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
@@ -272,6 +301,9 @@ pub(crate) fn load_linear_for_backend(
         };
     }
     if reader.uses_ggml_output_rows()? {
+        if info.dtype == GgmlType::F32 && backend.supports_f32_panels(&info.shape) {
+            return crate::ggml::load_ggml_f32_panels(reader, name, rope_heads);
+        }
         if ((info.dtype == GgmlType::Q4_K && backend.supports_q4_k_panels())
             || (info.dtype == GgmlType::Q5_K && backend.supports_q5_k_panels()))
             && matches!(info.shape.as_slice(),[k,n] if *k>0 && k.is_multiple_of(256) && *n>0 && n.is_multiple_of(16))
