@@ -114,6 +114,29 @@ class VnniEvidenceTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             verify_dispatch(altered, 'q4_0', mode, 2048, 128)
 
+    def test_amx_stripes_and_vnni_tail_checked_separately(self):
+        from llama_compare import verify_dispatch
+        for length, stripes, tail_calls in [(26, 0, 196), (32, 392, 0), (144, 1764, 0),
+                                            (154, 1568, 196), (2048, 25088, 0)]:
+            cpu = self.panels('Avx512', 'q8_vnni', tail_calls, 1568)
+            if not tail_calls:
+                del cpu['ggml_q4_prefill']
+            if stripes:
+                cpu['amx_prefill'] = dict(kernel='amx_int8_q4_0_q8_16x16x32', panels=stripes)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, 'q4_0', 'q8_vnni', length, 8)
+            verify_dispatch(cpu, 'q4_0', 'q8_vnni', length, 8, require_amx=True)
+            for change in (dict(amx_prefill=dict(kernel='amx_int8_q4_0_q8_16x16x32', panels=stripes+1)),
+                           dict(amx_prefill=dict(kernel='unknown', panels=stripes)),
+                           dict(ggml_q4_prefill=dict(isa='Avx512', output_channels=16,
+                                                     strict_calls=0, vnni_calls=tail_calls+196)),
+                           dict(ggml_q4_decode={}), dict(amx_decode={})):
+                with self.assertRaises(ValueError):
+                    verify_dispatch({**cpu, **change}, 'q4_0', 'q8_vnni', length, 8, require_amx=True)
+        with self.assertRaises(ValueError):
+            verify_dispatch(self.panels('Avx512', 'strict', 196, 196), 'q4_0', 'strict', 26, 1,
+                            require_amx=True)
+
     def test_float_tiles_cover_every_prefill_chunk_and_skip_decode(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):

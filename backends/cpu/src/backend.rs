@@ -323,7 +323,11 @@ impl KernelBackend for CpuScalar {
                 .map(|w| self.matmul_q8_0_output_rows(lhs, &w.output_rows()?))
                 .collect();
         };
-        let out = self.project_panels(lhs, weights, kernel)?;
+        if weights.is_empty() {
+            return Ok(vec![]);
+        }
+        let input = self.panel_input(lhs, weights, kernel)?;
+        let out = self.project_panels(input, weights, kernel)?;
         let (avx2, vnni) = Self::q8_panel_counts();
         let calls = out.len() as u64;
         Q8_PANELS.set(if kernel.lanes == 16 {

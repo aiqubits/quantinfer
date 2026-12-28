@@ -624,6 +624,16 @@ decode uses VNNI. Only completed AMX prefill panels count toward
 has no AMX C dependency. Validate both output parity and throughput on the
 target server before enabling this experimental build for production.
 
+The resident layout is shared with VNNI, including grouped QKV and gate/up
+inputs. A partial 16-row stripe sends that entire prefill chunk to VNNI.
+A denied worker discards its whole projection group and retries on VNNI.
+For a native run, pass the AMX-enabled binary as `--cli` to
+`benches/llama_compare.py` and use `--require-amx --vnni-quality DIRECTORY`
+with the same validated Q4_0 model and commit. For 2048 tokens the report
+must contain 25088 completed 16-row stripes, zero VNNI prefill calls and
+196 VNNI calls per decode step. The 26-token case must use VNNI throughout.
+A partial fallback fails the native coverage check.
+
 ### Socket memory traffic during NUMA service measurements
 
 On a dedicated Linux x86-64 host, add `--numa-nodes 0 1 --numa-imc-bandwidth`

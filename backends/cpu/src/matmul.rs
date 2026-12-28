@@ -47,6 +47,15 @@ thread_local! {
     static Q4_TILES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(feature = "simd")]
+pub(crate) struct PanelInput<'a> {
+    rows: usize,
+    inner: usize,
+    left: &'a [f32],
+    activations: Vec<quantinfer_backend_cpu_simd::ActivationQ8>,
+    parallel: bool,
+}
+
 impl CpuScalar {
     /// Single-row F32 products using a four-row weight stream.
     pub fn row_gemv_calls() -> u64 {
@@ -268,12 +277,6 @@ impl CpuScalar {
     pub(crate) fn panel_kernel(&self) -> Option<quantinfer_backend_cpu_simd::PanelKernel> {
         use super::config::CpuIsa;
         use quantinfer_backend_cpu_simd::{PanelKernel, SimdIsa};
-        // Only a usable AMX backend needs the original output-row layout.
-        // A portable AMX build must retain VNNI panel grouping on other hosts.
-        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
-        if self.q8_dot.is_some() && quantinfer_backend_cpu_simd::amx_int8_available() {
-            return None;
-        }
         let isa = match self.config.isa.effective() {
             CpuIsa::Avx2 => SimdIsa::Avx2,
             CpuIsa::Avx512 => SimdIsa::Avx512,
@@ -294,7 +297,27 @@ impl CpuScalar {
                 .map(|w| self.matmul_packed_q4(lhs, &w.output_rows()?, true))
                 .collect();
         };
-        let outputs = self.project_panels(lhs, weights, kernel)?;
+        if weights.is_empty() {
+            return Ok(vec![]);
+        }
+        let input = self.panel_input(lhs, weights, kernel)?;
+        #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+        if kernel.quantizes_input()
+            && input.rows >= 16
+            && input.rows.is_multiple_of(16)
+            && quantinfer_backend_cpu_simd::amx_int8_available()
+        {
+            if let Some(outputs) = self.amx_group(
+                &input,
+                weights,
+                quantinfer_backend_cpu_simd::amx_output_panel,
+            )? {
+                let panels = (input.rows / 16) as u64 * outputs.len() as u64;
+                AMX_PANELS.set(AMX_PANELS.get().wrapping_add(panels));
+                return Ok(outputs);
+            }
+        }
+        let outputs = self.project_panels(input, weights, kernel)?;
         let (strict, vnni) = GGML_PANELS.get();
         let n = outputs.len() as u64;
         GGML_PANELS.set(if self.q8_dot.is_none() {
@@ -305,16 +328,58 @@ impl CpuScalar {
         Ok(outputs)
     }
 
-    #[cfg(feature = "simd")]
-    pub(crate) fn project_panels<const G: usize>(
+    // If a worker cannot acquire tile permission, discard all partial
+    // projections. The VNNI retry reuses the same validated Q8 inputs.
+    #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn amx_group(
         &self,
-        lhs: &Tensor,
+        input: &PanelInput<'_>,
+        weights: &[&quantinfer_core::Q4OutputPanels],
+        run: impl Fn(
+                &[quantinfer_backend_cpu_simd::ActivationQ8],
+                &[quantinfer_core::Q4Panel],
+                &mut [f32],
+            ) -> bool
+            + Sync,
+    ) -> Result<Option<Vec<Tensor>>> {
+        let stride = 16 * (input.inner / 32);
+        let project = |&weight: &&quantinfer_core::Q4OutputPanels| -> Result<Option<Tensor>> {
+            let columns = weight.shape().dims()[1];
+            let mut result = vec![0.; input.rows * columns];
+            let tile = |(index, dst): (usize, &mut [f32])| {
+                let start = index * stride;
+                run(
+                    &input.activations[start..start + stride],
+                    weight.panels(),
+                    dst,
+                )
+            };
+            let ok = if input.parallel && input.rows > 16 {
+                result.par_chunks_mut(16 * columns).enumerate().all(tile)
+            } else {
+                result.chunks_mut(16 * columns).enumerate().all(tile)
+            };
+            if !ok {
+                return Ok(None);
+            }
+            Ok(Some(Tensor::from_f32(vec![input.rows, columns], result)?))
+        };
+        // Collecting into Option rejects the group if any tile declined.
+        if input.parallel && (input.rows > 16 || weights.len() > 1) {
+            Self::pool_for(self.effective_threads())?
+                .install(|| weights.par_iter().map(project).collect())
+        } else {
+            weights.iter().map(project).collect()
+        }
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn panel_input<'a, const G: usize>(
+        &self,
+        lhs: &'a Tensor,
         weights: &[&quantinfer_core::OutputPanels<G>],
         kernel: quantinfer_backend_cpu_simd::PanelKernel<G>,
-    ) -> Result<Vec<Tensor>> {
-        if weights.is_empty() {
-            return Ok(vec![]);
-        }
+    ) -> Result<PanelInput<'a>> {
         let (rows, inner) = self.expect_matrix(lhs, "lhs")?;
         let mut work = 0usize;
         for weight in weights {
@@ -335,9 +400,31 @@ impl CpuScalar {
         } else {
             vec![]
         };
+        Ok(PanelInput {
+            rows,
+            inner,
+            left,
+            activations,
+            parallel: self.effective_threads() > 1 && work >= 32768,
+        })
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn project_panels<const G: usize>(
+        &self,
+        input: PanelInput<'_>,
+        weights: &[&quantinfer_core::OutputPanels<G>],
+        kernel: quantinfer_backend_cpu_simd::PanelKernel<G>,
+    ) -> Result<Vec<Tensor>> {
+        let PanelInput {
+            rows,
+            inner,
+            left,
+            activations,
+            parallel,
+        } = input;
         let blocks = inner / 32;
         let threads = self.effective_threads();
-        let parallel = threads > 1 && work >= 32768;
         let tile = kernel.tile_rows(rows, threads);
         // The pool and quantized inputs are shared across all projections.
         // Group and output partitioning both run inside the bounded pool.

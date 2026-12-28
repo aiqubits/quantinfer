@@ -1,7 +1,7 @@
 //! Optional Linux AMX-INT8 prefill on the same dynamic Q8 blocks as VNNI.
 //! All dimensions and zero points are fixed by the packed GGML Q4 contract.
 use crate::vnni::ActivationQ8;
-use quantinfer_core::PackedQ4_0Block;
+use quantinfer_core::{PackedQ4_0Block, Q4Panel};
 
 const M: usize = 16;
 const N: usize = 16;
@@ -9,7 +9,7 @@ const K: usize = 32;
 
 unsafe extern "C" {
     fn qi_amx_int8_available() -> std::ffi::c_int;
-    fn qi_amx_dot(a: *const i8, b: *const u8, out: *mut i32);
+    fn qi_amx_dots(a: *const i8, b: *const u8, out: *mut i32, count: usize);
 }
 
 /// Check hardware support and request Linux tile-state permission once
@@ -31,9 +31,83 @@ pub fn amx_panel(a: &[ActivationQ8], b: &[PackedQ4_0Block], out: &mut [f32]) -> 
     panel(a, b, out, |left, right, dst| {
         // SAFETY: the calling thread passed the AMX and XSTATE checks. Tile
         // buffers have fixed sizes 512, 512 and 1024 bytes, with no aliasing.
-        unsafe { qi_amx_dot(left.as_ptr(), right.as_ptr(), dst.as_mut_ptr()) };
+        unsafe { qi_amx_dots(left.as_ptr(), right.as_ptr(), dst.as_mut_ptr(), 1) };
     });
     true
+}
+
+/// Compute sixteen rows directly from resident VNNI panels. No second
+/// weight layout is required for decode or when a worker lacks permission.
+pub fn amx_output_panel(a: &[ActivationQ8], b: &[Q4Panel], out: &mut [f32]) -> bool {
+    if a.is_empty()
+        || !a.len().is_multiple_of(M)
+        || out.is_empty()
+        || !out.len().is_multiple_of(M * N)
+        || (a.len() / M).checked_mul(out.len() / (M * N)) != Some(b.len())
+        || !amx_int8_available()
+    {
+        return false;
+    }
+    output_panel(a, b, out, |left, right, dst| {
+        assert_eq!(left.len(), right.len());
+        assert_eq!(left.len(), dst.len());
+        // SAFETY: the calling thread has tile permission. Each slice has
+        // count contiguous non-aliasing buffers of 512, 512 or 1024 bytes.
+        unsafe {
+            qi_amx_dots(
+                left.as_flattened().as_ptr(),
+                right.as_flattened().as_ptr(),
+                dst.as_flattened_mut().as_mut_ptr(),
+                left.len(),
+            )
+        };
+    });
+    true
+}
+
+fn output_panel(
+    a: &[ActivationQ8],
+    b: &[Q4Panel],
+    out: &mut [f32],
+    dot: impl Fn(&[[i8; M * K]], &[[u8; N * K]], &mut [[i32; M * N]]),
+) {
+    const BATCH: usize = 4;
+    let blocks = a.len() / M;
+    let columns = out.len() / M;
+    let mut left = [[0i8; M * K]; BATCH];
+    let mut right = [[0u8; N * K]; BATCH];
+    let mut dst = [[0i32; M * N]; BATCH];
+    out.fill(0.);
+    for k in (0..blocks).step_by(BATCH) {
+        let count = (blocks - k).min(BATCH);
+        for (offset, tile) in left[..count].iter_mut().enumerate() {
+            for (row, data) in tile.as_chunks_mut::<K>().0.iter_mut().enumerate() {
+                *data = a[row * blocks + k + offset].bytes;
+            }
+        }
+        for (index, panels) in b.chunks_exact(blocks).enumerate() {
+            let group = &panels[k..k + count];
+            for (tile, panel) in right.iter_mut().zip(group) {
+                // Each nibble plane is already in AMX four-byte dot order.
+                let (lo, hi) = tile.split_at_mut(N * K / 2);
+                for (i, &byte) in panel.groups.as_flattened().iter().enumerate() {
+                    lo[i] = byte & 15;
+                    hi[i] = byte >> 4;
+                }
+            }
+            dot(&left[..count], &right[..count], &mut dst[..count]);
+            for (row, result) in out.chunks_exact_mut(columns).enumerate() {
+                let sums = &mut result[index * N..][..N];
+                for (offset, w) in group.iter().enumerate() {
+                    let x = &a[row * blocks + k + offset];
+                    let product = &dst[offset][row * N..][..N];
+                    for c in 0..N {
+                        sums[c] += (product[c] - x.correction) as f32 * (x.scale * w.scales[c]);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn valid(a: &[ActivationQ8], b: &[PackedQ4_0Block], out: &[f32]) -> bool {
@@ -87,6 +161,81 @@ fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn interleaved_batches_match_raw_dots_including_short_final_batch() {
+        use quantinfer_core::{PackedQuantizedTensor4, Q4OutputPanels};
+        for blocks in [1, 3, 4, 5, 10, 32] {
+            let a: Vec<_> = (0..M * blocks)
+                .map(|r| {
+                    ActivationQ8::quantize(&std::array::from_fn(|i| {
+                        if r % 9 == 0 {
+                            0.
+                        } else {
+                            ((r * 37 + i * 7) % 71) as f32 / 13. - 3.
+                        }
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let weights = PackedQuantizedTensor4::from_blocks(
+                vec![blocks * K, N * 3],
+                (0..N * 3 * blocks)
+                    .map(|r| PackedQ4_0Block {
+                        scale: ((r % 83) as f32 - 43.) / 257.,
+                        values: std::array::from_fn(|i| (r * 47 + i * 101) as u8),
+                    })
+                    .collect(),
+            )
+            .unwrap();
+            let packed = Q4OutputPanels::pack(&weights).unwrap();
+            let b = packed.panels();
+            let mut simulated = vec![f32::NAN; M * N * 3];
+            output_panel(&a, b, &mut simulated, |left, right, dst| {
+                for ((x, w), y) in left.iter().zip(right).zip(dst) {
+                    for r in 0..M {
+                        for c in 0..N {
+                            y[r * N + c] = (0..K)
+                                .map(|k| {
+                                    i32::from(x[r * K + k])
+                                        * i32::from(w[k / 4 * N * 4 + c * 4 + k % 4])
+                                })
+                                .sum();
+                        }
+                    }
+                }
+            });
+            for r in 0..M {
+                for c in 0..3 * N {
+                    let mut expected = 0f32;
+                    for k in 0..blocks {
+                        let x = &a[r * blocks + k];
+                        let w = &weights.blocks()[c * blocks + k];
+                        let raw: i32 = (0..K)
+                            .map(|i| i32::from(x.bytes[i]) * (i32::from(w.code(i)) - 8))
+                            .sum();
+                        expected += raw as f32 * (x.scale * w.scale);
+                    }
+                    assert_eq!(expected.to_bits(), simulated[r * N * 3 + c].to_bits());
+                }
+            }
+            let mut actual = vec![1.; simulated.len()];
+            assert!(!amx_output_panel(&a, &b[1..], &mut actual));
+            assert!(!amx_output_panel(&a[1..], b, &mut actual));
+            assert!(!amx_output_panel(&a, b, &mut actual[1..]));
+            assert!(actual.iter().all(|x| *x == 1.));
+            let ran = amx_output_panel(&a, b, &mut actual);
+            assert_eq!(ran, amx_int8_available());
+            if ran {
+                assert!(actual
+                    .iter()
+                    .zip(simulated)
+                    .all(|(x, y)| x.to_bits() == y.to_bits()));
+            } else {
+                assert!(actual.iter().all(|x| *x == 1.));
+            }
+        }
+    }
+
     #[test]
     fn amx_tile_layout_matches_integer_dot_and_declines_without_os_support() {
         let a: Vec<_> = (0..M * 3)

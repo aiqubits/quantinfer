@@ -26,15 +26,19 @@ _Static_assert(sizeof(struct tile_config) == 64, "tile palette layout");
 
 // D[16,16] = signed A[16,32] times unsigned B[32,16] in 4-byte dot order.
 __attribute__((target("amx-tile,amx-int8")))
-void qi_amx_dot(const int8_t *a, const uint8_t *b, int32_t *out) {
+void qi_amx_dots(const int8_t *a, const uint8_t *b, int32_t *out, size_t count) {
     static const struct tile_config config __attribute__((aligned(64))) = {
         .palette = 1, .bytes = {64,32,64}, .rows = {16,16,8},
     };
     _tile_loadconfig(&config);
-    _tile_zero(0);
-    _tile_loadd(1, a, 32);
-    _tile_loadd(2, b, 64);
-    _tile_dpbsud(0, 1, 2);
-    _tile_stored(0, out, 64);
+    // Each K block has its own scales. Keep separate integer outputs
+    // under one palette and let the caller scale them in input order.
+    for (size_t i = 0; i < count; ++i) {
+        _tile_zero(0);
+        _tile_loadd(1, a + i * 512, 32);
+        _tile_loadd(2, b + i * 512, 64);
+        _tile_dpbsud(0, 1, 2);
+        _tile_stored(0, out + i * 256, 64);
+    }
     _tile_release();
 }

@@ -60,7 +60,7 @@ def verified_vnni(directory, revision, model_sha, dtype):
                 imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
 
 
-def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False):
+def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False, require_amx=False):
     dynamic = mode == 'q8_vnni'
     integer = mode == 'integer'
     if (mode not in ('strict', 'q8_vnni', 'integer') or (dynamic and dtype != 'q4_0')
@@ -91,6 +91,25 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
 
     # The pinned model has 28 layers with seven projections each. Profiled
     # CLI generation runs the last emitted token through the model as well.
+    # AMX is opt-in. A chunk with a partial 16-row stripe stays entirely
+    # on VNNI, as do all decode calls. Count stripes separately from calls.
+    vnni_tail = 0
+    if require_amx:
+        if not dynamic or isa not in ('Avx2', 'Avx512'):
+            raise ValueError('AMX requires calibrated dynamic Q4_0 with VNNI')
+        chunks, tail = divmod(prompt_length, 128)
+        vnni_tail = int(tail % 16 != 0)
+        stripes = (8 * chunks + (0 if vnni_tail else tail // 16)) * 28 * 7
+        if stripes:
+            expected = dict(kernel='amx_int8_q4_0_q8_16x16x32', panels=stripes)
+            if cpu.get('amx_prefill') != expected:
+                raise ValueError('incomplete AMX projection coverage')
+        elif 'amx_prefill' in cpu:
+            raise ValueError('unexpected AMX tail')
+    elif 'amx_prefill' in cpu:
+        raise ValueError('unexpected AMX prefill')
+    if 'amx_decode' in cpu:
+        raise ValueError('unexpected AMX decode')
     w8_panels = integer and dtype == 'q8_0'
     w8_isa = cpu.get('ggml_q8_prefill', {}).get('isa')
     for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
@@ -123,6 +142,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError(f'unexpected W8A8 panels in {phase}')
         counters = cpu.get(f'ggml_q4_{phase}', {})
         if dtype == 'q4_0':
+            if require_amx and phase == 'prefill':
+                expected_calls = vnni_tail * 28 * 7
+                if not expected_calls:
+                    if f'ggml_q4_{phase}' in cpu:
+                        raise ValueError('unexpected VNNI projections during AMX prefill')
+                    continue
             if (isa not in ('Avx2', 'Avx512') or counters.get('isa') != isa
                     or counters.get('output_channels') != 16
                     or counters.get('vnni_calls') != (expected_calls if dynamic else 0)
@@ -163,7 +188,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             row = report['metrics']
             row['tokens'] = generated_tokens(result.stdout)
             verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
-                            len(prompt), count, online=args.online_attention)
+                            len(prompt), count, online=args.online_attention, require_amx=args.require_amx)
             if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
                     or row['prefill_chunk_size'] != min(128, len(prompt)) or report['cli_sha256'] != args.cli_hash
                     or report['artifact_sha256'] != args.hash):
@@ -254,9 +279,13 @@ def main():
     quality = parser.add_mutually_exclusive_group()
     quality.add_argument('--integer-quality', type=Path, help='paired GGML K or Q8_0 quality evidence')
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
+    parser.add_argument('--require-amx', action='store_true',
+                        help='require native AMX for every aligned Q4_0 prefill chunk')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
     parser.add_argument('--trace', action='store_true', help='extra untimed QuantInfer operator profile')
     args = parser.parse_args()
+    if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
+        parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     args.cli_hash = digest(args.cli)
     pairs = 5 if args.accept else 3
     args.output.mkdir(exist_ok=False)
@@ -265,7 +294,8 @@ def main():
     if len(cpus) != 2:
         raise ValueError('two physical cores on one NUMA node required')
     report = dict(source_commit=os.environ.get('GITHUB_SHA'), dtype=args.dtype,
-                  max_prompt=args.max_prompt, mode='accept' if args.accept else 'diagnostic', measured_pairs=pairs,
+                  require_amx=args.require_amx, max_prompt=args.max_prompt,
+                  mode='accept' if args.accept else 'diagnostic', measured_pairs=pairs,
                   host=host_report(cpus), gguf_sha256=args.hash, llama_revision=LLAMA,
                   binary_sha256={k: digest(getattr(args, k)) for k in ('cli', 'llama')}, cases=[])
     report['activation'] = dict(mode='strict')

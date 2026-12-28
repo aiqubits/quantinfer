@@ -1488,7 +1488,7 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
     #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
     let amx = quantinfer_backend_cpu_simd::amx_int8_available();
     #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
-    assert_eq!(vnni.supports_q4_panels(), !amx);
+    assert!(vnni.supports_q4_panels());
     for rows in [17, 32] {
         let (inner, cols) = (64, 64);
         let input = Tensor::from_f32(
@@ -1525,13 +1525,6 @@ fn dynamic_q8_is_explicit_and_only_affects_packed_output_rows() {
         {
             let expected_tiles = if amx && rows == 32 { 2 } else { 0 };
             assert_eq!(CpuScalar::amx_panels().wrapping_sub(before), expected_tiles);
-            if !amx {
-                let panels = quantinfer_core::Q4OutputPanels::pack(&weights).unwrap();
-                let before = CpuScalar::ggml_panel_calls().1;
-                let projected = vnni.matmul_q4_panels(&input, &panels).unwrap();
-                assert_eq!(CpuScalar::ggml_panel_calls().1.wrapping_sub(before), 1);
-                assert_eq!(projected, approx);
-            }
         }
         assert_ne!(exact, approx);
         let threaded = vnni.with_threads(2);
@@ -1620,6 +1613,64 @@ mod output_panels {
             assert_eq!(a.to_bits(), b.to_bits(), "output {i}: {a} vs {b}");
         }
     }
+    #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn dynamic_q8_group_keeps_decode_panels_and_discards_partial_tiles() {
+        let Ok(cpu) = CpuScalar::with_config(CpuRuntimeConfig::default()).with_q8_activations()
+        else {
+            return;
+        };
+        let native = quantinfer_backend_cpu_simd::amx_int8_available();
+        let kernel = cpu.panel_kernel().unwrap();
+        let (_, _, narrow) = fixture(1, 160, 32);
+        for rows in [1, 16, 26, 32] {
+            let (x, _, wide) = fixture(rows, 160, 64);
+            let weights = [&wide, &narrow, &narrow];
+            for threads in [1, 2] {
+                let cpu = cpu.with_threads(threads);
+                let input = cpu.panel_input(&x, &weights, kernel).unwrap();
+                if rows % 16 == 0 {
+                    let calls = std::sync::atomic::AtomicUsize::new(0);
+                    let result = cpu
+                        .amx_group(&input, &weights, |_, _, dst| {
+                            dst.fill(f32::NAN);
+                            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) != 1
+                        })
+                        .unwrap();
+                    assert!(result.is_none());
+                }
+                let reference = cpu.project_panels(input, &weights, kernel).unwrap();
+                let start = CpuScalar::amx_panels();
+                let vnni = CpuScalar::ggml_panel_calls().1;
+                let actual = cpu.matmul_q4_panel_group(&x, &weights).unwrap();
+                let panels = CpuScalar::amx_panels().wrapping_sub(start);
+                let calls = CpuScalar::ggml_panel_calls().1.wrapping_sub(vnni);
+                if !native || rows % 16 != 0 {
+                    assert_eq!(panels, 0);
+                } else if threads == 1 || panels > 0 {
+                    assert_eq!(panels, 3 * rows as u64 / 16);
+                }
+                assert_eq!(calls, if panels == 0 { 3 } else { 0 });
+                assert_eq!(actual.len(), 3);
+                for (y, z) in actual.iter().zip(&reference) {
+                    assert_eq!(y.shape(), z.shape());
+                    assert!(y
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(z.as_f32().unwrap())
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                }
+                if rows == 32 {
+                    println!(
+                        "AMX group threads={} panels={panels} vnni_calls={calls}",
+                        cpu.effective_threads()
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn exact_for_rows_tails_and_fallback() {
         for (m, k, n) in [
