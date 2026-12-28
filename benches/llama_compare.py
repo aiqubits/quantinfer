@@ -183,6 +183,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             if (cpu.get(f'{phase}_float_tile_calls', 0) != expected_calls - streamed
                     or cpu.get(f'{phase}_row_gemv_calls', 0) != streamed):
                 raise ValueError(f'incomplete compact projections in {phase}')
+        # Two balanced projection groups per layer. A one-token final
+        # prompt chunk takes the same vector path as the decode loop.
+        single_rows = output_count if phase == 'decode' else int(prompt_length % 128 == 1)
+        groups = single_rows * 28 * 2 if compact and cpu.get('effective_threads') == 2 else 0
+        if cpu.get(f'{phase}_compact_row_groups', 0) != groups:
+            raise ValueError(f'unexpected compact row groups in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':

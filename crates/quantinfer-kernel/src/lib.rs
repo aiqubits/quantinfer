@@ -162,6 +162,14 @@ impl<T> Clone for GqaPrefill<'_, T> {
 /// [token, kv_head, dimension] rows. Capacity beyond the causal end is invisible.
 pub type PagedGqa<'a> = GqaPrefill<'a, std::sync::Arc<Vec<f32>>>;
 
+/// Borrowed row-major F16 or BF16 matrix, retaining the stored bit pattern.
+#[derive(Clone, Copy)]
+pub struct CompactProjection<'a> {
+    pub dtype: quantinfer_core::DType,
+    pub shape: &'a [usize],
+    pub bits: &'a [u16],
+}
+
 /// The minimal operator contract required by the first native CPU runtime.
 pub trait KernelBackend {
     /// Custom backends default to no registered identity. This cannot satisfy
@@ -260,6 +268,16 @@ pub trait KernelBackend {
     /// decline continue to receive their existing F32 tensor representation.
     fn supports_compact_float(&self, _dtype: quantinfer_core::DType, _shape: &[usize]) -> bool {
         false
+    }
+
+    /// Optional single-row QKV or gate/up dispatch. A decline leaves
+    /// each projection to the ordinary per-matrix path.
+    fn try_compact_row_group(
+        &self,
+        _lhs: &Tensor,
+        _weights: &[CompactProjection<'_>],
+    ) -> Result<Option<Vec<Tensor>>> {
+        Ok(None)
     }
 
     fn matmul_compact_float(

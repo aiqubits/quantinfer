@@ -634,6 +634,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let mut last_token_at = None;
     let prefill_span = phase_resources.as_ref().map(PhaseResources::begin);
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
+    let before_compact_groups = quantinfer::cpu::CpuScalar::compact_row_groups();
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
@@ -723,6 +724,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_fused_float_calls"] = calls.into();
         }
+        let groups =
+            quantinfer::cpu::CpuScalar::compact_row_groups().wrapping_sub(before_compact_groups);
+        if groups != 0 {
+            report["prefill_compact_row_groups"] = groups.into();
+        }
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {
             report["prefill_row_gemv_calls"] = calls.into();
@@ -764,6 +770,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     }
     let decode_span = phase_resources.as_ref().map(PhaseResources::begin);
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
+    let before_compact_groups = quantinfer::cpu::CpuScalar::compact_row_groups();
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
@@ -848,6 +855,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
         if calls > 0 {
             report["decode_fused_float_calls"] = calls.into();
+        }
+        let groups =
+            quantinfer::cpu::CpuScalar::compact_row_groups().wrapping_sub(before_compact_groups);
+        if groups != 0 {
+            report["decode_compact_row_groups"] = groups.into();
         }
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {

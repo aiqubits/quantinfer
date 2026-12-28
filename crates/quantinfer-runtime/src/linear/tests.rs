@@ -751,3 +751,94 @@ fn strict_affine_panels_match_rotary_output_rows_at_tile_boundaries() {
         }
     }
 }
+
+#[test]
+fn balanced_compact_decode_groups_preserve_lora_and_fallback() {
+    use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
+    let k = 64;
+    let values = |n: usize, seed: usize| {
+        (0..n)
+            .map(|i| ((i * 57 + seed) % 251) as f32 / 97. - 1.1)
+            .collect::<Vec<_>>()
+    };
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let dual = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            ..Default::default()
+        });
+        for dtype in [DType::F16, DType::BF16] {
+            let weight = |dtype, n, seed| {
+                let (reader, _) = fixture(dtype, &[k, n], &values(k * n, seed), true, true);
+                load_linear_for_backend(&reader, "weight", &dual, None).unwrap()
+            };
+            let q = LinearWeight::Lora {
+                base: Box::new(weight(dtype, 1024, 3)),
+                projection: LoraProjection::new(
+                    Tensor::from_f32(vec![k, 5], values(k * 5, 11)).unwrap(),
+                    Tensor::from_f32(vec![5, 1024], values(5 * 1024, 23)).unwrap(),
+                    -0.125,
+                )
+                .unwrap(),
+            };
+            let key = weight(dtype, 512, 7);
+            let v = weight(dtype, 512, 13);
+            let other = weight(
+                if dtype == DType::F16 {
+                    DType::BF16
+                } else {
+                    DType::F16
+                },
+                512,
+                5,
+            );
+            for cpu in [dual.with_threads(1), dual] {
+                for rows in [1, 2] {
+                    let input = Tensor::from_f32(vec![rows, k], values(rows * k, 15)).unwrap();
+                    let active = rows == 1
+                        && cpu.effective_threads() == 2
+                        && cpu.supports_compact_float(dtype, &[k, 512]);
+                    for (group, balanced) in [
+                        ([&q, &key, &v], true),
+                        ([&key, &key, &v], false),
+                        ([&q, &key, &other], false),
+                    ] {
+                        let expected = group.map(|w| w.matmul(&cpu, &input).unwrap());
+                        let before = CpuScalar::compact_row_groups();
+                        let out = LinearWeight::project_group(
+                            &cpu,
+                            &input,
+                            group,
+                            "qkv",
+                            ["q", "k", "v"],
+                        )
+                        .unwrap();
+                        assert_eq!(out, expected);
+                        assert_eq!(
+                            CpuScalar::compact_row_groups() - before,
+                            u64::from(active && balanced)
+                        );
+                    }
+                    let expected = [&key, &v].map(|w| w.matmul(&cpu, &input).unwrap());
+                    let before = CpuScalar::compact_row_groups();
+                    let projections = CpuScalar::compact_projection_calls();
+                    let streams = CpuScalar::row_gemv_calls();
+                    let out = LinearWeight::project_group(
+                        &cpu,
+                        &input,
+                        [&key, &v],
+                        "gate_up",
+                        ["gate", "up"],
+                    )
+                    .unwrap();
+                    assert_eq!(out, expected);
+                    assert_eq!(CpuScalar::compact_row_groups() - before, u64::from(active));
+                    if active {
+                        assert_eq!(CpuScalar::compact_projection_calls() - projections, 2);
+                        assert_eq!(CpuScalar::row_gemv_calls() - streams, 2);
+                    }
+                }
+            }
+        }
+    }
+}

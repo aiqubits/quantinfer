@@ -110,6 +110,19 @@ impl LinearWeight {
             Some(timed(group, || {
                 backend.matmul_q8_panel_group(input, &panels)
             })?)
+        } else if matches!(N, 2 | 3)
+            && matches!(input.shape().dims(), [1, _])
+            && bases.iter().all(|w| matches!(w, Self::CompactFloat { .. }))
+        {
+            let views = bases.map(|w| match w {
+                Self::CompactFloat { dtype, shape, bits } => quantinfer_kernel::CompactProjection {
+                    dtype: *dtype,
+                    shape: shape.dims(),
+                    bits,
+                },
+                _ => unreachable!(),
+            });
+            timed(group, || backend.try_compact_row_group(input, &views))?
         } else if backend.supports_k_groups() && N > 1 {
             macro_rules! grouped {
                 ($variant:ident,$project:ident) => {{

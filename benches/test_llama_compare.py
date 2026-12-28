@@ -49,6 +49,14 @@ class ComparisonTests(unittest.TestCase):
                 verify_dispatch(cpu, dtype, mode, 132, 8)
                 tail = dict(cpu, prefill_float_tile_calls=196, prefill_row_gemv_calls=196)
                 verify_dispatch(tail, dtype, mode, 129, 8)
+                dual = dict(tail, effective_threads=2, prefill_compact_row_groups=56,
+                            decode_compact_row_groups=448)
+                verify_dispatch(dual, dtype, mode, 129, 8)
+                for edit in ({'prefill_compact_row_groups': 0}, {'decode_compact_row_groups': 447},
+                             {'effective_threads': 1}):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**dual, **edit}, dtype, mode, 129, 8)
+
                 with self.assertRaises(ValueError):
                     verify_dispatch(cpu, dtype, mode, 129, 8)
                 for change in ({key: 392}, {key: 0}, {'matmul_dispatch': []},

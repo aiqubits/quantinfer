@@ -627,6 +627,71 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn try_compact_row_group(
+        &self,
+        lhs: &Tensor,
+        weights: &[quantinfer_kernel::CompactProjection<'_>],
+    ) -> Result<Option<Vec<Tensor>>> {
+        let (rows, k) = self.expect_matrix(lhs, "lhs")?;
+        if rows != 1
+            || k < 64
+            || !k.is_multiple_of(4)
+            || !matches!(weights.len(), 2 | 3)
+            || self.effective_threads() != 2
+        {
+            return Ok(None);
+        }
+        let dtype = weights[0].dtype;
+        let Some(kernel) = self
+            .float_isa()
+            .and_then(|isa| quantinfer_backend_cpu_simd::RowGemv::compact(isa, dtype))
+        else {
+            return Ok(None);
+        };
+        let mut widths = [0; 3];
+        for (d, w) in widths.iter_mut().zip(weights) {
+            let &[inner, n] = w.shape else {
+                return Ok(None);
+            };
+            if w.dtype != dtype
+                || k != inner
+                || !(512..=4096).contains(&n)
+                || !n.is_multiple_of(32)
+                || k.checked_mul(n) != Some(w.bits.len())
+            {
+                return Ok(None);
+            }
+            *d = n;
+        }
+        // Q versus K+V or gate versus up. With balanced contiguous
+        // streams each worker owns whole matrices and output vectors.
+        if widths[0] != widths[1] + widths[2] {
+            return Ok(None);
+        }
+        let input = self.f32_values(lhs, "lhs")?;
+        let mut output = widths[..weights.len()]
+            .iter()
+            .map(|&n| vec![0.; n])
+            .collect::<Vec<_>>();
+        let (a, b) = output.split_at_mut(1);
+        let run = |w: &[quantinfer_kernel::CompactProjection<'_>], y: &mut [Vec<f32>]| {
+            for (mat, row) in w.iter().zip(y) {
+                let stride = row.len();
+                kernel.accumulate(input, mat.bits, row, stride, 0);
+            }
+        };
+        Self::pool_for(2)?
+            .install(|| rayon::join(|| run(&weights[..1], a), || run(&weights[1..], b)));
+        let output = output
+            .into_iter()
+            .map(|row| Tensor::from_f32(vec![1, row.len()], row))
+            .collect::<quantinfer_core::Result<Vec<_>>>()?;
+        COMPACT_PROJECTIONS.set(COMPACT_PROJECTIONS.get().wrapping_add(output.len() as u64));
+        Self::record_compact_group(output.len());
+        Ok(Some(output))
+    }
+
+    #[cfg(feature = "simd")]
     fn matmul_compact_float(
         &self,
         lhs: &Tensor,

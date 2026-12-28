@@ -43,6 +43,7 @@ fn quantized_block_dot<T: Copy>(
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
     static K_PANEL_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static COMPACT_GROUPS:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};
     static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FUSED_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -65,6 +66,17 @@ pub(crate) struct PanelInput<'a> {
 }
 
 impl CpuScalar {
+    /// Balanced compact QKV or gate/up groups completed on this thread.
+    pub fn compact_row_groups() -> u64 {
+        COMPACT_GROUPS.get()
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn record_compact_group(projections: usize) {
+        COMPACT_GROUPS.set(COMPACT_GROUPS.get().wrapping_add(1));
+        ROW_GEMV.set(ROW_GEMV.get().wrapping_add(projections as u64));
+    }
+
     /// Single-row F32 and compact products using a four-row weight stream.
     pub fn row_gemv_calls() -> u64 {
         ROW_GEMV.get()
