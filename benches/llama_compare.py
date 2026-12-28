@@ -255,6 +255,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         groups = single_rows * 28 * 2 if compact and cpu.get('effective_threads') == 2 else 0
         if cpu.get(f'{phase}_compact_row_groups', 0) != groups:
             raise ValueError(f'unexpected compact row groups in {phase}')
+        strict_k = (mode == 'strict' and dtype in ('q4_k', 'q5_k', 'q6_k')
+                    and isa in ('Avx2', 'Avx512') and cpu.get('effective_threads') == 2)
+        if cpu.get(f'{phase}_k_panel_row_groups', 0) != (single_rows * 28 * 2 if strict_k else 0):
+            raise ValueError(f'unexpected strict K row groups in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':

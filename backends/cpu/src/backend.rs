@@ -11,6 +11,7 @@ use super::config::CpuScalar;
 thread_local! {
     static COMPACT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BF16_PREFILL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static K_ROW_GROUPS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static Q4_K_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static Q5_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static Q6_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
@@ -28,6 +29,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Successful grouped single-row strict K dispatches on the submitting thread.
+    pub fn k_panel_row_groups() -> u64 {
+        K_ROW_GROUPS.get()
+    }
+
     /// Successful strict GGML Q4_K projection rows on this thread.
     pub fn q4_k_panel_rows() -> u64 {
         Q4_K_PANEL_ROWS.get()
@@ -344,6 +350,39 @@ impl KernelBackend for CpuScalar {
         weights: &[&quantinfer_core::Q4OutputPanels],
     ) -> Result<Vec<Tensor>> {
         self.matmul_panels(lhs, weights)
+    }
+
+    #[cfg(feature = "simd")]
+    fn try_k_panel_row_group(
+        &self,
+        lhs: &Tensor,
+        weights: quantinfer_kernel::KPanelGroup<'_>,
+    ) -> Result<Option<Vec<Tensor>>> {
+        use quantinfer_kernel::KPanelGroup;
+
+        macro_rules! project {
+            ($weights:ident, $kernel:expr, $counter:ident) => {{
+                let Some(kernel) = $kernel else {
+                    return Ok(None);
+                };
+                let output = self.strict_k_row_group(
+                    lhs,
+                    $weights,
+                    |w| (w.shape(), w.panels()),
+                    |x, w, y| kernel.row(x, w, y),
+                )?;
+                if let Some(rows) = &output {
+                    $counter.set($counter.get().wrapping_add(rows.len() as u64));
+                    K_ROW_GROUPS.set(K_ROW_GROUPS.get().wrapping_add(1));
+                }
+                Ok(output)
+            }};
+        }
+        match weights {
+            KPanelGroup::Q4(w) => project!(w, self.strict_affine_kernel::<0>(), Q4_K_PANEL_ROWS),
+            KPanelGroup::Q5(w) => project!(w, self.strict_affine_kernel::<32>(), Q5_PANEL_ROWS),
+            KPanelGroup::Q6(w) => project!(w, self.strict_q6_kernel(), Q6_PANEL_ROWS),
+        }
     }
 
     #[cfg(feature = "simd")]

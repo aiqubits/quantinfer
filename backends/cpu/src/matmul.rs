@@ -1820,6 +1820,48 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    pub(crate) fn strict_k_row_group<W: Sync, P: Sync>(
+        &self,
+        lhs: &Tensor,
+        weights: &[&W],
+        view: impl Fn(&W) -> (&Shape, &[P]) + Sync,
+        row: impl Fn(&[[f32; 256]], &[P], &mut [f32; 16]) + Sync,
+    ) -> Result<Option<Vec<Tensor>>> {
+        let (rows, k) = self.expect_matrix(lhs, "lhs")?;
+        if rows != 1 || self.effective_threads() != 2 || !matches!(weights.len(), 2 | 3) {
+            return Ok(None);
+        }
+        for w in weights {
+            let dims = view(w).0.dims();
+            if dims[0] != k || k.saturating_mul(dims[1]) < 32768 {
+                return Ok(None);
+            }
+        }
+        // Panel constructors require complete 256-input, 16-output tiles.
+        // Submit QKV or gate/up once. Within each matrix keep the output
+        // tiles stealable if the other worker finishes its matrix early.
+        let x = self.f32_values(lhs, "lhs")?.as_chunks::<256>().0;
+        let mut output = weights
+            .iter()
+            .map(|w| vec![0.; view(w).0.dims()[1]])
+            .collect::<Vec<_>>();
+        Self::pool_for(2)?.install(|| {
+            output.par_iter_mut().zip(weights).for_each(|(out, w)| {
+                out.as_chunks_mut::<16>()
+                    .0
+                    .par_iter_mut()
+                    .zip_eq(view(w).1.par_chunks_exact(x.len()))
+                    .for_each(|(dst, panels)| row(x, panels, dst));
+            });
+        });
+        let output = output
+            .into_iter()
+            .map(|y| Tensor::from_f32(vec![1, y.len()], y))
+            .collect::<quantinfer_core::Result<Vec<_>>>()?;
+        Ok(Some(output))
+    }
+
+    #[cfg(feature = "simd")]
     fn strict_k_panels<P: Sync>(
         &self,
         lhs: &Tensor,

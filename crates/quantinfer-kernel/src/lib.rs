@@ -170,6 +170,14 @@ pub struct CompactProjection<'a> {
     pub bits: &'a [u16],
 }
 
+/// Homogeneous, resident K panels for a single QKV or gate/up input.
+/// The three encodings retain their own lossless physical layouts.
+pub enum KPanelGroup<'a> {
+    Q4(&'a [&'a quantinfer_core::Q4KOutputPanels]),
+    Q5(&'a [&'a quantinfer_core::Q5KOutputPanels]),
+    Q6(&'a [&'a quantinfer_core::Q6KOutputPanels]),
+}
+
 /// The minimal operator contract required by the first native CPU runtime.
 pub trait KernelBackend {
     /// Custom backends default to no registered identity. This cannot satisfy
@@ -290,6 +298,16 @@ pub trait KernelBackend {
         &self,
         _lhs: &Tensor,
         _weights: &[CompactProjection<'_>],
+    ) -> Result<Option<Vec<Tensor>>> {
+        Ok(None)
+    }
+
+    /// Optional ordered single-row K products. Return outputs in weight
+    /// order or decline so the caller can run each projection separately.
+    fn try_k_panel_row_group(
+        &self,
+        _lhs: &Tensor,
+        _weights: KPanelGroup<'_>,
     ) -> Result<Option<Vec<Tensor>>> {
         Ok(None)
     }

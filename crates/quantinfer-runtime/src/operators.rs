@@ -37,12 +37,29 @@ impl Drop for OperatorTrace {
 
 #[inline]
 pub(crate) fn timed<T>(name: &'static str, run: impl FnOnce() -> T) -> T {
+    timed_if(name, run, |_| true)
+}
+
+/// A declined attempt must not show up alongside the individual fallback calls.
+#[inline]
+pub(crate) fn timed_group<T, E>(
+    name: &'static str,
+    run: impl FnOnce() -> Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    timed_if(name, run, |result| matches!(result, Ok(Some(_))))
+}
+
+#[inline]
+fn timed_if<T>(name: &'static str, run: impl FnOnce() -> T, record: impl FnOnce(&T) -> bool) -> T {
     if !ACTIVE.with_borrow(Option::is_some) {
         return run();
     }
     let start = Instant::now();
     let result = run();
     let elapsed = start.elapsed().as_nanos();
+    if !record(&result) {
+        return result;
+    }
     ACTIVE.with_borrow_mut(|slot| {
         if let Some(totals) = slot {
             let t = totals.entry(name).or_default();

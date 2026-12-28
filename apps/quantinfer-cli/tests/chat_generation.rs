@@ -914,6 +914,17 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
             assert!(cpu.get("paired_k_rows_prefill").is_none());
         }
         assert!(cpu.get("paired_k_rows_decode").is_none());
+        let dual = isa != "scalar" && cpu["effective_threads"] == 2;
+        if dual && chunk == "128" {
+            assert_eq!(cpu["prefill_k_panel_row_groups"], 2);
+        } else {
+            assert!(cpu.get("prefill_k_panel_row_groups").is_none());
+        }
+        if dual {
+            assert_eq!(cpu["decode_k_panel_row_groups"], 4);
+        } else {
+            assert!(cpu.get("decode_k_panel_row_groups").is_none());
+        }
         for (phase, count) in [("prefill", 129 * 7), ("decode", 2 * 7)] {
             let key = format!("q6_panel_rows_{phase}");
             if isa != "scalar" {
@@ -970,6 +981,8 @@ fn avx2_affine_profile_records_only_completed_column_tiles() {
                 serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
             let cpu = &profile["metrics"]["cpu_execution"];
             assert_eq!(cpu[key], rows * 7);
+            assert!(cpu.get("prefill_k_panel_row_groups").is_none());
+            assert_eq!(cpu["decode_k_panel_row_groups"], 4);
             let hit = if dtype == DType::Q4_K { q4 } else { q5 };
             assert_eq!(
                 cpu["avx2_affine_rows_prefill"].as_u64().unwrap_or_default(),

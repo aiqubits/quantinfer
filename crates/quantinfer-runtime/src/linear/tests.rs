@@ -813,6 +813,135 @@ fn check_strict_k_panels(cpu: CpuScalar) {
 }
 
 #[test]
+fn strict_k_decode_groups_preserve_order_lora_counters_and_fallbacks() {
+    use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
+    let k = 512;
+    let data = |len: usize, seed: usize| {
+        (0..len)
+            .map(|i| ((i * 43 + i / 17 + seed) % 383) as f32 * 0.025 - 4.25)
+            .collect::<Vec<_>>()
+    };
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let dual = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            ..Default::default()
+        });
+        for (dtype, supported, count) in [
+            (
+                DType::Q4_K,
+                dual.supports_q4_k_panels(),
+                CpuScalar::q4_k_panel_rows as fn() -> u64,
+            ),
+            (
+                DType::Q5_K,
+                dual.supports_q5_k_panels(),
+                CpuScalar::q5_panel_rows,
+            ),
+            (
+                DType::Q6_K,
+                dual.supports_q6_k_panels(),
+                CpuScalar::q6_panel_rows,
+            ),
+        ] {
+            if !supported {
+                continue;
+            }
+            let weight = |dtype, n, seed| {
+                let (reader, _) = fixture(dtype, &[k, n], &data(k * n, seed), true, true);
+                load_linear_for_backend(&reader, "weight", &dual, None).unwrap()
+            };
+            let q = LinearWeight::Lora {
+                base: Box::new(weight(dtype, 128, 7)),
+                projection: LoraProjection::new(
+                    Tensor::from_f32(vec![k, 3], data(k * 3, 13)).unwrap(),
+                    Tensor::from_f32(vec![3, 128], data(3 * 128, 17)).unwrap(),
+                    -0.125,
+                )
+                .unwrap(),
+            };
+            let key = weight(dtype, 64, 5);
+            let value = weight(dtype, 64, 11);
+            let small = weight(dtype, 16, 23);
+            let mixed = weight(
+                if dtype == DType::Q6_K {
+                    DType::Q5_K
+                } else {
+                    DType::Q6_K
+                },
+                64,
+                13,
+            );
+            for cpu in [dual.with_threads(1), dual] {
+                for rows in [1, 2] {
+                    let input = Tensor::from_f32(vec![rows, k], data(rows * k, 33)).unwrap();
+                    let active = rows == 1 && cpu.effective_threads() == 2;
+                    let check = |out: &Tensor, reference: &Tensor| {
+                        assert_eq!(out.shape(), reference.shape());
+                        assert!(out
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(reference.as_f32().unwrap())
+                            .all(|(x, y)| x.to_bits() == y.to_bits()));
+                    };
+                    let group = [&q, &key, &value];
+                    let expected = group.map(|w| w.matmul(&cpu, &input).unwrap());
+                    let before = CpuScalar::k_panel_row_groups();
+                    let mut trace = crate::operators::OperatorTrace::start().unwrap();
+                    let calls = count();
+                    let out =
+                        LinearWeight::project_group(&cpu, &input, group, "qkv", ["q", "k", "v"])
+                            .unwrap();
+                    let calls_by_name = trace.take();
+                    drop(trace);
+                    assert_eq!(calls_by_name.contains_key("qkv"), active);
+                    for name in ["q", "k", "v"] {
+                        assert_eq!(calls_by_name.contains_key(name), !active);
+                    }
+                    for (actual, reference) in out.iter().zip(&expected) {
+                        check(actual, reference);
+                    }
+                    assert_eq!(CpuScalar::k_panel_row_groups() - before, u64::from(active));
+                    assert_eq!(count() - calls, 3 * rows as u64);
+                    for (other, eligible) in [(&value, true), (&small, false), (&mixed, false)] {
+                        let weights = [&key, other];
+                        let expected = weights.map(|w| w.matmul(&cpu, &input).unwrap());
+                        let groups = CpuScalar::k_panel_row_groups();
+                        let out = LinearWeight::project_group(
+                            &cpu,
+                            &input,
+                            weights,
+                            "gate_up",
+                            ["gate", "up"],
+                        )
+                        .unwrap();
+                        for (actual, reference) in out.iter().zip(&expected) {
+                            check(actual, reference);
+                        }
+                        assert_eq!(
+                            CpuScalar::k_panel_row_groups() - groups,
+                            u64::from(active && eligible)
+                        );
+                    }
+                }
+            }
+            let invalid = Tensor::from_f32(vec![1, 256], data(256, 0)).unwrap();
+            let groups = CpuScalar::k_panel_row_groups();
+            assert!(LinearWeight::project_group(
+                &dual,
+                &invalid,
+                [&key, &value],
+                "gate_up",
+                ["gate", "up"]
+            )
+            .is_err());
+            assert_eq!(CpuScalar::k_panel_row_groups(), groups);
+        }
+    }
+}
+
+#[test]
 fn balanced_compact_decode_groups_preserve_lora_and_fallback() {
     use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
     let k = 64;

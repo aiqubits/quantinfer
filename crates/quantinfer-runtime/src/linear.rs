@@ -96,7 +96,7 @@ impl LinearWeight {
         group: &'static str,
         names: [&'static str; N],
     ) -> Result<[Tensor; N]> {
-        use crate::operators::timed;
+        use crate::operators::{timed, timed_group};
         let bases = weights.map(|w| match w {
             Self::Lora { base, .. } => base.as_ref(),
             _ => w,
@@ -129,7 +129,35 @@ impl LinearWeight {
                 },
                 _ => unreachable!(),
             });
-            timed(group, || backend.try_compact_row_group(input, &views))?
+            timed_group(group, || backend.try_compact_row_group(input, &views))?
+        } else if matches!(N, 2 | 3)
+            && matches!(input.shape().dims(), [1, _])
+            && matches!(
+                bases[0],
+                Self::PanelsQ4_K(_) | Self::PanelsQ5_K(_) | Self::PanelsQ6_K(_)
+            )
+        {
+            use quantinfer_kernel::KPanelGroup;
+            macro_rules! ordered {
+                ($variant:ident, $kind:ident) => {{
+                    let panels = bases.map(|w| match w {
+                        Self::$variant(p) => p,
+                        _ => unreachable!(),
+                    });
+                    timed_group(group, || {
+                        backend.try_k_panel_row_group(input, KPanelGroup::$kind(&panels))
+                    })?
+                }};
+            }
+            if bases.iter().all(|w| matches!(w, Self::PanelsQ4_K(_))) {
+                ordered!(PanelsQ4_K, Q4)
+            } else if bases.iter().all(|w| matches!(w, Self::PanelsQ5_K(_))) {
+                ordered!(PanelsQ5_K, Q5)
+            } else if bases.iter().all(|w| matches!(w, Self::PanelsQ6_K(_))) {
+                ordered!(PanelsQ6_K, Q6)
+            } else {
+                None
+            }
         } else if backend.supports_k_groups() && N > 1 {
             macro_rules! grouped {
                 ($variant:ident,$project:ident) => {{

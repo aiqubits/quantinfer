@@ -570,6 +570,17 @@ to separate multiplications and additions in depth order. Strict Q5_K
 on AVX2 reads two coordinates at a time from both bit planes and extracts
 each group's high bit with a fixed shift. Integer activations use separate
 kernels.
+
+On two CPU workers, strict K panels share a pool submission across QKV
+and another across gate/up for single input rows. Both workers may take
+16-column tiles within a matrix. This preserves input order and the
+per-projection counters. The Qwen3 comparison checks
+`decode_k_panel_row_groups` for 56 groups per generated token and
+`prefill_k_panel_row_groups` for 56 groups only when the last 128-token
+chunk contains one row. Both counts must be zero on one worker. A mixed
+group or a matrix below the parallel work threshold uses the individual
+projections.
+
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in

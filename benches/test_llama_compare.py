@@ -329,6 +329,9 @@ class VnniEvidenceTests(unittest.TestCase):
             for tokens, threads in [(26, 2), (256, 1), (129, 2), (141, 2), (141, 1)]:
                 cpu = dict(requested_isa='Avx2', effective_isa='Avx2', effective_threads=threads,
                            matmul_dispatch=[kernel])
+                if threads == 2:
+                    cpu['decode_k_panel_row_groups'] = 8 * 56
+                    cpu['prefill_k_panel_row_groups'] = int(tokens == 129) * 56
                 cpu[panel + '_prefill'] = tokens * 196
                 cpu[panel + '_decode'] = 8 * 196
                 if dtype != 'q6_k':
@@ -349,6 +352,7 @@ class VnniEvidenceTests(unittest.TestCase):
                                           (2, 31, 31, 15), (2, 32, 32, 0), (2, 33, 33, 17)]:
                 rows = 128 + (q4 if dtype == 'q4_k' else q5)
                 cpu = dict(effective_isa='Avx2', effective_threads=workers, avx2_affine_rows_prefill=rows * 196)
+                cpu['decode_k_panel_row_groups'] = 8 * 56 if workers == 2 else 0
                 cpu[key + '_prefill'] = (128 + tail) * 196
                 cpu[key + '_decode'] = 8 * 196
                 verify_dispatch(cpu, dtype, 'strict', 128 + tail, 8)
@@ -368,6 +372,7 @@ class VnniEvidenceTests(unittest.TestCase):
                 kernel.update(layout='output_panels_16', kernel='q6_k_panel_tokens_16')
             cpu = dict(effective_isa='Avx512', effective_threads=2, matmul_dispatch=[kernel])
             cpu['paired_k_rows_prefill'] = 128 * 196
+            cpu.update(prefill_k_panel_row_groups=56, decode_k_panel_row_groups=8 * 56)
             cpu[key + '_prefill'] = 129 * 196
             cpu[key + '_decode'] = 8 * 196
             verify_dispatch(cpu, dtype, 'strict', 129, 8, require_avx512=True)
@@ -378,12 +383,27 @@ class VnniEvidenceTests(unittest.TestCase):
                 with self.subTest(dtype=dtype, change=change), self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, dtype, 'strict', 129, 8, require_avx512=True)
 
+    def test_strict_k_group_counts_include_single_row_prompt_tails_only(self):
+        from llama_compare import verify_dispatch
+        for threads, tail in [(1, 1), (2, 1), (2, 2), (2, 0)]:
+            cpu = dict(effective_isa='Avx512', effective_threads=threads,
+                       paired_k_rows_prefill=128 * 196, q6_panel_rows_prefill=(128 + tail) * 196,
+                       q6_panel_rows_decode=8 * 196, decode_k_panel_row_groups=8 * 56 if threads == 2 else 0,
+                       prefill_k_panel_row_groups=56 if threads == 2 and tail == 1 else 0)
+            verify_dispatch(cpu, 'q6_k', 'strict', 128 + tail, 8)
+            for key in ('prefill_k_panel_row_groups', 'decode_k_panel_row_groups'):
+                for wrong in [0, cpu[key] + 1]:
+                    if wrong != cpu[key]:
+                        with self.assertRaisesRegex(ValueError, 'strict K row groups'):
+                            verify_dispatch({**cpu, key: wrong}, 'q6_k', 'strict', 128 + tail, 8)
+
     def test_strict_paired_k_accounts_for_each_partial_worker(self):
         from llama_compare import verify_dispatch
         for workers, tail, active in [(1, 7, 0), (1, 8, 8), (2, 8, 0), (2, 14, 0),
                                       (2, 15, 8), (2, 16, 16), (2, 26, 26), (2, 0, 0)]:
             cpu = dict(effective_isa='Avx512', effective_threads=workers,
                        paired_k_rows_prefill=(128 + active) * 196,
+                       decode_k_panel_row_groups=8 * 56 if workers == 2 else 0,
                        q6_panel_rows_prefill=(128 + tail) * 196, q6_panel_rows_decode=8 * 196)
             verify_dispatch(cpu, 'q6_k', 'strict', 128 + tail, 8)
             for change in (dict(paired_k_rows_prefill=0), dict(effective_threads=3),
