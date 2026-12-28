@@ -159,7 +159,9 @@ fn pack<const N: usize>(
                 }
             } else if N == 0 {
                 for (g, &v) in a.sums.iter().enumerate() {
-                    block.sums[g][r] = v as i32;
+                    // Seed the unsigned Q6 dot with its signed correction.
+                    // Uniform Q4/Q5 undo the common factor after summing minima.
+                    block.sums[g][r] = -32 * i32::from(v);
                 }
             } else {
                 for (g, &[lo, hi]) in a.sums.as_chunks::<2>().0.iter().enumerate() {
@@ -277,6 +279,11 @@ fn affine<const LOCAL: bool, const SPLIT: bool>(
         }
     }
     std::array::from_fn(|r| {
+        if !LOCAL {
+            // All terms carry the same -32. The unscaled magnitude is
+            // bounded by 256 * 127 * 63. Restore it before converting to F32.
+            mins[r] = _mm512_srai_epi32::<5>(_mm512_sub_epi32(_mm512_setzero_si512(), mins[r]));
+        }
         // SAFETY: the scales field is one aligned vector.
         let row = unsafe { _mm512_load_ps(x[r].scales.as_ptr()) };
         _mm512_mul_ps(
@@ -344,32 +351,29 @@ fn q6<const LOCAL: bool, const SPLIT: bool>(
         for i in 0..8 {
             // Decode 32 adjacent codes once, feeding two 16-input scales.
             let codes = _mm512_castsi256_si512(super::x86::q6_codes(b, i));
-            for half in 0..2 {
-                let g = 2 * i + half;
-                let mut dot = [_mm512_setzero_si512(); 2];
-                for j in 0..4 {
-                    // Only the low eight dwords of the cast are read.
+            // Interleave both halves so four independent VNNI chains
+            // consume all eight low dwords of the decoded vector.
+            // SAFETY: each aligned vector holds sixteen signed corrections.
+            let mut dots16 = [0, 1].map(|h| {
+                a.map(|p| unsafe { _mm512_load_si512(p.sums[2 * i + h].as_ptr().cast()) })
+            });
+            for j in 0..4 {
+                for (half, dot) in dots16.iter_mut().enumerate() {
                     let w =
                         _mm512_permutexvar_epi32(_mm512_set1_epi32((4 * half + j) as i32), codes);
                     for r in 0..2 {
                         // SAFETY: this aligned row contains sixteen four-byte words.
-                        let input =
-                            unsafe { _mm512_load_si512(a[r].bytes[4 * g + j].as_ptr().cast()) };
+                        let input = unsafe {
+                            _mm512_load_si512(a[r].bytes[8 * i + 4 * half + j].as_ptr().cast())
+                        };
                         dot[r] = _mm512_dpbusd_epi32(dot[r], w, input);
                     }
                 }
+            }
+            for (half, dot) in dots16.into_iter().enumerate() {
+                let scale = _mm512_set1_epi32(i32::from(b.scales[2 * i + half]));
                 for r in 0..2 {
-                    // SAFETY: each aligned row holds sixteen complete group sums.
-                    let bias = unsafe {
-                        _mm512_slli_epi32::<5>(_mm512_load_si512(a[r].sums[g].as_ptr().cast()))
-                    };
-                    dots[r] = _mm512_add_epi32(
-                        dots[r],
-                        _mm512_mullo_epi32(
-                            _mm512_sub_epi32(dot[r], bias),
-                            _mm512_set1_epi32(b.scales[g] as i32),
-                        ),
-                    );
+                    dots[r] = _mm512_add_epi32(dots[r], _mm512_mullo_epi32(dot[r], scale));
                 }
             }
         }

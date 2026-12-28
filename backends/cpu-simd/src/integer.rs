@@ -984,6 +984,41 @@ mod activation_tests {
     }
 
     #[test]
+    fn uniform_vnni_panels_keep_the_q4_and_q5_minimum_correction() {
+        let Some(dot) = IntegerDot::for_isa(SimdIsa::Avx512) else {
+            return;
+        };
+        if dot.k_isa() != SimdIsa::Avx512 {
+            return;
+        }
+        let rows: Vec<_> = (0..32)
+            .map(|i| {
+                let code = [-127, -1, 0, 1, 127][i % 5];
+                ActivationQ8K::<0>::pack([code; 256], 1.)
+            })
+            .collect();
+        let panel = KRows32::pack(dot, &rows).unwrap();
+        // All minima are 63. A zero code isolates the offset term,
+        // including the largest possible signed correction.
+        let q4 = Q4KBlock {
+            scale: 1.,
+            min_scale: 1.,
+            scales: [255; 12],
+            values: [0; 128],
+        };
+        let q5 = Q5KBlock {
+            scale: 1.,
+            min_scale: 1.,
+            scales: [255; 12],
+            values: [0; 128],
+            high_bits: [0; 32],
+        };
+        let expected = std::array::from_fn(|i| -63. * 256. * f32::from(rows[i].bytes[0]));
+        assert_eq!(panel.q4(&[q4]), expected);
+        assert_eq!(panel.q5(&[q5]), expected);
+    }
+
+    #[test]
     fn avx2_uniform_panel_rejects_vnni_only_products() {
         let Some(dot) = IntegerDot::avx2() else {
             return;
