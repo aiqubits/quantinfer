@@ -59,17 +59,17 @@ struct q4_panel {
 _Static_assert(sizeof(struct activation_q8) == 40, "ActivationQ8 layout");
 _Static_assert(sizeof(struct q4_panel) == 320, "Q4Panel layout");
 
-__attribute__((target("amx-tile,amx-int8,avx512f")))
+__attribute__((target("amx-tile,amx-int8,avx512f,avx512bw")))
 void qi_amx_output(const struct activation_q8 *restrict a,
                    const struct q4_panel *restrict b, float *restrict out,
                    size_t blocks, size_t columns) {
     enum { window = 32 };
     _Alignas(64) int8_t left[window][16][32];
-    _Alignas(64) int32_t correction[window][16];
     _Alignas(64) float scale[window][16];
-    _Alignas(64) uint8_t right[8][64];
+    _Alignas(64) int8_t right[8][64];
     _Alignas(64) int32_t dots[16][16];
     const __m512i mask = _mm512_set1_epi32(0x0f0f0f0f);
+    const __m512i zero_point = _mm512_set1_epi8(8);
     _tile_loadconfig(&config);
     for (size_t start = 0; start < blocks; start += window) {
         const size_t len = blocks - start < window ? blocks - start : window;
@@ -77,7 +77,6 @@ void qi_amx_output(const struct activation_q8 *restrict a,
             for (size_t k = 0; k < len; ++k) {
                 const struct activation_q8 *x = &a[r * blocks + start + k];
                 __builtin_memcpy(left[k][r], x->bytes, 32);
-                correction[k][r] = x->correction;
                 scale[k][r] = x->scale;
             }
         }
@@ -96,20 +95,23 @@ void qi_amx_output(const struct activation_q8 *restrict a,
                 #pragma GCC unroll 4
                 for (int g = 0; g < 4; ++g) {
                     const __m512i src = _mm512_loadu_si512(w->groups[g]);
-                    _mm512_store_si512(right[g], _mm512_and_si512(src, mask));
-                    _mm512_store_si512(right[4 + g], _mm512_and_si512(_mm512_srli_epi32(src, 4), mask));
+                    // Recenter once per packed vector instead of subtracting
+                    // a row correction from every dot product after the tile.
+                    const __m512i lo = _mm512_and_si512(src, mask);
+                    const __m512i hi = _mm512_and_si512(_mm512_srli_epi32(src, 4), mask);
+                    _mm512_store_si512(right[g], _mm512_sub_epi8(lo, zero_point));
+                    _mm512_store_si512(right[4 + g], _mm512_sub_epi8(hi, zero_point));
                 }
                 __asm__ volatile ("" :: "m"(right));
                 _tile_loadd(2, right, 64);
-                _tile_dpbsud(0, 1, 2);
+                _tile_dpbssd(0, 1, 2);
                 _tile_stored(0, dots, 64);
                 const __m512 ws = _mm512_loadu_ps(w->scales);
                 // Block scales differ, so FP32 reduction must remain in K
                 // order with two multiplies and an unfused add, as in VNNI.
                 #pragma GCC unroll 16
                 for (int r = 0; r < 16; ++r) {
-                    const __m512i value = _mm512_sub_epi32(
-                        _mm512_load_si512(dots[r]), _mm512_set1_epi32(correction[k][r]));
+                    const __m512i value = _mm512_load_si512(dots[r]);
                     const __m512 s = _mm512_mul_ps(ws, _mm512_set1_ps(scale[k][r]));
                     sum[r] = _mm512_add_ps(sum[r], _mm512_mul_ps(_mm512_cvtepi32_ps(value), s));
                 }

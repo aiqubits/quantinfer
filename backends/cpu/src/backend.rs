@@ -567,6 +567,16 @@ impl KernelBackend for CpuScalar {
         {
             return Err(invalid());
         }
+        if rows == 1 && inner >= 64 && inner.is_multiple_of(4) && n >= 512 {
+            if let Some(kernel) = self
+                .float_isa()
+                .and_then(|isa| quantinfer_backend_cpu_simd::RowGemv::compact(isa, dtype))
+            {
+                let output = self.stream_row(self.f32_values(lhs, "lhs")?, bits, n, kernel)?;
+                COMPACT_PROJECTIONS.set(COMPACT_PROJECTIONS.get().wrapping_add(1));
+                return Ok(Tensor::from_f32(vec![1, n], output)?);
+            }
+        }
         use super::config::FloatPrefill;
         let native = self.float_prefill == FloatPrefill::Bf16
             && rows >= 8

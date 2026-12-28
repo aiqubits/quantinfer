@@ -24,7 +24,7 @@ class ComparisonTests(unittest.TestCase):
         for mode, dtype in COMPACT_MODES.items():
             for isa in ('Avx512', 'Avx2'):
                 cpu = dict(effective_isa=isa, compact_projection_bytes=880803840,
-                           prefill_float_tile_calls=392, decode_float_tile_calls=1568,
+                           prefill_float_tile_calls=392, decode_row_gemv_calls=1568,
                            matmul_dispatch=[dict(dtype=dtype.upper(), layout='row_major', isa=isa,
                                                  kernel='float16_tile_f32_accumulate')])
                 key = 'prefill_bf16_dot_calls' if mode == 'bf16_dot' else 'prefill_fused_float_calls'
@@ -34,8 +34,13 @@ class ComparisonTests(unittest.TestCase):
                         verify_dispatch(cpu, dtype, mode, 132, 8)
                     continue
                 verify_dispatch(cpu, dtype, mode, 132, 8)
+                tail = dict(cpu, prefill_float_tile_calls=196, prefill_row_gemv_calls=196)
+                verify_dispatch(tail, dtype, mode, 129, 8)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(cpu, dtype, mode, 129, 8)
                 for change in ({key: 392}, {key: 0}, {'matmul_dispatch': []},
-                               {'decode_float_tile_calls': 0}, {'prefill_float_tile_calls': 391},
+                               {'decode_float_tile_calls': 1}, {'decode_row_gemv_calls': 1567},
+                               {'prefill_float_tile_calls': 391},
                                {'compact_projection_bytes': 880803838}, {'decode_bf16_dot_calls': 1},
                                {'decode_fused_float_calls': 1}, {'prefill_row_gemv_calls': 1}):
                     with self.assertRaises(ValueError):

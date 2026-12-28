@@ -160,27 +160,27 @@ impl FloatTile<u16> {
 }
 
 #[cfg(target_arch = "x86_64")]
-mod x86 {
+pub(crate) mod x86 {
     use std::arch::x86_64::*;
 
     // SAFETY for weight loaders: called only by the shape-checked
     // tile loops. Pointers address a complete vector in one weight row.
     #[target_feature(enable = "avx2")]
-    unsafe fn bf256(p: *const u16) -> __m256 {
+    pub(crate) unsafe fn bf256(p: *const u16) -> __m256 {
         let h = unsafe { _mm_loadu_si128(p.cast()) };
         _mm256_castsi256_ps(_mm256_slli_epi32::<16>(_mm256_cvtepu16_epi32(h)))
     }
     #[target_feature(enable = "avx2,f16c")]
-    unsafe fn half256(p: *const u16) -> __m256 {
+    pub(crate) unsafe fn half256(p: *const u16) -> __m256 {
         _mm256_cvtph_ps(unsafe { _mm_loadu_si128(p.cast()) })
     }
     #[target_feature(enable = "avx512f")]
-    unsafe fn bf512(p: *const u16) -> __m512 {
+    pub(crate) unsafe fn bf512(p: *const u16) -> __m512 {
         let h = unsafe { _mm256_loadu_si256(p.cast()) };
         _mm512_castsi512_ps(_mm512_slli_epi32::<16>(_mm512_cvtepu16_epi32(h)))
     }
     #[target_feature(enable = "avx512f")]
-    unsafe fn half512(p: *const u16) -> __m512 {
+    pub(crate) unsafe fn half512(p: *const u16) -> __m512 {
         _mm512_cvtph_ps(unsafe { _mm256_loadu_si256(p.cast()) })
     }
 

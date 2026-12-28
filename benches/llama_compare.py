@@ -161,9 +161,13 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         expected_fused = eligible if fused else 0
         if cpu.get(f'{phase}_bf16_dot_calls', 0) != (eligible if mode == 'bf16_dot' else 0):
             raise ValueError(f'unexpected native BF16 projection coverage in {phase}')
-        if compact and (cpu.get(f'{phase}_float_tile_calls') != expected_calls
-                        or cpu.get(f'{phase}_row_gemv_calls', 0) != 0):
-            raise ValueError(f'incomplete compact projections in {phase}')
+        if compact:
+            # The final one-row prompt chunk takes the same ordered matrix-vector
+            # path as decode. Two to seven rows still use strict floating tiles.
+            streamed = expected_calls if phase == 'decode' else int(prompt_length % 128 == 1) * 196
+            if (cpu.get(f'{phase}_float_tile_calls', 0) != expected_calls - streamed
+                    or cpu.get(f'{phase}_row_gemv_calls', 0) != streamed):
+                raise ValueError(f'incomplete compact projections in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':

@@ -2524,6 +2524,11 @@ fn floating_tiles_preserve_k_order_row_tails_and_partial_cache_blocks() {
         });
         for (m, k, n) in [
             (1, 1, 32),
+            (1, 64, 512),
+            (1, 65, 512),
+            (1, 68, 544),
+            (1, 128, 1056),
+            (1, 64, 8224),
             (2, 31, 64),
             (3, 63, 32),
             (4, 64, 32),
@@ -2589,7 +2594,14 @@ fn floating_tiles_preserve_k_order_row_tails_and_partial_cache_blocks() {
                 )
                 .unwrap();
                 let expected = CpuScalar::new().matmul(&x, &decoded).unwrap();
+                let before = CpuScalar::row_gemv_calls();
+                let calls = CpuScalar::compact_projection_calls();
                 let actual = cpu.matmul_compact_float(&x, ty, &[k, n], &bits).unwrap();
+                assert_eq!(CpuScalar::compact_projection_calls().wrapping_sub(calls), 1);
+                assert_eq!(
+                    CpuScalar::row_gemv_calls().wrapping_sub(before),
+                    u64::from(m == 1 && k >= 64 && k.is_multiple_of(4) && n >= 512)
+                );
                 for (a, b) in actual
                     .as_f32()
                     .unwrap()
@@ -3791,6 +3803,99 @@ fn native_bf16_prefill_probe() {
                 t.sort_unstable();
             }
             eprintln!("BF16 threads={threads} m={m} k={k} n={n} fma_ns={} native_ns={} relative_l2={relative:.6}",times[0][3],times[1][3]);
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "release comparison of compact tiled and streaming single-token projections"]
+fn compact_row_stream_probe() {
+    use quantinfer_core::DType;
+    use std::{hint::black_box, time::Instant};
+    // Rotate two independent sets of weights so neither side receives
+    // a just-read matrix from its paired invocation. Each matched pair
+    // still contains identical bits at the same coordinates.
+    let copies = if std::env::var_os("QUANTINFER_GEMV_HOT").is_some() {
+        1
+    } else {
+        32
+    };
+    let bank: Vec<_> = (0..copies * 3072 * 1024)
+        .map(|i| (0x3200 + i * 7 % 1024) as u16)
+        .collect();
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa {
+            continue;
+        }
+        for threads in [1, 2] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            });
+            for ty in [DType::F16, DType::BF16] {
+                let Some(tile) =
+                    quantinfer_backend_cpu_simd::FloatTile::compact(cpu.float_isa().unwrap(), ty)
+                else {
+                    continue;
+                };
+                for (k, n) in [
+                    (1024, 1024),
+                    (1024, 2048),
+                    (1024, 3072),
+                    (2048, 1024),
+                    (3072, 1024),
+                ] {
+                    let x = Tensor::from_f32(
+                        vec![1, k],
+                        (0..k).map(|i| (i % 103) as f32 / 53. - 1.).collect(),
+                    )
+                    .unwrap();
+                    let mut ratios = vec![];
+                    let mut times = [vec![], vec![]];
+                    for trial in 0..22 {
+                        let mut outputs = [None, None];
+                        let mut elapsed = [0.; 2];
+                        for i in [trial % 2, 1 - trial % 2] {
+                            let pos = (trial * 2 + i) % copies * k * n;
+                            let w = black_box(&bank[pos..pos + k * n]);
+                            let t = Instant::now();
+                            let y = if i == 0 {
+                                let y = cpu
+                                    .float_rows(x.as_f32().unwrap(), w, 1, k, n, tile)
+                                    .unwrap();
+                                Tensor::from_f32(vec![1, n], y).unwrap()
+                            } else {
+                                cpu.matmul_compact_float(&x, ty, &[k, n], w).unwrap()
+                            };
+                            elapsed[i] = t.elapsed().as_secs_f64() * 1e6;
+                            outputs[i] = Some(y);
+                        }
+                        let [a, b] = outputs.map(Option::unwrap);
+                        assert!(a
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(b.as_f32().unwrap())
+                            .all(|(u, v)| u.to_bits() == v.to_bits()));
+                        if trial > 0 {
+                            ratios.push(elapsed[1] / elapsed[0]);
+                            for i in 0..2 {
+                                times[i].push(elapsed[i]);
+                            }
+                        }
+                    }
+                    ratios.sort_by(f64::total_cmp);
+                    for x in &mut times {
+                        x.sort_by(f64::total_cmp);
+                    }
+                    eprintln!(
+                        "STREAM {isa:?} {threads} {ty:?} {k} {n} {:.1} {:.1} {:.4}",
+                        times[0][10], times[1][10], ratios[10]
+                    );
+                }
+            }
         }
     }
 }

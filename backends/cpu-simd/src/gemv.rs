@@ -1,11 +1,11 @@
-//! Ordered matrix-vector products for row-major F32, native packed weights and shared embeddings.
+//! Ordered matrix-vector products for row-major floating weights, native packed weights and shared embeddings.
 use super::SimdIsa;
 use quantinfer_core::PackedQ4_0Block;
 
-type RowRun = unsafe fn(&[f32], &[f32], &mut [f32], usize, usize);
+type RowRun<T> = unsafe fn(&[f32], &[T], &mut [f32], usize, usize);
 
 #[derive(Clone, Copy)]
-pub struct RowGemv(RowRun);
+pub struct RowGemv<T = f32>(RowRun<T>);
 
 impl RowGemv {
     pub fn for_isa(isa: SimdIsa) -> Option<Self> {
@@ -19,12 +19,48 @@ impl RowGemv {
             _ => None,
         }
     }
+}
 
+impl RowGemv<u16> {
+    pub fn compact(isa: SimdIsa, dtype: quantinfer_core::DType) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        {
+            use quantinfer_core::DType;
+            match (isa, dtype) {
+                (SimdIsa::Avx512, DType::F16) if std::arch::is_x86_feature_detected!("avx512f") => {
+                    Some(Self(x86::half_row512))
+                }
+                (SimdIsa::Avx512, DType::BF16)
+                    if std::arch::is_x86_feature_detected!("avx512f") =>
+                {
+                    Some(Self(x86::bf_row512))
+                }
+                (SimdIsa::Avx2, DType::F16)
+                    if std::arch::is_x86_feature_detected!("avx2")
+                        && std::arch::is_x86_feature_detected!("f16c") =>
+                {
+                    Some(Self(x86::half_row256))
+                }
+                (SimdIsa::Avx2, DType::BF16) if std::arch::is_x86_feature_detected!("avx2") => {
+                    Some(Self(x86::bf_row256))
+                }
+                _ => None,
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            let _ = (isa, dtype);
+            None
+        }
+    }
+}
+
+impl<T> RowGemv<T> {
     /// Add a row-vector product to consecutive output columns, in K order.
     pub fn accumulate(
         self,
         input: &[f32],
-        weights: &[f32],
+        weights: &[T],
         out: &mut [f32],
         stride: usize,
         start: usize,
@@ -98,12 +134,13 @@ pub fn shared_f32_gemv(input: &[f32], rows: &[f32], out: &mut [f32]) -> bool {
 mod x86 {
     use super::PackedQ4_0Block;
     use crate::decode::x86::transpose;
+    use crate::float_tiles::x86::{bf256, bf512, half256, half512};
     use std::arch::x86_64::*;
 
     macro_rules! row {
-        ($name:ident,$isa:literal,$lanes:literal,$load:ident,$splat:ident,$add:ident,$mul:ident,$store:ident) => {
+        ($name:ident,$isa:literal,$t:ty,$read:ident,$lanes:literal,$load:ident,$splat:ident,$add:ident,$mul:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
-            pub(super) fn $name(x: &[f32], w: &[f32], y: &mut [f32], stride: usize, start: usize) {
+            pub(super) fn $name(x: &[f32], w: &[$t], y: &mut [f32], stride: usize, start: usize) {
                 // Stream four complete weight rows together. Each output is
                 // updated in the original K order, with no fused operations.
                 for (i, factors) in x.as_chunks::<4>().0.iter().enumerate() {
@@ -115,10 +152,10 @@ mod x86 {
                         unsafe {
                             let p = w.as_ptr().add(base + j * $lanes);
                             let t = $load(out.as_ptr());
-                            let t = $add(t, $mul(a, $load(p)));
-                            let t = $add(t, $mul(b, $load(p.add(stride))));
-                            let t = $add(t, $mul(c, $load(p.add(2 * stride))));
-                            let t = $add(t, $mul(d, $load(p.add(3 * stride))));
+                            let t = $add(t, $mul(a, $read(p)));
+                            let t = $add(t, $mul(b, $read(p.add(stride))));
+                            let t = $add(t, $mul(c, $read(p.add(2 * stride))));
+                            let t = $add(t, $mul(d, $read(p.add(3 * stride))));
                             $store(out.as_mut_ptr(), t);
                         }
                     }
@@ -129,6 +166,32 @@ mod x86 {
     row!(
         row256,
         "avx2",
+        f32,
+        _mm256_loadu_ps,
+        8,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_add_ps,
+        _mm256_mul_ps,
+        _mm256_storeu_ps
+    );
+    row!(
+        half_row256,
+        "avx2,f16c",
+        u16,
+        half256,
+        8,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_add_ps,
+        _mm256_mul_ps,
+        _mm256_storeu_ps
+    );
+    row!(
+        bf_row256,
+        "avx2",
+        u16,
+        bf256,
         8,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -139,6 +202,32 @@ mod x86 {
     row!(
         row512,
         "avx512f",
+        f32,
+        _mm512_loadu_ps,
+        16,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_add_ps,
+        _mm512_mul_ps,
+        _mm512_storeu_ps
+    );
+    row!(
+        half_row512,
+        "avx512f",
+        u16,
+        half512,
+        16,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_add_ps,
+        _mm512_mul_ps,
+        _mm512_storeu_ps
+    );
+    row!(
+        bf_row512,
+        "avx512f",
+        u16,
+        bf512,
         16,
         _mm512_loadu_ps,
         _mm512_set1_ps,

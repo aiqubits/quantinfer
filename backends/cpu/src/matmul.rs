@@ -64,7 +64,7 @@ pub(crate) struct PanelInput<'a> {
 }
 
 impl CpuScalar {
-    /// Single-row F32 products using a four-row weight stream.
+    /// Single-row F32 and compact products using a four-row weight stream.
     pub fn row_gemv_calls() -> u64 {
         ROW_GEMV.get()
     }
@@ -1179,6 +1179,43 @@ impl CpuScalar {
         Ok(y)
     }
 
+    #[cfg(feature = "simd")]
+    pub(crate) fn stream_row<T: Sync + Copy>(
+        &self,
+        input: &[f32],
+        weights: &[T],
+        columns: usize,
+        kernel: quantinfer_backend_cpu_simd::RowGemv<T>,
+    ) -> Result<Vec<f32>> {
+        // Keep each output slice within 16 KiB. On Qwen3 this
+        // streams the whole row in one job per physical worker.
+        let threads = self.effective_threads();
+        let width = columns.div_ceil(threads).min(4096).next_multiple_of(32);
+        let mut y = vec![0.; columns];
+        let compute = |(i, out): (usize, &mut [f32])| {
+            if threads > 1 && size_of::<T>() == 2 {
+                // Vec may straddle a shared cache line at a job boundary. Keep
+                // the repeated compact updates private until the final copy.
+                #[repr(align(64))]
+                struct Scratch([f32; 4096]);
+                let mut scratch = Scratch([0.; 4096]);
+                let dst = &mut scratch.0[..out.len()];
+                kernel.accumulate(input, weights, dst, columns, i * width);
+                out.copy_from_slice(dst);
+            } else {
+                kernel.accumulate(input, weights, out, columns, i * width);
+            }
+        };
+        if threads > 1 {
+            Self::pool_for(threads)?
+                .install(|| y.par_chunks_mut(width).enumerate().for_each(compute));
+        } else {
+            y.chunks_mut(width).enumerate().for_each(compute);
+        }
+        ROW_GEMV.set(ROW_GEMV.get().wrapping_add(1));
+        Ok(y)
+    }
+
     pub(crate) fn matmul_rows(
         &self,
         lhs_values: &[f32],
@@ -1198,22 +1235,7 @@ impl CpuScalar {
                 .float_isa()
                 .and_then(quantinfer_backend_cpu_simd::RowGemv::for_isa)
             {
-                // Keep each output slice within 16 KiB. On Qwen3 this
-                // streams the whole row in one job per physical worker.
-                let threads = self.effective_threads();
-                let width = columns.div_ceil(threads).min(4096).next_multiple_of(32);
-                let mut y = vec![0.; columns];
-                let compute = |(i, out): (usize, &mut [f32])| {
-                    kernel.accumulate(lhs_values, rhs_values, out, columns, i * width);
-                };
-                if threads > 1 {
-                    Self::pool_for(threads)?
-                        .install(|| y.par_chunks_mut(width).enumerate().for_each(compute));
-                } else {
-                    y.chunks_mut(width).enumerate().for_each(compute);
-                }
-                ROW_GEMV.set(ROW_GEMV.get().wrapping_add(1));
-                return Ok(y);
+                return self.stream_row(lhs_values, rhs_values, columns, kernel);
             }
         }
         #[cfg(feature = "simd")]

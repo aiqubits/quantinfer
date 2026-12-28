@@ -63,8 +63,10 @@ pub fn amx_output_panel(a: &[ActivationQ8], b: &[Q4Panel], out: &mut [f32]) -> b
     {
         return false;
     }
-    if std::arch::is_x86_feature_detected!("avx512f") {
-        // SAFETY: AMX, tile permission and AVX-512F were checked on this
+    if std::arch::is_x86_feature_detected!("avx512f")
+        && std::arch::is_x86_feature_detected!("avx512bw")
+    {
+        // SAFETY: AMX, tile permission and AVX-512F/BW were checked on this
         // worker. The nonaliasing slices above contain exactly 16*blocks
         // inputs, columns/16*blocks panels and 16*columns outputs.
         unsafe {
@@ -197,12 +199,11 @@ mod tests {
         for blocks in [1, 3, 4, 5, 10, 31, 32, 33, 64, 97] {
             let a: Vec<_> = (0..M * blocks)
                 .map(|r| {
-                    ActivationQ8::quantize(&std::array::from_fn(|i| {
-                        if r % 9 == 0 {
-                            0.
-                        } else {
-                            ((r * 37 + i * 7) % 71) as f32 / 13. - 3.
-                        }
+                    ActivationQ8::quantize(&std::array::from_fn(|i| match r % 9 {
+                        0 => 0.,
+                        1 => 127.,
+                        2 => -127.,
+                        _ => ((r * 37 + i * 7) % 71) as f32 / 13. - 3.,
                     }))
                     .unwrap()
                 })
@@ -212,7 +213,12 @@ mod tests {
                 (0..N * 3 * blocks)
                     .map(|r| PackedQ4_0Block {
                         scale: ((r % 83) as f32 - 43.) / 257.,
-                        values: std::array::from_fn(|i| (r * 47 + i * 101) as u8),
+                        values: match (r / blocks) % 8 {
+                            0 => [0; 16],
+                            1 => [0xff; 16],
+                            2 => [0x0f; 16],
+                            _ => std::array::from_fn(|i| (r * 47 + i * 101) as u8),
+                        },
                     })
                     .collect(),
             )
