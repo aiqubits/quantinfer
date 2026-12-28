@@ -616,9 +616,15 @@ jobs:
         run: |
           upstream="$RUNNER_TEMP/gptq-reference-upstream"
           mkdir -p "$upstream"
+          revision=2d65066eeb06a5c9ff5184d8cebdf33662c67faf
           for source in gptq.py quant.py; do
-            curl --fail --location --retry 3 --output "$upstream/$source" \
-              "https://raw.githubusercontent.com/IST-DASLab/gptq/2d65066eeb06a5c9ff5184d8cebdf33662c67faf/$source"
+            if ! curl --fail --location --retry 3 --output "$upstream/$source" \
+                "https://raw.githubusercontent.com/IST-DASLab/gptq/$revision/$source"; then
+              # The reference loader verifies both source hashes before import.
+              curl --fail --location --retry 3 --header 'Accept: application/vnd.github.raw+json' \
+                --output "$upstream/$source" \
+                "https://api.github.com/repos/IST-DASLab/gptq/contents/$source?ref=$revision"
+            fi
           done
           python tests/conformance/gptq_reference.py --upstream "$upstream" \
             --check tests/golden/gptq-static-profile.json --output qwen3-gptq-reference.json
