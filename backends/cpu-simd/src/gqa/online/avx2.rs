@@ -84,9 +84,17 @@ impl Tile {
     #[target_feature(enable = "avx2,fma")]
     fn advance(&mut self, keys: &[[f32; DIM]], values: &[[f32; DIM]], k: usize, end: usize) {
         let mut buf = [_mm256_setzero_ps(); BLOCK];
-        let scores = &mut buf[..(end - k).min(BLOCK)];
-        let (quads, tail) = scores.as_chunks_mut::<4>();
-        let (heads, rest) = keys[..(end - k).min(BLOCK)].as_chunks::<4>();
+        let count = (end - k).min(BLOCK);
+        let scores = &mut buf[..count];
+        // Eight independent FMA chains reuse one query column. The smaller
+        // groups finish the causal tail without reading the next key.
+        let (octets, tail) = scores.as_chunks_mut::<8>();
+        let (heads, rest) = keys[..count].as_chunks::<8>();
+        for (dst, src) in octets.iter_mut().zip(heads) {
+            dots(&self.q, src, dst);
+        }
+        let (quads, tail) = tail.as_chunks_mut::<4>();
+        let (heads, rest) = rest.as_chunks::<4>();
         for (dst, src) in quads.iter_mut().zip(heads) {
             dots(&self.q, src, dst);
         }
@@ -225,6 +233,39 @@ mod tests {
                 (seed as i32 as f32) / 1073741824.
             })
             .collect()
+    }
+
+    #[test]
+    fn avx2_online_keeps_key_dot_order_for_full_and_tail_groups() {
+        if !available() {
+            return;
+        }
+        #[target_feature(enable = "avx2,fma")]
+        fn check<const N: usize>() {
+            let queries = values(DIM * LANES, 67);
+            let keys = values(N * DIM, 89);
+            let keys: &[[f32; DIM]; N] = keys.as_chunks::<DIM>().0.try_into().unwrap();
+            let mut q = [_mm256_setzero_ps(); DIM];
+            for (column, data) in q.iter_mut().zip(queries.as_chunks::<LANES>().0) {
+                *column = load(data);
+            }
+            let mut scores = [_mm256_setzero_ps(); N];
+            dots(&q, keys, &mut scores);
+            for (score, key) in scores.into_iter().zip(keys) {
+                for (lane, got) in lanes(score).into_iter().enumerate() {
+                    let sum = key.iter().enumerate().fold(0.0_f32, |acc, (d, &v)| {
+                        queries[d * LANES + lane].mul_add(v, acc)
+                    });
+                    assert_eq!(got.to_bits(), (sum * (DIM as f32).sqrt().recip()).to_bits());
+                }
+            }
+        }
+        // SAFETY: both features were checked before entering the SIMD test.
+        unsafe {
+            check::<8>();
+            check::<4>();
+            check::<1>();
+        }
     }
 
     #[test]
