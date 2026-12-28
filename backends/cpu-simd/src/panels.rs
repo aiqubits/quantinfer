@@ -327,6 +327,17 @@ mod x86 {
                         for lane in (0..16).step_by($width) {
                             let mut sums = [$set(0.); M];
                             for (k, w) in weights.iter().enumerate() {
+                                // AVX2 decode revisits a panel for its upper eight columns.
+                                // Overlap this second pass with fetching the next panel at
+                                // the same depth. Limit the distance to 96 x 320 = 30 KiB.
+                                if M == 1 && $width == 8 && lane != 0 && blocks <= 96 {
+                                    if let Some(next) = panels.get((group + 1) * blocks + k) {
+                                        for codes in &next.groups {
+                                            _mm_prefetch::<_MM_HINT_T0>(codes.as_ptr().cast());
+                                        }
+                                        _mm_prefetch::<_MM_HINT_T0>(next.scales.as_ptr().cast());
+                                    }
+                                }
                                 // SAFETY: each group spans sixteen 32-bit words. The
                                 // offset is 0 or 8 words for AVX2 and 0 for AVX512.
                                 let packed = w.groups.each_ref().map(|g| unsafe {
@@ -990,7 +1001,9 @@ mod tests {
 
     #[test]
     fn strict_panels_keep_the_ordered_tree_with_cancellation_across_blocks() {
-        check_ordered_panels(5);
+        for blocks in [5, 32, 64] {
+            check_ordered_panels(blocks);
+        }
     }
 
     #[test]
@@ -1043,6 +1056,21 @@ mod tests {
             let Some(kernel) = PanelKernel::select(isa, false) else {
                 continue;
             };
+            // Match a two-worker decode split. The second worker has a
+            // single panel and no legal lookahead, even on deeper inputs.
+            let mut split = [f32::NAN; 48];
+            for (worker, dst) in split.chunks_mut(32).enumerate() {
+                let offset = worker * 2 * blocks;
+                let count = dst.len() / 16 * blocks;
+                kernel.apply(
+                    &input[..32 * blocks],
+                    &[],
+                    &panels[offset..offset + count],
+                    dst,
+                    1,
+                );
+            }
+            assert_eq!(&split.map(f32::to_bits), &expected[..48]);
             for rows in 1..=if kernel.lanes == 8 { 16 } else { 8 } {
                 let mut out = vec![f32::NAN; rows * 48];
                 kernel.apply(&input[..rows * blocks * 32], &[], &panels, &mut out, rows);
