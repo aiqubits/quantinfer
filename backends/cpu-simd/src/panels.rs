@@ -94,11 +94,22 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
     /// Number of input rows that can share one panel traversal without
     /// reducing the number of independent row tiles below the thread count.
     pub fn tile_rows(&self, rows: usize, threads: usize) -> usize {
-        if !self.quantized && self.lanes == 8 && rows / threads.max(1) >= 8 {
+        // The AVX2 input reorder amortizes at eight rows. AVX-512
+        // shares the unpacked weights directly across up to eight rows.
+        let (minimum, limit) = if self.lanes == 8 {
+            (8, 16)
+        } else if threads > 1 {
+            // Keep at least four full tiles per worker on the wide path.
+            // Short parallel prefills need finer-grained work stealing.
+            (32, 8)
+        } else {
+            (5, 8)
+        };
+        if !self.quantized && rows / threads.max(1) >= minimum {
             // Keep each worker busy. Balance the last two tiles instead
             // of leaving a short row tail on a separate worker.
             let per_worker = rows.div_ceil(threads.max(1));
-            let tile = per_worker.div_ceil(per_worker.div_ceil(16));
+            let tile = per_worker.div_ceil(per_worker.div_ceil(limit));
             if rows.div_ceil(tile) < threads {
                 rows / threads
             } else {
@@ -127,6 +138,7 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         assert!(
             ((1..=4).contains(&rows)
                 || (!self.quantized && self.lanes == 8 && (5..=16).contains(&rows))
+                || (!self.quantized && self.lanes == 16 && (5..=8).contains(&rows))
                 || (rows == 8 && self.quantized && self.lanes == 16))
                 && !dst.is_empty()
                 && dst.len().is_multiple_of(16 * rows)
@@ -370,6 +382,10 @@ mod x86 {
                     2 => tile::<2>(x, panels, dst),
                     3 => tile::<3>(x, panels, dst),
                     4 => tile::<4>(x, panels, dst),
+                    5 if $width == 16 => tile::<5>(x, panels, dst),
+                    6 if $width == 16 => tile::<6>(x, panels, dst),
+                    7 if $width == 16 => tile::<7>(x, panels, dst),
+                    8 if $width == 16 => tile::<8>(x, panels, dst),
                     _ => unreachable!(),
                 }
             }
@@ -842,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn strict_avx2_balances_full_tiles_without_changing_decode_or_vnni() {
+    fn strict_tiles_balance_workers_without_changing_decode_or_vnni() {
         let Some(kernel) = PanelKernel::select(SimdIsa::Avx2, false) else {
             return;
         };
@@ -866,7 +882,29 @@ mod tests {
         }
         if let Some(wide) = PanelKernel::select(SimdIsa::Avx512, false) {
             if wide.lanes == 16 {
-                assert_eq!(wide.tile_rows(128, 2), 4);
+                for (rows, threads, expected) in [
+                    (1, 1, 4),
+                    (5, 1, 5),
+                    (8, 2, 4),
+                    (10, 2, 4),
+                    (13, 1, 7),
+                    (26, 1, 7),
+                    (26, 2, 4),
+                    (63, 2, 4),
+                    (64, 2, 8),
+                    (95, 3, 4),
+                    (96, 3, 8),
+                    (128, 2, 8),
+                ] {
+                    assert_eq!(wide.tile_rows(rows, threads), expected);
+                }
+                for rows in 1usize..=256 {
+                    for threads in 1..=16 {
+                        let tile = wide.tile_rows(rows, threads);
+                        assert!((4..=8).contains(&tile));
+                        assert!(tile == 4 || rows.div_ceil(tile) >= threads);
+                    }
+                }
             }
         }
         if let Some(dynamic) = PanelKernel::select(SimdIsa::Avx2, true) {
@@ -916,7 +954,7 @@ mod tests {
             let Some(kernel) = PanelKernel::select(isa, false) else {
                 continue;
             };
-            for rows in 1..=if kernel.lanes == 8 { 16 } else { 4 } {
+            for rows in 1..=if kernel.lanes == 8 { 16 } else { 8 } {
                 let mut out = vec![f32::NAN; rows * 48];
                 kernel.apply(&input[..rows * BLOCKS * 32], &[], &panels, &mut out, rows);
                 for (i, v) in out.into_iter().enumerate() {
@@ -941,7 +979,7 @@ mod tests {
             let Some(kernel) = PanelKernel::select(isa, false) else {
                 continue;
             };
-            for rows in 1..=if kernel.lanes == 8 { 16 } else { 4 } {
+            for rows in 1..=if kernel.lanes == 8 { 16 } else { 8 } {
                 for start in 0..32 {
                     let mut inputs = vec![0.; 32 * rows];
                     for r in 0..rows {

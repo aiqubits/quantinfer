@@ -848,8 +848,11 @@ This selection does not request a timing comparison.
 
 For the isolated strict kernel comparison on AVX2, run
 `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib strict_avx2_panel_probe -- --ignored --nocapture --test-threads=1`.
-Each pair compares the same packed weights and input against the original
-four-row traversal, includes activation reordering, and checks all output bits.
+Use `strict_avx512_panel_probe` in the same command for AVX-512F.
+Each pair compares the same packed weights and input against the four-row
+traversal and checks every output bit. AVX2 includes activation reordering.
+AVX-512F shares decoded weights directly across five to eight input rows
+and retains the same reduction tree and block order.
 
 ### Native BF16 dot products
 

@@ -2153,10 +2153,28 @@ mod output_panels {
     #[test]
     #[ignore = "compare the AVX2 block-major input and four-row strict Q4 tiles"]
     fn strict_avx2_panel_probe() {
+        strict_tile_probe(quantinfer_backend_cpu_simd::SimdIsa::Avx2, &[8, 13, 16]);
+    }
+
+    #[test]
+    #[ignore = "compare AVX-512 ordered Q4 panels with the four-row traversal"]
+    fn strict_avx512_panel_probe() {
+        strict_tile_probe(
+            quantinfer_backend_cpu_simd::SimdIsa::Avx512,
+            &[5, 6, 7, 8, 26, 128],
+        );
+    }
+
+    fn strict_tile_probe(isa: quantinfer_backend_cpu_simd::SimdIsa, sizes: &[usize]) {
         use quantinfer_backend_cpu_simd::{PanelKernel, SimdIsa};
-        let kernel = PanelKernel::select(SimdIsa::Avx2, false).unwrap();
+        let Some(kernel) = PanelKernel::select(isa, false) else {
+            return;
+        };
+        if isa == SimdIsa::Avx512 && kernel.lanes != 16 {
+            return;
+        }
         for (k, n) in [(1024, 1024), (1024, 3072), (2048, 1024), (3072, 1024)] {
-            for m in [8, 13, 16] {
+            for &m in sizes {
                 let (x, _, w) = fixture(m, k, n);
                 let x = x.as_f32().unwrap();
                 let mut out = [vec![0.; m * n], vec![0.; m * n]];
@@ -2165,7 +2183,7 @@ mod output_panels {
                     let mut pair = [0.; 2];
                     for i in [round % 2, 1 - round % 2] {
                         let start = std::time::Instant::now();
-                        let tile = if i == 0 { 4 } else { m };
+                        let tile = if i == 0 { 4 } else { kernel.tile_rows(m, 1) };
                         for (input, output) in x.chunks(tile * k).zip(out[i].chunks_mut(tile * n)) {
                             kernel.apply(input, &[], w.panels(), output, input.len() / k);
                         }
@@ -2180,7 +2198,7 @@ mod output_panels {
                     }
                 }
                 ratios.sort_by(f64::total_cmp);
-                eprintln!("AVX2 strict m={m} k={k} n={n} ratio={:.4}", ratios[9]);
+                eprintln!("{isa:?} strict m={m} k={k} n={n} ratio={:.4}", ratios[9]);
             }
         }
     }
