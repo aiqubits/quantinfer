@@ -1671,6 +1671,80 @@ mod output_panels {
         }
     }
 
+    // Report timings only for a complete native group. A VNNI retry must
+    // never be reported as AMX throughput, including on just one worker.
+    #[cfg(all(feature = "amx", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn dynamic_q8_native_qkv_matches_vnni_on_full_prefill_chunk() {
+        use quantinfer_backend_cpu_simd::amx_int8_available;
+        use std::time::Instant;
+        let Ok(cpu) = CpuScalar::with_config(CpuRuntimeConfig::default()).with_q8_activations()
+        else {
+            return;
+        };
+        if !amx_int8_available() {
+            return;
+        }
+        let kernel = cpu.panel_kernel().unwrap();
+        let (x, _, q) = fixture(128, 1024, 2048);
+        let (_, _, k) = fixture(1, 1024, 1024);
+        let (_, _, v) = fixture(1, 1024, 1024);
+        let weights = [&q, &k, &v];
+        for threads in [1, 2] {
+            let cpu = cpu.with_threads(threads);
+            if cpu.effective_threads() != threads
+                || (threads == 2
+                    && !cpu
+                        .worker_pool()
+                        .unwrap()
+                        .broadcast(|_| amx_int8_available())
+                        .into_iter()
+                        .all(|ok| ok))
+            {
+                println!("AMX QKV threads={threads} skipped because worker support is incomplete");
+                continue;
+            }
+            let mut times = [Vec::new(), Vec::new()];
+            for round in 0..10 {
+                let mut outputs = [vec![], vec![]];
+                for index in [round % 2, 1 - round % 2] {
+                    let start = CpuScalar::amx_panels();
+                    let calls = CpuScalar::ggml_panel_calls();
+                    let now = Instant::now();
+                    outputs[index] = if index == 0 {
+                        let input = cpu.panel_input(&x, &weights, kernel).unwrap();
+                        cpu.project_panels(input, &weights, kernel).unwrap()
+                    } else {
+                        cpu.matmul_q4_panel_group(&x, &weights).unwrap()
+                    };
+                    let nanos = now.elapsed().as_nanos();
+                    assert_eq!(
+                        CpuScalar::amx_panels().wrapping_sub(start),
+                        24 * index as u64
+                    );
+                    assert_eq!(CpuScalar::ggml_panel_calls(), calls);
+                    assert_eq!(outputs[index].len(), weights.len());
+                    if round != 0 {
+                        times[index].push(nanos);
+                    }
+                }
+                for (a, b) in outputs[0].iter().zip(&outputs[1]) {
+                    assert_eq!(a.shape(), b.shape());
+                    assert!(a
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(b.as_f32().unwrap())
+                        .all(|(u, v)| u.is_finite() && u.to_bits() == v.to_bits()));
+                }
+            }
+            println!(
+                "AMX QKV threads={threads} panels=24 pairs=9 vnni_ns={:?} amx_ns={:?}",
+                times[0], times[1]
+            );
+        }
+    }
+
     #[test]
     fn exact_for_rows_tails_and_fallback() {
         for (m, k, n) in [

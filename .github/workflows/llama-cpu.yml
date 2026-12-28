@@ -15,6 +15,9 @@ on:
       service_profile:
         type: string
         default: short
+      require_amx:
+        type: boolean
+        default: false
       k_imatrix:
         type: boolean
         default: false
@@ -48,6 +51,10 @@ on:
         type: choice
         options: [short, long, dual, dual-long]
         default: short
+      require_amx:
+        description: Require native AMX in a calibrated Q4_0 CLI comparison with accept and vnni_quality_run
+        type: boolean
+        default: false
       vnni_quality_run:
         description: Optional passing calibrated Q4 VNNI quality run on this exact main commit
         type: string
@@ -75,8 +82,23 @@ jobs:
       DTYPE: ${{ inputs.dtype }}
       MAX_PROMPT: ${{ inputs.max_prompt }}
       SERVICE: ${{ inputs.service_only || false }}
+      REQUIRE_AMX: ${{ inputs.require_amx || false }}
       SERVICE_PROFILE: ${{ inputs.service_profile }}
     steps:
+      - name: Require calibrated Q4_0 CLI acceptance on an AMX host
+        if: inputs.require_amx
+        env:
+          ACCEPT: ${{ inputs.accept }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main && "$DTYPE" == q4_0 && "$SERVICE" == false ]]
+          [[ "$ACCEPT" == true && -n "$QUALITY_RUN" && "$K_IMATRIX" == false ]]
+          for flag in amx_tile amx_int8; do
+            grep -qw "$flag" /proc/cpuinfo || {
+              echo "::error::Missing $flag on the selected runner. No AMX performance evidence."
+              exit 1
+            }
+          done
       - name: Check HTTP profile selection
         run: |
           [[ "$SERVICE_PROFILE" == short || "$SERVICE" == true ]]
@@ -150,6 +172,9 @@ jobs:
           if [[ "$DTYPE" == q4_0 || "$K_IMATRIX" == true ]]; then
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
           fi
+      - name: Require tile permission and bit-exact native AMX groups on this runner
+        if: inputs.require_amx
+        run: bash benches/check_amx.sh require-native
       - name: Validate service protocol
         if: inputs.service_only
         run: |
@@ -178,7 +203,9 @@ jobs:
           cmake --build "$out" --target llama --parallel 2
           c++ -O3 -std=c++17 -Wall -Wextra -Werror -I"$src/include" -I"$src/ggml/include" \
             benches/llama_cpu_probe.cpp -L"$out/bin" -Wl,-rpath,"$out/bin" -lllama -o "$out/probe"
-          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features quantinfer-cli/cpu-simd
+          feature=cpu-simd
+          if [[ "$REQUIRE_AMX" == true ]]; then feature=cpu-amx; fi
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features "quantinfer-cli/$feature"
       - name: Convert once and run interleaved CPU pairs
         env:
           ACCEPT: ${{ inputs.accept }}
@@ -221,6 +248,7 @@ jobs:
               --quantinfer target/release/quantinfer-server --output results
             exit 0
           fi
+          if [[ "$REQUIRE_AMX" == true ]]; then options+=(--require-amx); fi
           if [[ "$ACCEPT" == true ]]; then options+=(--accept); fi
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           python3 benches/llama_compare.py "${options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \

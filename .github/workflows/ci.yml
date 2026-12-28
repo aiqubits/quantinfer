@@ -211,21 +211,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --release --locked -p quantinfer-backend-cpu-simd --features amx --lib amx::tests:: \
-            -- --show-output | tee amx-tile.log
-          cargo test --release --locked -p quantinfer-backend-cpu --features amx --lib dynamic_q8 \
-            -- --show-output | tee amx-projection.log
-          tile=$(grep -Fx -e 'verified native AMX-INT8' -e 'AMX unavailable, verified tile layout and safe decline' amx-tile.log)
-          projection=$(grep -E '^AMX projection (threads=[12] single_panels=[02] pool_panels=[02]|skipped because VNNI is unavailable)$' amx-projection.log)
-          groups='skipped because VNNI is unavailable'
-          if [[ "$projection" == 'AMX projection threads='* ]]; then
-            groups=$(grep -E '^AMX group threads=[12] (panels=0 vnni_calls=3|panels=6 vnni_calls=0)$' amx-projection.log)
-            test "$(wc -l <<< "$groups")" -eq 2
-          fi
-          {
-            echo '### Linux x86-64 AMX execution'
-            printf '%s\n\n' "$tile" "$projection" "$groups"
-          } >> "$GITHUB_STEP_SUMMARY"
+          bash benches/check_amx.sh
           cargo check --locked -p quantinfer-cli --features cpu-amx
       - name: Compare causal prefill, scalar tails and compact KV bit for bit
         run: |

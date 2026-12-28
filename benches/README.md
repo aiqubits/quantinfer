@@ -634,6 +634,21 @@ must contain 25088 completed 16-row stripes, zero VNNI prefill calls and
 196 VNNI calls per decode step. The 26-token case must use VNNI throughout.
 A partial fallback fails the native coverage check.
 
+To validate a Linux x86-64 runner, use `bash benches/check_amx.sh require-native`.
+This requires both pool workers to acquire tile state and compares all
+128×4096 QKV output values with direct VNNI. The log contains nine
+interleaved pairs per thread count after warmup. Each sample includes
+activation quantization. These timings are diagnostic. The regular CI step
+also accepts safe fallback and labels unavailable measurements separately.
+
+For full CLI acceptance on main, run
+`gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f online_attention=true -f compare_cpu=true -f require_amx=true`.
+The comparison starts only after paired activation quality passes. It repeats
+the native checks on its own runner and verifies every measured dispatch.
+Hosted runners may lack tile support. A missing feature or failed permission
+check leaves native performance unverified. The fallback build remains the
+default for all existing comparisons.
+
 ### Socket memory traffic during NUMA service measurements
 
 On a dedicated Linux x86-64 host, add `--numa-nodes 0 1 --numa-imc-bandwidth`

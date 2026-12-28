@@ -43,6 +43,10 @@ on:
         type: choice
         options: [short, long, dual, dual-long]
         default: short
+      require_amx:
+        description: Require native AMX in the calibrated VNNI CPU comparison on main
+        type: boolean
+        default: false
       compare_cpu:
         description: Run five same-GGUF CPU pairs after fused F32, integer or calibrated VNNI quality passes on main
         type: boolean
@@ -106,6 +110,7 @@ jobs:
           python-version: '3.12'
       - name: Require a manual main activation pair for performance comparisons
         if: >-
+          inputs.require_amx && (!inputs.compare_cpu || !inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.avx2_only && (inputs.compare_cpu || inputs.compare_service ||
           inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8) ||
           inputs.fused_prefill && (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' ||
@@ -370,6 +375,7 @@ jobs:
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: ${{ matrix.dtype }}
+      require_amx: ${{ inputs.require_amx }}
       k_imatrix: ${{ inputs.k_imatrix }}
       max_prompt: ${{ inputs.max_prompt }}
       paired_quality: true
