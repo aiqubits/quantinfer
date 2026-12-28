@@ -136,10 +136,13 @@ def check_dispatch(case, mode, decode_tokens=8):
             n = len(case['case']['tokens'])
             narrow = wide = 0
             if current or mode == 'head':
-                # Current full 128-token F32 chunks use 8x2 on AVX-512.
-                # Short queries use 4x2 and leave only the scalar tail.
+                # Frozen head references used 8x2 only on full chunks.
+                # Current code can also finish aligned continuation chunks.
                 if cpu['effective_isa'] == 'Avx512':
                     wide = n // 128 * 128
+                    tail = n - wide
+                    if current and wide and tail >= 32 and tail % 8 == 0:
+                        wide += tail
                 narrow = (n - wide) // 4 * 4
             elif mode in ('decode', 'gemv') and n == 2048:
                 # Frozen references borrowed output space for scores.
@@ -243,7 +246,7 @@ def verify(directory, current, reference, mode='q4'):
         steady = read(directory / 'steady.json')
         require(steady['cli_sha256'] == long['cli_sha256'], 'steady pair changed CLI')
         expected = dict(long['case'], name=LONG + '-steady')
-        steady_row = check_case(directory, entry, steady, expected, decode_tokens=128)
+        steady_row = check_case(directory, entry, steady, expected, cpus=report['host']['affinity'], decode_tokens=128)
         check_dispatch(steady, mode, 128)
         require(steady['tokens'][:8] == long['tokens'], 'steady decode prefix differs')
         report['cases'].append(steady_row)

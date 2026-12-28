@@ -642,7 +642,12 @@ impl KernelBackend for CpuScalar {
             // Tiny chunks can borrow the uncomputed output suffix.
             self.gqa_prefill_prefix(input, output)?
         } else {
-            let wide = isa == CpuIsa::Avx512 && count == 128;
+            // A short prefix still favors the narrow tile. Once 128 positions
+            // are visible, use the full 16 lanes on aligned continuation rows.
+            let wide = isa == CpuIsa::Avx512
+                && end >= 128
+                && (32..=128).contains(&count)
+                && count.is_multiple_of(8);
             let rows = self.tiled_prefill(input, output, scores, wide)?;
             if wide {
                 GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));

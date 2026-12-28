@@ -367,6 +367,7 @@ fn long_context_dispatch_4k_to_32k() {
                 let lanes = match (rows, isa) {
                     (128, CpuIsa::Avx512) => 16 * (32768 / end).min(4),
                     (128, _) => 8 * (65536 / end).min(8),
+                    (32, CpuIsa::Avx512) => 16,
                     _ => 8,
                 };
                 assert_eq!(scores.len(), end * lanes);
@@ -518,21 +519,32 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
             (115, 19),
             (2040, 17),
             (95, 31),
+            (95, 32),
             (96, 32),
             (99, 33),
             (129, 40),
+            (448, 64),
+            (960, 64),
+            (973, 120),
         ] {
             let q = tensor(n, 16, 101);
             let mut kv = cache(start + n + 3, storage);
             let before = CpuScalar::gqa_wide_rows();
             let actual = run(&q, &mut kv, start, &cpu);
             let wide = cpu.config().isa == CpuIsa::Avx512
-                && (n == 128 || (storage == KvStorage::F16 && matches!(n, 32 | 40)));
+                && matches!(n, 32 | 40 | 64 | 120 | 128)
+                && (start + n >= 128 || storage == KvStorage::F16);
             assert_eq!(
                 CpuScalar::gqa_wide_rows() - before,
                 if wide { n as u64 } else { 0 }
             );
-            let lanes = if wide { 32 } else { 16 };
+            let lanes = if storage == KvStorage::F32 && n >= 64 && start + n >= 512 {
+                128
+            } else if wide {
+                32
+            } else {
+                16
+            };
             assert!(kv.workspace_allocated_bytes() <= (start + n) * lanes * 4);
             let expected = run(&q, &mut kv, start, &CpuScalar::new());
             equal_bits(&expected, &actual);

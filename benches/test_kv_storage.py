@@ -32,11 +32,22 @@ class KvStorageGateTests(unittest.TestCase):
                 cpu = row['metrics']['cpu_execution']
                 if kind == 'f32':
                     cpu['grouped_gqa_rows'] = 112
+                    cpu['gqa_prefill']['query_rows'] = 96 * 28
+                    cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=1952 * 28)
                 else:
                     row['metrics']['prefill_workspace_allocated_bytes'] = 2048 * 16 * 4
                     del cpu['gqa_prefill']
                     cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=count*28)
         self.assertTrue(compare(self.rows, self.protocol)['passed'])
+        # Keeping every row narrow or widening the first three chunks would
+        # preserve the total row count but select the wrong kernels.
+        for narrow in (0, 2048):
+            bad = copy.deepcopy(self.rows)
+            cpu = bad['f32'][0]['metrics']['cpu_execution']
+            cpu['gqa_prefill']['query_rows'] = narrow * 28
+            cpu['gqa_prefill_wide']['query_rows'] = (2048 - narrow) * 28
+            with self.assertRaises(ValueError):
+                compare(bad, self.protocol)
         for size in [None, 0, 2048 * 16 * 4 + 1]:
             bad = copy.deepcopy(self.rows)
             bad['f16'][0]['metrics']['prefill_workspace_allocated_bytes'] = size
@@ -73,20 +84,21 @@ class KvStorageGateTests(unittest.TestCase):
         protocol = json.loads((Path(__file__).parents[1] / 'tests/fixtures/qwen3-kv/q8_0.json').read_text())
         self.rows['q8_0'] = self.rows.pop('f16')
         for kind, samples in self.rows.items():
-            wide = kind == 'q8_0'
+            compact = kind == 'q8_0'
             for sample in samples:
                 m = sample['metrics']
-                m.update(kv_cache_dtype=kind, prefill_workspace_allocated_bytes=2048 * (16 if wide else 8) * 4)
+                m.update(kv_cache_dtype=kind, prefill_workspace_allocated_bytes=2048 * 16 * 4)
                 for field in ('kv_cache_bytes', 'kv_cache_allocated_bytes', 'kv_cache_capacity_bytes'):
-                    m[field] = 900 if wide else 3200
+                    m[field] = 900 if compact else 3200
                 cpu = m['cpu_execution']
                 cpu.update(effective_isa='Avx512',
                            gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
-                if wide:
+                if compact:
                     cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=2048 * 28)
                 else:
                     cpu.update(grouped_gqa_rows=112,
-                               gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=2048 * 28))
+                               gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=96 * 28),
+                               gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=1952 * 28))
         self.assertTrue(compare(self.rows, protocol)['passed'])
         self.rows['q8_0'][0]['metrics']['prefill_workspace_allocated_bytes'] += 1
         with self.assertRaisesRegex(ValueError, 'wide Q8_0 prefill workspace'):

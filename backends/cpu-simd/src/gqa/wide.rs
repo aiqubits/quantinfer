@@ -100,6 +100,27 @@ mod x86 {
         output: &mut [[f32; Q]],
         scores: &mut [[f32; WIDTH]],
     ) {
+        // Compact KV uses a single score span. With more than 32 visible
+        // positions, share each expanded value across both query heads.
+        // Keep the one-head traversal for short prefixes and dense F32.
+        if start + queries.len() > 32
+            && (STRIDE == 32 || T::f16_rows(keys.as_flattened()).is_some())
+        {
+            run_tiles::<_, STRIDE, 2>(queries, keys, values, start, output, scores);
+        } else {
+            run_tiles::<_, STRIDE, 1>(queries, keys, values, start, output, scores);
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    fn run_tiles<T: KvElement, const STRIDE: usize, const HEADS: usize>(
+        queries: &[[f32; Q]],
+        keys: &[[T; STRIDE]],
+        values: &[[T; STRIDE]],
+        start: usize,
+        output: &mut [[f32; Q]],
+        scores: &mut [[f32; WIDTH]],
+    ) {
         let tiles = queries.as_chunks::<ROWS>().0;
         let outputs = output.as_chunks_mut::<ROWS>().0;
         let span = if head_first::<T>(start + queries.len()) {
@@ -121,15 +142,24 @@ mod x86 {
                         }));
                     }
                     let scores = &mut scores[..end];
+                    // Interleave eight independent key reductions on compact
+                    // tiles, retaining dimension order in every lane.
+                    let mut k = 0;
+                    if HEADS == 2 {
+                        while k + 8 <= end {
+                            dot::<8, _, STRIDE>(&q, &keys[k..k + 8], offset, &mut scores[k..k + 8]);
+                            k += 8;
+                        }
+                    }
                     let full = end / 4 * 4;
-                    for k in (0..full).step_by(4) {
+                    for k in (k..full).step_by(4) {
                         dot::<4, _, STRIDE>(&q, &keys[k..k + 4], offset, &mut scores[k..k + 4]);
                     }
                     for k in full..end {
                         dot::<1, _, STRIDE>(&q, &keys[k..k + 1], offset, &mut scores[k..k + 1]);
                     }
                     normalize(scores);
-                    reduce_values(&values[..end], offset, scores, out);
+                    reduce_values::<_, STRIDE, HEADS>(&values[..end], offset, scores, out);
                 }
             }
         }
@@ -212,7 +242,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx512f")]
-    fn reduce_values<T: KvElement, const STRIDE: usize>(
+    fn reduce_values<T: KvElement, const STRIDE: usize, const HEADS: usize>(
         values: &[[T; STRIDE]],
         offset: usize,
         scores: &[[f32; WIDTH]],
@@ -226,17 +256,21 @@ mod x86 {
             let mut decoded = [0.; 1024];
             let (data, stride, base) =
                 T::panel(values[k..k + 8].as_flattened(), offset, &mut decoded);
-            for (lane, row) in totals.iter_mut().enumerate() {
-                let mut acc = *row;
+            for (group, rows) in totals.as_chunks_mut::<HEADS>().0.iter_mut().enumerate() {
+                let mut acc = *rows;
                 for (i, weights) in scores[k..k + 8].iter().enumerate() {
                     let p = base + i * stride;
                     let cols = data[p..p + DIM].as_chunks::<WIDTH>().0;
-                    let w = _mm512_set1_ps(weights[lane]);
-                    for (a, col) in acc.iter_mut().zip(cols) {
-                        *a = _mm512_add_ps(*a, _mm512_mul_ps(w, load(col)));
+                    let w: [__m512; HEADS] =
+                        std::array::from_fn(|h| _mm512_set1_ps(weights[group * HEADS + h]));
+                    for (j, col) in cols.iter().enumerate() {
+                        let v = load(col);
+                        for h in 0..HEADS {
+                            acc[h][j] = _mm512_add_ps(acc[h][j], _mm512_mul_ps(w[h], v));
+                        }
                     }
                 }
-                *row = acc;
+                *rows = acc;
             }
         }
         for k in full..values.len() {
@@ -375,6 +409,71 @@ mod tests {
         )
         .is_none());
     }
+    #[test]
+    fn single_span_pairs_match_narrow_at_every_eight_key_remainder() {
+        use half::f16;
+        use quantinfer_core::Q8_0Block;
+        if !std::arch::is_x86_feature_detected!("avx512f")
+            || !std::arch::is_x86_feature_detected!("avx2")
+        {
+            return;
+        }
+
+        fn compare<T: KvElement>(keys: &[T], values: &[T]) {
+            let query = data(32 * Q);
+            for start in 64..72 {
+                let end = start + 32;
+                let mut expected = vec![0.; query.len()];
+                let mut actual = vec![f32::NAN; query.len()];
+                let mut scratch = vec![f32::NAN; end * WIDTH + 1];
+                let k = &keys[..end * T::ROW];
+                let v = &values[..end * T::ROW];
+                assert_eq!(
+                    gqa_with_buffer(&query, k, v, start, &mut expected, &mut scratch[..end * 8]),
+                    Some(32)
+                );
+                scratch.fill(f32::NAN);
+                assert_eq!(
+                    gqa_wide(
+                        &query,
+                        k,
+                        v,
+                        start,
+                        &mut actual,
+                        &mut scratch[..end * WIDTH]
+                    ),
+                    Some(32)
+                );
+                assert!(scratch[end * WIDTH].is_nan());
+                assert!(
+                    actual
+                        .iter()
+                        .zip(expected)
+                        .all(|(x, y)| x.is_finite() && x.to_bits() == y.to_bits()),
+                    "start={start}"
+                );
+            }
+        }
+
+        let keys = data(103 * KV);
+        let values = keys.iter().copied().rev().collect::<Vec<_>>();
+        compare(&keys, &values);
+        let halves = |v: &[f32]| v.iter().copied().map(f16::from_f32).collect::<Vec<_>>();
+        compare(&halves(&keys), &halves(&values));
+        let signed = |v: &[f32]| {
+            v.as_chunks::<32>()
+                .0
+                .iter()
+                .enumerate()
+                .map(|(i, x)| Q8_0Block {
+                    scale: (1 + i % 7) as f32 / 111.,
+                    values: x.map(|a| (a * 80.) as i8),
+                })
+                .collect::<Vec<_>>()
+        };
+        compare(&signed(&keys), &signed(&values));
+    }
+
     #[test]
     fn q8_stride_and_triangular_mask_match_narrow_tiles() {
         use quantinfer_core::Q8_0Block;

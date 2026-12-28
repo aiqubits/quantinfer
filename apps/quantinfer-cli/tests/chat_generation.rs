@@ -353,6 +353,9 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
     for (dtype, count, tiled) in [
         ("f32", 256, 256),
         ("f32", 264, 260),
+        ("f32", 288, 288),
+        ("f32", 289, 288),
+        ("f32", 376, 376),
         ("f32", 384, 384),
         ("f16", 264, 264),
         ("f16", 288, 288),
@@ -410,10 +413,11 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
         assert_eq!(m["kv_cache_bytes"], (count + 1) * token_bytes);
         assert_eq!(m["workspace_allocated_bytes"], 0);
         let wide = if cpu["effective_isa"] == "Avx512" {
-            match (dtype, count) {
-                ("f32", _) => count / 128 * 128,
-                ("f16" | "q8_0", 288) => 288,
-                ("f16" | "q8_0", _) => 256,
+            // Aligned 32- and 120-row continuations use the wide tile.
+            // An extra row makes the 33-row suffix narrow again.
+            match count {
+                256 | 264 | 289 => 256,
+                288 | 376 | 384 => count,
                 _ => unreachable!(),
             }
         } else {

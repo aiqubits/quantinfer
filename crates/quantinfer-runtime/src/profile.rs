@@ -164,11 +164,10 @@ impl MemoryPlan {
         let tiled = gqa && prefill_tokens >= 4 && (maximum_context_length > 2048 || compact);
         // Larger queries can use separate, disjoint score slices for two
         // workers. The scorer and cache retain no token-by-token square.
-        let retained = if gqa && prefill_tokens >= 128 && !compact {
-            // F32 AVX-512 processes 8 queries x 2 heads on each worker.
-            32
-        } else if gqa && prefill_tokens >= 32 && compact {
-            // Wide compact tiles use one span of 16 lanes per worker.
+        let retained = if gqa && prefill_tokens >= 32 && (compact || maximum_context_length >= 128)
+        {
+            // F32 can use 16 lanes per worker once the prefix reaches 128.
+            // Compact KV also uses 16 lanes on shorter serial prefixes.
             // A final chunk can align even when the requested size does not.
             if maximum_context_length >= 128 {
                 32
@@ -527,17 +526,17 @@ mod tests {
             (128, 16, 16),
             (127, 32, 8),
             (128, 31, 16),
-            (128, 32, 16),
-            (128, 33, 16),
-            (512, 63, 16),
-            (511, 64, 16),
-            (512, 64, 16),
+            (128, 32, 32),
+            (128, 33, 32),
+            (512, 63, 32),
+            (511, 64, 32),
+            (512, 64, 32),
             (2048, 128, 32),
             (8192, 128, 48),
             (16384, 128, 48),
             (32768, 128, 48),
             (65536, 128, 48),
-            (32768, 32, 32),
+            (32768, 32, 48),
             // Single-token decode across stack, grouped heap and pair boundaries.
             (4096, 1, 1),
             (4097, 1, 17),

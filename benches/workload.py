@@ -47,8 +47,8 @@ def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=
         layers = 27 if kv_only and n > 1 and (start + n < prompt or workers <= 2) else 28
         if online:
             streamed += n // 8 * 8
-        elif isa == 'Avx512' and ((storage == 'f32' and n == 128)
-                                  or (storage != 'f32' and n >= 32 and n % 8 == 0)):
+        elif (isa == 'Avx512' and n >= 32 and n % 8 == 0
+              and (storage != 'f32' or (n <= 128 and start + n >= 128))):
             wide += n * layers
         else:
             # Short ordered F32 chunks borrow their output suffix for scores
@@ -295,9 +295,11 @@ def sample_pair(*, current, reference, model, case, cpus, directory, decode_toke
     for kind, path in binaries.items():
         if digest(path) != hashes[kind]:
             raise ValueError("executable changed during sampling")
-    fraction = steal_fraction(before, cpu_counters(cpus))
+    after = cpu_counters(cpus)
+    fraction = steal_fraction(before, after, cpus)
     if fraction > 0.01:
         result["failures"].append(f"CPU steal fraction exceeded 0.01: {fraction}")
         result["status"] = "failed"
-    return {**result, "raw": raw, "steal_fraction": fraction, "cli_sha256": hashes,
+    return {**result, "raw": raw, "cpu_before": before, "cpu_after": after,
+            "steal_fraction": fraction, "cli_sha256": hashes,
             "tokens": samples["reference"][0]["tokens"]}

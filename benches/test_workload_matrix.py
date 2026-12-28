@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from workload import MEMORY, TIMINGS, digest
-from workload_matrix import (FIXTURE, LIMITS, ROOT, SHARDS, aggregate, check_summary)
+from workload_matrix import (FIXTURE, LIMITS, ROOT, SHARDS, MatrixFailure, aggregate, check_summary)
 
 CURRENT, REFERENCE = 'a' * 40, 'b' * 40
 
@@ -35,6 +35,8 @@ def fixture(directory):
                 case = {'name': f'{label}-{length}-t{threads}', 'tokens': tokens, 'threads': threads}
                 result = {'case': case, 'raw': [], 'status': 'passed', 'failures': [],
                           'steal_fraction': 0, 'tokens': list(range(8)),
+                          'cpu_before': {cpu: [0] * 8 for cpu in ('cpu0', 'cpu2')},
+                          'cpu_after': {cpu: [100] + [0] * 7 for cpu in ('cpu0', 'cpu2')},
                           'cli_sha256': {'reference': 'd' * 64, 'current': 'e' * 64}}
                 entry['cases'].append(result)
                 for kind in ('reference', 'current'):
@@ -94,6 +96,91 @@ class MatrixTests(unittest.TestCase):
         result = aggregate(self.root, CURRENT, REFERENCE)
         self.assertTrue(result['passed'])
         self.assertEqual((result['artifacts'], result['workloads']), (15, 19))
+
+    def test_failed_upstream_status_cannot_be_overridden_by_green_processes(self):
+        path = self.paths['baseline']
+        summary = json.loads(path.read_text())
+        summary['status'] = 'failed'
+        write(path, summary)
+        with self.assertRaisesRegex(MatrixFailure, 'baseline: incomplete/failed'):
+            check_summary(path, 'baseline', CURRENT, REFERENCE)
+        with self.assertRaises(MatrixFailure) as rejected:
+            aggregate(self.root, CURRENT, REFERENCE)
+        shards = {s['shard']: s for s in rejected.exception.shards}
+        self.assertFalse(shards['baseline']['passed'])
+        self.assertTrue(all('ratios' in c for c in shards['baseline']['cases']))
+
+    def test_replay_binds_steal_to_both_selected_cores_and_the_original_limit(self):
+        path = self.paths['baseline']
+        original = json.loads(path.read_text())
+        for change in ('missing', 'wrong_core', 'rollback', 'forged', 'excess', 'exact'):
+            with self.subTest(change=change):
+                summary = copy.deepcopy(original)
+                case = summary['artifacts'][0]['cases'][0]
+                if change == 'missing':
+                    del case['cpu_before']
+                elif change == 'wrong_core':
+                    summary['host_before']['affinity'] = [0, 1]
+                elif change == 'rollback':
+                    case['cpu_before']['cpu0'][3] = 1
+                else:
+                    ticks = 3 if change == 'excess' else 2
+                    case['cpu_after']['cpu2'] = [100 - ticks] + [0] * 6 + [ticks]
+                    case['steal_fraction'] = 0 if change == 'forged' else ticks / 200
+                write(path, summary)
+                if change == 'exact':
+                    self.assertTrue(check_summary(path, 'baseline', CURRENT, REFERENCE)['passed'])
+                else:
+                    with self.assertRaisesRegex(MatrixFailure, 'CPU (counters|steal)'):
+                        check_summary(path, 'baseline', CURRENT, REFERENCE)
+
+    def test_boolean_steal_and_vetoed_case_cannot_pass_with_valid_processes(self):
+        path = self.paths['gguf']
+        original = json.loads(path.read_text())
+        for changes, error in [({'steal_fraction': False}, 'CPU steal gate failed'),
+                               ({'failures': None}, 'upstream case rejected'),
+                               ({'status': 'failed'}, 'upstream case rejected')]:
+            summary = copy.deepcopy(original)
+            summary['artifacts'][0]['cases'][0].update(changes)
+            write(path, summary)
+            with self.assertRaisesRegex(MatrixFailure, error):
+                check_summary(path, 'gguf', CURRENT, REFERENCE)
+
+    def test_failed_matrix_replays_every_case_and_identifies_independent_failures(self):
+        import subprocess
+        import sys
+        names = []
+        for shard, label in [('containers', 'reference-2'), ('gguf', 'current-1')]:
+            path = self.paths[shard]
+            summary = json.loads(path.read_text())
+            case = summary['artifacts'][1]['cases'][0]
+            name = case['case']['name']
+            names.append(name)
+            raw = next(r for r in case['raw'] if r['label'] == label)
+            report_path = path.parent / name / raw['report']
+            report = json.loads(report_path.read_text())
+            report['metrics']['prefill_ms'] = 130
+            write(report_path, report)
+            raw['sha256'] = digest(report_path)
+            if shard == 'containers':
+                summary['status'] = case['status'] = 'failed'
+                case['failures'] = ['unverified reason']
+            write(path, summary)
+        output = self.root / 'result.json'
+        process = subprocess.run([sys.executable, str(ROOT / 'benches/workload_matrix.py'),
+                                  '--directory', str(self.root), '--current-commit', CURRENT,
+                                  '--reference-commit', REFERENCE, '--output', str(output)],
+                                 capture_output=True, text=True)
+        self.assertNotEqual(process.returncode, 0)
+        result = json.loads(output.read_text())
+        self.assertFalse(result['passed'])
+        self.assertCountEqual(result['failed_cases'], names)
+        cases = {case['name']: case for s in result['shards'] for case in s['cases']}
+        self.assertEqual(len(cases), 19)
+        self.assertEqual(sum('ratios' in c for c in cases.values()), 17)
+        self.assertIn('reference: unstable prefill_ms', cases[names[0]]['error'])
+        self.assertIn('current: unstable prefill_ms', cases[names[1]]['error'])
+        self.assertNotIn('unverified reason', result['error'])
 
     def test_separate_numerical_artifacts_still_require_each_format_once(self):
         distributed = []

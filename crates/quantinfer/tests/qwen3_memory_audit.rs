@@ -174,8 +174,11 @@ fn qwen3_requested_heap_fits_generation_plan() {
                     _ => panic!("unregistered GQA audit chunk {chunk}"),
                 } as u64
                     * spec.layers.len() as u64;
-                let expected_wide = if isa == CpuIsa::Avx512 && chunk == 128 {
-                    expected
+                // The first 32- or 64-row chunks still use narrow tiles.
+                // Only count wide chunks whose visible prefix has reached 128.
+                let expected_wide = if isa == CpuIsa::Avx512 && matches!(chunk, 32 | 64 | 128) {
+                    let narrow_prefix = (127 / chunk * chunk).min(prompt.len());
+                    (prompt.len() - narrow_prefix) as u64 * spec.layers.len() as u64
                 } else {
                     0
                 };

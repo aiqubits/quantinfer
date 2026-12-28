@@ -42,6 +42,17 @@ class WorkloadTests(unittest.TestCase):
             online = gqa_dispatch(isa, 264, 128, 1, 1, online=True)
             self.assertEqual(online['gqa_online']['query_rows'], 264 * 28)
 
+    def test_aligned_f32_continuations_use_wide_tiles_at_128_visible_positions(self):
+        for length, chunk, wide, narrow in [
+                (96, 32, 0, 96), (128, 32, 32, 96), (256, 64, 192, 64),
+                (256, 120, 120, 136), (168, 128, 168, 0), (165, 128, 128, 36),
+                (144, 128, 128, 16), (136, 136, 0, 136)]:
+            for strict, layers in [(False, 28), (True, 27)]:
+                with self.subTest(length=length, chunk=chunk, strict=strict):
+                    result = gqa_dispatch('Avx512', length, chunk, 8, 2, kv_only=strict)
+                    self.assertEqual(result.get('gqa_prefill_wide', {}).get('query_rows', 0), wide * layers)
+                    self.assertEqual(result.get('gqa_prefill', {}).get('query_rows', 0), narrow * layers)
+
     def test_host_glibc_version_is_reported_only_if_available(self):
         with patch("workload.os.confstr", create=True, return_value="glibc 2.43") as confstr:
             self.assertEqual(host_glibc(), "glibc 2.43")
@@ -186,7 +197,8 @@ print("generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]")
             # The child affinity, process reports and files remain real. Drive the
             # external scheduling noise explicitly, including the rejection path.
             def sample(steal):
-                counters = [{"cpu": [0] * 8}, {"cpu": [100 - steal] + [0] * 6 + [steal]}]
+                cpu = f"cpu{cpus[0]}"
+                counters = [{cpu: [0] * 8}, {cpu: [100 - steal] + [0] * 6 + [steal]}]
                 with patch("workload.cpu_counters", side_effect=counters):
                     return sample_pair(current=cli, reference=cli, model=model,
                                        case={"tokens": [1, 2], "threads": 1}, cpus=cpus,
@@ -195,6 +207,7 @@ print("generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]")
             self.assertEqual(noisy["status"], "failed")
             self.assertTrue(any("CPU steal fraction" in msg for msg in noisy["failures"]))
             result = sample(1)
+            self.assertEqual(steal_fraction(result['cpu_before'], result['cpu_after'], cpus), .01)
             self.assertEqual(result["status"], "passed")
             self.assertEqual(len(result["raw"]), 8)
             self.assertEqual(result["cli_sha256"]["current"], digest(cli))
