@@ -84,6 +84,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
+    k_panel_rows = 0
     if integer and dtype.endswith('_k'):
         # The effective float ISA can be AVX-512 on a host without VNNI.
         # Check the selected K product as well as the per-phase counts.
@@ -96,6 +97,15 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                 or kernels[0].get('isa') not in allowed
                 or kernels[0].get('kernel') != allowed[kernels[0]['isa']]):
             raise ValueError(f'invalid K integer projection dispatch: {kernels}')
+        if kernels[0]['isa'] == 'Avx512':
+            # The GGUF uses K=1024, 2048 or 3072 in all seven projections.
+            # The paired matrix is limited to one or two physical cores.
+            full, tail = divmod(prompt_length, 128)
+            workers = cpu.get('effective_threads', 1)
+            tiled = tail if tail % 32 == 0 and tail // 32 >= workers else 0
+            k_panel_rows = (128 * full + tiled) * 28 * 7
+    if cpu.get('k_panel_rows_prefill', 0) != k_panel_rows or cpu.get('k_panel_rows_decode', 0) != 0:
+        raise ValueError('unexpected interleaved K row coverage')
     if online:
         rows = prompt_length // 8 * 8 * 28
         kernels = {'Avx2': 'gqa_online_4x2', 'Avx512': 'gqa_online_8x2'}

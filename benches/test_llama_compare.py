@@ -225,6 +225,22 @@ class IntegerEvidenceTests(unittest.TestCase):
             fallback = dict(wide, isa='Avx2', kernel='k_q8_k_avx2')
             for kernel in (wide, fallback):
                 verify_dispatch(dict(cpu, matmul_dispatch=[kernel]), dtype, 'integer', 26, 1)
+            for n, threads, covered in [(26, 1, 0), (32, 1, 32), (32, 2, 0), (64, 2, 64),
+                                        (128, 2, 128), (154, 1, 128), (2048, 2, 2048)]:
+                steps = (n + 127) // 128
+                data = dict(cpu, effective_threads=threads, matmul_dispatch=[wide],
+                            integer_prefill={dtype: 196 * steps}, k_input_batches_prefill=112 * steps,
+                            k_panel_rows_prefill=196 * covered)
+                verify_dispatch(data, dtype, 'integer', n, 1)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(data, k_panel_rows_decode=196), dtype, 'integer', n, 1)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(data, k_panel_rows_prefill=196 * covered + 1), dtype, 'integer', n, 1)
+                if covered:
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(dict(data, matmul_dispatch=[fallback]), dtype, 'integer', n, 1)
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(dict(data, k_panel_rows_prefill=0), dtype, 'integer', n, 1)
             for phase in ('prefill', 'decode'):
                 for count in (0, 111, 113, 196):
                     with self.assertRaises(ValueError):

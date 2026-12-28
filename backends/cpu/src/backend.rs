@@ -239,6 +239,7 @@ macro_rules! k_integer_group {
                 |w| (w.shape(), w.blocks()),
                 |x, w| dot.$dot(x, w),
                 |x, w| dot.$four(x, w),
+                quantinfer_backend_cpu_simd::KRows32::$dot,
             )
             .inspect(|out| Self::record_k($index, out.len()))
         }
@@ -801,6 +802,11 @@ impl KernelBackend for CpuScalar {
     fn matmul_q4_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
+            if self.use_k_panel(lhs) {
+                return self
+                    .matmul_q4_k_group(lhs, &[rhs])
+                    .map(|mut out| out.remove(0));
+            }
             return self
                 .integer_rows(
                     lhs,
@@ -824,6 +830,11 @@ impl KernelBackend for CpuScalar {
     fn matmul_q5_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ5K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
+            if self.use_k_panel(lhs) {
+                return self
+                    .matmul_q5_k_group(lhs, &[rhs])
+                    .map(|mut out| out.remove(0));
+            }
             return self
                 .integer_rows(
                     lhs,
@@ -847,6 +858,11 @@ impl KernelBackend for CpuScalar {
     fn matmul_q6_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ6K) -> Result<Tensor> {
         #[cfg(feature = "simd")]
         if let Some(dot) = self.integer_dot {
+            if self.use_k_panel(lhs) {
+                return self
+                    .matmul_q6_k_group(lhs, &[rhs])
+                    .map(|mut out| out.remove(0));
+            }
             return self
                 .integer_rows(
                     lhs,

@@ -14,6 +14,11 @@ use quantinfer_kernel::{KernelError, Result};
 use rayon::prelude::*;
 
 use super::config::CpuScalar;
+#[cfg(feature = "simd")]
+use quantinfer_backend_cpu_simd::KRows32;
+
+#[cfg(feature = "simd")]
+type KProduct<W> = fn(&KRows32, &[W]) -> [f32; 32];
 
 /// Canonical 32-product tree for Q4/Q8 output rows. Scale is applied after
 /// reduction, matching the x86 SIMD paths. Blocks accumulate in input order.
@@ -37,6 +42,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static K_PANEL_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FUSED_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -978,7 +984,7 @@ impl CpuScalar {
         four: impl Fn(&[A], &[W]) -> [f32; 4] + Sync,
     ) -> Result<Tensor> {
         let input = self.prepare_integer(lhs, quantize)?;
-        let run = || input.project(shape, weights, &dot, &four);
+        let run = || input.project(shape, weights, &dot, &four, None);
         if input.threads > 1
             && weights
                 .len()
@@ -1021,6 +1027,27 @@ impl CpuScalar {
         })
     }
 
+    /// Completed output rows across all 32-row K panel projections.
+    pub fn k_panel_rows() -> u64 {
+        K_PANEL_ROWS.get()
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn use_k_panel(&self, lhs: &Tensor) -> bool {
+        // Keep the additional packed input below 512 KiB per group.
+        // Require a full tile per worker and leave short/tail chunks on
+        // the four-row path, where the pool can divide work more finely.
+        let &[rows, 1024 | 2048 | 3072] = lhs.shape().dims() else {
+            return false;
+        };
+        (32..=128).contains(&rows)
+            && rows.is_multiple_of(32)
+            && rows / 32 >= self.effective_threads()
+            && self
+                .integer_dot
+                .is_some_and(|dot| dot.k_isa() == quantinfer_backend_cpu_simd::SimdIsa::Avx512)
+    }
+
     #[cfg(feature = "simd")]
     pub(crate) fn k_group<T: Sync, W: Sync>(
         &self,
@@ -1029,6 +1056,7 @@ impl CpuScalar {
         view: fn(&T) -> (&Shape, &[W]),
         dot: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K], &[W]) -> f32 + Sync,
         four: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K], &[W]) -> [f32; 4] + Sync,
+        wide: KProduct<W>,
     ) -> Result<Vec<Tensor>> {
         if weights.is_empty() {
             return Ok(Vec::new());
@@ -1037,16 +1065,41 @@ impl CpuScalar {
             lhs,
             quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
         )?;
+        // Share both the input quantization and the interleaved lanes
+        // across QKV or gate/up. Allocation failure keeps the four-row path.
+        let panels: Option<Vec<_>> = if self.use_k_panel(lhs) {
+            self.integer_dot.and_then(|isa| {
+                input
+                    .x
+                    .chunks_exact(32 * input.stride)
+                    .map(|rows| KRows32::pack(isa, rows))
+                    .collect()
+            })
+        } else {
+            None
+        };
         let project = |&w: &&T| {
             let (shape, blocks) = view(w);
-            input.project(shape, blocks, &dot, &four)
+            input.project(
+                shape,
+                blocks,
+                &dot,
+                &four,
+                panels.as_deref().map(|v| (v, wide)),
+            )
         };
         // Run all matrices and their subdivisions in the same bounded pool.
-        if input.threads > 1 {
-            Self::pool_for(input.threads)?.install(|| weights.par_iter().map(project).collect())
+        let completed: Vec<Tensor> = if input.threads > 1 {
+            Self::pool_for(input.threads)?
+                .install(|| weights.par_iter().map(project).collect::<Result<_>>())?
         } else {
-            weights.iter().map(project).collect()
+            weights.iter().map(project).collect::<Result<_>>()?
+        };
+        if panels.is_some() {
+            let rows = (input.rows as u64).wrapping_mul(completed.len() as u64);
+            K_PANEL_ROWS.set(K_PANEL_ROWS.get().wrapping_add(rows));
         }
+        Ok(completed)
     }
 
     fn map_outputs<F>(&self, rows: usize, inner: usize, outputs: usize, dot: F) -> Result<Tensor>
@@ -1609,6 +1662,7 @@ impl<A: Sync> IntegerInput<A> {
         weights: &[W],
         dot: &(impl Fn(&[A], &[W]) -> f32 + Sync),
         four: &(impl Fn(&[A], &[W]) -> [f32; 4] + Sync),
+        panels: Option<(&[KRows32], KProduct<W>)>,
     ) -> Result<Tensor> {
         let (rows, inner, stride, x) = (self.rows, self.inner, self.stride, &self.x);
         let invalid = || KernelError::InvalidInput("invalid integer projection dimensions".into());
@@ -1621,7 +1675,26 @@ impl<A: Sync> IntegerInput<A> {
         let elements = rows.checked_mul(outputs).ok_or_else(invalid)?;
         let mut result = vec![0.; elements];
         let parallel = self.threads > 1 && elements.saturating_mul(inner) >= 32768;
-        if rows / 4 >= self.threads {
+        if let Some((tiles, wide)) = panels {
+            let compute = |(tile, dst): (usize, &mut [f32])| {
+                for (col, w) in weights.chunks_exact(stride).enumerate() {
+                    for (r, value) in wide(&tiles[tile], w).into_iter().enumerate() {
+                        dst[r * outputs + col] = value;
+                    }
+                }
+            };
+            if parallel {
+                result
+                    .par_chunks_mut(32 * outputs)
+                    .enumerate()
+                    .for_each(compute);
+            } else {
+                result
+                    .chunks_mut(32 * outputs)
+                    .enumerate()
+                    .for_each(compute);
+            }
+        } else if rows / 4 >= self.threads {
             let compute = |(tile, dst): (usize, &mut [f32])| {
                 let first = tile * 4 * stride;
                 let count = dst.len() / outputs;

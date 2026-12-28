@@ -597,6 +597,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
@@ -665,6 +666,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_row_gemv_calls"] = calls.into();
         }
+        let rows = quantinfer::cpu::CpuScalar::k_panel_rows().wrapping_sub(before_k_panels);
+        if rows > 0 {
+            report["k_panel_rows_prefill"] = rows.into();
+        }
         let batches = quantinfer::cpu::CpuScalar::k_input_batches().wrapping_sub(before_k_batches);
         if batches != 0 {
             report["k_input_batches_prefill"] = batches.into();
@@ -703,6 +708,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+    let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
@@ -757,6 +763,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {
             report["decode_row_gemv_calls"] = calls.into();
+        }
+        let rows = quantinfer::cpu::CpuScalar::k_panel_rows().wrapping_sub(before_k_panels);
+        if rows > 0 {
+            report["k_panel_rows_decode"] = rows.into();
         }
         let batches = quantinfer::cpu::CpuScalar::k_input_batches().wrapping_sub(before_k_batches);
         if batches != 0 {

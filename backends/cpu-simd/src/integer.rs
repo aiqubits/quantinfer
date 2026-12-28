@@ -1,6 +1,8 @@
 //! Direct output-row products with symmetric dynamic activations. The native
 //! QIF axis is different. Callers must explicitly select this lossy path.
+mod panel;
 use super::ActivationQ8;
+pub use panel::KRows32;
 use quantinfer_core::{Q4KBlock, Q5KBlock, Q6KBlock, Q8_0Block};
 
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
