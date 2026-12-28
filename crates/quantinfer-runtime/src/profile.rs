@@ -185,8 +185,8 @@ impl MemoryPlan {
         } else {
             0
         };
-        // Ordered AVX2 F32 prefill can retain eight lanes for each of
-        // eight query tiles per worker. Above 8192 tokens the number of
+        // Ordered F32 prefill can retain 64 lanes per worker across
+        // four wide tiles or eight narrow tiles. Above 8192 tokens the number of
         // tiles decreases. The retained allocation can survive into decode.
         let batched = if gqa && !compact && prefill_tokens >= 64 && maximum_context_length >= 512 {
             maximum_context_length.min(8192) * 128

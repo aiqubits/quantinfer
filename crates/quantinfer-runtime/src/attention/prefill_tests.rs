@@ -303,7 +303,7 @@ fn long_context_dispatch_4k_to_32k() {
                 assert_eq!(done, rows);
                 assert!(output.iter().all(|&x| x == 0.));
                 let lanes = match (rows, isa) {
-                    (128, CpuIsa::Avx512) => 16,
+                    (128, CpuIsa::Avx512) => 16 * (32768 / end).min(4),
                     (128, _) => 8 * (65536 / end).min(8),
                     _ => 8,
                 };
@@ -381,6 +381,37 @@ fn ordered_avx2_batches_match_scalar_across_workspace_thresholds() {
             let bytes = kv.workspace_allocated_bytes();
             assert!(bytes >= (start + n) * lanes * 4);
             assert!(bytes <= (start + n) * lanes * threads * 4);
+        }
+    }
+}
+
+#[test]
+fn ordered_wide_batch_threshold_and_split_match_single_tile_bits() {
+    if CpuIsa::Avx512.effective() != CpuIsa::Avx512 || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    let q = tensor(128, 16, 101);
+    for end in [1023, 1024, 1123] {
+        let expected = run(
+            &q,
+            &mut cache(end, KvStorage::F32),
+            end - 128,
+            &backend(CpuIsa::Avx2, true),
+        );
+        for threads in [1, 2] {
+            let mut kv = cache(end, KvStorage::F32);
+            let before = CpuScalar::gqa_wide_rows();
+            let actual = run(
+                &q,
+                &mut kv,
+                end - 128,
+                &backend(CpuIsa::Avx512, true).with_threads(threads),
+            );
+            assert_eq!(CpuScalar::gqa_wide_rows().wrapping_sub(before), 128);
+            equal_bits(&expected, &actual);
+            let lanes = if end >= 1024 { 64 } else { 16 };
+            assert!((end * lanes * 4..=end * lanes * threads * 4)
+                .contains(&kv.workspace_allocated_bytes()));
         }
     }
 }

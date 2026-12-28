@@ -1,9 +1,13 @@
 //! AVX-512 GQA. Eight causal query rows share one pair of query heads.
 //! Keep the order of both reductions, including the masked triangular tail.
 use super::{KvElement, DIM, KV, Q};
+#[cfg(target_arch = "x86_64")]
+mod batched;
 const ROWS: usize = 8;
 const WIDTH: usize = 16;
 
+/// One 16-lane score span per visible position is sufficient. Up to four
+/// spans allow the F32 kernel to share KV panels across adjacent tiles.
 pub fn gqa_wide<T: KvElement>(
     queries: &[f32],
     keys: &[T],
@@ -29,7 +33,13 @@ pub fn gqa_wide<T: KvElement>(
         // SAFETY: the runtime ISA check covers all AVX-512 operations. Full
         // query tiles, KV visibility, and scratch extents are verified above.
         unsafe {
-            x86::run(
+            let kernel =
+                if T::BATCH_PREFILL && rows >= ROWS * 2 && scores.len() / (end * WIDTH) >= 2 {
+                    batched::run::<T>
+                } else {
+                    x86::run::<T>
+                };
+            kernel(
                 queries.as_chunks::<Q>().0,
                 keys.as_chunks::<KV>().0,
                 values.as_chunks::<KV>().0,
@@ -50,12 +60,12 @@ mod x86 {
     use std::arch::x86_64::*;
 
     #[target_feature(enable = "avx512f")]
-    fn load(x: &[f32; WIDTH]) -> __m512 {
+    pub(super) fn load(x: &[f32; WIDTH]) -> __m512 {
         // SAFETY: a whole vector is readable, without an alignment requirement.
         unsafe { _mm512_loadu_ps(x.as_ptr()) }
     }
     #[target_feature(enable = "avx512f")]
-    fn store(y: &mut [f32; WIDTH], v: __m512) {
+    pub(super) fn store(y: &mut [f32; WIDTH], v: __m512) {
         // SAFETY: a whole vector is exclusively writable.
         unsafe { _mm512_storeu_ps(y.as_mut_ptr(), v) }
     }
@@ -105,7 +115,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx512f")]
-    fn dot<const N: usize, T: KvElement>(
+    pub(super) fn dot<const N: usize, T: KvElement>(
         q: &[__m512; DIM],
         keys: &[[T; KV]],
         offset: usize,
@@ -280,6 +290,50 @@ mod tests {
     }
 
     #[test]
+    fn batched_wide_pairs_cover_odd_tiles_and_never_read_a_masked_value() {
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        for (start, rows) in [(0, 16), (7, 24), (31, 40), (501, 56), (1001, 72)] {
+            let end = start + rows;
+            let q = data(rows * Q);
+            let mut k = data(end * KV);
+            let mut v = data(k.len());
+            v.reverse();
+            k[(end - 1) * KV..].fill(f32::NAN);
+            v[(end - 1) * KV..].fill(f32::INFINITY);
+            let mut scores = vec![f32::NAN; end * WIDTH * 5];
+            let mut expected = vec![0.; q.len()];
+            assert_eq!(
+                gqa_wide(&q, &k, &v, start, &mut expected, &mut scores[..end * WIDTH]),
+                Some(rows)
+            );
+            for groups in 2..=5 {
+                let mut out = vec![f32::NAN; q.len()];
+                scores.fill(f32::NAN);
+                assert_eq!(
+                    gqa_wide(
+                        &q,
+                        &k,
+                        &v,
+                        start,
+                        &mut out,
+                        &mut scores[..groups * end * WIDTH]
+                    ),
+                    Some(rows)
+                );
+                let split = (rows - 1) * Q;
+                assert!(out[..split]
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.is_finite() && a.to_bits() == b.to_bits()));
+                assert!(out[split..].iter().all(|v| v.is_nan()));
+                assert!(scores[4 * end * WIDTH..].iter().all(|v| v.is_nan()));
+            }
+        }
+    }
+
+    #[test]
     fn matches_ordered_avx2_and_ignores_invisible_values() {
         if !std::arch::is_x86_feature_detected!("avx512f") {
             return;
@@ -372,7 +426,11 @@ mod tests {
                     gqa_with_buffer::<f32>
                 };
                 let begin = std::time::Instant::now();
-                assert_eq!(op(&q, &kv, &kv, start, &mut output, &mut scores), Some(128));
+                let span = (start + 128) * if wide { 16 } else { 8 };
+                assert_eq!(
+                    op(&q, &kv, &kv, start, &mut output, &mut scores[..span]),
+                    Some(128)
+                );
                 begin.elapsed().as_secs_f64() * 1000.
             };
             run(false);

@@ -242,19 +242,36 @@ mod tests {
     #[ignore = "paired measurements of single and batched ordered AVX2 query tiles"]
     fn gqa_avx2_batch_probe() {
         assert!(std::is_x86_feature_detected!("avx2"));
+        batch_probe(false);
+    }
+
+    #[test]
+    #[ignore = "paired measurements of single and batched ordered AVX-512 query tiles"]
+    fn gqa_avx512_batch_probe() {
+        assert!(std::is_x86_feature_detected!("avx512f"));
+        batch_probe(true);
+    }
+
+    fn batch_probe(wide: bool) {
+        let (isa, width) = if wide { ("AVX512", 16) } else { ("AVX2", 8) };
+        let op = if wide {
+            crate::gqa_wide::<f32>
+        } else {
+            gqa_with_buffer::<f32>
+        };
         let query = data(64 * Q, 101);
         let keys = data(8192 * KV, 32);
         let values = data(8192 * KV, 87);
         for end in [512, 1024, 2048, 4096, 8192] {
-            let mut scores = vec![0.; end * LANES * 8];
+            let mut scores = vec![0.; end * 64];
             let mut expected = vec![0.; query.len()];
             let mut out = expected.clone();
             let mut times = [[0u128; 7]; 2];
             for i in 0..8 {
                 for j in [i % 2, 1 - i % 2] {
-                    let span = end * LANES * [1, 8][j];
+                    let span = end * [width, 64][j];
                     let start = std::time::Instant::now();
-                    let done = gqa_with_buffer(
+                    let done = op(
                         &query,
                         &keys,
                         &values,
@@ -281,7 +298,7 @@ mod tests {
                 t.sort_unstable();
             }
             eprintln!(
-                "GQA AVX2 end={end} rows=64 single_ns={} batched_ns={} ratio={:.4}",
+                "GQA {isa} end={end} rows=64 single_ns={} batched_ns={} ratio={:.4}",
                 times[0][3],
                 times[1][3],
                 times[1][3] as f64 / times[0][3] as f64
