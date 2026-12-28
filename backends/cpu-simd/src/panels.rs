@@ -327,11 +327,19 @@ mod x86 {
                         for lane in (0..16).step_by($width) {
                             let mut sums = [$set(0.); M];
                             for (k, w) in weights.iter().enumerate() {
-                                // AVX2 decode revisits a panel for its upper eight columns.
-                                // Overlap this second pass with fetching the next panel at
-                                // the same depth. Limit the distance to 96 x 320 = 30 KiB.
-                                if M == 1 && $width == 8 && lane != 0 && blocks <= 96 {
-                                    if let Some(next) = panels.get((group + 1) * blocks + k) {
+                                if M == 1 {
+                                    // AVX-512 consumes all sixteen columns in one pass.
+                                    // Fetch eight 320-byte blocks ahead in this worker slice.
+                                    // AVX2 revisits the upper half, so on its second pass
+                                    // fetch the next panel at the same depth (at most 30 KiB).
+                                    let ahead = if $width == 16 {
+                                        panels.get(group * blocks + k + 8)
+                                    } else if lane != 0 && blocks <= 96 {
+                                        panels.get((group + 1) * blocks + k)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(next) = ahead {
                                         for codes in &next.groups {
                                             _mm_prefetch::<_MM_HINT_T0>(codes.as_ptr().cast());
                                         }
@@ -1001,7 +1009,7 @@ mod tests {
 
     #[test]
     fn strict_panels_keep_the_ordered_tree_with_cancellation_across_blocks() {
-        for blocks in [5, 32, 64] {
+        for blocks in [1, 5, 7, 8, 9, 32, 64] {
             check_ordered_panels(blocks);
         }
     }
@@ -1057,7 +1065,7 @@ mod tests {
                 continue;
             };
             // Match a two-worker decode split. The second worker has a
-            // single panel and no legal lookahead, even on deeper inputs.
+            // single panel. Only AVX-512 can prefetch within that panel.
             let mut split = [f32::NAN; 48];
             for (worker, dst) in split.chunks_mut(32).enumerate() {
                 let offset = worker * 2 * blocks;
