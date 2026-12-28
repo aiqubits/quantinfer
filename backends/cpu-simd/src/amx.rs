@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn interleaved_batches_match_raw_dots_including_short_final_batch() {
         use quantinfer_core::{PackedQuantizedTensor4, Q4OutputPanels};
-        for blocks in [1, 3, 4, 5, 10, 31, 32, 33, 64, 97] {
+        for blocks in [1, 2, 3, 4, 5, 10, 31, 32, 33, 63, 64, 65, 96, 97] {
             let a: Vec<_> = (0..M * blocks)
                 .map(|r| {
                     ActivationQ8::quantize(&std::array::from_fn(|i| match r % 9 {

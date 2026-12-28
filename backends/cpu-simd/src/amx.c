@@ -59,6 +59,20 @@ struct q4_panel {
 _Static_assert(sizeof(struct activation_q8) == 40, "ActivationQ8 layout");
 _Static_assert(sizeof(struct q4_panel) == 320, "Q4Panel layout");
 
+// The integer tile has a distinct scale per K block. Keep the two
+// multiplies and unfused add in the same order as the VNNI implementation.
+__attribute__((always_inline, target("avx512f")))
+static inline void accumulate_block(__m512 sum[16], const int32_t dots[16][16],
+                                    const float scale[16], const struct q4_panel *w) {
+    const __m512 ws = _mm512_loadu_ps(w->scales);
+    #pragma GCC unroll 16
+    for (int r = 0; r < 16; ++r) {
+        const __m512i value = _mm512_load_si512(dots[r]);
+        const __m512 s = _mm512_mul_ps(ws, _mm512_set1_ps(scale[r]));
+        sum[r] = _mm512_add_ps(sum[r], _mm512_mul_ps(_mm512_cvtepi32_ps(value), s));
+    }
+}
+
 __attribute__((target("amx-tile,amx-int8,avx512f,avx512bw")))
 void qi_amx_output(const struct activation_q8 *restrict a,
                    const struct q4_panel *restrict b, float *restrict out,
@@ -85,8 +99,9 @@ void qi_amx_output(const struct activation_q8 *restrict a,
             #pragma GCC unroll 16
             for (int r = 0; r < 16; ++r)
                 sum[r] = start ? _mm512_loadu_ps(out + r * columns + col) : _mm512_setzero_ps();
+            const struct q4_panel *panels = &b[(col / 16) * blocks + start];
             for (size_t k = 0; k < len; ++k) {
-                const struct q4_panel *w = &b[(col / 16) * blocks + start + k];
+                const struct q4_panel *w = &panels[k];
                 _tile_zero(0);
                 // GCC's tile load intrinsic only names the pointer in its
                 // inline assembly. Keep staging writes visible to both loads.
@@ -105,17 +120,15 @@ void qi_amx_output(const struct activation_q8 *restrict a,
                 __asm__ volatile ("" :: "m"(right));
                 _tile_loadd(2, right, 64);
                 _tile_dpbssd(0, 1, 2);
+                // Keep the current product in tmm0 while AVX-512 consumes
+                // the previous tile. This decouples each tile store from its
+                // first vector load without allocating another output buffer.
+                if (k != 0)
+                    accumulate_block(sum, dots, scale[k - 1], &panels[k - 1]);
                 _tile_stored(0, dots, 64);
-                const __m512 ws = _mm512_loadu_ps(w->scales);
-                // Block scales differ, so FP32 reduction must remain in K
-                // order with two multiplies and an unfused add, as in VNNI.
-                #pragma GCC unroll 16
-                for (int r = 0; r < 16; ++r) {
-                    const __m512i value = _mm512_load_si512(dots[r]);
-                    const __m512 s = _mm512_mul_ps(ws, _mm512_set1_ps(scale[k][r]));
-                    sum[r] = _mm512_add_ps(sum[r], _mm512_mul_ps(_mm512_cvtepi32_ps(value), s));
-                }
             }
+            // Each window is nonempty, including a single-block tail.
+            accumulate_block(sum, dots, scale[len - 1], &panels[len - 1]);
             #pragma GCC unroll 16
             for (int r = 0; r < 16; ++r)
                 _mm512_storeu_ps(out + r * columns + col, sum[r]);
