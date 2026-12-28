@@ -32,6 +32,7 @@ type Pair = [__m512bh; 2];
 struct Panel<'a> {
     data: &'a [u16],
     n: usize,
+    stride: usize,
     col: usize,
     base: usize,
     depth: usize,
@@ -44,14 +45,16 @@ impl Panel<'_> {
     fn pair(self, pair: usize) -> Pair {
         let row = self.base + 2 * pair;
         debug_assert!(row < self.base + self.depth && self.base + self.depth <= self.k);
-        debug_assert!(self.col + 32 <= self.n && self.data.len() == self.k * self.n);
-        // SAFETY: each row has n columns and col..col+32 fits. An odd
+        debug_assert!(
+            self.col + 32 <= self.n && self.data.len() >= (self.k - 1) * self.stride + self.n
+        );
+        // SAFETY: each row exposes n columns at its original stride. An odd
         // final depth has a zero partner, as in the activation pack.
         unsafe {
-            let p = self.data.as_ptr().add(row * self.n + self.col);
+            let p = self.data.as_ptr().add(row * self.stride + self.col);
             let a = _mm512_loadu_si512(p.cast());
             let b = if row + 1 < self.k {
-                _mm512_loadu_si512(p.add(self.n).cast())
+                _mm512_loadu_si512(p.add(self.stride).cast())
             } else {
                 _mm512_setzero_si512()
             };
@@ -123,9 +126,12 @@ fn tile<const M: usize, const REUSE: bool, const SAVE: bool>(
 }
 
 #[target_feature(enable = "avx512f,avx512bw,avx512bf16")]
-pub(super) fn run(x: &[f32], w: &[u16], y: &mut [f32], k: usize, n: usize) {
+pub(super) fn run<const PARTS: usize>(x: &[f32], w: &[u16], y: &mut [f32], k: usize, n: usize) {
     // The caller limits each job to 32 rows. Activation bits and
     // interleaved weights each occupy 4 KiB, independent of k and n.
+    // A split job starts at the first column of its half. The right
+    // view ends exactly after the last n-column group of the last row.
+    debug_assert!(PARTS == 1 || PARTS == 2);
     let m = x.len() / k;
     let mut packed = [[0i32; PAIRS]; 32];
     // SAFETY: zero is a valid BF16 pattern. A reused pair is always
@@ -140,6 +146,7 @@ pub(super) fn run(x: &[f32], w: &[u16], y: &mut [f32], k: usize, n: usize) {
         for col in (0..n).step_by(32) {
             let panel = Panel {
                 data: w,
+                stride: n * PARTS,
                 n,
                 k,
                 base,

@@ -17,6 +17,41 @@ impl<T> FloatTile<T> {
         self.2
     }
 
+    // Only stride-two entry points may be passed here. Each worker
+    // receives a view starting at its first column in the full matrix.
+    fn checked_halves<'a>(
+        run: Run<T>,
+        lhs: &'a [f32],
+        rhs: &'a [T],
+        inner: usize,
+        columns: usize,
+    ) -> Option<impl Fn(bool, &mut [f32]) + Sync + 'a>
+    where
+        T: Sync,
+    {
+        if inner == 0
+            || columns == 0
+            || !columns.is_multiple_of(64)
+            || inner.checked_mul(columns)? != rhs.len()
+            || !lhs.len().is_multiple_of(inner)
+        {
+            return None;
+        }
+        let rows = lhs.len() / inner;
+        if !(8..=32).contains(&rows) {
+            return None;
+        }
+        let width = columns / 2;
+        let elements = rows.checked_mul(width)?;
+        Some(move |right: bool, dst: &mut [f32]| {
+            assert_eq!(dst.len(), elements);
+            let offset = usize::from(right) * width;
+            // SAFETY: the ISA was checked above. Both ranges have complete
+            // 32-column groups and end within each original weight row.
+            unsafe { run(lhs, &rhs[offset..], dst, inner, width) };
+        })
+    }
+
     /// Multiply up to 32 contiguous rows by the same row-major weight
     /// matrix. All columns must form complete 32-column groups. Only
     /// the continuing constructor reads the initial values in out.
@@ -90,28 +125,7 @@ impl FloatTile<f32> {
         inner: usize,
         columns: usize,
     ) -> Option<impl Fn(bool, &mut [f32]) + Sync + 'a> {
-        let run = Self::half_kernel(isa)?;
-        if inner == 0
-            || columns == 0
-            || !columns.is_multiple_of(64)
-            || inner.checked_mul(columns)? != rhs.len()
-            || !lhs.len().is_multiple_of(inner)
-        {
-            return None;
-        }
-        let rows = lhs.len() / inner;
-        if !(8..=32).contains(&rows) {
-            return None;
-        }
-        let width = columns / 2;
-        let elements = rows.checked_mul(width)?;
-        Some(move |right: bool, dst: &mut [f32]| {
-            assert_eq!(dst.len(), elements);
-            let offset = usize::from(right) * width;
-            // SAFETY: the ISA was checked above. Both ranges have complete
-            // 32-column groups and end within each original weight row.
-            unsafe { run(lhs, &rhs[offset..], dst, inner, width) };
-        })
+        Self::checked_halves(Self::half_kernel(isa)?, lhs, rhs, inner, columns)
     }
 
     fn half_kernel(isa: SimdIsa) -> Option<Run<f32>> {
@@ -154,13 +168,30 @@ impl FloatTile<u16> {
     /// Round activations to BF16, then accumulate adjacent BF16 pairs in F32.
     /// The caller must supply resident BF16 bits, never FP16.
     pub fn native_bf16(isa: SimdIsa) -> Option<Self> {
+        let run = Self::bf16_kernel::<1>(isa)?;
+        Some(Self(run, run, 8))
+    }
+
+    /// Prepare disjoint BF16 column ranges with the original weight stride.
+    /// As with native_bf16, the weight bits must be BF16, never FP16.
+    pub fn bf16_halves<'a>(
+        isa: SimdIsa,
+        lhs: &'a [f32],
+        rhs: &'a [u16],
+        inner: usize,
+        columns: usize,
+    ) -> Option<impl Fn(bool, &mut [f32]) + Sync + 'a> {
+        Self::checked_halves(Self::bf16_kernel::<2>(isa)?, lhs, rhs, inner, columns)
+    }
+
+    fn bf16_kernel<const PARTS: usize>(isa: SimdIsa) -> Option<Run<u16>> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx512
             && std::arch::is_x86_feature_detected!("avx512f")
             && std::arch::is_x86_feature_detected!("avx512bw")
             && std::arch::is_x86_feature_detected!("avx512bf16")
         {
-            return Some(Self(bf16::run, bf16::run, 8));
+            return Some(bf16::run::<PARTS>);
         }
         let _ = isa;
         None
@@ -673,6 +704,42 @@ mod tests {
                         .all(|(a, b)| a.to_bits() == b.to_bits()),
                     "{isa:?} rows={m}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn native_bf16_halves_keep_the_full_row_stride_and_pad_only_the_final_pair() {
+        let (k, n) = (129, 192);
+        let bits: Vec<_> = (0..k * n)
+            .map(|i| half::bf16::from_f32((i * 131 % 769) as f32 / 217. - 1.6).to_bits())
+            .collect();
+        let x: Vec<_> = (0..32 * k)
+            .map(|i| (i * 89 % 337) as f32 / 113. - 1.4)
+            .collect();
+        assert!(FloatTile::bf16_halves(SimdIsa::Avx2, &x, &bits, k, n).is_none());
+        let isa = SimdIsa::Avx512;
+        let Some(tile) = FloatTile::native_bf16(isa) else {
+            assert!(FloatTile::bf16_halves(isa, &x, &bits, k, n).is_none());
+            return;
+        };
+        assert!(FloatTile::bf16_halves(isa, &x, &bits[..k * 96], k, 96).is_none());
+        assert!(FloatTile::bf16_halves(isa, &x, &bits[1..], k, n).is_none());
+        for m in 8..=32 {
+            let lhs = &x[..m * k];
+            let mut expected = vec![f32::NAN; m * n];
+            tile.apply(lhs, &bits, &mut expected, k, n);
+            let project = FloatTile::bf16_halves(isa, lhs, &bits, k, n).unwrap();
+            for right in [false, true] {
+                let mut actual = vec![f32::NAN; m * n / 2];
+                project(right, &mut actual);
+                let offset = usize::from(right) * n / 2;
+                for (row, half) in expected.chunks_exact(n).zip(actual.chunks_exact(n / 2)) {
+                    for (&v, &w) in row[offset..].iter().zip(half) {
+                        assert!(w.is_finite());
+                        assert_eq!(w.to_bits(), v.to_bits());
+                    }
+                }
             }
         }
     }

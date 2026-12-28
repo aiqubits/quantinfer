@@ -900,6 +900,13 @@ experimental option rounds activations to BF16 and uses VDPBF16PS with F32
 accumulators. Small final chunks and single-token decode retain the ordered
 kernels. Quality must be assessed separately for this rounding mode.
 
+With two workers, 16–32 input rows, at least 1,024 input columns and
+1,024–4,096 output columns divisible by 64, each worker can compute half
+the output columns. This lets each worker reuse interleaved BF16 pairs
+across all the input rows. The weights keep their original layout. The
+temporary right half uses up to 256 KiB per active projection. If allocation
+fails, workers partition the rows. Both paths use the same BF16 pair order.
+
 The CLI rejects a missing instruction set or partial projection dispatch.
 With `--profile-report`, check `metrics.cpu_execution.prefill_bf16_dot_calls`
 against the number of projection matrices times the number of chunks of

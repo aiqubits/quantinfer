@@ -1334,9 +1334,46 @@ impl CpuScalar {
         }) else {
             return Ok(None);
         };
+        let result = Self::project_column_halves(rows, columns, project)?;
+        if result.is_some() {
+            FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
+        }
+        Ok(result)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn split_bf16_rows(
+        &self,
+        lhs: &[f32],
+        rhs: &[u16],
+        rows: usize,
+        inner: usize,
+        columns: usize,
+    ) -> Result<Option<Vec<f32>>> {
+        if !(16..=32).contains(&rows)
+            || inner < 1024
+            || !(1024..=4096).contains(&columns)
+            || self.effective_threads() != 2
+        {
+            return Ok(None);
+        }
+        let Some(project) = self.float_isa().and_then(|isa| {
+            quantinfer_backend_cpu_simd::FloatTile::bf16_halves(isa, lhs, rhs, inner, columns)
+        }) else {
+            return Ok(None);
+        };
+        Self::project_column_halves(rows, columns, project)
+    }
+
+    #[cfg(feature = "simd")]
+    fn project_column_halves(
+        rows: usize,
+        columns: usize,
+        project: impl Fn(bool, &mut [f32]) + Sync,
+    ) -> Result<Option<Vec<f32>>> {
         let width = columns / 2;
         let half = rows * width;
-        // Keep only the right half in temporary storage (at most 248 KiB).
+        // Keep only the right half in temporary storage (at most 256 KiB).
         let mut right = Vec::new();
         if right.try_reserve_exact(half).is_err() {
             return Ok(None);
@@ -1356,7 +1393,6 @@ impl CpuScalar {
             result.copy_within(start..start + width, dst);
             result[dst + width..dst + columns].copy_from_slice(&right[start..start + width]);
         }
-        FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
         FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
         Ok(Some(result))
     }

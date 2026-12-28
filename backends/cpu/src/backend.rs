@@ -738,7 +738,16 @@ impl KernelBackend for CpuScalar {
                 }
             })
             .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
-        let output = self.float_rows(self.f32_values(lhs, "lhs")?, bits, rows, inner, n, kernel)?;
+        let x = self.f32_values(lhs, "lhs")?;
+        let split = if native {
+            self.split_bf16_rows(x, bits, rows, inner, n)?
+        } else {
+            None
+        };
+        let output = match split {
+            Some(y) => y,
+            None => self.float_rows(x, bits, rows, inner, n, kernel)?,
+        };
         COMPACT_PROJECTIONS.set(COMPACT_PROJECTIONS.get().wrapping_add(1));
         if native {
             BF16_PREFILL.set(BF16_PREFILL.get().wrapping_add(1));

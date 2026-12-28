@@ -4120,6 +4120,67 @@ fn native_bf16_dispatch_rounds_activations_keeps_f32_sums_and_excludes_decode() 
 
 #[cfg(feature = "simd")]
 #[test]
+fn native_bf16_two_workers_split_only_eligible_projections_and_count_once() {
+    let make = |threads| {
+        CpuScalar::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::Avx512,
+            threads,
+            workspace_reuse: true,
+        })
+        .with_bf16_prefill()
+    };
+    let Ok(cpu) = make(2) else { return };
+    let single = make(1).unwrap();
+    let (k, n) = (1025, 1024);
+    let bits: Vec<_> = (0..k * n)
+        .map(|i| half::bf16::from_f32((i * 397 % 3499) as f32 / 897. - 1.99).to_bits())
+        .collect();
+    for m in [15, 16, 26, 32, 33] {
+        let lhs = Tensor::from_f32(
+            vec![m, k],
+            (0..m * k)
+                .map(|i| (i * 53 % 967) as f32 / 431. - 1.)
+                .collect(),
+        )
+        .unwrap();
+        let x = lhs.as_f32().unwrap();
+        assert!(single.split_bf16_rows(x, &bits, m, k, n).unwrap().is_none());
+        let split = cpu.split_bf16_rows(x, &bits, m, k, n).unwrap();
+        assert_eq!(split.is_some(), (16..=32).contains(&m));
+        let run = |backend: CpuScalar| {
+            backend
+                .matmul_compact_float(&lhs, quantinfer_core::DType::BF16, &[k, n], &bits)
+                .unwrap()
+        };
+        let control = run(single);
+        let calls = || {
+            [
+                CpuScalar::float_projection_calls(),
+                CpuScalar::compact_projection_calls(),
+                CpuScalar::bf16_prefill_calls(),
+                CpuScalar::fused_projection_calls(),
+            ]
+        };
+        let [float, compact, native, fused] = calls();
+        let actual = run(cpu);
+        assert_eq!(calls(), [float + 1, compact + 1, native + 1, fused]);
+        let expected = control.as_f32().unwrap();
+        let assert_bits = |output: &[f32]| {
+            assert_eq!(output.len(), expected.len());
+            for (&a, &b) in output.iter().zip(expected) {
+                assert!(a.is_finite());
+                assert_eq!(a.to_bits(), b.to_bits());
+            }
+        };
+        assert_bits(actual.as_f32().unwrap());
+        if let Some(direct) = split {
+            assert_bits(&direct);
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
 #[ignore = "paired compact FMA and native BF16 projection on a capable host"]
 fn native_bf16_prefill_probe() {
     use half::bf16;
@@ -4187,9 +4248,51 @@ fn native_bf16_prefill_probe() {
                     t.sort_unstable();
                 }
                 eprintln!("BF16 threads={threads} m={m} k={k} n={n} fma_ns={} native_ns={} relative_l2={relative:.6}",times[0][3],times[1][3]);
+                if threads == 2 && m == 26 {
+                    probe_bf16_column_split(methods[1], input.as_f32().unwrap(), &weights, k, n);
+                }
             }
         }
     }
+}
+
+// Compare scheduling on the same native hardware, independently of
+// the FMA reference and of differences between hosted runners.
+#[cfg(feature = "simd")]
+fn probe_bf16_column_split(cpu: CpuScalar, x: &[f32], w: &[u16], k: usize, n: usize) {
+    use quantinfer_backend_cpu_simd::{FloatTile, SimdIsa};
+    use std::{hint::black_box, time::Instant};
+
+    let tile = FloatTile::native_bf16(SimdIsa::Avx512).unwrap();
+    let rows = x.len() / k;
+    let mut timings = [[0; 9]; 2];
+    for trial in 0..10 {
+        let mut results = [Vec::new(), Vec::new()];
+        for j in [trial % 2, 1 - trial % 2] {
+            let start = Instant::now();
+            let values = if j == 0 {
+                cpu.float_rows(x, w, rows, k, n, tile).unwrap()
+            } else {
+                cpu.split_bf16_rows(x, w, rows, k, n).unwrap().unwrap()
+            };
+            let elapsed = start.elapsed().as_nanos();
+            if trial > 0 {
+                timings[j][trial - 1] = elapsed;
+            }
+            results[j] = black_box(values);
+        }
+        let [a, b] = results;
+        assert_eq!(a.len(), rows * n);
+        assert_eq!(b.len(), a.len());
+        assert!(a.iter().zip(&b).all(|(r, c)| r.to_bits() == c.to_bits()));
+    }
+    for t in &mut timings {
+        t.sort_unstable();
+    }
+    eprintln!(
+        "BF16 split m={rows} k={k} n={n} rows_ns={} columns_ns={}",
+        timings[0][4], timings[1][4]
+    );
 }
 
 #[cfg(feature = "simd")]
