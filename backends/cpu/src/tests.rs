@@ -2160,9 +2160,12 @@ mod output_panels {
     }
 
     #[test]
-    #[ignore = "compare the AVX2 block-major input and four-row strict Q4 tiles"]
+    #[ignore = "compare strict AVX2 traversal with four-row or depth-independent tiles"]
     fn strict_avx2_panel_probe() {
-        strict_tile_probe(quantinfer_backend_cpu_simd::SimdIsa::Avx2, &[8, 13, 16]);
+        strict_tile_probe(
+            quantinfer_backend_cpu_simd::SimdIsa::Avx2,
+            &[8, 13, 16, 26, 32, 64, 128],
+        );
     }
 
     #[test]
@@ -2184,6 +2187,15 @@ mod output_panels {
         }
         for (k, n) in [(1024, 1024), (1024, 3072), (2048, 1024), (3072, 1024)] {
             for &m in sizes {
+                let baseline = if isa == SimdIsa::Avx2 && m > 16 {
+                    kernel.tile_rows(m, 1)
+                } else {
+                    4
+                };
+                let candidate = kernel.tile_rows_for_depth(m, 1, k);
+                if baseline == candidate {
+                    continue;
+                }
                 let (x, _, w) = fixture(m, k, n);
                 let x = x.as_f32().unwrap();
                 let mut out = [vec![0.; m * n], vec![0.; m * n]];
@@ -2192,7 +2204,7 @@ mod output_panels {
                     let mut pair = [0.; 2];
                     for i in [round % 2, 1 - round % 2] {
                         let start = std::time::Instant::now();
-                        let tile = if i == 0 { 4 } else { kernel.tile_rows(m, 1) };
+                        let tile = [baseline, candidate][i];
                         for (input, output) in x.chunks(tile * k).zip(out[i].chunks_mut(tile * n)) {
                             kernel.apply(input, &[], w.panels(), output, input.len() / k);
                         }
@@ -2207,7 +2219,10 @@ mod output_panels {
                     }
                 }
                 ratios.sort_by(f64::total_cmp);
-                eprintln!("{isa:?} strict m={m} k={k} n={n} ratio={:.4}", ratios[9]);
+                eprintln!(
+                    "{isa:?} strict m={m} k={k} n={n} tiles={baseline}/{candidate} ratio={:.4}",
+                    ratios[9]
+                );
             }
         }
     }

@@ -92,10 +92,22 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
     /// Number of input rows that can share one panel traversal without
     /// reducing the number of independent row tiles below the thread count.
     pub fn tile_rows(&self, rows: usize, threads: usize) -> usize {
+        self.tile_rows_for_depth(rows, threads, 0)
+    }
+
+    /// Use the input depth to bound the per-worker activation reorder.
+    /// Callers without a known depth can use the conservative tile_rows.
+    pub fn tile_rows_for_depth(&self, rows: usize, threads: usize, inner: usize) -> usize {
         // The AVX2 input reorder amortizes at eight rows. AVX-512
         // shares the unpacked weights directly across up to eight rows.
         let (minimum, limit) = if self.lanes == 8 {
-            (8, 16)
+            // 32 rows of 1024 inputs occupy 128 KiB, less than the
+            // existing 192 KiB limit. Keep smaller tiles for larger pools.
+            if inner == 1024 && (1..=2).contains(&threads) && rows / threads >= 24 {
+                (8, 32)
+            } else {
+                (8, 16)
+            }
         } else if threads == 2 && rows <= 48 {
             // Share a panel across up to eight rows for one to three
             // tiles per worker. 26 rows use 7/7/7/5 instead of 4/.../4/2.
@@ -138,7 +150,7 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
     ) {
         assert!(
             ((1..=4).contains(&rows)
-                || (!self.quantized && self.lanes == 8 && (5..=16).contains(&rows))
+                || (!self.quantized && self.lanes == 8 && (5..=32).contains(&rows))
                 || (!self.quantized && self.lanes == 16 && (5..=8).contains(&rows))
                 || (rows == 8 && self.quantized && self.lanes == 16))
                 && !dst.is_empty()
@@ -148,6 +160,10 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         let n = cols / 16;
         assert!(!panels.is_empty() && panels.len().is_multiple_of(n));
         let blocks = panels.len() / n;
+        if rows > 16 {
+            // The sliced AVX2 kernel has scratch space for 16 rows.
+            assert_eq!(blocks, 32, "wide AVX2 tiles require 1024 inputs");
+        }
         assert_eq!(
             blocks.checked_mul(rows).and_then(|v| v.checked_mul(32)),
             Some(x.len())
@@ -555,7 +571,7 @@ mod x86 {
                 weights
             };
             for lane in [0, 8] {
-                let mut sums = [_mm256_setzero_ps(); 16];
+                let mut sums = [_mm256_setzero_ps(); 32];
                 if SLICED && start != 0 {
                     for (r, d) in sums[..rows].iter_mut().enumerate() {
                         // SAFETY: the preceding slice wrote all rows and
@@ -1049,9 +1065,29 @@ mod tests {
         ] {
             assert_eq!(kernel.tile_rows(rows, threads), tile);
         }
+        for (rows, threads, tile) in [
+            (1, 1, 4),
+            (23, 1, 12),
+            (26, 1, 26),
+            (26, 2, 13),
+            (48, 2, 24),
+            (63, 2, 32),
+            (65, 2, 17),
+            (128, 1, 32),
+            (128, 2, 32),
+            (128, 4, 16),
+        ] {
+            assert_eq!(kernel.tile_rows_for_depth(rows, threads, 1024), tile);
+        }
         for rows in 1..=256 {
             for threads in 1..=16 {
                 let tile = kernel.tile_rows(rows, threads);
+                for depth in [992, 1056, 3072, 4096] {
+                    assert_eq!(kernel.tile_rows_for_depth(rows, threads, depth), tile);
+                }
+                let expanded = kernel.tile_rows_for_depth(rows, threads, 1024);
+                assert!(expanded == tile || (threads <= 2 && (17..=32).contains(&expanded)));
+                assert!(expanded == 4 || rows.div_ceil(expanded) >= threads);
                 assert!((4..=16).contains(&tile));
                 assert!(tile == 4 || rows.div_ceil(tile) >= threads);
             }
@@ -1081,6 +1117,7 @@ mod tests {
                     (128, 2, 8),
                 ] {
                     assert_eq!(wide.tile_rows(rows, threads), expected);
+                    assert_eq!(wide.tile_rows_for_depth(rows, threads, 1024), expected);
                 }
                 for rows in 1usize..=256 {
                     for threads in 1..=16 {
@@ -1093,6 +1130,7 @@ mod tests {
         }
         if let Some(dynamic) = PanelKernel::select(SimdIsa::Avx2, true) {
             assert_eq!(dynamic.tile_rows(128, 2), 4);
+            assert_eq!(dynamic.tile_rows_for_depth(128, 2, 1024), 4);
         }
     }
 
@@ -1112,6 +1150,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wide_avx2_tiles_reject_unbounded_reorders() {
+        let Some(kernel) = PanelKernel::select(SimdIsa::Avx2, false) else {
+            return;
+        };
+        for blocks in [31, 33, 97] {
+            let panels = vec![
+                Q4Panel {
+                    groups: [[0; 64]; 4],
+                    scales: [1.; 16]
+                };
+                blocks
+            ];
+            let x = vec![0.; 17 * blocks * 32];
+            assert!(std::panic::catch_unwind(|| {
+                kernel.apply(&x, &[], &panels, &mut [0.; 17 * 16], 17);
+            })
+            .is_err());
+        }
+    }
+
     fn check_ordered_panels(blocks: usize) {
         let mut seed = 571u32;
         let mut next = || {
@@ -1124,7 +1183,8 @@ mod tests {
                 scales: std::array::from_fn(|_| next() as i32 as f32 / 1.7e10),
             })
             .collect::<Vec<_>>();
-        let input: Vec<_> = (0..16 * 32 * blocks)
+        let max_rows = if blocks == 32 { 32 } else { 16 };
+        let input: Vec<_> = (0..max_rows * 32 * blocks)
             .map(|i| next() as i32 as f32 * [1e-10, 1e-14, 1e-6, 1e-11][i % 4])
             .collect();
         let mut expected = Vec::new();
@@ -1168,7 +1228,7 @@ mod tests {
                 );
             }
             assert_eq!(&split.map(f32::to_bits), &expected[..48]);
-            for rows in 1..=if kernel.lanes == 8 { 16 } else { 8 } {
+            for rows in 1..=if kernel.lanes == 8 { max_rows } else { 8 } {
                 let mut out = vec![f32::NAN; rows * 48];
                 kernel.apply(&input[..rows * blocks * 32], &[], &panels, &mut out, rows);
                 for (i, v) in out.into_iter().enumerate() {

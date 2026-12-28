@@ -171,24 +171,73 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             summarize(noisy, 0)
 
+    @staticmethod
+    def matrix(dtype='q6_k', mode='accept', latency=100., max_prompt=2048):
+        from llama_compare import assess, fixed_prompt, workloads
+        pairs = 5 if mode == 'accept' else 3
+        cases = []
+        for length, threads, count in workloads(max_prompt):
+            samples = {}
+            for key in ('llama', 'quantinfer'):
+                samples[key] = [dict(tokens=[1] * count, ttft_ms=100.,
+                                     prefill_ms=latency if key == 'quantinfer' else 100.,
+                                     profile_decode_tokens_per_sec=120. if key == 'quantinfer' else 100.)
+                                for _ in range(pairs + 1)]
+            summary = summarize(samples, 0., pairs)
+            cases.append(dict(prompt=fixed_prompt(length).copy(), threads=threads, count=count,
+                              samples=samples, summary=summary, gate=assess(summary, length, dtype)))
+        return dict(max_prompt=max_prompt, mode=mode, measured_pairs=pairs, dtype=dtype, cases=cases)
+
     def test_decode_acceptance_does_not_certify_slow_prefill(self):
-        from llama_compare import assess, finalize
-        reference = dict.fromkeys((*METRICS, 'request_ms'), 100.)
+        from llama_compare import comparison_table, finalize
         for dtype in ('q6_k', 'q8_0', 'f32', 'q4_0'):
             for mode in ('diagnostic', 'accept'):
                 for latency in (110., 110.01):
-                    summary = dict(stable=True, first_different_token=None, llama=reference,
-                                   quantinfer=dict(reference, prefill_ms=latency))
-                    gate = assess(summary, 26, dtype)
-                    report = dict(mode=mode, measured_pairs=5 if mode == 'accept' else 3,
-                                  dtype=dtype, cases=[dict(gate=gate)])
+                    report = self.matrix(dtype, mode, latency)
                     finalize(report)
                     self.assertEqual(report['acceptance_scope'], 'full_request' if dtype == 'q4_0' else 'decode')
                     self.assertEqual(report['accepted'], mode == 'accept' and (dtype != 'q4_0' or latency == 110.))
                     self.assertEqual(report['full_request_accepted'], mode == 'accept' and latency == 110.)
-                    self.assertEqual(gate['latency_over_limit'], [] if latency == 110. else ['prefill_ms'])
+                    table = comparison_table(report)
+                    self.assertEqual(table.count('prefill_ms'), 0 if latency == 110. else 6)
+                    if mode == 'diagnostic':
+                        self.assertNotIn('**pass**', table)
+                    elif latency > 110. and dtype != 'q4_0':
+                        self.assertIn('gate (decode) **pass** · Full request **fail**', table)
         with self.assertRaises(ValueError):
             finalize(dict(cases=[]))
+
+    def test_replay_rejects_partial_or_inconsistent_comparisons(self):
+        from llama_compare import comparison_table, finalize
+        for maximum in (2048, 4096, 8192):
+            report = self.matrix(max_prompt=maximum)
+            finalize(report)
+            self.assertTrue(report['full_request_accepted'])
+            self.assertIn(f'| {maximum} | 2 | 8 |', comparison_table(report))
+            for change in ('empty', 'missing', 'duplicate', 'prompt', 'length', 'summary', 'samples', 'gate'):
+                stale = copy.deepcopy(report)
+                case = stale['cases'][-1]
+                if change == 'empty':
+                    stale['cases'].clear()
+                elif change == 'missing':
+                    stale['cases'].pop()
+                elif change == 'duplicate':
+                    stale['cases'][-1] = stale['cases'][0]
+                elif change == 'prompt':
+                    case['prompt'][-1] += 1
+                elif change == 'length':
+                    for rows in case['samples'].values():
+                        for row in rows:
+                            row['tokens'].pop()
+                elif change == 'summary':
+                    case['summary']['stable'] = False
+                elif change == 'samples':
+                    case['samples']['llama'][-1]['ttft_ms'] *= 2
+                else:
+                    case['gate']['passed'] = False
+                with self.assertRaises(ValueError, msg=change):
+                    finalize(stale)
+                self.assertNotIn('accepted', stale)
 
     def test_total_latency_and_per_case_targets(self):
         from llama_compare import assess

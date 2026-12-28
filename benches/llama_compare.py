@@ -442,16 +442,62 @@ def assess(summary, length, dtype):
                 maximum_latency_ratio=1.1, latency_over_limit=latency_failures)
 
 
+def fixed_prompt(length):
+    prompt = FIXTURE['SHORT'] if length == 26 else FIXTURE['LONG_PATTERN'] * (length // 8)
+    if len(prompt) != length:
+        raise ValueError('unexpected fixed prompt length')
+    return prompt
+
+
 def finalize(report):
     cases = report['cases']
+    # Replaying a partial upload must not qualify it for acceptance, even
+    # when the gates for all cases present in the file are green.
+    for key in ('accepted', 'all_targets_met', 'full_request_accepted'):
+        report.pop(key, None)
     if not cases:
         raise ValueError('no measured cases')
+    matrix = workloads(report['max_prompt'])
+    if [(len(c['prompt']), c['threads'], c['count']) for c in cases] != matrix:
+        raise ValueError('incomplete or unexpected workload matrix')
+    for case, (length, _, count) in zip(cases, matrix):
+        if case['prompt'] != fixed_prompt(length):
+            raise ValueError('unexpected prompt tokens')
+        summary = summarize(case['samples'], case['summary']['steal_fraction'], report['measured_pairs'])
+        if len(case['samples']['quantinfer'][0]['tokens']) != count:
+            raise ValueError('unexpected output length')
+        if summary != case['summary'] or assess(summary, length, report['dtype']) != case['gate']:
+            raise ValueError('stored summary or gate disagrees with paired samples')
     report['acceptance_scope'] = 'full_request' if report['dtype'] == 'q4_0' else 'decode'
     report['all_targets_met'] = all(c['gate']['passed'] for c in cases)
     report['accepted'] = (report['mode'] == 'accept' and report['measured_pairs'] == 5
                           and report['all_targets_met'])
     report['full_request_accepted'] = report['accepted'] and all(
         not c['gate']['latency_over_limit'] for c in cases)
+
+
+def comparison_table(report):
+    # Show latency even when the historical workflow gate covers decode only.
+    scope = report['acceptance_scope']
+    result = 'pass' if report['accepted'] else 'fail'
+    full = 'pass' if report['full_request_accepted'] else 'fail'
+    if report['mode'] != 'accept':
+        result = full = 'diagnostic'
+    lines = [f"### {report['dtype']} CPU comparison against llama.cpp",
+             '', f'Workflow gate ({scope}) **{result}** · Full request **{full}**',
+             '', 'Ratios use llama.cpp as the denominator. Latencies must be ≤ 1.10. '
+                 'Decode throughput must reach the minimum shown in parentheses.',
+             '', '| Input | Threads | Output | Prefill | TTFT | Decode (min) | Request | Unmet targets |',
+             '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |']
+    for case in report['cases']:
+        gate = case['gate']
+        ratios = gate['quantinfer_over_llama']
+        issues = list(dict.fromkeys(gate['failures'] + gate['latency_over_limit']))
+        lines.append(f"| {len(case['prompt'])} | {case['threads']} | {case['count']} "
+                     f"| {ratios['prefill_ms']:.3f} | {ratios['ttft_ms']:.3f} "
+                     f"| {ratios['profile_decode_tokens_per_sec']:.3f} ({gate['minimum_decode_ratio']:.2f}) "
+                     f"| {ratios['request_ms']:.3f} | {', '.join(issues) or '—'} |")
+    return '\n'.join(lines) + '\n'
 
 
 def workloads(max_prompt):
@@ -537,9 +583,7 @@ def main():
     for n, threads, count in workloads(args.max_prompt):
         selected = cpus[:threads]
         os.sched_setaffinity(0, selected)
-        prompt = FIXTURE['SHORT'] if n == 26 else FIXTURE['LONG_PATTERN'] * (n//8)
-        if len(prompt) != n:
-            raise ValueError('unexpected fixed prompt length')
+        prompt = fixed_prompt(n)
         samples = {'llama': [], 'quantinfer': []}
         before = cpu_counters(selected)
         for i in range(pairs + 1):
@@ -560,6 +604,11 @@ def main():
         raise ValueError('GGUF modified during comparison')
     finalize(report)
     (args.output/'comparison.json').write_text(json.dumps(report, indent=2, allow_nan=False))
+    table = comparison_table(report)
+    print(table)
+    if summary_path := os.environ.get('GITHUB_STEP_SUMMARY'):
+        with Path(summary_path).open('a', encoding='utf-8') as out:
+            out.write(table)
     if args.accept and not report['accepted']:
         raise SystemExit('CPU comparison failed. See comparison.json for all samples and gates.')
 

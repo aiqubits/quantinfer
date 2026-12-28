@@ -467,7 +467,7 @@ impl CpuScalar {
         } = input;
         let blocks = inner / 32;
         let threads = self.effective_threads();
-        let tile = kernel.tile_rows(rows, threads);
+        let tile = kernel.tile_rows_for_depth(rows, threads, inner);
         // The pool and quantized inputs are shared across all projections.
         // Group and output partitioning both run inside the bounded pool.
         let project = |&weight: &&quantinfer_core::OutputPanels<G>| -> Result<Tensor> {
