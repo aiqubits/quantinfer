@@ -304,6 +304,21 @@ fn scored_batches(reference: &Value) -> Vec<usize> {
 }
 
 // Each of the seven projections per layer has an eligible K dimension.
+// Only task contexts use prefill_last. Perplexity and choice continuations
+// consume every logit and keep the complete final layer.
+fn strict_k_projection_rows(reference: &Value, batches: &[usize]) -> u64 {
+    let discarded = reference["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| {
+            let rows = task["context_tokens"].as_array().unwrap().len();
+            rows - rows.div_ceil(128)
+        })
+        .sum::<usize>();
+    (batches.iter().sum::<usize>() * 196 - discarded * 4) as u64
+}
+
 // Count real rows in actual forwards, excluding panel padding and decode.
 fn expected_k_panel_rows(batches: &[usize], workers: usize) -> u64 {
     let rows: usize = batches
@@ -335,6 +350,12 @@ fn scored_batch_counts_keep_short_tails_and_skip_empty_continuations() {
     assert_eq!(
         scored_batches(&reference),
         [128, 128, 128, 128, 3, 2, 128, 8, 7]
+    );
+    // Five full 128-token spans plus 20 other rows. Only the contexts
+    // (259 and 128) discard 256 and 127 final-layer rows respectively.
+    assert_eq!(
+        strict_k_projection_rows(&reference, &scored_batches(&reference)),
+        660 * 196 - (256 + 127) * 4
     );
 }
 
@@ -501,7 +522,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         ("q6_k_ggml", q6_panel_rows, backend.supports_q6_k_panels()),
     ] {
         let expected = if variant == name && supported {
-            batches.iter().sum::<usize>() as u64 * 28 * 7
+            strict_k_projection_rows(&reference, &batches)
         } else {
             0
         };

@@ -365,6 +365,12 @@ pub trait KernelBackend {
             .collect()
     }
 
+    /// Like supports_q4_panel_row_selection, but for a homogeneous set of
+    /// strict K panels. An integer or unsupported layout must opt out.
+    fn supports_k_panel_row_selection(&self, _dtype: quantinfer_core::DType) -> bool {
+        false
+    }
+
     /// Directly interleaved GGML Q4_K blocks for strict projections.
     fn supports_q4_k_panels(&self) -> bool {
         false

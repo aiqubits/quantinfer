@@ -128,15 +128,28 @@ impl Qwen3LayerWeights {
     }
 
     fn can_select_rows<B: KernelBackend>(&self, backend: &B) -> bool {
-        [
+        let dtype = self.o_proj.dtype();
+        let panels = [
             &self.o_proj,
             &self.gate_proj,
             &self.up_proj,
             &self.down_proj,
-        ]
-        .iter()
-        .all(|weight| matches!(weight, LinearWeight::PanelsQ4_0(_)))
-            && backend.supports_q4_panel_row_selection()
+        ];
+        if !panels.iter().all(|w| {
+            matches!(
+                w,
+                LinearWeight::PanelsQ4_0(_)
+                    | LinearWeight::PanelsQ4_K(_)
+                    | LinearWeight::PanelsQ5_K(_)
+                    | LinearWeight::PanelsQ6_K(_)
+            ) && w.dtype() == dtype
+        }) {
+            return false;
+        }
+        match dtype {
+            DType::Q4_0 => backend.supports_q4_panel_row_selection(),
+            _ => backend.supports_k_panel_row_selection(dtype),
+        }
     }
 
     fn forward<B: KernelBackend>(

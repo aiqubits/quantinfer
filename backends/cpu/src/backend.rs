@@ -393,6 +393,17 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_k_panel_row_selection(&self, dtype: quantinfer_core::DType) -> bool {
+        use quantinfer_core::DType;
+        match dtype {
+            DType::Q4_K => self.supports_q4_k_panels(),
+            DType::Q5_K => self.supports_q5_k_panels(),
+            DType::Q6_K => self.supports_q6_k_panels(),
+            _ => false,
+        }
+    }
+
+    #[cfg(feature = "simd")]
     fn supports_q4_k_panels(&self) -> bool {
         self.strict_affine_kernel::<0>().is_some()
     }

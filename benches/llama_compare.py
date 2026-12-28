@@ -163,7 +163,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         workers = cpu.get('effective_threads')
         if workers not in (1, 2):
             raise ValueError('missing or invalid worker count for strict K panels')
-        # All 196 Qwen3 projections have complete pairs of output panels.
+        # Only 192 projections process every token. Final O and the
+        # three MLP projections use one row per chunk, never a row tile.
         # A partial 128-token chunk can have only one eligible worker.
         full, tail = divmod(prompt_length, 128)
         span = (tail + workers - 1) // workers
@@ -173,7 +174,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         elif dtype in ('q4_k', 'q5_k'):
             narrow_rows = full * 128 + sum(r for r in active if dtype != 'q5_k' or r != 16)
     for key, rows in [('paired_k_rows', paired_rows), ('avx2_affine_rows', narrow_rows)]:
-        if cpu.get(key + '_prefill', 0) != rows * 196 or cpu.get(key + '_decode', 0) != 0:
+        if cpu.get(key + '_prefill', 0) != rows * 192 or cpu.get(key + '_decode', 0) != 0:
             raise ValueError(f'unexpected strict K projection coverage: {key}')
     k_panel_rows = 0
     if integer and dtype.endswith('_k'):
@@ -257,7 +258,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError(f'unexpected compact row groups in {phase}')
         strict_k = (mode == 'strict' and dtype in ('q4_k', 'q5_k', 'q6_k')
                     and isa in ('Avx2', 'Avx512') and cpu.get('effective_threads') == 2)
-        if cpu.get(f'{phase}_k_panel_row_groups', 0) != (single_rows * 28 * 2 if strict_k else 0):
+        # Each single-row step groups QKV and gate/up in every layer.
+        # Each other prompt step groups just the final gate/up.
+        k_groups = single_rows * 56 + (steps - single_rows)
+        if cpu.get(f'{phase}_k_panel_row_groups', 0) != (k_groups if strict_k else 0):
             raise ValueError(f'unexpected strict K row groups in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
@@ -281,9 +285,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         batches = steps * 28 * 4 if integer and dtype.endswith('_k') else 0
         if cpu.get(f'k_input_batches_{phase}', 0) != batches:
             raise ValueError(f'incomplete K input sharing in {phase}')
-        # All 196 Qwen3 projections have complete groups of 16 outputs.
-        # Count rows, including any partial prefill chunk, in each phase.
-        rows = (prompt_length if phase == 'prefill' else output_count) * 196
+        # Every decode step retains all 196 projections for one token.
+        rows = (prompt_length if phase == 'prefill' else output_count) * 192 + steps * 4
         for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
             active_panel = dtype == fmt and mode == 'strict' and isa in ('Avx512', 'Avx2')
             if cpu.get(f'{key}_{phase}', 0) != (rows if active_panel else 0):

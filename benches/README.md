@@ -598,7 +598,11 @@ For strict Q4_0 on AVX2 use
 Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
 On both ISAs Q4_K, Q5_K and Q6_K must use resident panels in all 196
 projections during both prefill and decode. This includes a final one-row
-chunk. The generic tiled row counters must remain zero. Q6_K stores four
+chunk. The generic tiled row counters must remain zero. In each chunk,
+192 projections process all rows. After the final KV append, O, gate, up
+and down process just the requested last row. A 26-token prompt therefore
+has 4996 projected rows. A 129-token prompt has 24776 across two chunks.
+Full-sequence evaluation and calibration retain every row. Q6_K stores four
 six-bit codes in three bytes. On AVX-512 all three strict K formats pair
 adjacent 16-column panels for workers handling 8–128 rows and widths
 divisible by 32. The two 256-deep stripes occupy 32 KiB of worker stack.
@@ -624,8 +628,9 @@ and another across gate/up for single input rows. Both workers may take
 16-column tiles within a matrix. This preserves input order and the
 per-projection counters. The Qwen3 comparison checks
 `decode_k_panel_row_groups` for 56 groups per generated token and
-`prefill_k_panel_row_groups` for 56 groups only when the last 128-token
-chunk contains one row. Both counts must be zero on one worker. A mixed
+`prefill_k_panel_row_groups` for one final gate/up group per multi-row
+chunk plus 56 groups for any single-row tail. Both counts must be zero
+on one worker. A mixed
 group or a matrix below the parallel work threshold uses the individual
 projections.
 

@@ -838,7 +838,7 @@ fn x86_f32_ggml_profile_counts_panel_prefill_and_decode_on_both_worker_counts() 
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
-fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
+fn x86_q6_ggml_profile_counts_selected_rows_including_the_last_chunk() {
     if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
         return;
     }
@@ -909,14 +909,18 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
             isa != "scalar"
         );
         if paired > 0 {
-            assert_eq!(cpu["paired_k_rows_prefill"], paired * 7);
+            assert_eq!(cpu["paired_k_rows_prefill"], paired * 3);
         } else {
             assert!(cpu.get("paired_k_rows_prefill").is_none());
         }
         assert!(cpu.get("paired_k_rows_decode").is_none());
         let dual = isa != "scalar" && cpu["effective_threads"] == 2;
-        if dual && chunk == "128" {
-            assert_eq!(cpu["prefill_k_panel_row_groups"], 2);
+        if dual {
+            // Final gate/up in the first chunk, then both groups in a one-token tail.
+            assert_eq!(
+                cpu["prefill_k_panel_row_groups"],
+                if chunk == "128" { 3 } else { 1 }
+            );
         } else {
             assert!(cpu.get("prefill_k_panel_row_groups").is_none());
         }
@@ -925,7 +929,8 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
         } else {
             assert!(cpu.get("decode_k_panel_row_groups").is_none());
         }
-        for (phase, count) in [("prefill", 129 * 7), ("decode", 2 * 7)] {
+        let chunks = if chunk == "128" { 2 } else { 1 };
+        for (phase, count) in [("prefill", 129 * 3 + chunks * 4), ("decode", 2 * 7)] {
             let key = format!("q6_panel_rows_{phase}");
             if isa != "scalar" {
                 assert_eq!(cpu[&key], count);
@@ -980,16 +985,63 @@ fn avx2_affine_profile_records_only_completed_column_tiles() {
             let profile: serde_json::Value =
                 serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
             let cpu = &profile["metrics"]["cpu_execution"];
-            assert_eq!(cpu[key], rows * 7);
-            assert!(cpu.get("prefill_k_panel_row_groups").is_none());
+            assert_eq!(cpu[key], rows * 3 + 4);
+            assert_eq!(cpu["prefill_k_panel_row_groups"], 1);
             assert_eq!(cpu["decode_k_panel_row_groups"], 4);
             let hit = if dtype == DType::Q4_K { q4 } else { q5 };
             assert_eq!(
                 cpu["avx2_affine_rows_prefill"].as_u64().unwrap_or_default(),
-                hit * 7
+                hit * 3
             );
             assert!(cpu.get("avx2_affine_rows_decode").is_none());
             assert!(cpu.get("paired_k_rows_prefill").is_none());
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn strict_k_last_rows_match_full_forward_across_prompt_chunks() {
+    use quantinfer::cpu::{CpuIsa, CpuModel, CpuRuntimeConfig, CpuScalar, ModelSource};
+    use quantinfer::kernel::KernelBackend;
+    use quantinfer::runtime::DecoderModel;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("panels.gguf");
+    let prompt = [0, 1, 2, 3, 1, 2, 1, 0, 3, 1, 0, 3, 2, 3, 1, 0, 2, 1, 3];
+    for dtype in [DType::Q4_K, DType::Q5_K, DType::Q6_K] {
+        write_fixture(&path, false, 64, 4, 128, dtype, Some(256));
+        let file = ModelSource::open(&path).unwrap();
+        let reader = file.open_reader(None).unwrap();
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            for threads in [1, 2] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                if isa.effective() != isa || !cpu.supports_k_panel_row_selection(dtype) {
+                    continue;
+                }
+                let model = CpuModel::with_backend(cpu, &reader, None).unwrap();
+                let mut full = model.new_cache(32).unwrap();
+                let mut last = model.new_cache(32).unwrap();
+                let reference = model.forward(&prompt, &mut full).unwrap();
+                let logits = model.prefill_last(&prompt, &mut last, 16).unwrap();
+                let expected = &reference.as_f32().unwrap()[(prompt.len() - 1) * 4..];
+                assert!(expected.iter().any(|x| *x != 0.0));
+                assert!(
+                    expected
+                        .iter()
+                        .zip(logits.as_f32().unwrap())
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{dtype:?} {isa:?} {threads}"
+                );
+                let a = model.forward_last(&[2], &mut full).unwrap();
+                let b = model.forward_last(&[2], &mut last).unwrap();
+                assert_eq!(a, b);
+                assert_eq!(full.key_values(0).unwrap(), last.key_values(0).unwrap());
+                assert_eq!(full.value_values(0).unwrap(), last.value_values(0).unwrap());
+            }
         }
     }
 }
