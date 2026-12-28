@@ -2652,22 +2652,35 @@ fn integer_dot_matches_independent_block_decode() {
                         .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
                         .unwrap_or(16) as f32
                 });
-                let mut base = scale / 16.;
-                let mut codes = [0.; 256];
-                for _ in 0..2 {
-                    let mut xy = 0.;
-                    let mut yy = 0.;
-                    for (i, &v) in chunk.iter().enumerate() {
-                        let f = factors[i / 16];
-                        codes[i] = (v / (base * f)).round().clamp(-127., 127.) * f;
-                        let q = f64::from(codes[i]);
-                        xy += f64::from(v) * q;
-                        yy += q * q;
+                let peak = chunk.iter().map(|v| v.abs()).fold(0., f32::max);
+                let candidate = |levels: f32| {
+                    let base = peak / levels / 16.;
+                    let mut codes = [0.; 256];
+                    let (mut xy, mut yy, mut loss, mut offsets) = (0., 0., 0., 0.);
+                    for (g, group) in chunk.as_chunks::<32>().0.iter().enumerate() {
+                        let mut sum = 0.;
+                        for (j, &v) in group.iter().enumerate() {
+                            let i = 32 * g + j;
+                            let f = factors[i / 16];
+                            let step = base * f;
+                            let code = (v / step).round().clamp(-127., 127.);
+                            let err = f64::from(v) - f64::from(code) * f64::from(step);
+                            loss += err * err;
+                            sum += err;
+                            codes[i] = code * f;
+                            let q = f64::from(codes[i]);
+                            xy += f64::from(v) * q;
+                            yy += q * q;
+                        }
+                        offsets += sum * sum;
                     }
-                    base = (xy / yy) as f32;
-                }
+                    (loss, 32. * loss + offsets, (xy / yy) as f32, codes)
+                };
+                let a = candidate(127.);
+                let b = candidate(126.);
+                let (_, _, fitted, codes) = if b.0 < a.0 && b.1 < a.1 { b } else { a };
                 for (value, q) in chunk.iter_mut().zip(codes) {
-                    *value = base * q;
+                    *value = fitted * q;
                 }
                 continue;
             }

@@ -49,6 +49,29 @@ impl ActivationQ8K {
     }
 }
 
+// The average residual over 32 codes also contributes to the affine
+// offset. Charge its squared norm once more when selecting a starting
+// grid. Require lower elementwise loss too, retaining the first on ties.
+struct GridFit {
+    bytes: [i8; 256],
+    scale: f32,
+    loss: f32,
+    offsets: f32,
+}
+
+impl GridFit {
+    fn choose(self, other: Self, factors: [i16; 16]) -> AffineQ8K {
+        let best = if other.loss < self.loss
+            && other.loss + other.offsets / 32. < self.loss + self.offsets / 32.
+        {
+            other
+        } else {
+            self
+        };
+        AffineQ8K::pack_grouped(best.bytes, best.scale, factors)
+    }
+}
+
 impl AffineQ8K {
     /// Select a local step from the block step and its first three binary
     /// subdivisions. A smaller group can use the finer grid without clipping.
@@ -64,7 +87,8 @@ impl AffineQ8K {
 
     /// Give each 16-input partial sum its own scale without changing the
     /// packed format or the 16-step limit on the integer correction.
-    /// Fit a common scale, round again, then refit once with those codes.
+    /// Compare starting grids using the full range and one spare code.
+    /// Use the least-squares scale for the selected signed codes.
     pub fn quantize_halves(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
         Self::grouped::<true, 16>(isa, rows)
     }
@@ -138,35 +162,56 @@ impl AffineQ8K {
             return unsafe { Self::encode_x86::<FINE, COUNT>(rows) };
         }
         let _ = isa;
-        Self::encode::<FINE, COUNT>(rows, |row, mut base, factors| {
-            let mut bytes = [0i8; 256];
-            for _ in 0..if COUNT == 16 { 2 } else { 1 } {
-                let mut num = [0f32; 8];
-                let mut den = [0i32; 8];
-                for (i, (&x, code)) in row.iter().zip(&mut bytes).enumerate() {
-                    let factor = factors[i / 16];
-                    let step = base * f32::from(factor);
-                    *code = (x / step).round().clamp(-127., 127.) as i8;
-                    if COUNT == 16 {
-                        let q = i32::from(*code) * i32::from(factor);
-                        num[i % 8] += (x - f32::from(*code) * step) * q as f32;
-                        den[i % 8] += q * q;
+        Self::encode::<FINE, COUNT>(rows, |row, base, peak, factors| {
+            if COUNT == 16 {
+                let pass = |scale: f32| {
+                    let mut bytes = [0i8; 256];
+                    let mut num = [0f32; 8];
+                    let mut den = [0i32; 8];
+                    let mut cost = [0f32; 8];
+                    let mut offsets = 0.;
+                    for (j, group) in row.as_chunks::<32>().0.iter().enumerate() {
+                        let mut sums = [0f32; 8];
+                        for (i, &x) in group.iter().enumerate() {
+                            let factor = factors[2 * j + i / 16];
+                            let step = scale * f32::from(factor);
+                            let code = (x / step).round().clamp(-127., 127.) as i8;
+                            let err = x - f32::from(code) * step;
+                            let q = i32::from(code) * i32::from(factor);
+                            num[i % 8] += err * q as f32;
+                            den[i % 8] += q * q;
+                            cost[i % 8] += err * err;
+                            sums[i % 8] += err;
+                            bytes[j * 32 + i] = code;
+                        }
+                        let bias = sums.into_iter().sum::<f32>();
+                        offsets += bias * bias;
                     }
+                    GridFit {
+                        bytes,
+                        scale: Self::refit_scale(scale, num, den),
+                        loss: cost.into_iter().sum(),
+                        offsets,
+                    }
+                };
+                pass(base).choose(pass(peak / 126. * 0.0625), factors)
+            } else {
+                let mut bytes = [0i8; 256];
+                for (i, (&x, code)) in row.iter().zip(&mut bytes).enumerate() {
+                    let step = base * f32::from(factors[i / 16]);
+                    *code = (x / step).round().clamp(-127., 127.) as i8;
                 }
-                if COUNT == 16 {
-                    base = Self::refit_scale(base, num, den);
-                }
+                Self::pack_grouped(bytes, base, factors)
             }
-            Self::pack_grouped(bytes, base, factors)
         })
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     fn encode_x86<const FINE: bool, const COUNT: usize>(rows: &[[f32; 256]]) -> Option<Vec<Self>> {
-        Self::encode::<FINE, COUNT>(rows, |row, base, factors| {
+        Self::encode::<FINE, COUNT>(rows, |row, base, peak, factors| {
             if COUNT == 16 {
-                return fit::halves(row, base, factors);
+                return fit::halves(row, base, peak, factors);
             }
             let mut bytes = [0; 256];
             for (i, (src, dst)) in row
@@ -218,7 +263,7 @@ impl AffineQ8K {
     #[inline(always)]
     fn encode<const FINE: bool, const COUNT: usize>(
         rows: &[[f32; 256]],
-        pack: impl Fn(&[f32; 256], f32, [i16; 16]) -> Self,
+        pack: impl Fn(&[f32; 256], f32, f32, [i16; 16]) -> Self,
     ) -> Option<Vec<Self>> {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
@@ -247,7 +292,7 @@ impl AffineQ8K {
             // One factor per 16 signed values. A 32-value group repeats
             // its factor for the two independently corrected half sums.
             let factors: [i16; 16] = std::array::from_fn(|i| grid[i / (16 / COUNT)]);
-            out.push(pack(row, base, factors));
+            out.push(pack(row, base, peak, factors));
         }
         Some(out)
     }
@@ -1219,7 +1264,32 @@ mod activation_tests {
     }
 
     #[test]
-    fn q4_reencoding_reduces_error_and_matches_the_fitted_scale() {
+    fn q4_grid_selection_needs_both_improvements_and_keeps_ties() {
+        let grid = |value, loss, offsets| super::GridFit {
+            bytes: [value; 256],
+            scale: f32::from(value),
+            loss,
+            offsets,
+        };
+        // The incumbent has per-element loss 4 and total cost 5.
+        for (loss, offsets, expected) in [
+            (3., 63., 2),
+            (3., 64., 1),
+            (3., 65., 1),
+            (4., 0., 1),
+            (5., 0., 1),
+            (f32::INFINITY, 0., 1),
+            (1., f32::NAN, 1),
+        ] {
+            let block = grid(1, 4., 32.).choose(grid(2, loss, offsets), [16; 16]);
+            assert_eq!(block.scale, f32::from(expected));
+            assert_eq!(block.bytes, [expected; 256]);
+            assert_eq!(block.sums, [256 * i16::from(expected); 16]);
+        }
+    }
+
+    #[test]
+    fn q4_grid_selection_reduces_error_and_matches_the_fitted_scale() {
         let mut seed = 0x2308_u32;
         let rows: Vec<[f32; 256]> = (0..128)
             .map(|r| {
@@ -1282,6 +1352,12 @@ mod activation_tests {
                     _ => 3.5,
                 }
         });
+        // The first grid is optimal when the last four large codes
+        // are exact integers, so both signs of the half ties round out.
+        let mut ties = input;
+        for (i, group) in ties.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+            group[12..].copy_from_slice(&[63., -63., 100., -100.].map(|v| v * (i + 1) as f32));
+        }
         let samples = [
             input,
             [0.; 256],
@@ -1289,22 +1365,33 @@ mod activation_tests {
             [f32::MIN_POSITIVE; 256],
             [2032.; 256],
             [-2032.; 256],
+            ties,
         ];
         let portable = AffineQ8K::quantize_halves(SimdIsa::Neon, &samples).unwrap();
         for isa in [SimdIsa::Neon, SimdIsa::Avx2, SimdIsa::Avx512] {
             let blocks = AffineQ8K::quantize_halves(isa, &samples).unwrap();
             let x = &blocks[0];
-            // Each group contributes -22 to the residual dot product and
-            // 32424 to the squared code norm, both times factor squared.
-            assert_eq!(x.scale, 1. - 22. / 32424.);
+            // The one-spare-code grid wins for the first sample.
+            // With factors held fixed, each group contributes
+            // dot(x,q) = 2*127*126 + 1.5 + 10*3.5*3 and
+            // dot(q,q) = 2*126^2 + 1 + 10*3^2, times factor squared.
+            assert_eq!(x.scale, 32110.5 / 31843.);
+            let full = &blocks[6];
+            assert_eq!(full.scale, 1. - 14. / 60298.);
             for (i, codes) in x.bytes.as_chunks::<16>().0.iter().enumerate() {
                 let factor = i as i16 + 1;
                 assert_eq!(x.factors[i], factor);
                 assert_eq!(
                     codes,
-                    &[127, -127, 0, 1, -1, -2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                    &[126, -126, 0, 0, 0, -1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
                 );
-                assert_eq!(x.sums[i], 38 * factor);
+                assert_eq!(x.sums[i], 29 * factor);
+                assert_eq!(full.factors[i], factor);
+                assert_eq!(
+                    full.bytes.as_chunks::<16>().0[i],
+                    [127, -127, 0, 1, -1, -2, 4, 4, 4, 4, 4, 4, 63, -63, 100, -100]
+                );
+                assert_eq!(full.sums[i], 22 * factor);
             }
             assert_eq!(blocks[4].sums, [32512; 16]);
             assert_eq!(blocks[5].sums, [-32512; 16]);
