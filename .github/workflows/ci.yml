@@ -206,21 +206,9 @@ jobs:
           else
             grep -Fx 'verified Avx2' simd.log
           fi
-      - name: Check AVX-512 ordered softmax against the host expf
+      - name: Check AVX-512 ordered softmax and SwiGLU against the host expf
         if: runner.os == 'Linux' && runner.arch == 'X64'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! grep -qw avx512f /proc/cpuinfo || ! getconf GNU_LIBC_VERSION | grep -Eq '^glibc 2\.(3[1-9]|4[0-2])$'; then
-            echo "::notice::Ordered expf scan skipped on this CPU or libc"
-            echo 'AVX-512 ordered expf scan skipped. This host uses the scalar fallback.' >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          test_name=gqa::wide::ordered_exp::tests::scan_ordered_exp_inputs
-          cargo test --release --locked -p quantinfer-backend-cpu -p quantinfer-backend-cpu-simd \
-            --features quantinfer-backend-cpu/simd --lib "$test_name" -- --exact --ignored | tee exp-scan.log
-          grep -Fx "test $test_name ... ok" exp-scan.log
-          echo 'AVX-512 ordered expf scan passed against the host glibc.' >> "$GITHUB_STEP_SUMMARY"
+        run: bash benches/check_ordered_exp.sh
       - name: Verify AMX integer tiles and fallback on Linux x86-64
         if: runner.os == 'Linux' && runner.arch == 'X64'
         shell: bash

@@ -10,6 +10,11 @@ pub use amx::{amx_int8_available, amx_output_panel, amx_panel};
 mod decode;
 pub use decode::GqaDecode;
 
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+mod ordered_exp;
+#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+pub use ordered_exp::swiglu_in_place;
+
 mod gqa;
 pub use gqa::{
     gqa_online, gqa_online_avx2, gqa_prefill_16x8x128, gqa_wide, gqa_with_buffer, gqa_with_scores,

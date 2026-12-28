@@ -89,11 +89,20 @@ def physical_cpus():
     return sorted(cores.values())[:4]
 
 
+def host_glibc():
+    """Report the host libc without inferring kernel use from the OS image."""
+    try:
+        return os.confstr("CS_GNU_LIBC_VERSION")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
 def host_report(cpus):
     def optional(path):
         path = Path(path)
         return path.read_text().strip() if path.exists() else None
     return {"kernel": os.uname().release, "architecture": os.uname().machine,
+            "glibc": host_glibc(),
             "cpu_model": next(line.split(":", 1)[1].strip()
                               for line in Path("/proc/cpuinfo").read_text().splitlines()
                               if line.startswith("model name")),

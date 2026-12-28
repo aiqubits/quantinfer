@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from workload import (MEMORY, TIMINGS, compare, digest, generated_tokens, inventory,
+from workload import (MEMORY, TIMINGS, compare, digest, generated_tokens, host_glibc, inventory,
                       sample_pair, steal_fraction, validate_sample)
 
 
@@ -24,6 +24,14 @@ def pairs():
 
 
 class WorkloadTests(unittest.TestCase):
+    def test_host_glibc_version_is_reported_only_if_available(self):
+        with patch("workload.os.confstr", create=True, return_value="glibc 2.43") as confstr:
+            self.assertEqual(host_glibc(), "glibc 2.43")
+            confstr.assert_called_once_with("CS_GNU_LIBC_VERSION")
+        for error in (ValueError, OSError, AttributeError):
+            with patch("workload.os.confstr", create=True, side_effect=error):
+                self.assertIsNone(host_glibc())
+
     def test_current_and_reference_must_select_the_same_isa_and_threads(self):
         for key, value in (("requested_isa", "Scalar"), ("effective_isa", "Scalar"),
                            ("requested_threads", 2), ("effective_threads", 2)):

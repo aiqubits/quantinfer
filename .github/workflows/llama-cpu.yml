@@ -223,6 +223,9 @@ jobs:
           if [[ "$DTYPE" == q4_0 || "$K_IMATRIX" == true ]]; then
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
           fi
+      - name: Check ordered exponentials on the AVX-512 benchmark host
+        if: inputs.require_avx512 || inputs.require_amx
+        run: bash benches/check_ordered_exp.sh
       - name: Require tile permission and bit-exact native AMX groups on this runner
         if: inputs.require_amx
         run: bash benches/check_amx.sh require-native

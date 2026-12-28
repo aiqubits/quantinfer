@@ -3,8 +3,6 @@
 use super::{KvElement, DIM, KV, Q};
 #[cfg(target_arch = "x86_64")]
 mod batched;
-#[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-mod ordered_exp;
 const ROWS: usize = 8;
 const WIDTH: usize = 16;
 
@@ -160,7 +158,7 @@ mod x86 {
     }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    use super::ordered_exp::exponentiate;
+    use crate::ordered_exp::exponentiate;
 
     #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     // Keep scalar exp separate from vector operations to avoid spilling

@@ -1385,7 +1385,19 @@ impl KernelBackend for CpuScalar {
             ));
         }
         let up = self.f32_values(up, "up")?;
-        for (g, u) in gate.as_f32_mut()?.iter_mut().zip(up) {
+        let values = gate.as_f32_mut()?;
+        #[cfg(all(
+            feature = "simd",
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "gnu"
+        ))]
+        if self.config.isa.effective() == super::CpuIsa::Avx512
+            && quantinfer_backend_cpu_simd::swiglu_in_place(values, up)
+        {
+            return Ok(gate);
+        }
+        for (g, u) in values.iter_mut().zip(up) {
             *g = *g / (1.0 + (-*g).exp()) * u;
         }
         Ok(gate)

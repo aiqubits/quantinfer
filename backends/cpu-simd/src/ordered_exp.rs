@@ -1,4 +1,4 @@
-//! Ordered softmax on Linux x86-64. Only use the vector result when it
+//! Ordered exponentials on Linux x86-64. Only use the vector result when it
 //! and the system expf must round to the same f32.
 use std::arch::x86_64::*;
 use std::ffi::CStr;
@@ -8,7 +8,7 @@ fn supported_version(version: &str) -> bool {
     version
         .strip_prefix("2.")
         .and_then(|v| v.parse::<u32>().ok())
-        .is_some_and(|v| (31..=42).contains(&v))
+        .is_some_and(|v| (31..=44).contains(&v))
 }
 
 fn available() -> bool {
@@ -41,7 +41,7 @@ fn default_rounding(csr: u32) -> bool {
 
 #[target_feature(enable = "avx512f")]
 pub(super) fn exponentiate(values: &mut [f32]) {
-    if values.len() < 128 * super::WIDTH || !available() {
+    if values.len() < 2048 || !available() {
         for v in values {
             *v = v.exp();
         }
@@ -49,21 +49,61 @@ pub(super) fn exponentiate(values: &mut [f32]) {
     }
     let (chunks, tail) = values.as_chunks_mut::<8>();
     for chunk in chunks {
-        apply(chunk);
+        // SAFETY: chunk holds eight readable and writable f32 values.
+        unsafe {
+            let x = _mm256_loadu_ps(chunk.as_ptr());
+            _mm256_storeu_ps(chunk.as_mut_ptr(), apply(x));
+        }
     }
     for v in tail {
         *v = v.exp();
     }
 }
 
+/// Apply SiLU(gate) * up without an intermediate buffer. On a dispatch
+/// miss the inputs are untouched and the caller should use scalar math.
+pub fn swiglu_in_place(gate: &mut [f32], up: &[f32]) -> bool {
+    if gate.len() < 2048
+        || gate.len() != up.len()
+        || !is_x86_feature_detected!("avx512f")
+        || !available()
+    {
+        return false;
+    }
+    // SAFETY: AVX-512F was checked on this host.
+    unsafe { swiglu(gate, up) };
+    true
+}
+
+#[target_feature(enable = "avx512f")]
+fn swiglu(gate: &mut [f32], up: &[f32]) {
+    let (gates, tail) = gate.as_chunks_mut::<8>();
+    let (ups, rest) = up.as_chunks::<8>();
+    for (g, u) in gates.iter_mut().zip(ups) {
+        // SAFETY: each array holds exactly eight elements. XOR negates
+        // the gate including signed zero. Preserve division before multiply.
+        unsafe {
+            let x = _mm256_loadu_ps(g.as_ptr());
+            let exp = apply(_mm256_xor_ps(x, _mm256_set1_ps(-0.0)));
+            let silu = _mm256_div_ps(x, _mm256_add_ps(_mm256_set1_ps(1.), exp));
+            _mm256_storeu_ps(
+                g.as_mut_ptr(),
+                _mm256_mul_ps(silu, _mm256_loadu_ps(u.as_ptr())),
+            );
+        }
+    }
+    for (g, u) in tail.iter_mut().zip(rest) {
+        *g = *g / (1. + (-*g).exp()) * u;
+    }
+}
+
 #[inline]
 #[target_feature(enable = "avx512f")]
-fn apply(chunk: &mut [f32; 8]) {
-    // SAFETY: the input is one full unaligned eight-float vector.
-    let input = _mm512_cvtps_pd(unsafe { _mm256_loadu_ps(chunk.as_ptr()) });
+fn apply(chunk: __m256) -> __m256 {
+    let input = _mm512_cvtps_pd(chunk);
     let b = _mm512_set1_pd;
     let valid = _mm512_cmp_pd_mask::<_CMP_GE_OQ>(input, b(-80.))
-        & _mm512_cmp_pd_mask::<_CMP_LE_OQ>(input, b(0.));
+        & _mm512_cmp_pd_mask::<_CMP_LE_OQ>(input, b(80.));
     let x = _mm512_maskz_mov_pd(valid, input);
     let n = _mm512_roundscale_pd::<{ _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC }>(
         _mm512_mul_pd(x, b(std::f64::consts::LOG2_E)),
@@ -81,22 +121,31 @@ fn apply(chunk: &mut [f32; 8]) {
     let hi = _mm512_fmadd_pd(r2, b(1. / 3628800.), pair(1. / 40320., 1. / 362880.));
     let value = _mm512_scalef_pd(_mm512_fmadd_pd(r4, _mm512_fmadd_pd(r4, hi, mid), lo), n);
 
-    // glibc 2.31..=2.42 sysdeps/ieee754/flt-32/e_expf.c specifies a
+    // glibc 2.31..=2.44 sysdeps/ieee754/flt-32/e_expf.c specifies a
     // pre-round relative error of 1.69 * 2^-34 (< 0.0017 f32 ulp).
     // Binary64 has 29 more fraction bits. Within 2^-8 ulp of a rounding
     // midpoint, or outside the normal domain above, use scalar expf.
     let low = _mm512_and_epi64(_mm512_castpd_si512(value), _mm512_set1_epi64((1 << 29) - 1));
     let distance = _mm512_abs_epi64(_mm512_sub_epi64(low, _mm512_set1_epi64(1 << 28)));
     let mut fallback = !valid | _mm512_cmplt_epi64_mask(distance, _mm512_set1_epi64(1 << 21));
+    let result = _mm512_cvtpd_ps(value);
+    if fallback == 0 {
+        return result;
+    }
+    let mut input = [0.; 8];
     let mut output = [0.; 8];
-    // SAFETY: output holds eight f32 elements.
-    unsafe { _mm256_storeu_ps(output.as_mut_ptr(), _mm512_cvtpd_ps(value)) };
+    // SAFETY: both arrays hold eight f32 elements.
+    unsafe {
+        _mm256_storeu_ps(input.as_mut_ptr(), chunk);
+        _mm256_storeu_ps(output.as_mut_ptr(), result);
+    }
     while fallback != 0 {
         let i = fallback.trailing_zeros() as usize;
-        output[i] = chunk[i].exp();
+        output[i] = input[i].exp();
         fallback &= fallback - 1;
     }
-    *chunk = output;
+    // SAFETY: output holds eight f32 elements.
+    unsafe { _mm256_loadu_ps(output.as_ptr()) }
 }
 
 #[cfg(test)]
@@ -105,10 +154,10 @@ mod tests {
 
     #[test]
     fn only_checked_libm_and_rounding_modes_are_eligible() {
-        for v in ["2.31", "2.39", "2.42"] {
+        for v in ["2.31", "2.39", "2.42", "2.43", "2.44"] {
             assert!(supported_version(v));
         }
-        for v in ["2.3", "2.30", "2.43", "3.31", "2.41-custom", ""] {
+        for v in ["2.3", "2.30", "2.45", "3.31", "2.41-custom", ""] {
             assert!(!supported_version(v));
         }
         assert!(default_rounding(0x1fbf));
@@ -167,8 +216,66 @@ mod tests {
         ] {
             values.extend([v; 8]);
         }
+        values.extend_from_within(..);
+        let half = values.len() / 2;
+        for v in &mut values[half..] {
+            *v = -*v;
+        }
         for length in [127, 2047, 2048, 2051, values.len()] {
             check(&mut values[..length].to_vec());
+        }
+    }
+
+    #[test]
+    fn swiglu_keeps_scalar_bits_and_declines_without_writes() {
+        let mut gate = vec![1.; 2056];
+        let up = vec![2.; 2056];
+        assert!(!swiglu_in_place(&mut gate, &up[..2055]));
+        assert!(!swiglu_in_place(&mut gate[..2047], &up[..2047]));
+        assert_eq!(gate, vec![1.; 2056]);
+        if !is_x86_feature_detected!("avx512f") || !available() {
+            assert!(!swiglu_in_place(&mut gate, &up));
+            assert_eq!(gate, vec![1.; 2056]);
+            return;
+        }
+        let special = [
+            0.,
+            -0.,
+            f32::from_bits(1),
+            -f32::MIN_POSITIVE,
+            80.,
+            -80.,
+            80f32.next_up(),
+            (-80f32).next_down(),
+            90.,
+            -105.,
+            f32::MAX,
+            f32::NEG_INFINITY,
+            f32::INFINITY,
+            f32::NAN,
+        ];
+        let source: Vec<_> = (0..2056)
+            .map(|i| {
+                if i % 29 < special.len() {
+                    special[i % 29]
+                } else {
+                    (i % 997) as f32 * 0.164 - 82.
+                }
+            })
+            .collect();
+        let up: Vec<_> = (0..2056).map(|i| (i % 31) as f32 * 0.25 - 3.).collect();
+        for n in 2048..2056 {
+            gate.copy_from_slice(&source);
+            assert!(swiglu_in_place(&mut gate[1..=n], &up[1..=n]));
+            assert_eq!(gate[0].to_bits(), source[0].to_bits());
+            for i in 1..=n {
+                let g = source[i];
+                let reference = g / (1. + (-g).exp()) * up[i];
+                assert!(
+                    gate[i].to_bits() == reference.to_bits()
+                        || gate[i].is_nan() && reference.is_nan()
+                );
+            }
         }
     }
 
@@ -179,13 +286,15 @@ mod tests {
             is_x86_feature_detected!("avx512f") && available(),
             "eligible host required"
         );
-        // Above -2^-27 exp(x) rounds to 1 with substantial margin.
+        // For |x| < 2^-27 exp(x) rounds to 1 with substantial margin.
         let mut values = [0.; 8192];
-        for start in (0xb200_0000u32..=0xc2a0_0000).step_by(values.len()) {
-            for (i, x) in values.iter_mut().enumerate() {
-                *x = f32::from_bits(start + i as u32);
+        for sign in [0, 1 << 31] {
+            for start in (0x3200_0000u32..=0x42a0_0000).step_by(values.len()) {
+                for (i, x) in values.iter_mut().enumerate() {
+                    *x = f32::from_bits(sign | (start + i as u32));
+                }
+                check(&mut values);
             }
-            check(&mut values);
         }
     }
 }
