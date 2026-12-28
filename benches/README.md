@@ -543,6 +543,17 @@ pinned reference's compiled CPU features and checks the Q4_0 kernel and
 both phases of every QuantInfer report, including warmups. A missing
 feature or dispatch mismatch leaves this configuration unmeasured.
 
+For strict Q4_0 on AVX2 use
+`gh workflow run llama-cpu.yml --ref main -f avx2_only=true -f accept=true`.
+The manual workflow builds the reference with native detection disabled
+and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
+an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in
+the reference and reject AVX-512, AVX-VNNI and AMX. The driver checks
+the requested and effective ISA, strict projection kernel, attention and
+both projection phases on every invocation. This uses the standard strict
+GGUF. Run the calibrated quality check separately. Integer and FMA
+comparisons still require the corresponding quality evidence.
+
 Check `acceptance_scope` before interpreting `accepted`. Q4_0 gates full
 requests. Other formats retain their decode throughput, output and stability
 gates. For all formats `full_request_accepted` also requires prefill, TTFT and

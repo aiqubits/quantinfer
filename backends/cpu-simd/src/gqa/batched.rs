@@ -17,14 +17,34 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
     output: &mut [[f32; Q]],
     buf: &mut [[f32; LANES]],
 ) {
+    // Specialize once so the streaming loop keeps its original shape.
+    if start + queries.len() <= 32 {
+        run::<T, STRIDE, true>(queries, keys, values, start, output, buf);
+    } else {
+        run::<T, STRIDE, false>(queries, keys, values, start, output, buf);
+    }
+}
+
+#[target_feature(enable = "avx2")]
+#[inline(never)]
+fn run<T: KvElement, const STRIDE: usize, const SHORT: bool>(
+    queries: &[[f32; Q]],
+    keys: &[[T; STRIDE]],
+    values: &[[T; STRIDE]],
+    start: usize,
+    output: &mut [[f32; Q]],
+    buf: &mut [[f32; LANES]],
+) {
     let tiles = queries.as_chunks::<ROWS>().0;
     let outputs = output.as_chunks_mut::<ROWS>().0;
     let groups = (buf.len() / (start + queries.len())).min(8);
     debug_assert!(groups > 0);
-    // Accumulate into the checked output prefix, leaving caller-owned
-    // scalar tails untouched.
-    for row in outputs.iter_mut().flatten() {
-        row.fill(0.);
+    // The short path initializes each complete output lane in registers.
+    // The streaming path accumulates in the checked output prefix.
+    if !SHORT {
+        for row in outputs.iter_mut().flatten() {
+            row.fill(0.);
+        }
     }
     let mut transposed = [[_mm256_setzero_ps(); DIM]; 8];
     for head in 0..8 {
@@ -58,10 +78,24 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
                 for k in (full..tail_end).step_by(STEP) {
                     dot::<STEP, _, STRIDE>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
-                for k in tail_end..n {
+                let mut last = tail_end;
+                if SHORT && n - last >= 4 {
+                    dot::<4, _, STRIDE>(
+                        q,
+                        &keys[last..last + 4],
+                        offset,
+                        &mut score[last..last + 4],
+                    );
+                    last += 4;
+                }
+                for k in last..n {
                     dot::<1, _, STRIDE>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
                 }
                 normalize(&mut score[..n]);
+            }
+            if SHORT {
+                short_values(outs, &values[..end], offset, buf, begin);
+                continue;
             }
             // Keep 64 coordinates in eight registers for eight successive
             // keys. Accumulate in the original order without contracting.
@@ -115,6 +149,57 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
     }
 }
 
+/// On a short prompt the causal tail can cover the entire batch.
+/// Decode each value head once, then keep each lane's 64 partial sums
+/// across its visible keys. Never multiply by a masked NaN or infinity.
+#[target_feature(enable = "avx2")]
+fn short_values<T: KvElement, const STRIDE: usize>(
+    outputs: &mut [[[f32; Q]; ROWS]],
+    values: &[[T; STRIDE]],
+    offset: usize,
+    buf: &[[f32; LANES]],
+    begin: usize,
+) {
+    const PANEL: usize = 16;
+    let end = values.len();
+    for (index, block) in values.chunks(PANEL).enumerate() {
+        let k = index * PANEL;
+        let mut panel = [[0.; DIM]; PANEL];
+        for (row, src) in panel.iter_mut().zip(block) {
+            let mut tmp = [0.; DIM];
+            row.copy_from_slice(T::head(src, offset, &mut tmp));
+        }
+        for (i, (out, scores)) in outputs.iter_mut().zip(buf.chunks_exact(end)).enumerate() {
+            for lane in 0..LANES {
+                let visible = begin + i * ROWS + lane / 2 + 1;
+                let count = visible.saturating_sub(k).min(block.len());
+                if count == 0 {
+                    continue;
+                }
+                let dst = &mut out[lane / 2][offset * 2 + (lane % 2) * DIM..][..DIM];
+                for (b, cols) in dst.as_chunks_mut::<64>().0.iter_mut().enumerate() {
+                    let parts = cols.as_chunks_mut::<LANES>().0;
+                    let mut acc: [__m256; 8] = if k == 0 {
+                        [_mm256_setzero_ps(); 8]
+                    } else {
+                        std::array::from_fn(|i| load(&parts[i]))
+                    };
+                    for (src, score) in panel.iter().zip(&scores[k..k + count]) {
+                        let w = _mm256_set1_ps(score[lane]);
+                        let data = src.as_chunks::<64>().0[b].as_chunks::<LANES>().0;
+                        for (a, col) in acc.iter_mut().zip(data) {
+                            *a = _mm256_add_ps(*a, _mm256_mul_ps(w, load(col)));
+                        }
+                    }
+                    for (p, v) in parts.iter_mut().zip(acc) {
+                        store(p, v);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{gqa_with_buffer, KV, LANES, Q, ROWS};
@@ -133,7 +218,19 @@ mod tests {
         if !std::is_x86_feature_detected!("avx2") {
             return;
         }
-        for (start, rows) in [(0, 4), (7, 17), (253, 36), (479, 65), (2001, 19)] {
+        for (start, rows) in [
+            (0, 4),
+            (0, 24),
+            (2, 24),
+            (7, 17),
+            (4, 28),
+            (5, 28),
+            (92, 36),
+            (93, 36),
+            (253, 36),
+            (479, 65),
+            (2001, 19),
+        ] {
             let end = start + rows;
             let complete = rows / ROWS * ROWS;
             let query = data(rows * Q, 62);
@@ -191,6 +288,71 @@ mod tests {
     }
 
     #[test]
+    fn compact_short_tiles_preserve_mask_and_ignore_old_output() {
+        use super::KvElement;
+        use half::f16;
+        use quantinfer_core::Q8_0Block;
+
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        fn compare<T: KvElement>(start: usize, rows: usize, keys: &[T], values: &[T]) {
+            let mut expected = vec![0.; rows * Q];
+            let query = data(rows * Q, 73);
+            for groups in [1, 2, 8] {
+                let mut out = vec![f32::NAN; rows * Q];
+                let mut scores = vec![f32::NAN; (start + rows) * LANES * groups];
+                assert_eq!(
+                    gqa_with_buffer(&query, keys, values, start, &mut out, &mut scores),
+                    Some(rows)
+                );
+                let limit = (rows - 1) * Q;
+                assert!(out[..limit].iter().all(|x| x.is_finite()));
+                assert!(out[limit..].iter().all(|x| x.is_nan()));
+                if groups == 1 {
+                    expected = out;
+                } else {
+                    assert!(out[..limit]
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()));
+                }
+            }
+        }
+        for (start, rows) in [
+            (0, 16),
+            (1, 16),
+            (6, 28),
+            (4, 28),
+            (5, 28),
+            (92, 36),
+            (93, 36),
+        ] {
+            let end = start + rows;
+            let data = data(end * KV, 147);
+            let keys: Vec<_> = data.iter().copied().map(f16::from_f32).collect();
+            let mut values = keys.clone();
+            values[(end - 1) * KV..].fill(f16::NAN);
+            compare(start, rows, &keys, &values);
+
+            let keys: Vec<_> = data
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|block| Q8_0Block {
+                    scale: 1. / 64.,
+                    values: block.map(|x| (x * 64.) as i8),
+                })
+                .collect();
+            let mut values = keys.clone();
+            for block in &mut values[(end - 1) * (KV / 32)..] {
+                block.scale = f32::NAN;
+            }
+            compare(start, rows, &keys, &values);
+        }
+    }
+
+    #[test]
     #[ignore = "paired measurements of single and batched ordered AVX2 query tiles"]
     fn gqa_avx2_batch_probe() {
         assert!(std::is_x86_feature_detected!("avx2"));
@@ -214,25 +376,29 @@ mod tests {
         let query = data(64 * Q, 101);
         let keys = data(8192 * KV, 32);
         let values = data(8192 * KV, 87);
-        for end in [512, 1024, 2048, 4096, 8192] {
-            let mut scores = vec![0.; end * 64];
+        let short = [(16, 16), (24, 24), (26, 26), (32, 32), (32, 24)];
+        let long = [512, 1024, 2048, 4096, 8192].map(|end| (end, 64));
+        for (end, rows) in short.into_iter().filter(|_| !wide).chain(long) {
+            let query = &query[..rows * Q];
+            let lanes = 64.min(rows / ROWS * LANES);
+            let mut scores = vec![0.; end * lanes];
             let mut expected = vec![0.; query.len()];
             let mut out = expected.clone();
             let mut times = [[0u128; 7]; 2];
             for i in 0..8 {
                 for j in [i % 2, 1 - i % 2] {
-                    let span = end * [width, 64][j];
+                    let span = end * [width, lanes][j];
                     let start = std::time::Instant::now();
                     let done = op(
-                        &query,
+                        query,
                         &keys,
                         &values,
-                        end - 64,
+                        end - rows,
                         &mut out,
                         &mut scores[..span],
                     );
                     let elapsed = start.elapsed().as_nanos();
-                    assert_eq!(done, Some(64));
+                    assert_eq!(done, Some(rows / ROWS * ROWS));
                     if i == 0 && j == 0 {
                         expected.copy_from_slice(&out);
                     } else {
@@ -250,7 +416,7 @@ mod tests {
                 t.sort_unstable();
             }
             eprintln!(
-                "GQA {isa} end={end} rows=64 single_ns={} batched_ns={} ratio={:.4}",
+                "GQA {isa} end={end} rows={rows} single_ns={} batched_ns={} ratio={:.4}",
                 times[0][3],
                 times[1][3],
                 times[1][3] as f64 / times[0][3] as f64

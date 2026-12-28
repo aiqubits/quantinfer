@@ -216,6 +216,36 @@ class VnniEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_dispatch({**cpu, **bad}, 'q4_0', 'strict', 26, 8, require_avx512=True)
 
+    def test_avx2_strict_cli_excludes_mixed_modes_and_unverified_other_types(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from llama_compare import parse_args
+        fixed = ['--cli', 'cli', '--llama', 'probe', '--model', 'model', '--output', 'dir', '--avx2-only']
+        self.assertEqual(parse_args(fixed).dtype, 'q4_0')
+        self.assertEqual(parse_args(fixed + ['--dtype', 'q4_k', '--integer-quality', 'q']).integer_quality,
+                         Path('q'))
+        self.assertEqual(parse_args(fixed + ['--dtype', 'f32', '--fused-quality', 'q']).fused_quality,
+                         Path('q'))
+        for args in (['--require-avx512'], ['--vnni-quality', 'q'], ['--require-amx'],
+                     ['--dtype', 'q4_k'], ['--dtype', 'f32'], ['--dtype', 'q8_0'],
+                     ['--dtype', 'bf16', '--compact-prefill', 'bf16_dot', '--fused-quality', 'q']):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                parse_args(fixed + args)
+
+    def test_avx2_strict_checks_requested_isa_kernel_and_panels(self):
+        from llama_compare import verify_dispatch
+        cpu = self.panels('Avx2', 'strict', 196, 1568)
+        kernel = dict(dtype='Q4_0', layout='output_rows', isa='Avx2', kernel='q4_0_output_dot')
+        cpu.update(requested_isa='Avx2', matmul_dispatch=[kernel])
+        verify_dispatch(cpu, 'q4_0', 'strict', 26, 8, require_avx2=True)
+        for bad in (dict(requested_isa='Auto'), dict(effective_isa='Avx512'),
+                    dict(matmul_dispatch=[]), dict(matmul_dispatch=[dict(kernel, isa='Avx512')]),
+                    dict(matmul_dispatch=[dict(kernel, kernel='q4_0_q8_avx2')]),
+                    dict(ggml_q4_prefill=dict(cpu['ggml_q4_prefill'], isa='Avx512')),
+                    dict(ggml_q4_decode=dict(cpu['ggml_q4_decode'], strict_calls=0))):
+            with self.assertRaises(ValueError):
+                verify_dispatch({**cpu, **bad}, 'q4_0', 'strict', 26, 8, require_avx2=True)
+
     def test_avx2_q4_requires_exclusive_kernel_and_panels(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):

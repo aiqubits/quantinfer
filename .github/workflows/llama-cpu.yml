@@ -60,6 +60,10 @@ on:
         type: choice
         options: [short, long, dual, dual-long]
         default: short
+      avx2_only:
+        description: Limit both sides of the strict Q4_0 CLI comparison to AVX2
+        type: boolean
+        default: false
       require_avx512:
         description: Require AVX-512 on both sides of the strict Q4_0 CLI comparison
         type: boolean
@@ -116,8 +120,12 @@ jobs:
         if: inputs.avx2_only
         run: |
           set -euo pipefail
-          [[ -n "$QUALITY_RUN" && "$SERVICE" != true && "$REQUIRE_AMX" != true ]]
-          [[ "$INTEGER" == true || "$FUSED" == true || "$COMPACT_PREFILL" == *_fma ]]
+          [[ "$SERVICE" == false && "$REQUIRE_AMX" == false && "$REQUIRE_AVX512" == false ]]
+          if [[ -z "$QUALITY_RUN" ]]; then
+            [[ "$DTYPE" == q4_0 && "$INTEGER" == false && "$FUSED" == false ]]
+          else
+            [[ "$INTEGER" == true || "$FUSED" == true || "$COMPACT_PREFILL" == *_fma ]]
+          fi
           for flag in avx2 fma f16c bmi2; do
             grep -qw "$flag" /proc/cpuinfo || { echo "::error::Missing $flag for AVX2 comparison"; exit 1; }
           done

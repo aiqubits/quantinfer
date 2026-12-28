@@ -23,6 +23,22 @@ fn score_lanes<T: KvElement>(rows: usize, end: usize, width: usize, threshold: u
     }
 }
 
+// At most eight four-query tiles, each with eight lanes and at most
+// 32 visible positions. Keep these scores off the retained KV workspace.
+// The separate stack frame is only needed for this short, serial path.
+#[inline(never)]
+fn short_narrow<T: KvElement>(input: GqaPrefill<'_, T>, output: &mut [f32]) -> Option<usize> {
+    let mut scores = [0.; 8 * 8 * 32];
+    gqa_with_buffer(
+        input.queries,
+        input.keys,
+        input.values,
+        input.start_position,
+        output,
+        &mut scores,
+    )
+}
+
 fn validate_views<T: KvElement>(
     input: &GqaPrefill<'_, T>,
     output: &[f32],
@@ -84,6 +100,9 @@ impl CpuScalar {
         let invalid = || KernelError::InvalidInput("inconsistent GQA prefill buffers".into());
         let (rows, end) = validate_views(&input, output)?;
         let threads = self.effective_threads();
+        if !wide && rows >= 16 && end <= 32 {
+            return short_narrow(input, output).ok_or_else(invalid);
+        }
         let (tile, width, threshold) = if wide { (8, 16, 1024) } else { (4, 8, 512) };
         let lanes = score_lanes::<T>(rows, end, width, threshold);
         let run = if wide {
@@ -220,6 +239,51 @@ impl CpuScalar {
         }
         scores.clear();
         Ok(())
+    }
+}
+
+#[test]
+fn short_gqa_uses_bounded_grouped_scores_and_preserves_output_tail() {
+    use crate::{CpuIsa, CpuRuntimeConfig};
+    use quantinfer_kernel::KernelBackend;
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa {
+            continue;
+        }
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        });
+        for (rows, start, lanes) in [(16, 0, 0), (26, 0, 0), (24, 8, 0), (32, 0, 0), (32, 1, 8)] {
+            let end = start + rows;
+            let q = vec![0.; rows * 2048];
+            let kv = vec![0.25; end * 1024];
+            let mut scores = vec![];
+            let mut out = vec![f32::NAN; q.len()];
+            let input = GqaPrefill {
+                queries: &q,
+                keys: &kv,
+                values: &kv,
+                query_heads: 16,
+                key_value_heads: 8,
+                head_dim: 128,
+                start_position: start,
+            };
+            let n = cpu
+                .gqa_prefill_with_scratch(input, &mut out, &mut scores)
+                .unwrap();
+            assert_eq!(n, rows / 4 * 4);
+            assert_eq!(scores.len(), end * lanes);
+            if end <= 32 {
+                assert_eq!(scores.capacity(), 0);
+            }
+            assert!(out[..n * 2048].iter().all(|x| (*x - 0.25).abs() < 1e-6));
+            assert!(out[n * 2048..].iter().all(|x| x.is_nan()));
+        }
     }
 }
 
