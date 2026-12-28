@@ -3749,35 +3749,41 @@ fn grouped_k_probe() {
 #[test]
 fn parallel_fma_columns_match_one_worker_at_short_prompt_boundaries() {
     use quantinfer_backend_cpu_simd::{FloatTile, SimdIsa};
-    if FloatTile::full_fma(SimdIsa::Avx512).is_none() {
-        return;
-    }
-    let backend = |threads| {
-        CpuScalar::with_config(CpuRuntimeConfig {
-            isa: CpuIsa::Avx512,
-            threads,
-            workspace_reuse: true,
-        })
-        .with_fused_prefill()
-        .unwrap()
-    };
-    let (one, two) = (backend(1), backend(2));
-    let (k, n) = (513, 512);
-    let input = |i: usize| ((i * 719 + 123) % 1583) as f32 / 721. - 1.;
-    let x: Vec<_> = (0..32 * k).map(input).collect();
-    let w: Vec<_> = (0..k * n).map(|i| input(3 * i)).collect();
-    for rows in [23, 24, 25, 26, 31, 32] {
-        let x = &x[..rows * k];
-        let expected = one.matmul_rows(x, &w, rows, k, n).unwrap();
-        let before = CpuScalar::float_projection_calls();
-        let fused = CpuScalar::fused_projection_calls();
-        let got = two.matmul_rows(x, &w, rows, k, n).unwrap();
-        assert_eq!(CpuScalar::float_projection_calls().wrapping_sub(before), 1);
-        assert_eq!(CpuScalar::fused_projection_calls().wrapping_sub(fused), 1);
-        assert!(got
-            .iter()
-            .zip(expected)
-            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    for (isa, simd, n) in [
+        (CpuIsa::Avx2, SimdIsa::Avx2, 512),
+        (CpuIsa::Avx2, SimdIsa::Avx2, 1024),
+        (CpuIsa::Avx512, SimdIsa::Avx512, 512),
+    ] {
+        if FloatTile::full_fma(simd).is_none() {
+            continue;
+        }
+        let backend = |threads| {
+            CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            })
+            .with_fused_prefill()
+            .unwrap()
+        };
+        let (one, two) = (backend(1), backend(2));
+        let k = 513;
+        let input = |i: usize| ((i * 719 + 123) % 1583) as f32 / 721. - 1.;
+        let x: Vec<_> = (0..32 * k).map(input).collect();
+        let w: Vec<_> = (0..k * n).map(|i| input(3 * i)).collect();
+        for rows in [23, 24, 25, 26, 31, 32] {
+            let x = &x[..rows * k];
+            let expected = one.matmul_rows(x, &w, rows, k, n).unwrap();
+            let before = CpuScalar::float_projection_calls();
+            let fused = CpuScalar::fused_projection_calls();
+            let got = two.matmul_rows(x, &w, rows, k, n).unwrap();
+            assert_eq!(CpuScalar::float_projection_calls().wrapping_sub(before), 1);
+            assert_eq!(CpuScalar::fused_projection_calls().wrapping_sub(fused), 1);
+            assert!(got
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
+        }
     }
 }
 

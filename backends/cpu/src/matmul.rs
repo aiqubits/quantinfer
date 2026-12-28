@@ -1327,6 +1327,9 @@ impl CpuScalar {
             return Ok(None);
         }
         let Some(project) = self.float_isa().and_then(|isa| {
+            if isa == quantinfer_backend_cpu_simd::SimdIsa::Avx2 && columns < 1024 {
+                return None;
+            }
             quantinfer_backend_cpu_simd::FloatTile::fma_halves(isa, lhs, rhs, inner, columns)
         }) else {
             return Ok(None);

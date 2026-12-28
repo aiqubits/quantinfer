@@ -119,6 +119,13 @@ impl FloatTile<f32> {
         if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
             return Some(x86::fma32_half::<true>);
         }
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx2
+            && std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("fma")
+        {
+            return Some(x86::fma32_half256::<true>);
+        }
         let _ = isa;
         None
     }
@@ -134,7 +141,7 @@ impl FloatTile<f32> {
                 if std::arch::is_x86_feature_detected!("avx2")
                     && std::arch::is_x86_feature_detected!("fma") =>
             {
-                return Some(Self(x86::fma32_256::<false>, x86::fma32_256::<true>, 8))
+                return Some(Self(x86::fma32_256::<false>, x86::fma32_block256, 8))
             }
             _ => {}
         }
@@ -243,8 +250,11 @@ pub(crate) mod x86 {
         _mm512_add_ps(sum, _mm512_mul_ps(v, w))
     }
 
+    // Each shape specifies SIMD lanes, register rows and depth per cache block.
+    // F32 FMA on AVX2 holds 6 x 2 accumulators and uses a shorter depth
+    // to reuse the weights across the register tiles of a prompt.
     macro_rules! tile {
-        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)? $(, prefetch_parts = $parts:literal)?) => {
+        ($name:ident,$isa:literal,$t:ty,($lanes:literal,$height:literal,$block:literal),$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)? $(, stride_parts = $parts:literal)?) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name<const BLOCK: bool>(
                 x: &[f32],
@@ -265,8 +275,8 @@ pub(crate) mod x86 {
                     // A single tile includes decode and the vocabulary head.
                     // Retain a constant trip count in those hot paths.
                     let groups = if MULTI { x.len() / k / M } else { 1 };
-                    for base in depth.step_by(64) {
-                        let stop = (base + 64).min(k);
+                    for base in depth.step_by($block) {
+                        let stop = (base + $block).min(k);
                         for group in 0..groups {
                             let x = &x[group * M * k..];
                             let y = &mut y[group * M * n..];
@@ -292,7 +302,7 @@ pub(crate) mod x86 {
                                         $(
                                             // The F32 AVX-512 tile spans two cache
                                             // lines. Stay inside this depth block.
-                                            if i + 5 < stop {
+                                            if $lanes == 16 && i + 5 < stop {
                                                 let next = p.add(5 * n * $parts);
                                                 _mm_prefetch::<_MM_HINT_T0>(next.cast());
                                                 _mm_prefetch::<_MM_HINT_T0>(next.add($lanes).cast());
@@ -322,27 +332,16 @@ pub(crate) mod x86 {
                     }
                 }
                 let count = x.len() / k;
-                let height = if $lanes == 16 { 8 } else { 4 };
-                let full = if BLOCK { count / height * height } else { 0 };
-                // Exact blocks (including long prefill) retain their inner
-                // K loop. AVX2 uses four rows per register tile.
+                let full = if BLOCK { count / $height * $height } else { 0 };
                 if full == count {
-                    if $lanes == 16 {
-                        rows::<8, true>(x, w, y, k, n, 0..k);
-                    } else {
-                        rows::<4, true>(x, w, y, k, n, 0..k);
-                    }
+                    rows::<$height, true>(x, w, y, k, n, 0..k);
                     return;
                 }
-                let step = if BLOCK { 64 } else { k };
+                let step = if BLOCK { $block } else { k };
                 for start in (0..k).step_by(step) {
                     let depth = start..(start + step).min(k);
                     if BLOCK {
-                        if $lanes == 16 {
-                            rows::<8, true>(x, w, y, k, n, depth.clone());
-                        } else {
-                            rows::<4, true>(x, w, y, k, n, depth.clone());
-                        }
+                        rows::<$height, true>(x, w, y, k, n, depth.clone());
                     }
                     // Touch only the remaining rows. For the non-block
                     // entry point this is the entire job of up to four rows.
@@ -353,9 +352,9 @@ pub(crate) mod x86 {
                         2 => rows::<2, false>(x, w, y, k, n, depth),
                         3 => rows::<3, false>(x, w, y, k, n, depth),
                         4 => rows::<4, false>(x, w, y, k, n, depth),
-                        5 if $lanes == 16 => rows::<5, false>(x, w, y, k, n, depth),
-                        6 if $lanes == 16 => rows::<6, false>(x, w, y, k, n, depth),
-                        7 if $lanes == 16 => rows::<7, false>(x, w, y, k, n, depth),
+                        5 if $height > 5 => rows::<5, false>(x, w, y, k, n, depth),
+                        6 if $height > 6 => rows::<6, false>(x, w, y, k, n, depth),
+                        7 if $height > 7 => rows::<7, false>(x, w, y, k, n, depth),
                         _ => unreachable!(),
                     }
                 }
@@ -366,7 +365,7 @@ pub(crate) mod x86 {
         continue256,
         "avx2",
         f32,
-        8,
+        (8, 4, 64),
         _mm256_loadu_ps,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -378,18 +377,28 @@ pub(crate) mod x86 {
         f32_256,
         "avx2",
         f32,
-        8,
+        (8, 4, 64),
         _mm256_loadu_ps,
         _mm256_loadu_ps,
         _mm256_set1_ps,
         ordered256,
         _mm256_storeu_ps
     );
+    #[target_feature(enable = "avx2,fma")]
+    pub(super) fn fma32_block256(x: &[f32], w: &[f32], y: &mut [f32], k: usize, n: usize) {
+        // Short depths or narrow projections do not amortize the
+        // additional partial-sum traffic of 32-deep blocks.
+        if k >= 512 && n >= 1024 && x.len() / k >= 12 {
+            fma32_six256::<true>(x, w, y, k, n);
+        } else {
+            fma32_256::<true>(x, w, y, k, n);
+        }
+    }
     tile!(
         fma32_256,
         "avx2,fma",
         f32,
-        8,
+        (8, 4, 64),
         _mm256_loadu_ps,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -397,10 +406,33 @@ pub(crate) mod x86 {
         _mm256_storeu_ps
     );
     tile!(
+        fma32_six256,
+        "avx2,fma",
+        f32,
+        (8, 6, 32),
+        _mm256_loadu_ps,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_fmadd_ps,
+        _mm256_storeu_ps
+    );
+    tile!(
+        fma32_half256,
+        "avx2,fma",
+        f32,
+        (8, 6, 32),
+        _mm256_loadu_ps,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_fmadd_ps,
+        _mm256_storeu_ps,
+        stride_parts = 2
+    );
+    tile!(
         bf16_256,
         "avx2",
         u16,
-        8,
+        (8, 4, 64),
         bf256,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -411,7 +443,7 @@ pub(crate) mod x86 {
         fma_bf16_256,
         "avx2,fma",
         u16,
-        8,
+        (8, 4, 64),
         bf256,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -422,7 +454,7 @@ pub(crate) mod x86 {
         f16_256,
         "avx2,f16c",
         u16,
-        8,
+        (8, 4, 64),
         half256,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -433,7 +465,7 @@ pub(crate) mod x86 {
         fma_f16_256,
         "avx2,f16c,fma",
         u16,
-        8,
+        (8, 4, 64),
         half256,
         _mm256_loadu_ps,
         _mm256_set1_ps,
@@ -444,7 +476,7 @@ pub(crate) mod x86 {
         continue512,
         "avx512f",
         f32,
-        16,
+        (16, 8, 64),
         _mm512_loadu_ps,
         _mm512_loadu_ps,
         _mm512_set1_ps,
@@ -456,7 +488,7 @@ pub(crate) mod x86 {
         f32_512,
         "avx512f",
         f32,
-        16,
+        (16, 8, 64),
         _mm512_loadu_ps,
         _mm512_loadu_ps,
         _mm512_set1_ps,
@@ -467,31 +499,31 @@ pub(crate) mod x86 {
         fma32_512,
         "avx512f",
         f32,
-        16,
+        (16, 8, 64),
         _mm512_loadu_ps,
         _mm512_loadu_ps,
         _mm512_set1_ps,
         _mm512_fmadd_ps,
         _mm512_storeu_ps,
-        prefetch_parts = 1
+        stride_parts = 1
     );
     tile!(
         fma32_half,
         "avx512f",
         f32,
-        16,
+        (16, 8, 64),
         _mm512_loadu_ps,
         _mm512_loadu_ps,
         _mm512_set1_ps,
         _mm512_fmadd_ps,
         _mm512_storeu_ps,
-        prefetch_parts = 2
+        stride_parts = 2
     );
     tile!(
         bf16_512,
         "avx512f",
         u16,
-        16,
+        (16, 8, 64),
         bf512,
         _mm512_loadu_ps,
         _mm512_set1_ps,
@@ -502,7 +534,7 @@ pub(crate) mod x86 {
         fma_bf16_512,
         "avx512f",
         u16,
-        16,
+        (16, 8, 64),
         bf512,
         _mm512_loadu_ps,
         _mm512_set1_ps,
@@ -513,7 +545,7 @@ pub(crate) mod x86 {
         f16_512,
         "avx512f",
         u16,
-        16,
+        (16, 8, 64),
         half512,
         _mm512_loadu_ps,
         _mm512_set1_ps,
@@ -524,7 +556,7 @@ pub(crate) mod x86 {
         fma_f16_512,
         "avx512f",
         u16,
-        16,
+        (16, 8, 64),
         half512,
         _mm512_loadu_ps,
         _mm512_set1_ps,
@@ -539,7 +571,12 @@ mod tests {
 
     #[test]
     fn fma_column_halves_validate_both_ranges_and_keep_the_full_weight_stride() {
-        let isa = SimdIsa::Avx512;
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            check_fma_halves(isa);
+        }
+    }
+
+    fn check_fma_halves(isa: SimdIsa) {
         let (k, n) = (69, 192);
         let sample = |i: usize| ((i * 997 + 71) % 2909) as f32 / 1307. - 1.;
         let x: Vec<_> = (0..33 * k).map(sample).collect();
@@ -556,11 +593,11 @@ mod tests {
         ] {
             assert!(FloatTile::fma_halves(isa, &x[..a], &w[..b], inner, cols).is_none());
         }
-        assert!(FloatTile::fma_halves(SimdIsa::Avx2, &x[..8 * k], &w, k, n).is_none());
+        assert!(FloatTile::fma_halves(SimdIsa::Neon, &x[..8 * k], &w, k, n).is_none());
         if FloatTile::full_fma(isa).is_none() {
             return;
         }
-        for m in [8, 13, 24, 25, 26, 29, 31, 32] {
+        for m in [8, 12, 13, 24, 25, 26, 27, 28, 29, 30, 31, 32] {
             let project = FloatTile::fma_halves(isa, &x[..m * k], &w, k, n).unwrap();
             for right in [false, true] {
                 let mut out = vec![f32::NAN; m * n / 2];
@@ -573,6 +610,35 @@ mod tests {
                     assert_eq!(v.to_bits(), expected.to_bits());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn avx2_fma_six_row_tiles_keep_the_original_inner_order() {
+        let Some(tile) = FloatTile::full_fma(SimdIsa::Avx2) else {
+            return;
+        };
+        let (k, n) = (513, 1024);
+        let sample = |i: usize| ((i * 719 + 123) % 1583) as f32 / 721. - 1.;
+        let x: Vec<_> = (0..32 * k).map(sample).collect();
+        let w: Vec<_> = (0..k * n).map(|i| sample(3 * i)).collect();
+        let mut expected = vec![0f32; 32 * n];
+        for (row, out) in x.chunks_exact(k).zip(expected.chunks_exact_mut(n)) {
+            for (&a, weights) in row.iter().zip(w.chunks_exact(n)) {
+                for (b, &weight) in out.iter_mut().zip(weights) {
+                    *b = a.mul_add(weight, *b);
+                }
+            }
+        }
+        for m in [11, 12, 13, 14, 15, 16, 17, 26, 32] {
+            let mut out = vec![f32::NAN; m * n];
+            tile.apply(&x[..m * k], &w, &mut out, k, n);
+            assert!(
+                out.iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "rows={m}"
+            );
         }
     }
 
