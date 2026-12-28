@@ -536,21 +536,22 @@ The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
 Use `-f accept=true` for five pairs with enforced speed and token gates.
-For strict Q4_0 on AVX-512, add `-f require_avx512=true` to this manual
+For strict Q4_0 and K weights on AVX-512, add `-f require_avx512=true` to this manual
 CLI run, or pass `--require-avx512` to the local comparison. The workflow
 checks the host before downloading the model. The driver records the
-pinned reference's compiled CPU features and checks the Q4_0 kernel and
+pinned reference's compiled CPU features and checks the selected kernel and
 both phases of every QuantInfer report, including warmups. A missing
 feature or dispatch mismatch leaves this configuration unmeasured.
 
 For strict Q4_0 on AVX2 use
 `gh workflow run llama-cpu.yml --ref main -f avx2_only=true -f accept=true`.
 Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
-AVX2 Q4_K, Q5_K and Q6_K must use their resident panels in all 196
+On both ISAs Q4_K, Q5_K and Q6_K must use resident panels in all 196
 projections during both prefill and decode. This includes a final one-row
 chunk. The generic tiled row counters must remain zero. Q6_K stores four
 six-bit codes in three bytes and decodes a 16 KiB stripe per worker for
-prefill. The integer activation path retains its own layout.
+prefill. AVX-512 vectorizes across tokens, AVX2 across channels. The
+integer activation path retains its own layout.
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in

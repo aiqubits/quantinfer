@@ -836,7 +836,7 @@ fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_only_on_two_workers() {
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
-fn avx2_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
+fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
     if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
         return;
     }
@@ -844,7 +844,21 @@ fn avx2_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
     let model = root.path().join("q6.gguf");
     write_fixture(&model, false, 160, 4, 128, DType::Q6_K, Some(256));
     let mut expected = None;
-    for (isa, workers) in [("scalar", "1"), ("avx2", "1"), ("avx2", "2")] {
+    for (isa, workers) in [
+        ("scalar", "1"),
+        ("avx2", "1"),
+        ("avx2", "2"),
+        ("avx512", "1"),
+        ("avx512", "2"),
+    ] {
+        if isa == "avx512" && !std::arch::is_x86_feature_detected!("avx512f") {
+            continue;
+        }
+        let expected_kernel = if isa == "avx512" {
+            "q6_k_panel_tokens_16"
+        } else {
+            "q6_k_panel_6x16"
+        };
         let report = root.path().join(format!("{isa}-{workers}.json"));
         let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
             .args(["generate", "--input"])
@@ -882,12 +896,12 @@ fn avx2_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|e| e["kernel"] == "q6_k_panel_6x16" && e["layout"] == "output_panels_16"),
-            isa == "avx2"
+                .any(|e| e["kernel"] == expected_kernel && e["layout"] == "output_panels_16"),
+            isa != "scalar"
         );
         for (phase, count) in [("prefill", 129 * 7), ("decode", 2 * 7)] {
             let key = format!("q6_panel_rows_{phase}");
-            if isa == "avx2" {
+            if isa != "scalar" {
                 assert_eq!(cpu[&key], count);
             } else {
                 assert!(cpu.get(&key).is_none());

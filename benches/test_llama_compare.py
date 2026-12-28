@@ -288,9 +288,25 @@ class VnniEvidenceTests(unittest.TestCase):
                             {panel + '_prefill': (tokens - 1) * 196}, {panel + '_decode': 0}):
                     with self.subTest(dtype=dtype, bad=bad), self.assertRaises(ValueError):
                         verify_dispatch({**cpu, **bad}, dtype, 'strict', tokens, 8, require_avx2=True)
-        verify_dispatch(dict(effective_isa='Avx512'), 'q6_k', 'strict', 129, 8)
-        with self.assertRaises(ValueError):
-            verify_dispatch(dict(effective_isa='Avx512', q6_panel_rows_prefill=129 * 196), 'q6_k', 'strict', 129, 8)
+
+    def test_strict_avx512_k_requires_each_resident_projection(self):
+        from llama_compare import verify_dispatch, parse_args
+        for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
+            args = parse_args(['--cli', 'cli', '--llama', 'probe', '--model', 'model', '--output', 'dir',
+                               '--dtype', dtype, '--require-avx512'])
+            self.assertTrue(args.require_avx512)
+            kernel = dict(dtype=dtype.upper(), layout='output_rows', isa='Avx512', kernel='decoded_k_output_dot')
+            if dtype == 'q6_k':
+                kernel.update(layout='output_panels_16', kernel='q6_k_panel_tokens_16')
+            cpu = dict(effective_isa='Avx512', effective_threads=2, matmul_dispatch=[kernel])
+            cpu[key + '_prefill'] = 129 * 196
+            cpu[key + '_decode'] = 8 * 196
+            verify_dispatch(cpu, dtype, 'strict', 129, 8, require_avx512=True)
+            for change in (dict(effective_isa='Avx2'), dict(ordered_k_tile_rows_prefill=1),
+                           {key + '_decode': 0}, {key + '_prefill': 128 * 196},
+                           dict(matmul_dispatch=[dict(kernel, kernel='q6_k_panel_6x16')])):
+                with self.subTest(dtype=dtype, change=change), self.assertRaises(ValueError):
+                    verify_dispatch({**cpu, **change}, dtype, 'strict', 129, 8, require_avx512=True)
 
     def test_avx2_q4_requires_exclusive_kernel_and_panels(self):
         from llama_compare import verify_dispatch

@@ -1784,7 +1784,7 @@ impl CpuScalar {
         rhs: &quantinfer_core::Q6KOutputPanels,
     ) -> Result<Tensor> {
         let kernel = self.strict_q6_kernel().ok_or_else(|| {
-            KernelError::Unsupported("Q6_K panels require strict AVX2 with FMA".into())
+            KernelError::Unsupported("Q6_K panels require strict AVX-512F or AVX2 with FMA".into())
         })?;
         self.strict_k_panels(
             lhs,

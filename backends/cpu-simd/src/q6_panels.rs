@@ -12,6 +12,13 @@ pub struct StrictQ6K {
 impl StrictQ6K {
     pub fn for_isa(isa: SimdIsa) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
+            return Some(Self {
+                row: x86::row512,
+                batch: x86::batch512,
+            });
+        }
+        #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx2
             && std::arch::is_x86_feature_detected!("avx2")
             && std::arch::is_x86_feature_detected!("fma")
@@ -45,6 +52,24 @@ impl StrictQ6K {
 mod x86 {
     use super::Q6KPanel;
     use std::arch::x86_64::*;
+
+    #[inline]
+    fn codes(parts: &[[u8; 16]; 3]) -> [__m128i; 4] {
+        // SAFETY: SSE2 is mandatory on x86-64. Each packed row is 16 bytes.
+        unsafe {
+            let [first, second, third] =
+                parts.each_ref().map(|r| _mm_loadu_si128(r.as_ptr().cast()));
+            // Mask after shifting to exclude bits from the adjacent byte.
+            let fourth = _mm_or_si128(
+                _mm_and_si128(_mm_srli_epi16::<6>(first), _mm_set1_epi8(3)),
+                _mm_or_si128(
+                    _mm_and_si128(_mm_srli_epi16::<4>(second), _mm_set1_epi8(12)),
+                    _mm_and_si128(_mm_srli_epi16::<2>(third), _mm_set1_epi8(48)),
+                ),
+            );
+            [first, second, third, fourth]
+        }
+    }
     #[inline]
     #[target_feature(enable = "avx2")]
     fn unpack(b: &Q6KPanel, mut consume: impl FnMut(usize, [__m256; 2])) {
@@ -60,17 +85,7 @@ mod x86 {
                 let factors = two(_mm_loadu_si128(s.as_ptr().cast()));
                 let scale: [__m256; 2] = std::array::from_fn(|i| _mm256_mul_ps(d[i], factors[i]));
                 for (j, parts) in b.codes[g * 4..g * 4 + 4].iter().enumerate() {
-                    let [first, second, third] =
-                        parts.each_ref().map(|r| _mm_loadu_si128(r.as_ptr().cast()));
-                    // Mask after shifting to exclude bits from the adjacent byte.
-                    let fourth = _mm_or_si128(
-                        _mm_and_si128(_mm_srli_epi16::<6>(first), _mm_set1_epi8(3)),
-                        _mm_or_si128(
-                            _mm_and_si128(_mm_srli_epi16::<4>(second), _mm_set1_epi8(12)),
-                            _mm_and_si128(_mm_srli_epi16::<2>(third), _mm_set1_epi8(48)),
-                        ),
-                    );
-                    for (l, v) in [first, second, third, fourth].into_iter().enumerate() {
+                    for (l, v) in codes(parts).into_iter().enumerate() {
                         let v = two(_mm_sub_epi8(
                             _mm_and_si128(v, _mm_set1_epi8(63)),
                             _mm_set1_epi8(32),
@@ -84,6 +99,62 @@ mod x86 {
             }
         }
     }
+
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    fn unpack512(b: &Q6KPanel, mut consume: impl FnMut(usize, __m512)) {
+        // SAFETY: the scales hold exactly 16 floats and each signed
+        // sub-block scale row contains 16 bytes.
+        unsafe {
+            let wide = |v| _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(v));
+            let d = _mm512_loadu_ps(b.scale.as_ptr());
+            for (g, s) in b.scales.iter().enumerate() {
+                let scale = _mm512_mul_ps(d, wide(_mm_loadu_si128(s.as_ptr().cast())));
+                for (j, parts) in b.codes[g * 4..g * 4 + 4].iter().enumerate() {
+                    for (l, v) in codes(parts).into_iter().enumerate() {
+                        let q = wide(_mm_sub_epi8(
+                            _mm_and_si128(v, _mm_set1_epi8(63)),
+                            _mm_set1_epi8(32),
+                        ));
+                        consume(16 * g + 4 * j + l, _mm512_mul_ps(q, scale));
+                    }
+                }
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn row512(x: &[[f32; 256]], panels: &[Q6KPanel], out: &mut [f32; 16]) {
+        let mut sums = _mm512_setzero_ps();
+        for (a, b) in x.iter().zip(panels) {
+            unpack512(b, |i, v| {
+                let val = _mm512_set1_ps(a[i]);
+                sums = _mm512_add_ps(sums, _mm512_mul_ps(val, v));
+            });
+        }
+        // SAFETY: the destination spans exactly one full vector.
+        unsafe { _mm512_storeu_ps(out.as_mut_ptr(), sums) }
+    }
+
+    use crate::affine_panels::x86::{batch512, prefill, token_tile};
+
+    prefill!(
+        step512,
+        "avx512f",
+        16,
+        16,
+        unpack512,
+        |v| [v],
+        _mm512_loadu_ps,
+        _mm512_storeu_ps,
+        _mm512_set1_ps,
+        _mm512_mul_ps,
+        _mm512_add_ps,
+        Q6KPanel
+    );
+    token_tile!(tile512, step512, "avx512f", Q6KPanel);
+    batch512!(batch512, tile512, Q6KPanel);
+
     #[target_feature(enable = "avx2")]
     pub(super) fn row(x: &[[f32; 256]], panels: &[Q6KPanel], out: &mut [f32; 16]) {
         let mut sums = [_mm256_setzero_ps(); 2];
@@ -126,10 +197,13 @@ mod tests {
     #[test]
     fn strict_q6_preserves_signed_extremes_and_rejects_partial_tiles() {
         assert!(StrictQ6K::for_isa(SimdIsa::Neon).is_none());
-        assert!(StrictQ6K::for_isa(SimdIsa::Avx512).is_none());
-        let Some(kernel) = StrictQ6K::for_isa(SimdIsa::Avx2) else {
-            return;
-        };
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            if let Some(kernel) = StrictQ6K::for_isa(isa) {
+                check_signed_extremes(kernel);
+            }
+        }
+    }
+    fn check_signed_extremes(kernel: StrictQ6K) {
         let k = 512;
         let panels = Q6KOutputPanels::from_output_blocks(&vec![k, 16].into(), |lane, d| Q6KBlock {
             scale: if d == 0 { 0.037 } else { -0.054 },

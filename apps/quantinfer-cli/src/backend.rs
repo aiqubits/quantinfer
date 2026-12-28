@@ -267,7 +267,11 @@ pub fn cpu_execution_report(
         {
             kernels.insert("Q6_K:panels".into(), serde_json::json!({
                 "dtype":"Q6_K","layout":"output_panels_16",
-                "isa":format!("{:?}", backend.config().isa.effective()),"kernel":"q6_k_panel_6x16",
+                "isa":format!("{:?}", backend.config().isa.effective()),"kernel":if backend.config().isa.effective()==quantinfer::cpu::CpuIsa::Avx512 {
+                    "q6_k_panel_tokens_16"
+                } else {
+                    "q6_k_panel_6x16"
+                },
             }));
             continue;
         }

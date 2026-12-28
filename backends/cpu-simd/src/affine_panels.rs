@@ -57,7 +57,7 @@ impl<const H: usize> StrictAffineK<H> {
 }
 
 #[cfg(target_arch = "x86_64")]
-mod x86 {
+pub(crate) mod x86 {
     use super::AffineKPanel;
     use std::arch::x86_64::*;
 
@@ -210,15 +210,17 @@ mod x86 {
         }
     }
 
+    // Affine blocks have an extra const parameter for their high bits.
+    // Keep the unpacker statically bound in each generated hot loop.
     // AVX2 has 16 registers, AVX-512 has 32. Leave half for
     // activations, broadcasts and temporaries in each specialization.
     macro_rules! prefill {
         ($name:ident,$isa:literal,$width:literal,$registers:literal,$unpack:ident,
-         $parts:expr, $load:ident, $store:ident, $set1:ident, $mul:ident, $add:ident) => {
+         $parts:expr, $load:ident, $store:ident, $set1:ident, $mul:ident, $add:ident, $panel:ty $(, $h:ident)?) => {
             #[target_feature(enable = $isa)]
-            unsafe fn $name<const R: usize, const L: usize, const N: usize, const H: usize>(
+            unsafe fn $name<const R: usize, const L: usize, const N: usize $(, const $h: usize)?>(
                 x: &[[f32; R]; 256],
-                b: &AffineKPanel<H>,
+                b: &$panel,
                 out: &mut [[f32; R]; 16],
             ) {
                 const {
@@ -228,7 +230,7 @@ mod x86 {
                 // SAFETY: each of the L contiguous vectors fits a row of R
                 // elements. Each of the N sums belongs to a different output.
                 unsafe {
-                    $unpack::<H, false>(b, |i, v| {
+                    $unpack $(::<$h, false>)?(b, |i, v| {
                         let parts: [_; 16 / $width] = $parts(v);
                         for (dst, part) in
                             decoded[i].as_chunks_mut::<$width>().0.iter_mut().zip(parts)
@@ -272,7 +274,9 @@ mod x86 {
         _mm512_storeu_ps,
         _mm512_set1_ps,
         _mm512_mul_ps,
-        _mm512_add_ps
+        _mm512_add_ps,
+        AffineKPanel<H>,
+        H
     );
     prefill!(
         step256,
@@ -285,15 +289,17 @@ mod x86 {
         _mm256_storeu_ps,
         _mm256_set1_ps,
         _mm256_mul_ps,
-        _mm256_add_ps
+        _mm256_add_ps,
+        AffineKPanel<H>,
+        H
     );
 
     macro_rules! token_tile {
-        ($name:ident, $step:ident, $isa:literal) => {
+        ($name:ident, $step:ident, $isa:literal, $panel:ty $(, $h:ident)?) => {
             #[target_feature(enable = $isa)]
-            unsafe fn $name<const R: usize, const L: usize, const N: usize, const H: usize>(
+            unsafe fn $name<const R: usize, const L: usize, const N: usize $(, const $h: usize)?>(
                 x: &[f32],
-                w: &[AffineKPanel<H>],
+                w: &[$panel],
                 y: &mut [f32],
                 k: usize,
                 n: usize,
@@ -328,7 +334,7 @@ mod x86 {
                         // SAFETY: Same ISA as the step kernel. Inactive token lanes are
                         // zero-filled and cannot contribute to active lanes.
                         unsafe {
-                            $step::<R, L, N, H>(&a, &panels[index], &mut sums);
+                            $step::<R, L, N $(, $h)?>(&a, &panels[index], &mut sums);
                         }
                         for (r, row) in y.chunks_exact_mut(n).enumerate() {
                             if full && index + 1 < stride {
@@ -346,34 +352,41 @@ mod x86 {
         };
     }
 
-    token_tile!(tile, step, "avx512f");
-    token_tile!(tile256, step256, "avx2,fma,f16c");
+    token_tile!(tile, step, "avx512f", AffineKPanel<H>, H);
+    token_tile!(tile256, step256, "avx2,fma,f16c", AffineKPanel<H>, H);
 
-    #[target_feature(enable = "avx512f")]
-    pub(super) unsafe fn batch<const H: usize>(
-        mut x: &[f32],
-        w: &[AffineKPanel<H>],
-        mut y: &mut [f32],
-        k: usize,
-        n: usize,
-    ) {
-        while !x.is_empty() {
-            let count = (x.len() / k).min(64);
-            let (src, tail) = x.split_at(count * k);
-            let (dst, rest) = y.split_at_mut(count * n);
-            // SAFETY: all specializations use the same checked AVX-512F
-            // feature set and cover every active row.
-            unsafe {
-                match count {
-                    1..=16 => tile::<16, 1, 16, H>(src, w, dst, k, n),
-                    17..=32 => tile::<32, 2, 8, H>(src, w, dst, k, n),
-                    _ => tile::<64, 4, 4, H>(src, w, dst, k, n),
+    macro_rules! batch512 {
+        ($name:ident, $tile:ident, $panel:ty $(,$h:ident)?) => {
+            #[target_feature(enable = "avx512f")]
+            pub(super) unsafe fn $name $(<const $h:usize>)?(
+                mut x: &[f32],
+                w: &[$panel],
+                mut y: &mut [f32],
+                k: usize,
+                n: usize,
+            ) {
+                while !x.is_empty() {
+                    let count = (x.len() / k).min(64);
+                    let (src, tail) = x.split_at(count * k);
+                    let (dst, rest) = y.split_at_mut(count * n);
+                    // SAFETY: all specializations use the same checked AVX-512F
+                    // feature set and cover every active row.
+                    unsafe {
+                        match count {
+                            1..=16 => $tile::<16, 1, 16 $(, $h)?>(src, w, dst, k, n),
+                            17..=32 => $tile::<32, 2, 8 $(, $h)?>(src, w, dst, k, n),
+                            _ => $tile::<64, 4, 4 $(, $h)?>(src, w, dst, k, n),
+                        }
+                    }
+                    x = tail;
+                    y = rest;
                 }
             }
-            x = tail;
-            y = rest;
-        }
+
+        };
     }
+    pub(crate) use {batch512, prefill, token_tile};
+    batch512!(batch, tile, AffineKPanel<H>, H);
 
     #[target_feature(enable = "avx2,fma,f16c")]
     pub(super) unsafe fn batch256<const H: usize>(

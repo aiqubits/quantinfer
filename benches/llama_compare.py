@@ -18,7 +18,8 @@ METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
-STRICT_AVX2 = ('q4_0', 'q4_k', 'q5_k', 'q6_k', 'f32')
+STRICT_AVX512 = ('q4_0', 'q4_k', 'q5_k', 'q6_k')
+STRICT_AVX2 = (*STRICT_AVX512, 'f32')
 COMPACT_MODES = {'f16_fma': 'f16', 'bf16_fma': 'bf16', 'bf16_dot': 'bf16'}
 
 
@@ -131,11 +132,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             raise ValueError('strict Avx2 F32 projection dispatch required')
     elif require_avx512 or (require_avx2 and mode == 'strict'):
         target = 'Avx512' if require_avx512 else 'Avx2'
-        allowed = ('q4_0',) if require_avx512 else STRICT_AVX2
+        allowed = STRICT_AVX512 if require_avx512 else STRICT_AVX2
         expected = dict(dtype=dtype.upper(), layout='output_rows', isa=target,
                         kernel='decoded_k_output_dot' if dtype.endswith('_k') else 'q4_0_output_dot')
-        if require_avx2 and dtype == 'q6_k':
-            expected.update(layout='output_panels_16', kernel='q6_k_panel_6x16')
+        if dtype == 'q6_k':
+            expected.update(layout='output_panels_16',
+                            kernel='q6_k_panel_tokens_16' if require_avx512 else 'q6_k_panel_6x16')
             if cpu.get('effective_threads') not in (1, 2):
                 raise ValueError('missing or invalid worker count for Q6_K')
         kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
@@ -180,11 +182,11 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         k_panel_rows = (128 * full + tiled) * 28 * 7
     if cpu.get('k_panel_rows_prefill', 0) != k_panel_rows or cpu.get('k_panel_rows_decode', 0) != 0:
         raise ValueError('unexpected interleaved K row coverage')
-    if require_avx2 and mode == 'strict':
+    if (require_avx2 or require_avx512) and mode == 'strict':
         # All 196 K projections have complete resident panels, including tails.
         if (cpu.get('ordered_k_tile_rows_prefill', 0) != 0
                 or cpu.get('ordered_k_tile_rows_decode', 0) != 0):
-            raise ValueError('unexpected strict AVX2 K tile coverage')
+            raise ValueError('unexpected generic K tile coverage')
     if online:
         rows = prompt_length // 8 * 8 * 28
         kernels = {'Avx2': 'gqa_online_4x2', 'Avx512': 'gqa_online_8x2'}
@@ -266,8 +268,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         # Count rows, including any partial prefill chunk, in each phase.
         rows = (prompt_length if phase == 'prefill' else output_count) * 196
         for fmt, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows'), ('q6_k', 'q6_panel_rows')]:
-            panel_isas = ('Avx2',) if fmt == 'q6_k' else ('Avx512', 'Avx2')
-            active_panel = dtype == fmt and mode == 'strict' and isa in panel_isas
+            active_panel = dtype == fmt and mode == 'strict' and isa in ('Avx512', 'Avx2')
             if cpu.get(f'{key}_{phase}', 0) != (rows if active_panel else 0):
                 raise ValueError(f'unexpected strict {fmt} panel rows in {phase}')
         if w8_panels:
@@ -462,7 +463,7 @@ def parse_args(argv=None):
     parser.add_argument('--avx2-only', action='store_true',
                         help='require AVX2 dispatch and reference for strict Q4_0/K/F32 or a verified AVX2 quality pair')
     parser.add_argument('--require-avx512', action='store_true',
-                        help='require AVX-512 on both sides of a strict Q4_0 comparison')
+                        help='require AVX-512 on both sides of a strict Q4_0 or K comparison')
     parser.add_argument('--require-amx', action='store_true',
                         help='require native AMX for every aligned Q4_0 prefill chunk')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
@@ -471,9 +472,9 @@ def parse_args(argv=None):
     if (args.dtype in COMPACT_MODES.values() or args.compact_prefill) and (
             not args.fused_quality or COMPACT_MODES.get(args.compact_prefill) != args.dtype):
         parser.error('compact comparison requires matching --dtype, --compact-prefill and --fused-quality')
-    if args.require_avx512 and (args.dtype != 'q4_0' or args.avx2_only or args.require_amx
+    if args.require_avx512 and (args.dtype not in STRICT_AVX512 or args.avx2_only or args.require_amx
                                 or args.integer_quality or args.vnni_quality or args.fused_quality):
-        parser.error('--require-avx512 requires strict Q4_0 without activation or FMA options')
+        parser.error('--require-avx512 requires strict Q4_0 or K without activation or FMA options')
     if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     if args.avx2_only and (args.require_amx or args.vnni_quality or args.compact_prefill == 'bf16_dot'
