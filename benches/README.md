@@ -685,6 +685,26 @@ completion and operator counters (including warm-up), and recomputes the
 latency, throughput and noise gates. It cannot independently verify host
 affinity, binary identity or paired quality from the stream file alone.
 
+### Ordered AVX-512 softmax
+
+On x86-64 Linux with glibc 2.31 through 2.42 and the default SIMD
+floating-point control mode, ordered GQA evaluates exponentials in
+binary64 vectors for prefixes shared by at least 128 keys. Only scores
+in [-80, 0] qualify. Values near an F32 rounding midpoint and all other
+scores use the host scalar exponential. The denominator and weighted
+value reductions retain their original order.
+
+Check the host with the following release test. It requires the vector
+path and compares the output bits against the system expf for every F32
+input from -80 through -2⁻²⁷, including a block across the lower cutoff.
+Smaller magnitudes on the negative side round to one. The normal unit
+suite also covers the triangular mask, exceptional inputs and short tails.
+
+```sh
+cargo test --release --locked -p quantinfer-backend-cpu-simd --lib \
+  gqa::wide::ordered_exp::tests::scan_ordered_exp_inputs -- --exact --ignored
+```
+
 ### Online prefill with integer activations
 
 For GGML Q8_0 and K projections the CLI accepts
