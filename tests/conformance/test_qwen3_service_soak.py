@@ -242,8 +242,20 @@ class NumaServiceTests(unittest.TestCase):
 
 class NumaScalingTests(unittest.TestCase):
     @staticmethod
+    def placement(node, cpus, tids):
+        def snapshot():
+            ids = [41, 42, *tids]
+            return dict(pid=41, thread_affinity={t: sorted(cpus) for t in ids},
+                        thread_mems_allowed={t: [node] for t in ids},
+                        mapped_kib_by_node={node: 12, node + 1: 4}, local_mapped_fraction=.75,
+                        anonymous_kib_by_node={node: 8}, local_anonymous_fraction=1.)
+        return dict(startup=snapshot(), loaded=dict(snapshot(), cpu_pool_tids=tids,
+                                                     possible_cpu_by_worker=dict(zip(tids, cpus))))
+
+    @staticmethod
     def sample(node, scale=1):
         return dict(numa=dict(node=node, allowed_cpus=[node], client_cpu=2 + node,
+                              **NumaScalingTests.placement(node, [node], []),
                               service_threads=1, start_monotonic=0, end_monotonic=10 * scale),
                     kv_page_tokens=32, concurrency=4, seconds=10 * scale, rounds=10, requests=40, disconnects=10,
                     complete_streams=[dict(case=str(i % 3), ttft_ms=scale * 5,
@@ -343,7 +355,7 @@ class NumaScalingTests(unittest.TestCase):
                               read_begin_ns=10**9, read_end_ns=10**9 + 1) for v in before]
                 activity = worker_activity(before, after, tids, row["rounds"], 100, cpus=cpus)
                 row["numa"].update(service_threads=2, allowed_cpus=[node, node + 4],
-                                   loaded=dict(cpu_pool_tids=tids), worker_activity=activity)
+                                   **self.placement(node, cpus, tids), worker_activity=activity)
         concurrent = dict(replicas=both, overlap_seconds=10, aggregate_delivered_tokens_per_second=50)
         result = scaling_ratios(solo, concurrent)
         self.assertEqual(result["per_node"][1]["worker_cpu_seconds_per_token"], 2.)
@@ -356,6 +368,10 @@ class NumaScalingTests(unittest.TestCase):
         from numa_service import median_ratios, pair_metrics, verify_scaling
         sample = dict(order=["isolated", "concurrent"], isolated=solo, concurrent=concurrent,
                       **pair_metrics(solo, concurrent))
+        for node, row in solo.items():
+            row["numa"].update(start_monotonic=10 * node, end_monotonic=10 * node + 10)
+        for row in both.values():
+            row["numa"].update(start_monotonic=20, end_monotonic=30)
         report = dict(samples=[sample], median_ratios=median_ratios([sample]))
         verify_scaling(json.loads(json.dumps(report)), 1)
         stale = json.loads(json.dumps(report))
@@ -480,8 +496,36 @@ class NumaScalingTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             result = run_scaling({0: {0}, 1: {1}}, Path(tmp), run, 3)
+        # Shift absolute times only. Node 1 runs first in each isolated phase.
+        start = 0
+        for pair in result["samples"]:
+            for phase in pair["order"]:
+                if phase == "isolated":
+                    for node in (1, 0):
+                        pair[phase][node]["numa"].update(start_monotonic=start, end_monotonic=start + 10)
+                        start += 10
+                else:
+                    for row in pair[phase]["replicas"].values():
+                        row["numa"].update(start_monotonic=start, end_monotonic=start + 20)
+                    start += 20
         raw = json.dumps(result, allow_nan=False)
         verify_scaling(json.loads(raw), 3)
+        # Preserve every duration and ratio, but violate timing isolation
+        # within a phase, between phases or across two adjacent pairs.
+        for pair, node, start in [(0, "0", 9), (0, "0", 11), (2, "1", 79)]:
+            bad = json.loads(raw)
+            bad["samples"][pair]["isolated"][node]["numa"].update(
+                start_monotonic=start, end_monotonic=start + 10)
+            with self.assertRaisesRegex(ValueError, "phases overlap"):
+                verify_scaling(bad, 3)
+        for side in ("isolated", "concurrent"):
+            bad = json.loads(raw)
+            rows = bad["samples"][2][side]
+            if side == "concurrent":
+                rows = rows["replicas"]
+            del rows["0"]["numa"]["startup"]
+            with self.assertRaisesRegex(ValueError, "startup snapshot"):
+                verify_scaling(bad, 3)
         with self.assertRaises(ValueError):
             verify_scaling(json.loads(raw), 2)
         with self.assertRaisesRegex(ValueError, "missing requested IMC"):
@@ -515,6 +559,48 @@ class NumaScalingTests(unittest.TestCase):
                 else:
                     evidence["median_ratios"]["aggregate_efficiency"] += .1
                 verify_scaling(evidence, 3)
+
+    def test_replay_checks_each_endpoint_mask_pool_and_resident_totals(self):
+        import json
+        from numa_service import verify_placement
+        source = dict(node=1, allowed_cpus=[2, 6], service_threads=2,
+                      **self.placement(1, [2, 6], [43, 44]))
+        verify_placement(source)
+        raw = json.dumps(source)
+        verify_placement(json.loads(raw))
+        old = json.loads(raw)
+        for phase in ("startup", "loaded"):
+            del old[phase]["pid"]
+        verify_placement(old)
+        for phase in ("startup", "loaded"):
+            for edit in [
+                lambda s: s.update(pid=42),
+                lambda s: s["thread_affinity"].update({"41": [2, 3]}),
+                lambda s: s["thread_affinity"].update({"41": []}),
+                lambda s: s["thread_mems_allowed"].update({"42": [0]}),
+                lambda s: s["thread_mems_allowed"].pop("41"),
+                lambda s: s.update(local_mapped_fraction=1.),
+                lambda s: s.update(local_anonymous_fraction=0.),
+                lambda s: s.update(anonymous_kib_by_node={"1": 16}),
+                lambda s: s["mapped_kib_by_node"].update({"1": 13}),
+                lambda s: s["mapped_kib_by_node"].update({"2": -1}),
+                lambda s: s["mapped_kib_by_node"].update({"01": 12}),
+            ]:
+                with self.subTest(phase=phase, edit=edit), self.assertRaises(ValueError):
+                    changed = json.loads(raw)
+                    edit(changed[phase])
+                    verify_placement(changed)
+        for edit in [
+            lambda s: s["thread_affinity"].update({"44": [2]}),
+            lambda s: s["possible_cpu_by_worker"].update({"43": 6}),
+            lambda s: s.update(cpu_pool_tids=[43, 43]),
+            lambda s: s.update(cpu_pool_tids=[43, 45]),
+            lambda s: s.pop("possible_cpu_by_worker"),
+        ]:
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                changed = json.loads(raw)
+                edit(changed["loaded"])
+                verify_placement(changed)
 
     def test_scaling_rejects_reused_service_or_driver_cpus_even_in_matching_phases(self):
         from numa_service import scaling_ratios

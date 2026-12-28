@@ -181,7 +181,7 @@ def snapshot(pid, node, cpus, proc=Path("/proc"), affinity=None, *, workers=None
     if workers is not None:
         placement = {"cpu_pool_tids": sorted(pool),
                      "possible_cpu_by_worker": pool_assignment(pool, masks)}
-    return {**placement, "thread_affinity": masks, "thread_mems_allowed": allowed_memory,
+    return {**placement, "pid": pid, "thread_affinity": masks, "thread_mems_allowed": allowed_memory,
             "anonymous_kib_by_node": anonymous,
             "local_anonymous_fraction": anonymous[node] / sum(anonymous.values()),
             "mapped_kib_by_node": memory,
@@ -504,6 +504,74 @@ def median_ratios(samples):
     return summary
 
 
+def _index_map(mapping, name):
+    """Accept native integer keys or the corresponding canonical JSON keys."""
+    if not isinstance(mapping, dict):
+        raise ValueError(f"missing NUMA {name}")
+    result = {}
+    for key, value in mapping.items():
+        if isinstance(key, str) and key.isdecimal() and str(int(key)) == key:
+            key = int(key)
+        if type(key) is not int or key < 0 or key in result:
+            raise ValueError(f"invalid NUMA {name} index")
+        result[key] = value
+    return result
+
+
+def verify_placement(placement):
+    """Recheck each endpoint against its own replica, without consulting the replay host."""
+    node, cpus = placement["node"], set(placement["allowed_cpus"])
+    if type(node) is not int or node < 0:
+        raise ValueError("invalid NUMA node")
+
+    def indices(ids):
+        return (isinstance(ids, list) and all(type(i) is int and i >= 0 for i in ids)
+                and ids == sorted(set(ids)))
+
+    leader = None
+    for phase in ("startup", "loaded"):
+        snapshot = placement.get(phase)
+        if not isinstance(snapshot, dict):
+            raise ValueError(f"missing NUMA {phase} snapshot")
+        masks = _index_map(snapshot.get("thread_affinity"), "thread affinity")
+        allowed = _index_map(snapshot.get("thread_mems_allowed"), "memory permissions")
+        if (len(masks) < 2 or 0 in masks or masks.keys() != allowed.keys()
+                or any(not indices(v) or not v or not set(v) <= cpus for v in masks.values())
+                or any(not indices(v) or node not in v for v in allowed.values())):
+            raise ValueError(f"invalid NUMA {phase} thread placement")
+        # Older snapshots list all TIDs but do not identify the process leader.
+        pid = snapshot.get("pid")
+        if pid is not None and (type(pid) is not int or pid not in masks):
+            raise ValueError("missing NUMA service leader")
+        if phase == "startup":
+            leader = pid
+        elif pid != leader:
+            raise ValueError("NUMA service leader changed during measurement")
+
+        memory = {}
+        for kind in ("mapped", "anonymous"):
+            values = _index_map(snapshot.get(f"{kind}_kib_by_node"), kind)
+            if any(type(v) is not int or v < 0 for v in values.values()) or not values.get(node):
+                raise ValueError(f"invalid NUMA {kind} memory")
+            fraction = snapshot.get(f"local_{kind}_fraction")
+            if type(fraction) is not float or fraction != values[node] / sum(values.values()):
+                raise ValueError(f"inconsistent NUMA {kind} locality")
+            memory[kind] = values
+        if any(kib > memory["mapped"].get(n, 0) for n, kib in memory["anonymous"].items()):
+            raise ValueError("NUMA anonymous memory exceeds mapped memory")
+
+        if phase == "loaded":
+            tids = snapshot.get("cpu_pool_tids")
+            assignments = _index_map(snapshot.get("possible_cpu_by_worker"), "worker assignment")
+            workers = placement["service_threads"]
+            if (not indices(tids) or len(tids) != (workers if workers > 1 else 0)
+                    or set(tids) != assignments.keys() or not set(tids) <= masks.keys()
+                    or leader in tids
+                    or any(type(cpu) is not int or cpu not in masks[t] for t, cpu in assignments.items())
+                    or len(set(assignments.values())) != len(tids)):
+                raise ValueError("invalid NUMA worker assignment")
+
+
 def verify_scaling(report, pairs, *, require_imc=False):
     """Replay the recorded pairs, including after JSON converts node keys to strings."""
     samples = report["samples"]
@@ -521,6 +589,7 @@ def verify_scaling(report, pairs, *, require_imc=False):
                 bool(schedule), schedule.get("runtime_ns") is not None)
 
     reference = {node: settings(row) for node, row in samples[0]["isolated"].items()}
+    previous_end = -math.inf
     for index, sample in enumerate(samples):
         order = ["isolated", "concurrent"]
         if index % 2:
@@ -531,8 +600,24 @@ def verify_scaling(report, pairs, *, require_imc=False):
         for node, row in isolated.items():
             if settings(row) != reference[node]:
                 raise ValueError("NUMA settings changed between pairs")
+        for runs in (isolated, sample["concurrent"]["replicas"]):
+            for row in runs.values():
+                verify_placement(row["numa"])
         for key, value in pair_metrics(isolated, sample["concurrent"]).items():
             if sample.get(key) != value:
                 raise ValueError(f"inconsistent NUMA {key}")
+
+        # All replicas share a monotonic clock on this host. JSON object
+        # order need not match the order in which solo replicas were run.
+        for phase in order:
+            runs = isolated if phase == "isolated" else sample["concurrent"]["replicas"]
+            windows = sorted((row["numa"]["start_monotonic"], row["numa"]["end_monotonic"])
+                             for row in runs.values())
+            if phase == "concurrent":
+                windows = [(windows[0][0], max(end for _, end in windows))]
+            for start, end in windows:
+                if start < previous_end:
+                    raise ValueError("NUMA phases overlap or contradict the recorded order")
+                previous_end = end
     if report.get("median_ratios") != median_ratios(samples):
         raise ValueError("inconsistent NUMA median ratios")

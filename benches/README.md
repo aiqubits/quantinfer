@@ -1017,8 +1017,15 @@ PYTHON
 Use the actual requested pair count. Omit `require_imc=True` for runs
 without bandwidth counters. Replay checks per-replica timing, request
 and disconnect counts, paired streams, worker CPU time when applicable,
-disjoint service and client CPU IDs, phase order and placement. It
-recalculates the common active interval and aggregate throughput over
+disjoint service and client CPU IDs, phase order and placement. For both
+startup and loaded snapshots it verifies each thread's CPU mask and
+memory-node permissions, recomputes the local shares of mapped and
+anonymous memory, and checks that each pool worker can run on a distinct
+assigned CPU. New snapshots include the leader PID at both endpoints.
+These endpoints cannot establish page locality throughout the run.
+The recorded monotonic windows must show that isolated replicas ran
+separately and that successive phases and pairs ran in the declared order.
+Replay recalculates the common active interval and aggregate throughput over
 the entire wall interval. For IMC runs it recomputes rates from CAS and
 active nanoseconds for both directions of each channel. The check
 rejects multiplexed events, a missing direction, shared sockets and
