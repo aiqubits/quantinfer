@@ -69,6 +69,14 @@ Tokio and loading the model. Worker threads inherit the mask. This does
 not change the OS memory policy. An absent node or empty intersection
 fails startup. Omit the flag to retain the original mask.
 
+The scheduler lets other requests run between chunks of long prompts.
+Qwen3 and Llama advance the KV cache on non-final chunks and compute
+vocabulary logits only when a token is needed. The `/metrics` counter
+`quantinfer_tied_head_calls_total` counts successful SIMD projections of a
+shared BF16 vocabulary across models. One batched projection counts once,
+regardless of how many sequences it serves. A model using another output
+layout leaves the counter unchanged.
+
 With F32 KV, `--kv-page-tokens 32` allocates fixed-size token pages as each
 request grows. The last page is capped by the request context. Cloned caches
 share immutable pages and copy a partial page on write. Pages are released

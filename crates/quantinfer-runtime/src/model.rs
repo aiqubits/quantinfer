@@ -17,6 +17,13 @@ pub trait DecoderModel {
         last_row(&self.forward(token_ids, cache)?)
     }
 
+    /// Advance a non-final prompt chunk without requesting any logits.
+    /// The next forward must see the same KV state as after `forward_last`.
+    /// Discard the cache on error. Decoders may skip the final norm and head.
+    fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
+        self.forward_last(token_ids, cache).map(drop)
+    }
+
     /// Bound activation memory by advancing a prompt in causal chunks.
     /// Returns [1, vocab] for the final input position. On a decoder error the
     /// caller must discard the cache, as with `forward`.
@@ -28,11 +35,11 @@ pub trait DecoderModel {
     ) -> Result<Tensor> {
         validate_prefill(token_ids, cache, chunk_size)?;
         let mut chunks = token_ids.chunks(chunk_size);
-        let mut logits = self.forward_last(chunks.next().expect("nonempty prompt"), cache)?;
+        let final_chunk = chunks.next_back().expect("nonempty prompt");
         for tokens in chunks {
-            logits = self.forward_last(tokens, cache)?;
+            self.prefill_cache(tokens, cache)?;
         }
-        Ok(logits)
+        self.forward_last(final_chunk, cache)
     }
 
     /// Return one last-position logits vector per input sequence in request order.
@@ -51,6 +58,10 @@ impl<B: quantinfer_kernel::KernelBackend> DecoderModel for Qwen3Model<B> {
 
     fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
         Qwen3Model::forward_last(self, token_ids, cache)
+    }
+
+    fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
+        self.forward_sequence(token_ids, cache, None).map(drop)
     }
 
     fn prefill_last(
@@ -74,6 +85,10 @@ impl<B: quantinfer_kernel::KernelBackend> DecoderModel for LlamaModel<B> {
 
     fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
         LlamaModel::forward_last(self, token_ids, cache)
+    }
+
+    fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
+        self.forward_sequence(token_ids, cache, None).map(drop)
     }
 
     fn prefill_last(

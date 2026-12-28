@@ -242,6 +242,12 @@ def check_counts(before, after, concurrency, mode="strict", *, prompt_length, on
             or (batches > 0) != (concurrency > 1)
             or not 2 * batches <= sequences <= min(concurrency * batches, batchable)):
         raise ValueError(f"unexpected batch participation {delta}")
+    # The pinned Qwen3 GGUF uses a losslessly shared BF16 vocabulary.
+    # Only final prompt chunks and decode steps need a word prediction.
+    # A multi-request forward projects all participating rows in one call.
+    heads = REQUESTS * COUNT - sequences + batches
+    if delta.get("tied_head_calls_total") != heads:
+        raise ValueError(f"expected {heads} shared vocabulary projections {delta}")
     forwards = chunks * REQUESTS + batchable - sequences + batches
     panels = {"strict": "q4_strict_calls_total", "q8_vnni": "q4_vnni_calls_total", "q8_avx2": "q4_avx2_calls_total"}
     if mode not in panels or any(delta.get(field) != (forwards * 28 * 7 if key == mode else 0)
@@ -265,13 +271,15 @@ def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, on
         tasks = [pool.submit(stream, name, port, prompt, ready, suppressed) for _ in range(concurrency)]
         streams.extend(task.result() for task in tasks)
     seconds = time.perf_counter() - start
-    steal = steal_fraction(before, cpu_counters(cpus))
+    after = cpu_counters(cpus)
+    steal = steal_fraction(before, after, cpus)
     # All 128-token chunks contain complete eight-row tiles. The tail
     # and single-token decode steps use ordered attention for each stream.
     rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
     metrics = (check_counts(initial, counters(port), concurrency, mode, prompt_length=len(prompt), online_rows=rows)
                if initial is not None else None)
     return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
+                cpu_before=before, cpu_after=after,
                 workers_after=check_affinity(process, cpus, name == "quantinfer" and len(cpus) > 1))
 
 
@@ -345,7 +353,7 @@ def finalize(report):
             for batch in batches:
                 if (min(batch["workers_before"], batch["workers_after"]) <= 0
                         or not math.isfinite(batch["seconds"]) or batch["seconds"] <= 0
-                        or not 0 <= batch["steal_fraction"] <= 1):
+                        or batch["steal_fraction"] != steal_fraction(batch.get("cpu_before"), batch.get("cpu_after"), cpus)):
                     raise ValueError("invalid service batch evidence")
                 if name == "quantinfer":
                     delta = batch["metrics"]

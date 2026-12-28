@@ -186,6 +186,13 @@ impl<B: KernelBackend> DecoderModel for DenseModel<B> {
         }
     }
 
+    fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
+        match self {
+            Self::Qwen3(model) => model.prefill_cache(token_ids, cache),
+            Self::Llama(model) => model.prefill_cache(token_ids, cache),
+        }
+    }
+
     fn prefill_last(
         &self,
         token_ids: &[usize],

@@ -529,10 +529,14 @@ def finalize(report, directory=None):
     matrix = workloads(report['max_prompt'])
     if [(len(c['prompt']), c['threads'], c['count']) for c in cases] != matrix:
         raise ValueError('incomplete or unexpected workload matrix')
-    for case, (length, _, count) in zip(cases, matrix):
+    for case, (length, threads, count) in zip(cases, matrix):
         if case['prompt'] != fixed_prompt(length):
             raise ValueError('unexpected prompt tokens')
-        summary = summarize(case['samples'], case['summary']['steal_fraction'], report['measured_pairs'])
+        cpus = case.get('affinity')
+        if not isinstance(cpus, list) or len(cpus) != threads:
+            raise ValueError('incomplete affinity for timed CPU counters')
+        steal = steal_fraction(case.get('cpu_before'), case.get('cpu_after'), cpus)
+        summary = summarize(case['samples'], steal, report['measured_pairs'])
         if len(case['samples']['quantinfer'][0]['tokens']) != count:
             raise ValueError('unexpected output length')
         if summary != case['summary'] or assess(summary, length, report['dtype']) != case['gate']:
@@ -661,11 +665,13 @@ def main():
                 label = f'{name}-{n}-{threads}-{count}-{i}'
                 print(label, flush=True)
                 samples[name].append(measure(args, report, name, prompt, threads, count, label))
-        summary = summarize(samples, steal_fraction(before, cpu_counters(selected)), pairs)
+        after = cpu_counters(selected)
+        summary = summarize(samples, steal_fraction(before, after, selected), pairs)
         gate = assess(summary, n, args.dtype)
         print(f'{n=} {threads=} {count=} {gate}', flush=True)
         report['cases'].append(dict(prompt=prompt, threads=threads, count=count,
-                                    affinity=selected, samples=samples, summary=summary, gate=gate))
+                                    affinity=selected, cpu_before=before, cpu_after=after,
+                                    samples=samples, summary=summary, gate=gate))
         if args.trace:
             _, report['cases'][-1]['operator_timings'] = measure(
                 args, report, 'quantinfer', prompt, threads, count, f'trace-{n}-{threads}-{count}', trace=True)

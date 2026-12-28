@@ -45,7 +45,15 @@ mod x86 {
             .zip(panels.chunks_exact(x.len() * TIED_PANEL))
         {
             let mut sum = [_mm512_setzero_ps(); TIED_PANEL / 16];
-            for (&a, row) in x.iter().zip(panel.as_chunks::<TIED_PANEL>().0) {
+            let weights = panel.as_chunks::<TIED_PANEL>().0;
+            for (k, (&a, row)) in x.iter().zip(weights).enumerate() {
+                if let Some(next) = weights.get(k + PREFETCH_ROWS) {
+                    // Stream all four cache lines in the same panel. The
+                    // last 32 channels never look into another worker's slice.
+                    for line in next.as_chunks::<32>().0 {
+                        _mm_prefetch::<_MM_HINT_T0>(line.as_ptr().cast());
+                    }
+                }
                 let a = _mm512_set1_ps(a);
                 // Each dword contains two BF16 values. Place their bits
                 // directly in the upper halves of two F32 lanes.
@@ -112,7 +120,7 @@ mod x86 {
         }
     }
 
-    // A 32-row lookahead covers the same half of the next 8 KiB block.
+    // Look ahead one 8 KiB block. AVX2 visits each half separately.
     pub(super) const PREFETCH_ROWS: usize = 32;
 
     #[target_feature(enable = "avx2")]
@@ -199,7 +207,7 @@ fn tied_head_resumes_ordered_sums_on_block_edges_and_multiple_panels() {
 
 #[cfg(test)]
 fn check_head(kernel: TiedHead, isa: SimdIsa) {
-    for k in [1, 31, 32, 33, 64, 97, 127, 128, 129, 1024] {
+    for k in [1, 31, 32, 33, 63, 64, 65, 97, 127, 128, 129, 1024] {
         let x: Vec<_> = (0..k)
             .map(|i| ((i * 47 % 109) as f32 - 54.) / 51.)
             .collect();

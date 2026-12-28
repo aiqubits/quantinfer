@@ -7,10 +7,11 @@ use quantinfer_core::{
     Tensor,
 };
 use quantinfer_kernel::{KernelBackend, Result as KernelResult};
-use quantinfer_model::Qwen3Config;
+use quantinfer_model::{LlamaConfig, Qwen3Config};
 use quantinfer_runtime::{
-    generate_stream, generate_stream_with_prefill, DecodeSession, GenerationConfig, KvCache,
-    LinearWeight, Qwen3LayerWeights, Qwen3Model, StreamControl,
+    generate_stream, generate_stream_with_prefill, DecodeEvent, DecodeScheduler, DecodeSession,
+    DecoderModel, GenerationConfig, KvCache, LinearWeight, LlamaLayerWeights, LlamaModel,
+    Qwen3LayerWeights, Qwen3Model, StreamControl,
 };
 
 const VOCAB: usize = 19;
@@ -57,13 +58,12 @@ fn tensor(shape: Vec<usize>, seed: usize) -> Tensor {
     .unwrap()
 }
 
-fn model() -> (Qwen3Model<RecordingCpu>, ProjectionRows) {
-    let config = Qwen3Config::from_json(
-        r#"{"vocab_size":19,"hidden_size":8,"intermediate_size":16,
+const MODEL_CONFIG: &str = r#"{"vocab_size":19,"hidden_size":8,"intermediate_size":16,
         "num_hidden_layers":2,"num_attention_heads":2,"num_key_value_heads":1,
-        "head_dim":4,"max_position_embeddings":32,"tie_word_embeddings":true}"#,
-    )
-    .unwrap();
+        "head_dim":4,"max_position_embeddings":32,"tie_word_embeddings":true}"#;
+
+fn model() -> (Qwen3Model<RecordingCpu>, ProjectionRows) {
+    let config = Qwen3Config::from_json(MODEL_CONFIG).unwrap();
     let norm = |width| Tensor::from_f32(vec![width], vec![1.0; width]).unwrap();
     let linear = |input, output, seed| LinearWeight::F32(tensor(vec![input, output], seed));
     let layers = (0..2)
@@ -257,4 +257,89 @@ fn chunked_prefill_checks_model_context_before_advancing_any_layer() {
     assert!(model.prefill_last(&[1, 2, 3, 4], &mut state, 1).is_err());
     same_cache(&state, &original);
     assert!(rows.lock().unwrap().is_empty());
+}
+
+#[test]
+fn cache_only_prefill_preserves_kv_and_final_logits_across_chunk_boundaries() {
+    let (model, rows) = model();
+    check_cache_only(&model, &rows);
+}
+
+#[test]
+fn llama_cache_only_prefill_also_skips_the_vocabulary() {
+    let (weights, rows) = model();
+    let layers = weights
+        .layers
+        .into_iter()
+        .map(|layer| LlamaLayerWeights {
+            input_layernorm: layer.input_layernorm,
+            q_proj: layer.q_proj,
+            k_proj: layer.k_proj,
+            v_proj: layer.v_proj,
+            o_proj: layer.o_proj,
+            post_attention_layernorm: layer.post_attention_layernorm,
+            gate_proj: layer.gate_proj,
+            up_proj: layer.up_proj,
+            down_proj: layer.down_proj,
+        })
+        .collect();
+    let llama = LlamaModel::new(
+        LlamaConfig::from_json(MODEL_CONFIG).unwrap(),
+        RecordingCpu(rows.clone()),
+        weights.embedding,
+        layers,
+        weights.final_norm,
+        weights.lm_head,
+    )
+    .unwrap();
+    check_cache_only(&llama, &rows);
+}
+
+fn check_cache_only(model: &impl DecoderModel, rows: &ProjectionRows) {
+    let prompt = [1, 7, 3, 9, 2, 6];
+    for split in [1, 2, 3, 5] {
+        let mut expected = cache();
+        let mut actual = cache();
+        model.forward_last(&prompt[..split], &mut expected).unwrap();
+        rows.lock().unwrap().clear();
+        // Use the reference wrapper as well as the concrete model.
+        DecoderModel::prefill_cache(&model, &prompt[..split], &mut actual).unwrap();
+        assert!(rows.lock().unwrap().is_empty());
+        same_cache(&expected, &actual);
+        let logits = model.forward_last(&prompt[split..], &mut expected).unwrap();
+        let got = model.forward_last(&prompt[split..], &mut actual).unwrap();
+        assert_eq!(got.as_f32().unwrap(), logits.as_f32().unwrap());
+        same_cache(&expected, &actual);
+    }
+    assert!(model.prefill_cache(&[], &mut cache()).is_err());
+    assert!(model.prefill_cache(&[VOCAB], &mut cache()).is_err());
+}
+
+#[test]
+fn scheduled_prompt_chunks_skip_the_head_until_the_first_sample() {
+    let (model, rows) = model();
+    let model = Arc::new(model);
+    for size in [4, 5, 6] {
+        let config = GenerationConfig {
+            max_new_tokens: 2,
+            ..Default::default()
+        };
+        let session = DecodeSession::new(model.clone(), cache(), vec![1; size], config).unwrap();
+        let mut scheduler = DecodeScheduler::new(1, 1 << 20).unwrap();
+        scheduler.submit(session, None).unwrap();
+        let budget = std::num::NonZeroUsize::new(2).unwrap();
+        rows.lock().unwrap().clear();
+        for _ in 0..(size - 1) / 2 {
+            assert!(scheduler.poll_chunked(budget, budget).is_empty());
+            assert!(rows.lock().unwrap().is_empty());
+        }
+        for step in 1..=2 {
+            assert!(matches!(
+                scheduler.poll_chunked(budget, budget).as_slice(),
+                [DecodeEvent::Token { .. }]
+            ));
+            assert_eq!(*rows.lock().unwrap(), vec![1; step]);
+        }
+        assert_eq!(scheduler.reserved_kv_bytes(), 0);
+    }
 }

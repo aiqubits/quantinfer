@@ -48,7 +48,9 @@ def report_for(profile):
             paired = samples()
             for name, batches in paired.items():
                 for batch in batches:
-                    batch.update(workers_before=3, workers_after=3)
+                    batch.update(workers_before=3, workers_after=3,
+                                 cpu_before={f"cpu{cpu}": [0]*8 for cpu in cpus},
+                                 cpu_after={f"cpu{cpu}": [99] + [0]*6 + [1] for cpu in cpus})
                     for s in batch["streams"]:
                         s["arrival_ms"] = [s["ttft_ms"] + i * s["tpot_ms"] for i in range(COUNT)]
                     if name == "quantinfer":
@@ -59,6 +61,7 @@ def report_for(profile):
                             requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                             generated_tokens_total=32, batched_forward_steps_total=steps,
                             batched_sequences_total=steps * REQUESTS, online_gqa_rows_total=0,
+                            tied_head_calls_total=REQUESTS * (COUNT - steps) + steps,
                             paged_gqa_rows_total=0, q4_strict_calls_total=forwards * 196,
                             q4_vnni_calls_total=0, q4_avx2_calls_total=0)
             report["cases"].append(dict(prompt=prompt[:], concurrency=concurrency,
@@ -73,7 +76,10 @@ class ServiceReplay(unittest.TestCase):
             finalize(report)
             self.assertTrue(report["accepted"])
             case = report["cases"][-1]
-            case["samples"]["llama"][1]["steal_fraction"] = .02
+            noisy = case["samples"]["llama"][1]
+            noisy["steal_fraction"] = .02
+            for key in noisy["cpu_after"]:
+                noisy["cpu_after"][key] = [98] + [0]*6 + [2]
             case["gate"] = assess(case["samples"])
             finalize(report)
             self.assertFalse(report["accepted"])
@@ -81,7 +87,7 @@ class ServiceReplay(unittest.TestCase):
 
     def test_rejects_partial_matrix_changed_batch_or_edited_latency(self):
         for damage in ("profile", "missing", "duplicate", "prompt", "placement", "gate", "online",
-                       "dispatch", "paged", "worker", "suppress", "time", "warmup", "order", "error"):
+                       "dispatch", "paged", "worker", "ticks", "suppress", "time", "warmup", "order", "error"):
             with self.subTest(damage=damage):
                 report = report_for("dual")
                 report["accepted"] = True
@@ -108,6 +114,8 @@ class ServiceReplay(unittest.TestCase):
                     batch["metrics"]["paged_gqa_rows_total"] = 8
                 elif damage == "worker":
                     batch["workers_before"] = 0
+                elif damage == "ticks":
+                    batch["cpu_after"]["cpu0"][7] = 4
                 elif damage == "suppress":
                     report["suppress_token_ids"] = [88]
                 elif damage == "time":
@@ -231,7 +239,7 @@ class ServiceComparison(unittest.TestCase):
     def test_counters_require_real_batches_and_exact_completions(self):
         before = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                       generated_tokens_total=32, batched_forward_steps_total=1, batched_sequences_total=2,
-                      q4_avx2_calls_total=0, q4_strict_calls_total=31 * 196, q4_vnni_calls_total=0, online_gqa_rows_total=0)
+                      tied_head_calls_total=31, q4_avx2_calls_total=0, q4_strict_calls_total=31 * 196, q4_vnni_calls_total=0, online_gqa_rows_total=0)
         after = {k: v * 2 for k, v in before.items()}
         self.assertEqual(check_counts(before, after, 4, prompt_length=26), before)
         for key in after:
@@ -240,6 +248,7 @@ class ServiceComparison(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_counts(before, after, 1, prompt_length=26)
         after.update(batched_forward_steps_total=1, batched_sequences_total=2,
+                     tied_head_calls_total=before["tied_head_calls_total"] + 32,
                      q4_strict_calls_total=before["q4_strict_calls_total"] + 32 * 196)
         self.assertEqual(check_counts(before, after, 1, prompt_length=26)["batched_forward_steps_total"], 0)
 
@@ -250,7 +259,7 @@ class ServiceComparison(unittest.TestCase):
         self.assertNotIn("--q4-activation-q8", command("llama", *args[1:], mode="q8_vnni"))
         after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                      generated_tokens_total=32, batched_forward_steps_total=0, batched_sequences_total=0,
-                     q4_avx2_calls_total=0, q4_strict_calls_total=0, q4_vnni_calls_total=32 * 196, online_gqa_rows_total=0)
+                     tied_head_calls_total=32, q4_avx2_calls_total=0, q4_strict_calls_total=0, q4_vnni_calls_total=32 * 196, online_gqa_rows_total=0)
         before = dict.fromkeys(after, 0)
         self.assertEqual(check_counts(before, after, 1, "q8_vnni", prompt_length=26), after)
         with self.assertRaises(ValueError):
@@ -269,7 +278,7 @@ class ServiceComparison(unittest.TestCase):
         rows = 24 * 28 * REQUESTS
         after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                      generated_tokens_total=32, batched_forward_steps_total=7, batched_sequences_total=28,
-                     q4_avx2_calls_total=11*196, q4_strict_calls_total=0, q4_vnni_calls_total=0,
+                     tied_head_calls_total=11, q4_avx2_calls_total=11*196, q4_strict_calls_total=0, q4_vnni_calls_total=0,
                      online_gqa_rows_total=rows)
         before = dict.fromkeys(after, 0)
         self.assertEqual(check_counts(before, after, 4, "q8_avx2", prompt_length=26, online_rows=rows), after)
@@ -293,7 +302,7 @@ class ServiceComparison(unittest.TestCase):
         rows = 24 * 28 * REQUESTS
         after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                      generated_tokens_total=32, batched_forward_steps_total=7, batched_sequences_total=28,
-                     q4_avx2_calls_total=0, q4_strict_calls_total=0, q4_vnni_calls_total=11 * 196, online_gqa_rows_total=rows)
+                     tied_head_calls_total=11, q4_avx2_calls_total=0, q4_strict_calls_total=0, q4_vnni_calls_total=11 * 196, online_gqa_rows_total=rows)
         before = dict.fromkeys(after, 0)
         self.assertEqual(check_counts(before, after, 4, "q8_vnni", prompt_length=26, online_rows=rows), after)
         for count in [0, rows - 8, rows + 8]:
@@ -311,10 +320,13 @@ class ServiceComparison(unittest.TestCase):
             after = dict(requests_total=4, requests_finished_total=4, requests_rejected_total=0,
                          generated_tokens_total=32, batched_forward_steps_total=batches,
                          batched_sequences_total=sequences, online_gqa_rows_total=0,
+                         tied_head_calls_total=32 - sequences + batches,
                          q4_avx2_calls_total=0, q4_strict_calls_total=0, q4_vnni_calls_total=forwards * 196)
             before = dict.fromkeys(after, 0)
             self.assertEqual(check_counts(before, after, concurrency, "q8_vnni", prompt_length=length), after)
-            for change in [dict(q4_vnni_calls_total=196 * forwards - 1),
+            for change in [dict(tied_head_calls_total=forwards),
+                           dict(tied_head_calls_total=31 - sequences + batches),
+                           dict(q4_vnni_calls_total=196 * forwards - 1),
                            dict(q4_vnni_calls_total=196 * (forwards - 1)),
                            dict(batched_sequences_total=sequences + 1),
                            dict(batched_sequences_total=29)]:

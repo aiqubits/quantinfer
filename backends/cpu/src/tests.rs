@@ -3095,16 +3095,23 @@ fn float_tile_probe() {
 #[cfg(feature = "simd")]
 #[test]
 fn lossless_head_preserves_logits_and_gathers_without_expanding_the_vocabulary() {
+    for threads in [1, 2, 3] {
+        check_lossless_head(threads);
+    }
+}
+
+#[cfg(feature = "simd")]
+fn check_lossless_head(threads: usize) {
     for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
         let cpu = CpuScalar::with_config(CpuRuntimeConfig {
             isa,
-            threads: 2,
+            threads,
             workspace_reuse: true,
         });
         if !cpu.supports_tied_bf16() {
             continue;
         }
-        for (v, k) in [(128, 1), (384, 129), (512, 1024)] {
+        for (v, k) in [(128, 1), (256, 63), (384, 129), (512, 1024)] {
             let mut values: Vec<_> = (0..v * k)
                 .map(|i| ((i * 71 % 191) as f32 - 100.) / 128.)
                 .collect();
@@ -3124,7 +3131,7 @@ fn lossless_head_preserves_logits_and_gathers_without_expanding_the_vocabulary()
                 .zip(expected.as_f32().unwrap())
                 .all(|(a, b)| a.to_bits() == b.to_bits()));
             assert!(cpu.embedding(&table, &[v]).is_err());
-            for rows in [1, 2, 5, 6, 7, 8, 9] {
+            for rows in [1, 2, 3, 4, 5, 6, 7, 8, 9] {
                 let x = Tensor::from_f32(
                     vec![rows, k],
                     (0..rows * k).map(|i| (i % 113) as f32 / 13. - 5.).collect(),
@@ -3211,7 +3218,21 @@ fn tied_head_probe() {
 #[test]
 #[ignore = "paired multirow vocabulary throughput"]
 fn tied_batch_probe() {
-    let (v, k, m) = (16384, 1024, 16);
+    check_tied_batch(16384, 16);
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "paired small batches on the full Qwen3-0.6B vocabulary"]
+fn tied_service_probe() {
+    for rows in 2..=4 {
+        check_tied_batch(151936, rows);
+    }
+}
+
+#[cfg(feature = "simd")]
+fn check_tied_batch(v: usize, m: usize) {
+    let k = 1024;
     let mut table = Tensor::from_f32(
         vec![v, k],
         (0..v * k).map(|i| ((i % 191) as f32 - 90.) / 64.).collect(),
@@ -3277,7 +3298,7 @@ fn tied_batch_probe() {
                 t.sort_by(f64::total_cmp);
             }
             eprintln!(
-                "batch {isa:?} T{threads} old={:.3} new={:.3} ms",
+                "batch {isa:?} T{threads} rows={m} vocab={v} per_row={:.3} grouped={:.3} ms",
                 times[0][2], times[1][2]
             );
         }

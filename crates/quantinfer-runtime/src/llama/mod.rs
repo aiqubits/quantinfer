@@ -329,7 +329,7 @@ impl<B: KernelBackend> LlamaModel<B> {
             .map(drop)
     }
 
-    fn forward_sequence(
+    pub(super) fn forward_sequence(
         &self,
         token_ids: &[usize],
         cache: &mut KvCache,

@@ -138,9 +138,14 @@ impl CpuScalar {
             .ok_or_else(|| KernelError::InvalidInput("tied head output overflow".into()))?;
         let mut output = vec![0.; len];
         let threads = self.effective_threads();
-        // Full-logit scoring and batched requests can share one load of
-        // each panel between four rows. Leave enough jobs to fill the pool.
-        let tile = (rows >= 4 && rows.div_ceil(4) >= threads && hidden >= 64)
+        let stride = vocab.div_ceil(threads).div_ceil(TIED_PANEL) * TIED_PANEL;
+        let parallel = threads > 1 && panels.len() >= 32768;
+        // Usually distribute groups of four rows. For a single small
+        // batch, two workers can split the vocabulary instead. Each panel
+        // is then read by just one worker for all requests in the batch.
+        let split_batch = parallel && threads == 2 && (2..=4).contains(&rows) && stride < vocab;
+        let share_rows = rows >= 2 && rows.div_ceil(4) >= threads;
+        let tile = ((share_rows || split_batch) && hidden >= 64)
             .then(|| {
                 self.float_isa().and_then(|isa| {
                     quantinfer_backend_cpu_simd::FloatTile::compact(
@@ -151,24 +156,37 @@ impl CpuScalar {
             })
             .flatten();
         let group_rows = if tile.is_some() { 4 } else { 1 };
-        let stride = vocab.div_ceil(threads).div_ceil(TIED_PANEL) * TIED_PANEL;
-        let parallel = threads > 1 && panels.len() >= 32768;
         let compute = |(i, dst): (usize, &mut [f32])| {
             let start = i * group_rows * hidden;
             let count = dst.len() / vocab;
             let left = &x[start..start + count * hidden];
             if let Some(tile) = tile.filter(|_| count > 1) {
-                let mut block = [0.; 4 * TIED_PANEL];
-                let block = &mut block[..count * TIED_PANEL];
-                for (j, panel) in panels.chunks_exact(hidden * TIED_PANEL).enumerate() {
-                    tile.apply(left, panel, block, hidden, TIED_PANEL);
-                    let base = j * TIED_PANEL;
-                    for (row, lanes) in dst
-                        .chunks_exact_mut(vocab)
-                        .zip(block.as_chunks::<TIED_PANEL>().0)
-                    {
-                        row[base..base + TIED_PANEL].copy_from_slice(lanes);
+                let project = |weights: &[u16], mut outputs: [&mut [f32]; 4]| {
+                    let mut block = [0.; 4 * TIED_PANEL];
+                    let block = &mut block[..count * TIED_PANEL];
+                    for (j, panel) in weights.chunks_exact(hidden * TIED_PANEL).enumerate() {
+                        tile.apply(left, panel, block, hidden, TIED_PANEL);
+                        let base = j * TIED_PANEL;
+                        for (row, lanes) in
+                            outputs.iter_mut().zip(block.as_chunks::<TIED_PANEL>().0)
+                        {
+                            row[base..base + TIED_PANEL].copy_from_slice(lanes);
+                        }
                     }
+                };
+                let mut first: [&mut [f32]; 4] = Default::default();
+                if split_batch {
+                    let mut second: [&mut [f32]; 4] = Default::default();
+                    for (r, out) in dst.chunks_exact_mut(vocab).enumerate() {
+                        (first[r], second[r]) = out.split_at_mut(stride);
+                    }
+                    let (lo, hi) = panels.split_at(stride * hidden);
+                    rayon::join(|| project(lo, first), || project(hi, second));
+                } else {
+                    for (r, out) in dst.chunks_exact_mut(vocab).enumerate() {
+                        first[r] = out;
+                    }
+                    project(panels, first);
                 }
             } else if parallel && stride < vocab && rows < threads {
                 dst.par_chunks_mut(stride).enumerate().for_each(|(j, out)| {

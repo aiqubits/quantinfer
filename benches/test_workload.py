@@ -122,6 +122,20 @@ class WorkloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             steal_fraction({"cpu0": [1] * 8}, before)
 
+    def test_cpu_steal_requires_every_selected_cpu_to_advance(self):
+        before = {"cpu0": [0]*8, "cpu2": [11]*8}
+        after = {"cpu0": [99] + [0]*6 + [1], "cpu2": [211] + [11]*6 + [13]}
+        self.assertEqual(steal_fraction(before, after, [0, 2]), 3 / 302)
+        for cpus in ([0], [0, 0], [0, 1], [0, 2, 4]):
+            with self.assertRaises(ValueError):
+                steal_fraction(before, after, cpus)
+        for bad in ({}, {"cpu0": [1]*8}, dict(after, cpu2=[11]*8), dict(after, cpu2=[12]*7),
+                    dict(after, cpu2=[12]*7 + [True]), dict(after, cpu2=[12]*7 + [-1])):
+            with self.assertRaises(ValueError):
+                steal_fraction(before, bad)
+        with self.assertRaises(ValueError):
+            steal_fraction({}, {})
+
     @unittest.skipUnless(hasattr(os, "sched_getaffinity"), "Linux CPU affinity")
     def test_sampler_pins_children_and_keeps_warmups_plus_six_measurements(self):
         with tempfile.TemporaryDirectory() as directory:

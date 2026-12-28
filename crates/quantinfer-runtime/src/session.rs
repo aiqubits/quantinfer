@@ -17,6 +17,10 @@ impl<M: DecoderModel + ?Sized> DecoderModel for &M {
         (**self).forward_last(token_ids, cache)
     }
 
+    fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
+        (**self).prefill_cache(token_ids, cache)
+    }
+
     fn prefill_last(
         &self,
         token_ids: &[usize],
@@ -41,6 +45,10 @@ impl<M: DecoderModel + ?Sized> DecoderModel for Arc<M> {
 
     fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
         (**self).forward_last(token_ids, cache)
+    }
+
+    fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
+        (**self).prefill_cache(token_ids, cache)
     }
 
     fn prefill_last(
@@ -163,7 +171,7 @@ impl<M: DecoderModel> DecodeSession<M> {
         };
         let end = *start + limit;
         self.model
-            .forward_last(&prompt[*start..end], &mut self.cache)?;
+            .prefill_cache(&prompt[*start..end], &mut self.cache)?;
         *start = end;
         Ok(())
     }

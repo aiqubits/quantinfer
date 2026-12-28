@@ -107,19 +107,34 @@ def host_report(cpus):
 def cpu_counters(cpus):
     lines = Path("/proc/stat").read_text().splitlines()
     selected = {f"cpu{cpu}" for cpu in cpus}
-    return {parts[0]: [int(v) for v in parts[1:9]]
-            for line in lines if (parts := line.split())[0] in selected}
+    result = {parts[0]: [int(v) for v in parts[1:9]]
+              for line in lines if (parts := line.split())[0] in selected}
+    if not selected or result.keys() != selected:
+        raise ValueError("missing CPU counters for the selected affinity")
+    return result
 
 
-def steal_fraction(before, after):
+def steal_fraction(before, after, cpus=None):
+    """Recompute Linux steal from user through steal, excluding duplicate guest ticks."""
+    if (not isinstance(before, dict) or not isinstance(after, dict)
+            or not before or before.keys() != after.keys()):
+        raise ValueError("missing or inconsistent CPU counters")
+    if cpus is not None and (len(cpus) != len(before)
+                             or any(type(cpu) is not int or cpu < 0 for cpu in cpus)
+                             or before.keys() != {f"cpu{cpu}" for cpu in cpus}):
+        raise ValueError("CPU counters disagree with affinity")
     total = steal = 0
     for cpu in before:
+        for values in (before[cpu], after[cpu]):
+            if (not isinstance(values, list) or len(values) != 8
+                    or any(type(value) is not int or value < 0 for value in values)):
+                raise ValueError("invalid CPU counters")
         delta = [b - a for a, b in zip(before[cpu], after[cpu])]
-        if any(value < 0 for value in delta):
-            raise ValueError("CPU counters moved backwards")
+        if any(value < 0 for value in delta) or not sum(delta):
+            raise ValueError("CPU counters moved backwards or did not advance")
         total += sum(delta)
         steal += delta[7]
-    return steal / total if total else 0.0
+    return steal / total
 
 
 def generated_tokens(text):

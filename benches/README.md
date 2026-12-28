@@ -416,6 +416,16 @@ TTFT and peak RSS (at most 105%). Profile fields `packed_q4_decode` and
 `shared_f32_decode` record actual calls during decode, overriding the general
 layout kernels in `matmul_dispatch` for those operations.
 
+For a shared BF16 embedding, run
+`cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib tied_service_probe -- --ignored --nocapture --test-threads=1`.
+The probe uses a synthetic 151936 by 1024 table. It checks each output bit
+and reports five paired timings against independent row projections on one
+and two workers. On two workers, a batch of two to four rows can divide the
+vocabulary on a 128-column boundary and reuse each panel across requests.
+The one-worker four-row case already shared panels before this change.
+Large single-row AVX-512F scans prefetch the four cache lines 32 channels
+ahead within a panel. Both paths preserve hidden-channel accumulation order.
+
 For GGML K weights with `--integer-activations`, inspect `matmul_dispatch`
 for the actual product kernel. The benchmark checks `k_q8_k_avx2` or
 `k_q8_k_avx512_vnni` against the selected ISA and the integer call totals
@@ -541,7 +551,14 @@ before comparing decode throughput. Native QIF has a different block layout.
 Use `-f accept=true` for five pairs with enforced speed and token gates.
 
 The driver saves each reference probe JSON alongside the CLI profiles and
-logs. It checks the input IDs, requested threads and context, generated IDs,
+logs. Both this driver and the HTTP comparison save the first eight
+Linux /proc/stat counters for each selected server or CLI CPU, before
+and after each CLI case or HTTP batch. Replay recalculates the fraction of
+stolen ticks across those CPUs. Missing, stagnant or decreasing counters
+invalidate the sample. The two guest fields overlap user time and are
+excluded. The original 1% limit still applies.
+
+The CLI driver checks the input IDs, requested threads and context, generated IDs,
 decode duration and rate for both runtimes. Each QuantInfer profile must
 also match the CLI and whole-GGUF hashes, dispatch counts and contiguous
 F32 KV usage. This model uses 229376 bytes per cached token. Capacity
@@ -768,6 +785,15 @@ forward reduces the total by N minus one. The driver uses the changes in
 `quantinfer_batched_sequences_total` and `quantinfer_batched_forward_steps_total`
 to calculate this reduction independently of the projection counters.
 A missing sequence counter, a partial fallback or a mixed path fails the run.
+
+The same GGUF must also use the shared BF16 head for every sampling step.
+Non-final prompt chunks advance KV without projecting vocabulary logits.
+For four requests generating eight tokens each, the required delta of
+`quantinfer_tied_head_calls_total` is 32 minus batched sequences plus
+batched forward steps. At 2048 input tokens and concurrency one this is
+32 calls for 92 model forwards, saving 60 vocabulary projections. The
+check applies to both warm-ups and measured requests. Older reports
+without this counter require the driver from their original commit.
 
 For measured comparisons run
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f compare_service=true`.

@@ -186,7 +186,10 @@ class ComparisonTests(unittest.TestCase):
                                      profile_decode_tokens_per_sec=120. if key == 'quantinfer' else 100.)
                                 for _ in range(pairs + 1)]
             summary = summarize(samples, 0., pairs)
+            cpus = [0, 2][:threads]
             cases.append(dict(prompt=fixed_prompt(length).copy(), threads=threads, count=count,
+                              affinity=cpus, cpu_before={f'cpu{cpu}': [0]*8 for cpu in cpus},
+                              cpu_after={f'cpu{cpu}': [100] + [0]*7 for cpu in cpus},
                               samples=samples, summary=summary, gate=assess(summary, length, dtype)))
         return dict(max_prompt=max_prompt, mode=mode, measured_pairs=pairs, dtype=dtype, cases=cases)
 
@@ -216,7 +219,7 @@ class ComparisonTests(unittest.TestCase):
             finalize(report)
             self.assertTrue(report['full_request_accepted'])
             self.assertIn(f'| {maximum} | 2 | 8 |', comparison_table(report))
-            for change in ('empty', 'missing', 'duplicate', 'prompt', 'length', 'summary', 'samples', 'gate'):
+            for change in ('empty', 'missing', 'duplicate', 'prompt', 'length', 'summary', 'ticks', 'samples', 'gate'):
                 stale = copy.deepcopy(report)
                 case = stale['cases'][-1]
                 if change == 'empty':
@@ -231,6 +234,8 @@ class ComparisonTests(unittest.TestCase):
                     for rows in case['samples'].values():
                         for row in rows:
                             row['tokens'].pop()
+                elif change == 'ticks':
+                    case['cpu_after']['cpu0'][7] = 2
                 elif change == 'summary':
                     case['summary']['stable'] = False
                 elif change == 'samples':
