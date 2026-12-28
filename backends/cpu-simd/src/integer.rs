@@ -1,5 +1,7 @@
 //! Direct output-row products with symmetric dynamic activations. The native
 //! QIF axis is different. Callers must explicitly select this lossy path.
+#[cfg(target_arch = "x86_64")]
+mod fit;
 mod panel;
 mod strict;
 use super::ActivationQ8;
@@ -66,32 +68,21 @@ impl AffineQ8K {
     /// error for both individual values and 32-element group sums. Group
     /// sums enter the offset term of each affine dot product directly.
     pub fn quantize_affine(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
-        let mut blocks = Self::quantize_q4(isa, rows)?;
         #[cfg(target_arch = "x86_64")]
         if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: complete fixed-width blocks and AVX2 was detected.
-            unsafe { Self::fit_x86(rows, &mut blocks) };
-            return Some(blocks);
+            return unsafe { fit::batch(rows) };
         }
-        Self::fit(rows, &mut blocks, |src, step| {
-            src.map(|x| (x / step).round().clamp(-127., 127.) as i8)
-        });
+        let mut blocks = Self::quantize_q4(isa, rows)?;
+        Self::fit(rows, &mut blocks);
         Some(blocks)
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2")]
-    fn fit_x86(rows: &[[f32; 256]], blocks: &mut [Self]) {
-        Self::fit(rows, blocks, |src, step| {
-            crate::activation::encode_avx2(src, step)
-        })
     }
 
     // Sum independent lanes in a fixed order on all backends. Only replace
     // the incumbent on a strict improvement. There is no extra model state
     // or allocation, and the second grid cannot increase the integer bounds.
     #[inline(always)]
-    fn fit(rows: &[[f32; 256]], blocks: &mut [Self], encode: impl Fn(&[f32; 32], f32) -> [i8; 32]) {
+    fn fit(rows: &[[f32; 256]], blocks: &mut [Self]) {
         for (row, block) in rows.iter().zip(blocks) {
             // Uniform zero and subnormal fallbacks have no local grid.
             if !block.factors.contains(&16) {
@@ -105,7 +96,7 @@ impl AffineQ8K {
                 let factor = f32::from(block.factors[2 * g]);
                 let steps = [block.scale * factor, scale * factor];
                 let other = &mut candidate.as_chunks_mut::<32>().0[g];
-                *other = encode(src, steps[1]);
+                *other = src.map(|x| (x / steps[1]).round().clamp(-127., 127.) as i8);
                 for (mode, codes) in [&block.bytes.as_chunks::<32>().0[g], other]
                     .into_iter()
                     .enumerate()
@@ -150,6 +141,18 @@ impl AffineQ8K {
         })
     }
 
+    // Positive IEEE-754 bit patterns are ordered by magnitude, with
+    // infinities and NaNs above every finite value.
+    #[inline(always)]
+    fn peaks(row: &[f32; 256]) -> Option<([u32; 8], f32)> {
+        let mut peaks = [0u32; 8];
+        for (dst, chunk) in peaks.iter_mut().zip(row.as_chunks::<32>().0) {
+            *dst = chunk.iter().map(|v| v.abs().to_bits()).max()?;
+        }
+        let peak = f32::from_bits(*peaks.iter().max()?);
+        peak.is_finite().then_some((peaks, peak))
+    }
+
     // Inline the group loop into the ISA-specific entry point so peak
     // selection and scale rounding use the same instruction set as packing.
     #[inline(always)]
@@ -160,14 +163,7 @@ impl AffineQ8K {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let groups = row.as_chunks::<32>().0;
-            let mut peaks = [0u32; 8];
-            for (dst, chunk) in peaks.iter_mut().zip(groups) {
-                *dst = chunk.iter().map(|v| v.abs().to_bits()).max()?;
-            }
-            let peak = f32::from_bits(*peaks.iter().max()?);
-            if !peak.is_finite() {
-                return None;
-            }
+            let (peaks, peak) = Self::peaks(row)?;
             let base = (peak / 127.) * if FINE { 0.0625 } else { 0.125 };
             if base < f32::MIN_POSITIVE {
                 let (bytes, scale) = crate::activation::quantize(row)?;
