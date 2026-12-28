@@ -38,6 +38,7 @@ fn quantized_block_dot<T: Copy>(
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
     static ROW_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FUSED_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -60,6 +61,11 @@ impl CpuScalar {
     /// Single-row F32 products using a four-row weight stream.
     pub fn row_gemv_calls() -> u64 {
         ROW_GEMV.get()
+    }
+
+    /// Subset of tiled float projections which used explicit FMA.
+    pub fn fused_projection_calls() -> u64 {
+        FUSED_PROJECTIONS.get()
     }
 
     /// Completed F32 or compact tiled projections on the calling thread.
@@ -1107,6 +1113,9 @@ impl CpuScalar {
         } else {
             y.chunks_mut(chunk).enumerate().for_each(compute);
         }
+        if self.fused_prefill && rows >= 8 {
+            FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
+        }
         FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
         Ok(y)
     }
@@ -1150,10 +1159,11 @@ impl CpuScalar {
         }
         #[cfg(feature = "simd")]
         if rows >= 8 && inner >= 64 && columns >= 32 && columns.is_multiple_of(32) {
-            if let Some(tile) = self
-                .float_isa()
-                .and_then(quantinfer_backend_cpu_simd::FloatTile::full)
-            {
+            if let Some(tile) = self.float_isa().and_then(if self.fused_prefill {
+                quantinfer_backend_cpu_simd::FloatTile::full_fma
+            } else {
+                quantinfer_backend_cpu_simd::FloatTile::full
+            }) {
                 return self.float_rows(lhs_values, rhs_values, rows, inner, columns, tile);
             }
         }

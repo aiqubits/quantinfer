@@ -19,6 +19,62 @@ class QualityPair(unittest.TestCase):
                             actual={'correct': 22, 'token_normalized_correct': 23})
         self.test = dict(self.control, variant='q4_vnni')
 
+    def test_fused_preflight_respects_avx2_ceiling(self):
+        for flags, ceiling, expected in [('avx2', False, False), ('avx2 fma', True, True),
+                                          ('avx2 avx512f', True, False), ('avx2 avx512f', False, True)]:
+            self.assertEqual(host_supports_pair('flags: ' + flags, online=False, vnni=False,
+                                                fused=True, avx2_only=ceiling), expected)
+
+    def test_forced_avx2_checks_both_requested_and_effective_isa(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+                'os.environ', QUANTINFER_QWEN3_AVX2_ONLY='true', QUANTINFER_QWEN3_ONLINE_ATTENTION='false'):
+            paths = [str(Path(temp) / name) for name in ('control.json', 'task-quality.json')]
+            for key in ('requested_isa', 'effective_isa'):
+                for isa in ('Avx2', 'Avx512'):
+                    for path, variant in zip(paths, ('q6_k_ggml', 'q6_k_integer')):
+                        row = dict(self.control, variant=variant, requested_isa='Avx2', effective_isa='Avx2')
+                        row[key] = isa
+                        Path(path).write_text(json.dumps(row))
+                    if isa == 'Avx2':
+                        main(paths)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'requested AVX2'):
+                            main(paths)
+
+    def test_strict_and_fused_float_evidence(self):
+        from llama_compare import verified_fused, verify_dispatch
+        gate = dict(gates=dict(maximum_f32_token_nll_error=.01))
+        control = dict(self.control, variant='f32_ggml', maximum_independent_token_nll_error=.001,
+                       protocol=gate, fused_float_calls=0)
+        fused = dict(control, variant='f32_fma', fused_float_calls=8*196,
+                     actual=dict(control['actual'], predicted_perplexity_tokens=1024))
+        compare(control, fused)
+        for change in (dict(fused_float_calls=0), dict(fused_float_calls=7*196),
+                       dict(fused_float_calls=8*196+1), dict(maximum_independent_token_nll_error=.02)):
+            with self.assertRaises(ValueError):
+                compare(control, dict(fused, **change))
+        with self.assertRaises(ValueError):
+            compare(dict(control, fused_float_calls=196), fused)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'control.json').write_text(json.dumps(control))
+            (root / 'task-quality.json').write_text(json.dumps(fused))
+            self.assertEqual(verified_fused(root, 'ref', 'a', 'f32')['mode'], 'fused')
+            for args in [('ref', 'a', 'q4_0'), ('other', 'a', 'f32'), ('ref', 'b', 'f32')]:
+                with self.assertRaises(ValueError):
+                    verified_fused(root, *args)
+        cpu = dict(effective_isa='Avx2', prefill_float_tile_calls=196,
+                   prefill_fused_float_calls=196, decode_row_gemv_calls=8*196)
+        verify_dispatch(cpu, 'f32', 'fused', 26, 8)
+        for change in (dict(prefill_fused_float_calls=195), dict(decode_fused_float_calls=1)):
+            with self.assertRaises(ValueError):
+                verify_dispatch(dict(cpu, **change), 'f32', 'fused', 26, 8)
+        with self.assertRaises(ValueError):
+            verify_dispatch(cpu, 'f32', 'strict', 26, 8)
+        online = dict(isa='Avx2', kernel='gqa_online_4x2', query_rows=24*28)
+        verify_dispatch(dict(cpu, gqa_online=online), 'f32', 'fused', 26, 8, online=True)
+
     def test_integer_matrix_qualifies_each_completed_pair_independently(self):
         def job(name, result='success'):
             return dict(name=name, head_sha='abc', status='completed', conclusion=result)

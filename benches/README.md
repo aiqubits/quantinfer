@@ -653,3 +653,24 @@ measurement interval differing from the timed replica by over 1% fail the
 requested measurement. Each `numa_diagnostic.replicas.<node>.numa.imc`
 record preserves the event configurations, raw read and write counts,
 enabled and running times and decimal GB/s for each direction.
+
+### Fused floating-point prefill
+
+For a CPU model whose projection weights are F32, F16 or BF16, add
+`--fused-prefill` to `quantinfer-cli generate` with a SIMD build. This opts
+into F32 fused multiply-add for eligible multi-row tiles with at least eight
+input rows. It requires AVX2 with FMA or AVX-512F. F16 on AVX2 also needs
+F16C for compact weights. The model loader retains its normal fallback for
+unsupported compact formats. Decode still uses ordered products. The change
+in rounding can affect logits. Inspect `prefill_fused_float_calls` in the
+CPU execution report for actual dispatch.
+
+For the same-GGUF F32 evaluation, run
+`gh workflow run qwen3-task-quality.yml --ref main -f fused_prefill=true -f online_attention=true -f compare_cpu=true`.
+Both sides must clear the independent F32 token likelihood gate. The
+candidate uses fused projections and, when requested, online attention.
+The benchmark verifies the GGUF digest, source revision and both reports.
+For standalone AVX2 quality coverage on a wider host, select `avx2_only=true`
+with either `fused_prefill=true` or `integer_only=q6_k` and omit performance
+comparisons. This limits both QuantInfer runs to AVX2. The independent
+reference still uses its own execution settings.

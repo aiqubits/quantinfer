@@ -70,7 +70,8 @@ jobs:
     env:
       QUALITY_RUN: ${{ inputs.paired_quality && github.run_id || inputs.vnni_quality_run }}
       K_IMATRIX: ${{ inputs.k_imatrix || false }}
-      INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' || false }}
+      FUSED: ${{ inputs.paired_quality && inputs.dtype == 'f32' || false }}
+      INTEGER: ${{ inputs.paired_quality && inputs.dtype != 'q4_0' && inputs.dtype != 'f32' || false }}
       DTYPE: ${{ inputs.dtype }}
       MAX_PROMPT: ${{ inputs.max_prompt }}
       SERVICE: ${{ inputs.service_only || false }}
@@ -111,7 +112,7 @@ jobs:
         if: inputs.paired_quality
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ inputs.dtype == 'q4_0' && 'qwen3-public-quality-q4_vnni-imatrix' || format('qwen3-public-quality-{0}_integer', inputs.dtype) }}
+          name: ${{ inputs.dtype == 'f32' && 'qwen3-public-quality-f32_fma' || inputs.dtype == 'q4_0' && 'qwen3-public-quality-q4_vnni-imatrix' || format('qwen3-public-quality-{0}_integer', inputs.dtype) }}
           path: quality
           digest-mismatch: error
       - name: Fetch the same independent reference
@@ -138,12 +139,13 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
-          [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|q8_0)$ ]]
+          [[ "$DTYPE" =~ ^(f32|q4_0|q4_k|q5_k|q6_k|q8_0)$ ]]
           python3 benches/paired_quality.py quality/control.json quality/task-quality.json
           test "$(sha256sum reference/reference.json | cut -d' ' -f1)" = "$(jq -r .reference_sha256 quality/control.json)"
           host_check=--check-integer-host
           if [[ "$DTYPE" == q4_0 ]]; then host_check=--check-host; fi
           online=$(jq -r '.online_attention // false' quality/task-quality.json)
+          if [[ "$FUSED" == true ]]; then host_check=--check-fused-host; fi
           QUANTINFER_QWEN3_ONLINE_ATTENTION="$online" python3 benches/paired_quality.py "$host_check"
           if [[ "$DTYPE" == q4_0 || "$K_IMATRIX" == true ]]; then
             test "$(sha256sum reference/calibration-tokens.jsonl | cut -d' ' -f1)" = "$(jq -r .calibration_sha256 reference/reference.json)"
@@ -195,12 +197,14 @@ jobs:
             --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json)
           options=(--dtype "$DTYPE" --max-prompt "$MAX_PROMPT")
           extra=()
-          if [[ "$INTEGER" == true ]]; then
+          if [[ "$FUSED" == true ]]; then
+            options+=(--fused-quality quality)
+          elif [[ "$INTEGER" == true ]]; then
             options+=(--integer-quality quality)
           elif [[ -n "$QUALITY_RUN" ]]; then
             options+=(--vnni-quality quality)
           fi
-          if [[ "$K_IMATRIX" == true || ( -n "$QUALITY_RUN" && "$INTEGER" != true ) ]]; then
+          if [[ "$K_IMATRIX" == true || ( -n "$QUALITY_RUN" && "$DTYPE" == q4_0 ) ]]; then
             "${convert[@]}" --output calibration-f32.qif
             target/release/quantinfer-cli collect-imatrix --input calibration-f32.qif \
               --dataset reference/calibration-tokens.jsonl --output imatrix.json --max-sequence-length 512

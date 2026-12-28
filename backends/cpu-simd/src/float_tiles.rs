@@ -63,6 +63,25 @@ impl FloatTile<f32> {
         let _ = isa;
         None
     }
+
+    /// Explicit one-rounding multiply-add for multi-row prefill.
+    pub fn full_fma(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        match isa {
+            SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
+                return Some(Self(x86::fma32_512::<false>, x86::fma32_512::<true>))
+            }
+            SimdIsa::Avx2
+                if std::arch::is_x86_feature_detected!("avx2")
+                    && std::arch::is_x86_feature_detected!("fma") =>
+            {
+                return Some(Self(x86::fma32_256::<false>, x86::fma32_256::<true>))
+            }
+            _ => {}
+        }
+        let _ = isa;
+        None
+    }
 }
 
 impl FloatTile<u16> {
@@ -79,6 +98,30 @@ impl FloatTile<u16> {
                 DType::BF16 => Some(Self(x86::bf16_256::<false>, x86::bf16_256::<true>)),
                 DType::F16 if std::arch::is_x86_feature_detected!("f16c") => {
                     Some(Self(x86::f16_256::<false>, x86::f16_256::<true>))
+                }
+                _ => None,
+            };
+        }
+        let _ = (isa, dtype);
+        None
+    }
+
+    /// Expand resident compact weights before performing FMA in F32.
+    pub fn compact_fma(isa: SimdIsa, dtype: DType) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if FloatTile::full_fma(isa).is_some() {
+            return match (isa, dtype) {
+                (SimdIsa::Avx512, DType::BF16) => {
+                    Some(Self(x86::fma_bf16_512::<false>, x86::fma_bf16_512::<true>))
+                }
+                (SimdIsa::Avx512, DType::F16) => {
+                    Some(Self(x86::fma_f16_512::<false>, x86::fma_f16_512::<true>))
+                }
+                (SimdIsa::Avx2, DType::BF16) => {
+                    Some(Self(x86::fma_bf16_256::<false>, x86::fma_bf16_256::<true>))
+                }
+                (SimdIsa::Avx2, DType::F16) if std::arch::is_x86_feature_detected!("f16c") => {
+                    Some(Self(x86::fma_f16_256::<false>, x86::fma_f16_256::<true>))
                 }
                 _ => None,
             };
@@ -113,8 +156,17 @@ mod x86 {
         _mm512_cvtph_ps(unsafe { _mm256_loadu_si256(p.cast()) })
     }
 
+    #[target_feature(enable = "avx2")]
+    fn ordered256(v: __m256, w: __m256, sum: __m256) -> __m256 {
+        _mm256_add_ps(sum, _mm256_mul_ps(v, w))
+    }
+    #[target_feature(enable = "avx512f")]
+    fn ordered512(v: __m512, w: __m512, sum: __m512) -> __m512 {
+        _mm512_add_ps(sum, _mm512_mul_ps(v, w))
+    }
+
     macro_rules! tile {
-        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$mul:ident,$add:ident,$store:ident) => {
+        ($name:ident,$isa:literal,$t:ty,$lanes:literal,$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name<const BLOCK: bool>(
                 x: &[f32],
@@ -159,8 +211,8 @@ mod x86 {
                                     };
                                     for (r, s) in sums.iter_mut().enumerate() {
                                         let v = $set(x[r * k + i]);
-                                        s[0] = $add(s[0], $mul(v, a));
-                                        s[1] = $add(s[1], $mul(v, b));
+                                        s[0] = $madd(v, a, s[0]);
+                                        s[1] = $madd(v, b, s[1]);
                                     }
                                 }
                                 for (r, s) in sums.iter().enumerate() {
@@ -203,8 +255,18 @@ mod x86 {
         _mm256_loadu_ps,
         _mm256_loadu_ps,
         _mm256_set1_ps,
-        _mm256_mul_ps,
-        _mm256_add_ps,
+        ordered256,
+        _mm256_storeu_ps
+    );
+    tile!(
+        fma32_256,
+        "avx2,fma",
+        f32,
+        8,
+        _mm256_loadu_ps,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_fmadd_ps,
         _mm256_storeu_ps
     );
     tile!(
@@ -215,8 +277,18 @@ mod x86 {
         bf256,
         _mm256_loadu_ps,
         _mm256_set1_ps,
-        _mm256_mul_ps,
-        _mm256_add_ps,
+        ordered256,
+        _mm256_storeu_ps
+    );
+    tile!(
+        fma_bf16_256,
+        "avx2,fma",
+        u16,
+        8,
+        bf256,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_fmadd_ps,
         _mm256_storeu_ps
     );
     tile!(
@@ -227,8 +299,18 @@ mod x86 {
         half256,
         _mm256_loadu_ps,
         _mm256_set1_ps,
-        _mm256_mul_ps,
-        _mm256_add_ps,
+        ordered256,
+        _mm256_storeu_ps
+    );
+    tile!(
+        fma_f16_256,
+        "avx2,f16c,fma",
+        u16,
+        8,
+        half256,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_fmadd_ps,
         _mm256_storeu_ps
     );
     tile!(
@@ -239,8 +321,18 @@ mod x86 {
         _mm512_loadu_ps,
         _mm512_loadu_ps,
         _mm512_set1_ps,
-        _mm512_mul_ps,
-        _mm512_add_ps,
+        ordered512,
+        _mm512_storeu_ps
+    );
+    tile!(
+        fma32_512,
+        "avx512f",
+        f32,
+        16,
+        _mm512_loadu_ps,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_fmadd_ps,
         _mm512_storeu_ps
     );
     tile!(
@@ -251,8 +343,18 @@ mod x86 {
         bf512,
         _mm512_loadu_ps,
         _mm512_set1_ps,
-        _mm512_mul_ps,
-        _mm512_add_ps,
+        ordered512,
+        _mm512_storeu_ps
+    );
+    tile!(
+        fma_bf16_512,
+        "avx512f",
+        u16,
+        16,
+        bf512,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_fmadd_ps,
         _mm512_storeu_ps
     );
     tile!(
@@ -263,8 +365,18 @@ mod x86 {
         half512,
         _mm512_loadu_ps,
         _mm512_set1_ps,
-        _mm512_mul_ps,
-        _mm512_add_ps,
+        ordered512,
+        _mm512_storeu_ps
+    );
+    tile!(
+        fma_f16_512,
+        "avx512f",
+        u16,
+        16,
+        half512,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_fmadd_ps,
         _mm512_storeu_ps
     );
 }

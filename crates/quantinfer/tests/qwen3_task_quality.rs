@@ -121,6 +121,7 @@ fn score(model: &CpuModel, reference: &Value, storage: KvStorage) -> Scores {
 
 fn paired_dtype(variant: &str) -> Option<GgmlType> {
     match variant {
+        "f32_ggml" | "f32_fma" => Some(GgmlType::F32),
         "q4_vnni" | "q4_ggml" | "q4_q8_kv" => Some(GgmlType::Q4_0),
         "q4_k_integer" | "q4_k_ggml" => Some(GgmlType::Q4_K),
         "q5_k_integer" | "q5_k_ggml" => Some(GgmlType::Q5_K),
@@ -319,7 +320,27 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let source = ModelSource::open(&path).unwrap();
     let reader = source.open_reader(None).unwrap();
     let backend = resolve_backend(&reader, None).unwrap();
-    let backend = if variant.ends_with("_integer") {
+    let backend = if env::var("QUANTINFER_QWEN3_AVX2_ONLY").as_deref() == Ok("true") {
+        use quantinfer::cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
+        let config = backend.config();
+        assert!(matches!(
+            config.isa.effective(),
+            CpuIsa::Avx2 | CpuIsa::Avx512
+        ));
+        assert_eq!(CpuIsa::Avx2.effective(), CpuIsa::Avx2, "AVX2 unavailable");
+        CpuScalar::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::Avx2,
+            ..config
+        })
+    } else {
+        backend
+    };
+    let fused = variant == "f32_fma";
+    let backend = if fused {
+        backend
+            .with_fused_prefill()
+            .expect("F32 fused prefill requires AVX-512F or AVX2 with FMA")
+    } else if variant.ends_with("_integer") {
         backend
             .with_integer_activations()
             .expect("AVX2 required for integer output rows")
@@ -330,7 +351,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         backend
     };
-    let online = (variant == "q4_vnni" || variant.ends_with("_integer"))
+    let online = (fused || variant == "q4_vnni" || variant.ends_with("_integer"))
         && env::var("QUANTINFER_QWEN3_ONLINE_ATTENTION").as_deref() == Ok("true");
     let backend = if online {
         backend
@@ -347,7 +368,29 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         KvStorage::F32
     };
     let before = quantinfer::cpu::CpuScalar::gqa_online_rows();
+    let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let scores = score(&model, &reference, storage);
+    let fused_calls =
+        quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
+    let expected_fused = if fused {
+        // Each perplexity window is one 128-token forward. Context uses
+        // 128-row chunks. Each choice has one independent continuation.
+        let mut inputs = reference["perplexity_windows"].as_array().unwrap().len();
+        for task in reference["tasks"].as_array().unwrap() {
+            let n = task["context_tokens"].as_array().unwrap().len();
+            inputs += n / 128 + usize::from(n % 128 >= 8);
+            for choice in task["choices"].as_array().unwrap() {
+                inputs += usize::from(choice.as_array().unwrap().len() > 8);
+            }
+        }
+        inputs * 28 * 7
+    } else {
+        0
+    };
+    assert_eq!(
+        fused_calls, expected_fused as u64,
+        "unexpected fused projection count"
+    );
     let online_rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(before);
     let expected_rows = if online {
         let tiles = |n: usize| n / 8 * 8;
@@ -429,7 +472,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     {
         maximum = maximum.max((a - b).abs());
     }
-    if variant == "f32"
+    if matches!(variant.as_str(), "f32" | "f32_ggml" | "f32_fma")
         && maximum
             > protocol["gates"]["maximum_f32_token_nll_error"]
                 .as_f64()
@@ -441,6 +484,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
+        "fused_float_calls":fused_calls,
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
         "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});

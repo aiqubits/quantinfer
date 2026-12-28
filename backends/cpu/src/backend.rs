@@ -555,7 +555,13 @@ impl KernelBackend for CpuScalar {
         }
         let kernel = self
             .float_isa()
-            .and_then(|isa| quantinfer_backend_cpu_simd::FloatTile::compact(isa, dtype))
+            .and_then(|isa| {
+                if self.fused_prefill && rows >= 8 {
+                    quantinfer_backend_cpu_simd::FloatTile::compact_fma(isa, dtype)
+                } else {
+                    quantinfer_backend_cpu_simd::FloatTile::compact(isa, dtype)
+                }
+            })
             .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
         let output = self.float_rows(self.f32_values(lhs, "lhs")?, bits, rows, inner, n, kernel)?;
         Ok(Tensor::from_f32(vec![rows, n], output)?)

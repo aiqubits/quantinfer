@@ -48,6 +48,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--trace-phase-resources", false),
             ("--trace-cpu-operators", false),
             ("--online-attention", false),
+            ("--fused-prefill", false),
             ("--q4-activation-q8", false),
             ("--integer-activations", false),
             ("--inference-profile", true),
@@ -452,6 +453,36 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         dynamic
     };
+    let dynamic = if options.has("--fused-prefill") {
+        use quantinfer_format::GgmlType;
+        let mut projections = reader
+            .tensors()
+            .iter()
+            .filter(|t| t.name.starts_with("blk.") && t.shape.len() == 2)
+            .peekable();
+        if backend != Backend::Cpu
+            || inference_profile.is_some()
+            || memory_budget_bytes.is_some()
+            || prefill_chunk_size
+                .unwrap_or(prompt_tokens.len())
+                .min(prompt_tokens.len())
+                < 8
+            || projections.peek().is_none()
+            || !projections
+                .all(|t| matches!(t.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16))
+        {
+            return Err("--fused-prefill requires CPU, floating projections, at least eight tokens per full chunk and no inference profile or memory budget".into());
+        }
+        let cpu = match dynamic {
+            Some(cpu) => cpu,
+            None => crate::backend::resolve_cpu(&reader, manifest, None, threads)?,
+        };
+        let cpu = cpu.with_fused_prefill().map_err(|e| e.to_string())?;
+        eprintln!("warning: experimental fused prefill changes rounding and may change logits");
+        Some(cpu)
+    } else {
+        dynamic
+    };
     let mut model: Box<dyn crate::backend::Generator> = if let Some(cpu) = dynamic {
         Box::new(CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?)
     } else {
@@ -564,6 +595,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
+    let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -625,6 +657,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if calls > 0 {
             report["prefill_float_tile_calls"] = calls.into();
         }
+        let calls = quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
+        if calls > 0 {
+            report["prefill_fused_float_calls"] = calls.into();
+        }
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {
             report["prefill_row_gemv_calls"] = calls.into();
@@ -665,6 +701,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_tied = quantinfer::cpu::CpuScalar::tied_head_calls();
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
+    let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
@@ -712,6 +749,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {
             report["decode_float_tile_calls"] = calls.into();
+        }
+        let calls = quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
+        if calls > 0 {
+            report["decode_fused_float_calls"] = calls.into();
         }
         let calls = quantinfer::cpu::CpuScalar::row_gemv_calls().wrapping_sub(before_row);
         if calls > 0 {

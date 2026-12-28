@@ -30,6 +30,7 @@ def qualified_integer_formats(jobs, revision):
 def compare(control, candidate, *, kv_q8=False):
     pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in INTEGER_DTYPES}
     pairs['q4_ggml'] = 'q4_vnni'
+    pairs['f32_ggml'] = 'f32_fma'
     if kv_q8:
         pairs = {'q4_ggml': 'q4_q8_kv'}
         if (control.get('kv_storage'), candidate.get('kv_storage')) != ('f32', 'q8_0'):
@@ -43,6 +44,18 @@ def compare(control, candidate, *, kv_q8=False):
         if not control[key] or control[key] != candidate[key]:
             raise ValueError(f'paired quality runs differ or lack {key}')
     for row in (control, candidate):
+        fused = row.get('fused_float_calls', 0)
+        if type(fused) is not int or (row['variant'] != 'f32_fma' and fused != 0):
+            raise ValueError('unexpected fused float projections')
+        if row['variant'] in ('f32_fma', 'f32_ggml'):
+            limit = row['protocol']['gates']['maximum_f32_token_nll_error']
+            error = row['maximum_independent_token_nll_error']
+            if not 0 <= error <= limit or row['effective_isa'] not in ('Avx2', 'Avx512'):
+                raise ValueError('independent F32 token likelihood or ISA mismatch')
+            if row is candidate:
+                tokens = row['actual']['predicted_perplexity_tokens']
+                if type(tokens) is not int or tokens <= 0 or fused % 196 or fused < 196 * math.ceil(tokens/128):
+                    raise ValueError('incomplete fused projection coverage')
         online = row.get('online_attention', False)
         rows = row.get('online_query_rows', 0)
         if type(online) is not bool or type(rows) is not int or (not online and rows != 0):
@@ -77,13 +90,13 @@ def compare(control, candidate, *, kv_q8=False):
         raise ValueError(f'quality or verification failed for {failed}')
 
 
-def host_supports_pair(cpuinfo, *, online, vnni):
+def host_supports_pair(cpuinfo, *, online, vnni, fused=False, avx2_only=False):
     # Test each CPU separately. Integer K and Q8_0 projections require
     # AVX2, while Q4_0 x Q8 also requires a VNNI product.
     flags = [set(line.split(':', 1)[1].split()) for line in cpuinfo.splitlines()
              if line.partition(':')[0].strip() == 'flags' and ':' in line]
     return bool(flags) and all(
-        'avx2' in f and (not online or 'avx512f' in f or 'fma' in f)
+        'avx2' in f and (not (online or fused) or (not avx2_only and 'avx512f' in f) or 'fma' in f)
         and (not vnni or 'avx_vnni' in f or {'avx512f', 'avx512vl', 'avx512_vnni'} <= f)
         for f in flags)
 
@@ -98,9 +111,11 @@ def main(args):
         print(json.dumps(formats, separators=(',', ':')))
         return
     online = os.environ.get('QUANTINFER_QWEN3_ONLINE_ATTENTION') == 'true'
-    if args in (['--check-host'], ['--check-integer-host']):
-        if not host_supports_pair(Path('/proc/cpuinfo').read_text(), online=online, vnni=args == ['--check-host']):
-            raise SystemExit('::error title=Unsupported CPU::Required activation or attention ISA unavailable. No quality pair was measured.')
+    if args in (['--check-host'], ['--check-integer-host'], ['--check-fused-host']):
+        if not host_supports_pair(Path('/proc/cpuinfo').read_text(), online=online, vnni=args == ['--check-host'],
+                                  fused=args == ['--check-fused-host'],
+                                  avx2_only=os.environ.get('QUANTINFER_QWEN3_AVX2_ONLY') == 'true'):
+            raise SystemExit('::error title=Unsupported CPU::Required projection or attention ISA unavailable. No quality pair was measured.')
         return
     kv_q8 = args[:1] == ['--kv-q8']
     if kv_q8:
@@ -117,6 +132,9 @@ def main(args):
         rows.append(json.loads(Path(name).read_text()))
     if online and rows[1].get('online_attention') is not True:
         raise ValueError('requested online attention was not exercised')
+    if os.environ.get('QUANTINFER_QWEN3_AVX2_ONLY') == 'true' and any(
+            row['effective_isa'] != 'Avx2' or row.get('requested_isa') != 'Avx2' for row in rows):
+        raise ValueError('requested AVX2 quality pair was not exercised')
     compare(*rows, kv_q8=kv_q8)
 
 

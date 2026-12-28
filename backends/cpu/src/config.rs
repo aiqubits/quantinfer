@@ -112,6 +112,8 @@ pub struct CpuScalar {
     #[cfg(feature = "simd")]
     pub(crate) online: bool,
     #[cfg(feature = "simd")]
+    pub(crate) fused_prefill: bool,
+    #[cfg(feature = "simd")]
     pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::VnniDot>,
     #[cfg(feature = "simd")]
     pub(crate) integer_dot: Option<quantinfer_backend_cpu_simd::IntegerDot>,
@@ -145,10 +147,31 @@ impl CpuScalar {
             #[cfg(feature = "simd")]
             online: false,
             #[cfg(feature = "simd")]
+            fused_prefill: false,
+            #[cfg(feature = "simd")]
             q8_dot: None,
             #[cfg(feature = "simd")]
             integer_dot: None,
         }
+    }
+
+    /// Opt into fused multiply-add for tiled multi-row float projections.
+    /// Accumulation remains F32 in K order, with a single rounding per step.
+    pub fn with_fused_prefill(self) -> Result<Self> {
+        #[cfg(feature = "simd")]
+        if self
+            .float_isa()
+            .and_then(quantinfer_backend_cpu_simd::FloatTile::full_fma)
+            .is_some()
+        {
+            return Ok(Self {
+                fused_prefill: true,
+                ..self
+            });
+        }
+        Err(KernelError::Unsupported(
+            "fused prefill requires cpu-simd with AVX-512F or AVX2 and FMA".into(),
+        ))
     }
 
     /// Opt into FMA and blockwise softmax for complete eight-row tiles

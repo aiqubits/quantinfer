@@ -17,6 +17,21 @@ METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
+def verified_fused(directory, revision, model_sha, dtype):
+    if dtype != 'f32' or not revision:
+        raise ValueError('fused prefill requires F32 and the source commit')
+    control, candidate = (json.loads((directory / name).read_text())
+                          for name in ('control.json', 'task-quality.json'))
+    compare(control, candidate)
+    if (candidate['variant'] != 'f32_fma' or candidate['source_commit'] != revision
+            or candidate['artifact_sha256'] != model_sha):
+        raise ValueError('quality evidence does not cover this F32 model and commit')
+    return dict(mode='fused', online_attention=candidate.get('online_attention', False),
+                control_sha256=digest(directory / 'control.json'),
+                candidate_sha256=digest(directory / 'task-quality.json'),
+                reference_sha256=candidate['reference_sha256'])
+
+
 def verified_integer(directory, revision, model_sha, dtype):
     """Require both sides of the public task pair for this exact model."""
     if dtype not in INTEGER_DTYPES or not revision:
@@ -63,7 +78,9 @@ def verified_vnni(directory, revision, model_sha, dtype):
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False, require_amx=False):
     dynamic = mode == 'q8_vnni'
     integer = mode == 'integer'
-    if (mode not in ('strict', 'q8_vnni', 'integer') or (dynamic and dtype != 'q4_0')
+    fused = mode == 'fused'
+    if (mode not in ('strict', 'q8_vnni', 'integer', 'fused') or (dynamic and dtype != 'q4_0')
+            or (fused and dtype != 'f32')
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
@@ -83,7 +100,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         rows = prompt_length // 8 * 8 * 28
         kernels = {'Avx2': 'gqa_online_4x2', 'Avx512': 'gqa_online_8x2'}
         expected = dict(kernel=kernels.get(isa), isa=isa, query_rows=rows)
-        if (not (dynamic or integer) or not rows or isa not in kernels or cpu.get('gqa_online') != expected
+        if (not (dynamic or integer or fused) or not rows or isa not in kernels or cpu.get('gqa_online') != expected
                 or cpu.get('gqa_prefill') or cpu.get('gqa_prefill_wide')):
             raise ValueError('online prefill did not cover the expected Qwen3 query rows')
     elif 'gqa_online' in cpu:
@@ -114,6 +131,9 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     w8_isa = cpu.get('ggml_q8_prefill', {}).get('isa')
     for phase, steps in [('prefill', (prompt_length + 127) // 128), ('decode', output_count)]:
         expected_calls = steps * 28 * 7
+        expected_fused = expected_calls if fused and phase == 'prefill' else 0
+        if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
+            raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':
             # F32 uses cache tiles in prefill and ordered row GEMV for decode.
             tiles = expected_calls if phase == 'prefill' else 0
@@ -173,7 +193,9 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
                        '--max-new-tokens', str(count), '--max-sequence-length', str(len(prompt)+count+8),
                        '--kv-cache-dtype', 'f32', '--temperature', '0', '--ignore-eos',
                        '--prefill-chunk-size', '128', '--profile-report', dest.with_suffix('.json')]
-            if args.vnni_quality:
+            if args.fused_quality:
+                command.append('--fused-prefill')
+            elif args.vnni_quality:
                 command.append('--q4-activation-q8')
             elif args.integer_quality:
                 command.append('--integer-activations')
@@ -278,6 +300,7 @@ def main():
     parser.add_argument('--max-prompt', type=int, choices=(2048, 4096, 8192), default=2048)
     quality = parser.add_mutually_exclusive_group()
     quality.add_argument('--integer-quality', type=Path, help='paired GGML K or Q8_0 quality evidence')
+    quality.add_argument('--fused-quality', type=Path, help='paired strict and fused F32 quality evidence')
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
     parser.add_argument('--require-amx', action='store_true',
                         help='require native AMX for every aligned Q4_0 prefill chunk')
@@ -299,9 +322,9 @@ def main():
                   host=host_report(cpus), gguf_sha256=args.hash, llama_revision=LLAMA,
                   binary_sha256={k: digest(getattr(args, k)) for k in ('cli', 'llama')}, cases=[])
     report['activation'] = dict(mode='strict')
-    if args.vnni_quality or args.integer_quality:
-        verify = verified_vnni if args.vnni_quality else verified_integer
-        report['activation'] = verify(args.vnni_quality or args.integer_quality,
+    if args.vnni_quality or args.integer_quality or args.fused_quality:
+        verify = verified_fused if args.fused_quality else verified_vnni if args.vnni_quality else verified_integer
+        report['activation'] = verify(args.vnni_quality or args.integer_quality or args.fused_quality,
                                       report['source_commit'], args.hash, args.dtype)
         report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
     args.activation_mode = report['activation']['mode']

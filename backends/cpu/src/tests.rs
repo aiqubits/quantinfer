@@ -3167,3 +3167,136 @@ fn grouped_k_probe() {
         }
     }
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn fused_float_prefill_preserves_k_order_with_one_rounding_and_skips_decode() {
+    use half::{bf16, f16};
+    use quantinfer_core::DType;
+    assert!(CpuScalar::new().with_fused_prefill().is_err());
+    let k = 69;
+    let n = 64;
+    let data = |i: usize| ((i * 911 + 137) % 3041) as f32 / 1301. - 1.;
+    let weights: Vec<_> = (0..k * n).map(data).collect();
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let strict = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        });
+        let Ok(fused) = strict.with_fused_prefill() else {
+            continue;
+        };
+        for dtype in [DType::F32, DType::F16, DType::BF16] {
+            let bits = weights
+                .iter()
+                .map(|&x| {
+                    if dtype == DType::F16 {
+                        f16::from_f32(x).to_bits()
+                    } else {
+                        bf16::from_f32(x).to_bits()
+                    }
+                })
+                .collect::<Vec<_>>();
+            let w = match dtype {
+                DType::F16 => bits.iter().map(|&b| f16::from_bits(b).to_f32()).collect(),
+                DType::BF16 => bits.iter().map(|&b| bf16::from_bits(b).to_f32()).collect(),
+                _ => weights.clone(),
+            };
+            let matrix = Tensor::from_f32(vec![k, n], w.clone()).unwrap();
+            if dtype != DType::F32 && !strict.supports_compact_float(dtype, &[k, n]) {
+                continue;
+            }
+            for rows in [1, 7, 8, 13, 26, 32, 65] {
+                let x = (0..rows * k).map(|i| data(i * 3 + 11)).collect::<Vec<_>>();
+                let input = Tensor::from_f32(vec![rows, k], x.clone()).unwrap();
+                let run = |cpu: CpuScalar| {
+                    if dtype == DType::F32 {
+                        cpu.matmul(&input, &matrix).unwrap()
+                    } else {
+                        cpu.matmul_compact_float(&input, dtype, &[k, n], &bits)
+                            .unwrap()
+                    }
+                };
+                let before = CpuScalar::fused_projection_calls();
+                let control = run(strict);
+                assert_eq!(CpuScalar::fused_projection_calls(), before);
+                let got = run(fused);
+                assert_eq!(
+                    CpuScalar::fused_projection_calls().wrapping_sub(before),
+                    u64::from(rows >= 8)
+                );
+                if rows < 8 {
+                    assert_eq!(got, control);
+                    continue;
+                }
+                assert_ne!(got, control);
+                for (index, &value) in got.as_f32().unwrap().iter().enumerate() {
+                    let mut expected = 0f32;
+                    for i in 0..k {
+                        expected = x[(index / n) * k + i].mul_add(w[i * n + index % n], expected);
+                    }
+                    assert_eq!(
+                        value.to_bits(),
+                        expected.to_bits(),
+                        "{isa:?} {dtype:?} {rows} {index}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "manual paired release-mode FMA probe"]
+fn fused_prefill_probe() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let k = 1024;
+    let n = 1024;
+    let data = |i: usize| ((i * 7919 + 17) % 4019) as f32 / 2143. - 1.;
+    let w = Tensor::from_f32(vec![k, n], (0..k * n).map(data).collect()).unwrap();
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        let strict = CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 1,
+            workspace_reuse: true,
+        });
+        let Ok(fused) = strict.with_fused_prefill() else {
+            continue;
+        };
+        for rows in [8, 26, 128] {
+            let x = Tensor::from_f32(
+                vec![rows, k],
+                (0..rows * k).map(|i| data(i * 3 + 11)).collect(),
+            )
+            .unwrap();
+            let mut times = Vec::new();
+            let mut max_error = 0f32;
+            for trial in 0..12 {
+                let mut pair = [0.; 2];
+                let mut results = [None, None];
+                for i in [trial % 2, 1 - trial % 2] {
+                    let start = Instant::now();
+                    let result = black_box([strict, fused][i].matmul(&x, &w).unwrap());
+                    pair[i] = start.elapsed().as_secs_f64();
+                    results[i] = Some(result);
+                }
+                let (a, b) = (results[0].as_ref().unwrap(), results[1].as_ref().unwrap());
+                for (x, y) in a.as_f32().unwrap().iter().zip(b.as_f32().unwrap()) {
+                    assert!(x.is_finite() && y.is_finite());
+                    max_error = max_error.max((x - y).abs());
+                }
+                if trial > 0 {
+                    times.push(pair[1] / pair[0]);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            eprintln!(
+                "FMA {isa:?} rows={rows} ratio={:.4} max_abs={max_error}",
+                times[5]
+            );
+        }
+    }
+}
