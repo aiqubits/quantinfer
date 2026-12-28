@@ -737,7 +737,9 @@ placement. Leave out `--numa-imc-bandwidth` for affinity and page data alone.
 
 This mode needs a distinct socket for each selected node, access to its
 Intel `uncore_imc_<index>` PMU representatives and permission to count
-system-wide events. It uses the kernel's event encodings, verifies the
+system-wide events. Discovery uses the original allowed CPUs on each
+node, so the kernel's representative can be outside the selected service
+workers. It uses the kernel's event encodings, verifies the
 64-byte CAS units and preflights all read/write counters before the soak.
 It does not change host permissions. Missing counters, multiplexing or a
 measurement interval differing from the timed replica by over 1% fail the
@@ -759,7 +761,13 @@ concurrent interval. Efficiency divides that rate by the sum of the
 isolated rates. Check the common overlap divided by the longest interval
 before interpreting efficiency. Per-node ratios compare concurrent with
 isolated throughput and P95/P99 first-token, subsequent-token and total
-latencies. Values above one indicate higher throughput or longer latency.
+latencies. Each node compares the same prefix of completed streams in
+both phases. Each pair records the count per node in `paired_streams`.
+Throughput still covers the entire timed phase. When IMC measurement is
+enabled, per-node ratios also report socket read and write rates after
+checking that both phases used the same PMUs and event configurations.
+Ratios above one indicate higher throughput, longer latency or greater
+socket traffic for the corresponding metric.
 These measurements describe scaling on the selected host. They do not
 establish performance relative to another server. A run without the
 scaling option keeps the existing `numa_diagnostic` report.

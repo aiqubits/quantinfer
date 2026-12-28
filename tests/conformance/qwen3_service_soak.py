@@ -295,6 +295,17 @@ def reload_during_stream(args, thinking, english, expected_english, samples):
                 (samples / "reload-server.log").write_text(log.read_text())
 
 
+def replica_plan(nodes, threads, imc):
+    allowed = numa_service.placements(nodes)
+    # The socket PMU representative may be a sibling or a client CPU.
+    # Resolve it against the original allowed node, before isolating workers.
+    events = numa_imc.discover(allowed) if imc else {}
+    if threads is None:
+        return allowed, {}, events
+    services, clients = numa_service.isolate_cores(allowed, threads)
+    return services, clients, events
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True)
@@ -327,12 +338,9 @@ def main():
         if platform.system() != "Linux":
             parser.error("NUMA service probes require Linux")
         try:
-            numa_plan = numa_service.placements(args.numa_nodes)
-            clients = {}
-            if args.numa_threads is not None:
-                numa_plan, clients = numa_service.isolate_cores(numa_plan, args.numa_threads)
+            numa_plan, clients, events = replica_plan(
+                args.numa_nodes, args.numa_threads, args.numa_imc_bandwidth)
             if args.numa_imc_bandwidth:
-                events = numa_imc.discover(numa_plan)
                 # Probe permissions and all PMUs before starting the long soak.
                 with ExitStack() as stack:
                     for group in events.values():

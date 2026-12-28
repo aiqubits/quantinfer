@@ -1,7 +1,7 @@
 """Offline checks for paired dense and paged service acceptance."""
 import unittest
 
-from qwen3_service_soak import compare_paged, page_options
+from qwen3_service_soak import compare_paged, page_options, replica_plan
 
 
 def sample(page, rounds=10, seconds=1., latency=100.):
@@ -187,8 +187,53 @@ class NumaScalingTests(unittest.TestCase):
         return dict(numa=dict(node=node, allowed_cpus=[node], client_cpu=2 + node,
                               service_threads=1, start_monotonic=0, end_monotonic=10 * scale),
                     kv_page_tokens=32, concurrency=4, seconds=10 * scale, rounds=10,
-                    client_latency={metric: {"p95": scale * 5, "p99": scale * 7}
-                                    for metric in ("ttft_ms", "tpot_ms", "duration_ms")})
+                    complete_streams=[dict(case=str(i % 3), ttft_ms=scale * 5,
+                                           tpot_ms=scale * 6, duration_ms=scale * 7)
+                                      for i in range(20)])
+
+    def test_tail_latency_uses_matching_streams_and_checks_complete_inputs(self):
+        from numa_service import paired_latency
+        first, second = self.sample(0), self.sample(0, 2)
+        second["rounds"] += 1
+        extra = dict(case="2", ttft_ms=1000, tpot_ms=2000, duration_ms=3000)
+        second["complete_streams"].extend([extra, extra])
+        self.assertEqual(set(paired_latency(first, second).values()), {2})
+        self.assertEqual(set(paired_latency(second, first).values()), {.5})
+        extra["ttft_ms"] = float("nan")
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            paired_latency(first, second)
+        extra["ttft_ms"] = 1000
+        second["complete_streams"][3]["case"] = "different"
+        with self.assertRaisesRegex(ValueError, "cases"):
+            paired_latency(first, second)
+        second["complete_streams"].pop()
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            paired_latency(first, second)
+
+    def test_compare_only_matching_socket_bandwidth_counters(self):
+        from numa_service import scaling_ratios
+        solo = {node: self.sample(node) for node in (0, 1)}
+        replicas = {node: self.sample(node) for node in (0, 1)}
+        concurrent = dict(replicas=replicas, overlap_seconds=10,
+                          aggregate_delivered_tokens_per_second=50)
+        for run, scale in [(solo, 1), (replicas, 2)]:
+            for node, row in run.items():
+                row["numa"]["imc"] = dict(
+                    bytes_per_cas=64, gb_per_second=dict(read=scale, write=3 / scale),
+                    events=[dict(socket=node, cpu=node, pmu="imc", type=4, config=i,
+                                 direction=direction, cas=scale * 123)
+                            for i, direction in enumerate(("read", "write"))])
+        record = replicas[1]["numa"]["imc"]
+        record["events"].reverse()
+        rates = scaling_ratios(solo, concurrent)["per_node"][1]
+        self.assertEqual(rates["imc_read_gb_per_second"], 2)
+        self.assertEqual(rates["imc_write_gb_per_second"], .5)
+        record["events"][0]["config"] += 1
+        with self.assertRaisesRegex(ValueError, "IMC events"):
+            scaling_ratios(solo, concurrent)
+        del replicas[1]["numa"]["imc"]
+        with self.assertRaisesRegex(ValueError, "IMC events"):
+            scaling_ratios(solo, concurrent)
 
     def test_same_node_pairing_alternates_phases_and_keeps_raw_samples(self):
         import tempfile
@@ -209,6 +254,7 @@ class NumaScalingTests(unittest.TestCase):
         self.assertEqual(first["order"], ["isolated", "concurrent"])
         self.assertEqual(second["order"], ["concurrent", "isolated"])
         self.assertEqual(len(first["isolated"]), 2)
+        self.assertEqual(first["paired_streams"], {0: 20, 1: 20})
         self.assertEqual(second["concurrent"]["overlap_seconds"], 20)
         summary = result["median_ratios"]
         self.assertAlmostEqual(summary["aggregate_efficiency"], 1 / 3)
@@ -276,6 +322,28 @@ class ImcTests(unittest.TestCase):
                         [(last[0][0], (88, 2000008000, 1000006000)), *last[1:]]):
             with self.assertRaises(ValueError):
                 bandwidth(first, invalid, 2)
+
+    def test_imc_representative_can_be_outside_the_worker_subset(self):
+        from unittest.mock import patch
+        from numa_imc import discover
+        from numa_service import isolate_cores
+        # CPU 1 represents the socket, while CPU 0 runs its service.
+        plan = {7: {0, 1, 2}, 3: {4, 5}}
+        root = self.sys / "devices/system/cpu"
+        for node, cpus in plan.items():
+            for cpu in cpus:
+                topo = root / f"cpu{cpu}/topology"
+                topo.mkdir(parents=True, exist_ok=True)
+                (topo / "physical_package_id").write_text("12" if node == 7 else "0")
+                (topo / "thread_siblings_list").write_text(str(cpu))
+        with (patch("numa_service.placements", return_value=plan),
+              patch("numa_service.isolate_cores", side_effect=lambda p, t: isolate_cores(p, t, root)),
+              patch("numa_imc.discover", side_effect=lambda p: discover(p, self.sys))):
+            services, clients, events = replica_plan([7, 3], 1, True)
+            self.assertEqual(services, {7: {0}, 3: {4}})
+            self.assertEqual(clients, {7: 1, 3: 5})
+            self.assertEqual({event["cpu"] for event in events[7]}, {1})
+            self.assertEqual(replica_plan([7, 3], None, False), (plan, {}, {}))
 
     def test_refuse_shared_socket_unavailable_cpu_and_ambiguous_units(self):
         from numa_imc import discover

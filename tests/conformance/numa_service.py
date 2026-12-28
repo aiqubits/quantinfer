@@ -148,6 +148,41 @@ def run_replicas(plan, sample_dir, run):
             "aggregate_delivered_tokens_per_second": tokens / (max(ends) - min(starts))}
 
 
+def paired_latency(solo, both):
+    """Match the same two completed streams per deterministic round."""
+    count = 2 * min(solo["rounds"], both["rounds"])
+    streams = [row["complete_streams"] for row in (solo, both)]
+    if count <= 0 or any(len(values) != 2 * row["rounds"]
+                         for values, row in zip(streams, (solo, both))):
+        raise ValueError("incomplete NUMA stream measurements")
+    if any(a["case"] != b["case"] for a, b in zip(streams[0][:count], streams[1][:count])):
+        raise ValueError("NUMA stream cases changed between phases")
+    ratios = {}
+    for metric in ("ttft_ms", "tpot_ms", "duration_ms"):
+        times = []
+        for values in streams:
+            if any(not math.isfinite(v[metric]) or v[metric] <= 0 for v in values):
+                raise ValueError("invalid NUMA client latency")
+            times.append(sorted(v[metric] for v in values[:count]))
+        for p in (95, 99):
+            index = math.ceil(count * p / 100) - 1
+            ratios[f"{metric}_p{p}"] = times[1][index] / times[0][index]
+    return ratios
+
+
+def imc_rates(numa):
+    measurement = numa.get("imc")
+    if measurement is None:
+        return None, {}
+    # Include the actual socket, representative and event encoding. Counts
+    # and elapsed times are deliberately excluded from the identity.
+    keys = ("socket", "cpu", "pmu", "type", "direction", "config")
+    events = sorted(tuple(event[k] for k in keys) for event in measurement["events"])
+    if not events or measurement["bytes_per_cas"] != 64:
+        raise ValueError("missing or invalid NUMA bandwidth events")
+    return events, measurement["gb_per_second"]
+
+
 def scaling_ratios(isolated, concurrent):
     """Compare each concurrent process to a run with its peer processes absent."""
     replicas = concurrent["replicas"]
@@ -170,11 +205,17 @@ def scaling_ratios(isolated, concurrent):
                 raise ValueError(f"replica placement changed on node {node}")
         if (solo["kv_page_tokens"], solo["concurrency"]) != (both["kv_page_tokens"], both["concurrency"]):
             raise ValueError(f"service settings changed on node {node}")
-        per_node[node] = {"delivered_tokens_per_second": ratio(rate(both), rate(solo))}
-        for metric in ("ttft_ms", "tpot_ms", "duration_ms"):
-            for p in ("p95", "p99"):
-                per_node[node][f"{metric}_{p}"] = ratio(
-                    both["client_latency"][metric][p], solo["client_latency"][metric][p])
+        metrics = {"delivered_tokens_per_second": ratio(rate(both), rate(solo))}
+        metrics.update(paired_latency(solo, both))
+        first, baseline = imc_rates(solo["numa"])
+        second, measured = imc_rates(both["numa"])
+        if first != second:
+            raise ValueError(f"IMC events changed on node {node}")
+        if first:
+            for direction in ("read", "write"):
+                metrics[f"imc_{direction}_gb_per_second"] = ratio(
+                    measured[direction], baseline[direction])
+        per_node[node] = metrics
     return {
         "aggregate_efficiency": ratio(concurrent["aggregate_delivered_tokens_per_second"],
                                       sum(rate(row) for row in isolated.values())),
@@ -204,7 +245,10 @@ def run_scaling(plan, sample_dir, run, pairs):
                     isolated[node] = single["replicas"][node]
             else:
                 concurrent = run_replicas(plan, folder, run)
+        paired_streams = {node: 2 * min(solo["rounds"], concurrent["replicas"][node]["rounds"])
+                          for node, solo in isolated.items()}
         samples.append({"order": order, "isolated": isolated, "concurrent": concurrent,
+                        "paired_streams": paired_streams,
                         "ratios": scaling_ratios(isolated, concurrent)})
 
     ratios = [sample["ratios"] for sample in samples]
