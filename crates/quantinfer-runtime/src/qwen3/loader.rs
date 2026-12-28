@@ -51,7 +51,17 @@ impl<B: quantinfer_kernel::KernelBackend> Qwen3Model<B> {
             &Self::spec_from_gguf(reader)?,
             |layer, config, hidden, trace, attention, batch| {
                 layer.validate(config)?;
-                layer.forward(backend, config, hidden, trace, attention, batch)
+                layer.forward(
+                    backend,
+                    config,
+                    super::LayerInput {
+                        hidden,
+                        select_last: false,
+                    },
+                    trace,
+                    attention,
+                    batch,
+                )
             },
         )
     }

@@ -3,15 +3,15 @@ use std::sync::{Arc, Mutex};
 
 use quantinfer_backend_cpu::CpuScalar;
 use quantinfer_core::{
-    QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K,
-    Tensor,
+    PackedQ4_0Block, PackedQuantizedTensor4, Q4OutputPanels, QuantizedTensor, QuantizedTensor4,
+    QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
 };
 use quantinfer_kernel::{KernelBackend, Result as KernelResult};
 use quantinfer_model::{LlamaConfig, Qwen3Config};
 use quantinfer_runtime::{
-    generate_stream, generate_stream_with_prefill, DecodeEvent, DecodeScheduler, DecodeSession,
-    DecoderModel, GenerationConfig, KvCache, LinearWeight, LlamaLayerWeights, LlamaModel,
-    Qwen3LayerWeights, Qwen3Model, StreamControl,
+    generate_stream, generate_stream_with_prefill, DecodeBatchItem, DecodeEvent, DecodeScheduler,
+    DecodeSession, DecoderModel, GenerationConfig, KvCache, LinearWeight, LlamaLayerWeights,
+    LlamaModel, Qwen3LayerWeights, Qwen3Model, StreamControl,
 };
 
 const VOCAB: usize = 19;
@@ -34,6 +34,15 @@ impl KernelBackend for RecordingCpu {
         }
         CpuScalar::new().matmul(lhs, rhs)
     }
+    fn supports_q4_panel_row_selection(&self) -> bool {
+        true
+    }
+
+    fn matmul_q4_panels(&self, lhs: &Tensor, rhs: &Q4OutputPanels) -> KernelResult<Tensor> {
+        self.0.lock().unwrap().push(lhs.shape().dims()[0]);
+        CpuScalar::new().matmul_q4_0_packed_output_rows(lhs, &rhs.output_rows()?)
+    }
+
     delegate!(matmul_q8_0, lhs: &Tensor, rhs: &QuantizedTensor);
     delegate!(matmul_q4_0, lhs: &Tensor, rhs: &QuantizedTensor4);
     delegate!(matmul_q4_k, lhs: &Tensor, rhs: &QuantizedTensorQ4K);
@@ -342,4 +351,122 @@ fn scheduled_prompt_chunks_skip_the_head_until_the_first_sample() {
         }
         assert_eq!(scheduler.reserved_kv_bytes(), 0);
     }
+}
+
+fn panel_model() -> (Qwen3Model<RecordingCpu>, ProjectionRows) {
+    let mut config = Qwen3Config::from_json(MODEL_CONFIG).unwrap();
+    config.hidden_size = 32;
+    config.intermediate_size = 64;
+    config.head_dim = Some(16);
+    let panel = |input: usize, output: usize, seed: usize| {
+        let weights = PackedQuantizedTensor4::from_blocks(
+            vec![input, output],
+            (0..input * output / 32)
+                .map(|i| PackedQ4_0Block {
+                    values: std::array::from_fn(|j| (i * 17 + j * 39 + seed) as u8),
+                    scale: ((i % 13) as f32 - 6.) / 317.,
+                })
+                .collect(),
+        )
+        .unwrap();
+        LinearWeight::PanelsQ4_0(Q4OutputPanels::pack(&weights).unwrap())
+    };
+    let norm = |width| Tensor::from_f32(vec![width], vec![1.0; width]).unwrap();
+    let layers = (0..2)
+        .map(|i| Qwen3LayerWeights {
+            input_layernorm: norm(32),
+            q_proj: panel(32, 32, i + 1),
+            q_norm: norm(16),
+            k_proj: panel(32, 16, i + 2),
+            k_norm: norm(16),
+            v_proj: panel(32, 16, i + 3),
+            o_proj: panel(32, 32, i + 4),
+            post_attention_layernorm: norm(32),
+            gate_proj: panel(32, 64, i + 5),
+            up_proj: panel(32, 64, i + 6),
+            down_proj: panel(64, 32, i + 7),
+        })
+        .collect();
+    let rows = ProjectionRows::default();
+    let model = Qwen3Model::new(
+        config,
+        RecordingCpu(rows.clone()),
+        tensor(vec![VOCAB, 32], 11),
+        layers,
+        norm(32),
+        tensor(vec![32, VOCAB], 12),
+    )
+    .unwrap();
+    (model, rows)
+}
+
+#[test]
+fn q4_last_layer_gathers_after_kv_for_chunks_and_ragged_batches() {
+    let (model, rows) = panel_model();
+    let empty = || KvCache::new(2, 32, 1, 16).unwrap();
+    let (mut full, mut chunked) = (empty(), empty());
+    let prompt = [1, 4, 8, 2, 3, 7, 5];
+    let reference = model.forward(&prompt, &mut full).unwrap();
+    assert_eq!(std::mem::take(&mut *rows.lock().unwrap()), [7; 15]);
+    let logits = model.prefill_last(&prompt, &mut chunked, 4).unwrap();
+    // Layer zero and final QKV use every row. Final O, gate, up and down
+    // use one row per request. Only the second chunk needs a vocabulary.
+    assert_eq!(
+        std::mem::take(&mut *rows.lock().unwrap()),
+        [&[4; 10][..], &[1; 4], &[3; 10], &[1; 5]].concat()
+    );
+    assert_eq!(
+        logits.as_f32().unwrap(),
+        &reference.as_f32().unwrap()[6 * VOCAB..]
+    );
+    same_cache(&full, &chunked);
+
+    let (mut other, mut other_full) = (empty(), empty());
+    let next = model.forward(&[6], &mut full).unwrap();
+    let prompt_logits = model.forward(&prompt[..3], &mut other_full).unwrap();
+    rows.lock().unwrap().clear();
+    let outputs = model.forward_batch(&mut [
+        DecodeBatchItem {
+            tokens: &[6],
+            cache: &mut chunked,
+        },
+        DecodeBatchItem {
+            tokens: &prompt[..3],
+            cache: &mut other,
+        },
+    ]);
+    assert_eq!(*rows.lock().unwrap(), [&[4; 10][..], &[2; 5]].concat());
+    assert_eq!(
+        outputs[0].as_ref().unwrap().as_f32().unwrap(),
+        next.as_f32().unwrap()
+    );
+    assert_eq!(
+        outputs[1].as_ref().unwrap().as_f32().unwrap(),
+        &prompt_logits.as_f32().unwrap()[2 * VOCAB..]
+    );
+    same_cache(&full, &chunked);
+    same_cache(&other_full, &other);
+}
+
+#[test]
+fn q4_selection_preserves_calibration_and_mixed_projections() {
+    let (mut model, rows) = panel_model();
+    let empty = || KvCache::new(2, 32, 1, 16).unwrap();
+    let mut observed = 0;
+    model
+        .observe_projections(
+            &[1, 3, 5],
+            &mut empty(),
+            &mut |_, roles: &[quantinfer_model::TensorRole], input: &Tensor| {
+                assert_eq!(input.shape().dims()[0], 3);
+                observed += roles.len();
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(observed, 14);
+    assert_eq!(std::mem::take(&mut *rows.lock().unwrap()), [3; 14]);
+    model.layers[1].down_proj = LinearWeight::F32(tensor(vec![64, 32], 67));
+    model.forward_last(&[1, 3, 5], &mut empty()).unwrap();
+    assert_eq!(*rows.lock().unwrap(), [&[3; 13][..], &[1]].concat());
 }

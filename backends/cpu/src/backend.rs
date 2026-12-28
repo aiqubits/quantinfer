@@ -332,6 +332,13 @@ impl KernelBackend for CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn supports_q4_panel_row_selection(&self) -> bool {
+        // Keep the activation quantization, validation and AMX tiling of
+        // dynamic Q8 prefill independent of the requested output rows.
+        self.q8_dot.is_none() && self.supports_q4_panels()
+    }
+
+    #[cfg(feature = "simd")]
     fn matmul_q4_panels(
         &self,
         lhs: &Tensor,

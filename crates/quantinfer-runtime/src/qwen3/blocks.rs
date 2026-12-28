@@ -43,20 +43,22 @@ impl<B: KernelBackend> Qwen3Model<B> {
             RuntimeError::InvalidInput("cannot allocate calibration row labels".into())
         })?;
         tokens.resize(rows, 0);
-        weights.attention_block(
+        let mut trace = ProjectionTrace {
+            layer,
+            observer: &mut observer,
+        };
+        let attended = weights.attend(
             &self.backend,
             &self.config,
             input,
-            &mut ProjectionTrace {
-                layer,
-                observer: &mut observer,
-            },
+            &mut trace,
             &attention,
             &mut [DecodeBatchItem {
                 tokens: &tokens,
                 cache,
             }],
-        )
+        )?;
+        weights.project_attention(&self.backend, &attended, &mut trace)
     }
 
     /// Evaluate the complete SwiGLU feed-forward block from already normalized

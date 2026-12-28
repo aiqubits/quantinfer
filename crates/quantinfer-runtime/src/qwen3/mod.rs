@@ -8,6 +8,18 @@ use crate::linear::{add, LinearWeight};
 use crate::operators::timed;
 use crate::{DecodeBatchItem, KvCache, LoraAdapter, LoraProjection, Result, RuntimeError};
 
+enum HiddenOutput<'a> {
+    All,
+    Last,
+    Cache,
+    Observe(&'a mut dyn ProjectionObserver),
+}
+
+struct LayerInput<'a> {
+    hidden: &'a Tensor,
+    select_last: bool,
+}
+
 pub struct Qwen3LayerWeights {
     pub input_layernorm: Tensor,
     pub q_proj: LinearWeight,
@@ -115,20 +127,43 @@ impl Qwen3LayerWeights {
         }
     }
 
+    fn can_select_rows<B: KernelBackend>(&self, backend: &B) -> bool {
+        [
+            &self.o_proj,
+            &self.gate_proj,
+            &self.up_proj,
+            &self.down_proj,
+        ]
+        .iter()
+        .all(|weight| matches!(weight, LinearWeight::PanelsQ4_0(_)))
+            && backend.supports_q4_panel_row_selection()
+    }
+
     fn forward<B: KernelBackend>(
         &self,
         backend: &B,
         config: &Qwen3Config,
-        hidden: &Tensor,
+        input: LayerInput<'_>,
         mut trace: ProjectionTrace<'_, '_>,
         attention: &DenseAttention,
         batch: &mut [DecodeBatchItem<'_>],
     ) -> Result<Tensor> {
-        let normalized = timed("input_rms", || {
-            backend.rms_norm(hidden, &self.input_layernorm, config.rms_norm_eps)
-        })?;
-        let projected =
-            self.attention_block(backend, config, &normalized, &mut trace, attention, batch)?;
+        let attended = {
+            let normalized = timed("input_rms", || {
+                backend.rms_norm(input.hidden, &self.input_layernorm, config.rms_norm_eps)
+            })?;
+            self.attend(backend, config, &normalized, &mut trace, attention, batch)?
+        };
+        // All KV rows have been appended. Gather matching attention and
+        // residual rows only when no later layer will need the full sequence.
+        let residual_rows;
+        let (hidden, attended) = if input.select_last {
+            residual_rows = last_hidden_rows(input.hidden, batch)?;
+            (&residual_rows, last_hidden_rows(&attended, batch)?)
+        } else {
+            (input.hidden, attended)
+        };
+        let projected = self.project_attention(backend, &attended, &mut trace)?;
         let (residual, normalized) = timed("residual_rms", || {
             backend.add_rms_norm(
                 hidden,
@@ -141,7 +176,7 @@ impl Qwen3LayerWeights {
         timed("residual", || add(residual, &feed_forward))
     }
 
-    fn attention_block<B: KernelBackend>(
+    fn attend<B: KernelBackend>(
         &self,
         backend: &B,
         config: &Qwen3Config,
@@ -181,7 +216,7 @@ impl Qwen3LayerWeights {
             config.num_key_value_heads,
             config.effective_head_dim(),
         ]))?;
-        let attended = attention
+        Ok(attention
             .apply(
                 backend,
                 (query, key),
@@ -193,9 +228,17 @@ impl Qwen3LayerWeights {
             .into_shape(Shape::from(vec![
                 sequence_length,
                 config.query_projection_size(),
-            ]))?;
-        trace.record(&[TensorRole::OutputProjection], &attended)?;
-        timed("o_proj", || self.o_proj.matmul(backend, &attended))
+            ]))?)
+    }
+
+    fn project_attention<B: KernelBackend>(
+        &self,
+        backend: &B,
+        attended: &Tensor,
+        trace: &mut ProjectionTrace<'_, '_>,
+    ) -> Result<Tensor> {
+        trace.record(&[TensorRole::OutputProjection], attended)?;
+        timed("o_proj", || self.o_proj.matmul(backend, attended))
     }
 
     fn feed_forward_block<B: KernelBackend>(
@@ -296,14 +339,19 @@ impl<B: KernelBackend> Qwen3Model<B> {
     }
 
     pub fn forward(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
-        let hidden = self.forward_sequence(token_ids, cache, None)?;
+        let hidden = self.forward_sequence(token_ids, cache, HiddenOutput::All)?;
         self.project_logits(&hidden)
     }
 
     /// Advance the full sequence while projecting only its last hidden row.
     pub fn forward_last(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<Tensor> {
-        let hidden = self.forward_sequence(token_ids, cache, None)?;
-        self.project_logits(&crate::model::last_row(&hidden)?)
+        let hidden = self.forward_sequence(token_ids, cache, HiddenOutput::Last)?;
+        self.project_logits(&hidden)
+    }
+
+    pub(super) fn prefill_cache(&self, tokens: &[usize], cache: &mut KvCache) -> Result<()> {
+        self.forward_sequence(tokens, cache, HiddenOutput::Cache)
+            .map(drop)
     }
 
     /// Advance causal chunks, projecting vocabulary logits only for the final chunk.
@@ -326,10 +374,10 @@ impl<B: KernelBackend> Qwen3Model<B> {
         }
         let mut chunks = token_ids.chunks(chunk_size).peekable();
         while let Some(tokens) = chunks.next() {
-            let hidden = self.forward_sequence(tokens, cache, None)?;
             if chunks.peek().is_none() {
-                return self.project_logits(&crate::model::last_row(&hidden)?);
+                return self.forward_last(tokens, cache);
             }
+            self.prefill_cache(tokens, cache)?;
         }
         unreachable!("validated nonempty prefill")
     }
@@ -341,15 +389,15 @@ impl<B: KernelBackend> Qwen3Model<B> {
         cache: &mut KvCache,
         observer: &mut dyn ProjectionObserver,
     ) -> Result<()> {
-        self.forward_sequence(token_ids, cache, Some(observer))
+        self.forward_sequence(token_ids, cache, HiddenOutput::Observe(observer))
             .map(drop)
     }
 
-    pub(super) fn forward_sequence(
+    fn forward_sequence(
         &self,
         token_ids: &[usize],
         cache: &mut KvCache,
-        observer: Option<&mut dyn ProjectionObserver>,
+        output: HiddenOutput<'_>,
     ) -> Result<Tensor> {
         if token_ids.is_empty() {
             return Err(RuntimeError::InvalidInput(
@@ -373,7 +421,7 @@ impl<B: KernelBackend> Qwen3Model<B> {
             tokens: token_ids,
             cache,
         }];
-        self.forward_hidden(token_ids, &mut request, observer)
+        self.forward_hidden(token_ids, &mut request, output)
     }
 
     pub fn forward_batch(&self, batch: &mut [DecodeBatchItem<'_>]) -> Vec<Result<Tensor>> {
@@ -385,8 +433,8 @@ impl<B: KernelBackend> Qwen3Model<B> {
             head_dim: self.config.effective_head_dim(),
         };
         limits.run(batch, |tokens, requests| {
-            let hidden = self.forward_hidden(tokens, requests, None)?;
-            self.project_logits(&last_hidden_rows(&hidden, requests)?)
+            let hidden = self.forward_hidden(tokens, requests, HiddenOutput::Last)?;
+            self.project_logits(&hidden)
         })
     }
 
@@ -394,16 +442,30 @@ impl<B: KernelBackend> Qwen3Model<B> {
         &self,
         token_ids: &[usize],
         batch: &mut [DecodeBatchItem<'_>],
-        mut observer: Option<&mut dyn ProjectionObserver>,
+        output: HiddenOutput<'_>,
     ) -> Result<Tensor> {
         let attention = self.block_attention().prepare(batch, token_ids.len())?;
+        let last = matches!(output, HiddenOutput::Last);
+        let select = (last || matches!(output, HiddenOutput::Cache))
+            && token_ids.len() > batch.len()
+            && self
+                .layers
+                .last()
+                .is_some_and(|layer| layer.can_select_rows(&self.backend));
+        let mut observer = match output {
+            HiddenOutput::Observe(observer) => Some(observer),
+            _ => None,
+        };
         self.backend.with_forward_backend(|backend| {
             let mut hidden = backend.embedding(&self.embedding, token_ids)?;
             for (index, layer) in self.layers.iter().enumerate() {
                 hidden = layer.forward(
                     backend,
                     &self.config,
-                    &hidden,
+                    LayerInput {
+                        hidden: &hidden,
+                        select_last: select && index + 1 == self.layers.len(),
+                    },
                     ProjectionTrace {
                         layer: index,
                         observer: &mut observer,
@@ -412,7 +474,11 @@ impl<B: KernelBackend> Qwen3Model<B> {
                     batch,
                 )?;
             }
-            Ok(hidden)
+            if last && !select {
+                last_hidden_rows(&hidden, batch)
+            } else {
+                Ok(hidden)
+            }
         })
     }
 

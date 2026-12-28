@@ -2163,6 +2163,27 @@ mod output_panels {
         }
     }
     #[test]
+    fn q4_row_selection_is_limited_to_strict_simd_panels() {
+        assert!(!CpuScalar::new().supports_q4_panel_row_selection());
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                ..CpuRuntimeConfig::default()
+            });
+            assert_eq!(
+                cpu.supports_q4_panel_row_selection(),
+                cpu.supports_q4_panels()
+            );
+            for dynamic in [cpu.with_q8_activations(), cpu.with_avx2_q8_activations()]
+                .into_iter()
+                .flatten()
+            {
+                assert!(!dynamic.supports_q4_panel_row_selection());
+            }
+        }
+    }
+
+    #[test]
     fn grouped_projections_preserve_width_order_and_validate_before_dispatch() {
         for m in [1, 3, 9] {
             let (x, _, q) = fixture(m, 256, 128);

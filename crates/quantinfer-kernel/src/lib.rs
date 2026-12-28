@@ -337,6 +337,14 @@ pub trait KernelBackend {
     fn supports_q4_panels(&self) -> bool {
         false
     }
+
+    /// Opt into gathering just the requested rows before the last layer's
+    /// Q4_0 output projection and MLP. Every retained row must produce the
+    /// same bits, including normalization and activation, at either batch size.
+    fn supports_q4_panel_row_selection(&self) -> bool {
+        false
+    }
+
     fn matmul_q4_panels(
         &self,
         lhs: &Tensor,

@@ -61,7 +61,7 @@ impl<B: quantinfer_kernel::KernelBackend> DecoderModel for Qwen3Model<B> {
     }
 
     fn prefill_cache(&self, token_ids: &[usize], cache: &mut KvCache) -> Result<()> {
-        self.forward_sequence(token_ids, cache, None).map(drop)
+        Qwen3Model::prefill_cache(self, token_ids, cache)
     }
 
     fn prefill_last(
