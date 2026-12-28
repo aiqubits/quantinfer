@@ -166,6 +166,58 @@ fn native_bf16_cli_checks_hardware_and_counts_only_full_prefill() {
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
+fn compact_online_profile_requires_both_projection_and_attention_hits() {
+    if !std::arch::is_x86_feature_detected!("avx2")
+        || !(std::arch::is_x86_feature_detected!("avx512f")
+            || std::arch::is_x86_feature_detected!("fma"))
+    {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("compact.gguf");
+    fixture_with_attention(&model, false, 64, 16, 128, true);
+    for (option, counter) in [
+        ("--fused-prefill", "prefill_fused_float_calls"),
+        ("--bf16-prefill", "prefill_bf16_dot_calls"),
+    ] {
+        let report = root.path().join(format!("{counter}.json"));
+        let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+            .args(["generate", "--input"])
+            .arg(&model)
+            .args(["--backend", "cpu", option, "--online-attention", "--tokens"])
+            .arg(["1"; 26].join(","))
+            .args([
+                "--max-new-tokens",
+                "1",
+                "--prefill-chunk-size",
+                "12",
+                "--profile-report",
+            ])
+            .arg(&report)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        if option == "--bf16-prefill"
+            && !(std::arch::is_x86_feature_detected!("avx512f")
+                && std::arch::is_x86_feature_detected!("avx512bw")
+                && std::arch::is_x86_feature_detected!("avx512bf16"))
+        {
+            assert!(!output.status.success() && !report.exists());
+            assert!(err.contains("BF16 prefill requires cpu-simd"), "{err}");
+            continue;
+        }
+        assert!(output.status.success(), "{err}");
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        let cpu = &profile["metrics"]["cpu_execution"];
+        assert_eq!(cpu[counter], 14);
+        assert_eq!(cpu["gqa_online"]["query_rows"], 16);
+        assert_eq!(cpu["gqa_decode"]["calls"], 1);
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
 fn gqa_profile_counts_actual_tiles_and_separates_decode() {
     if !std::arch::is_x86_feature_detected!("avx2") {
         return;

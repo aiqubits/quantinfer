@@ -399,7 +399,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         backend
     };
-    let online = (fused || variant == "q4_vnni" || variant.ends_with("_integer"))
+    let online = (fused || native || variant == "q4_vnni" || variant.ends_with("_integer"))
         && env::var("QUANTINFER_QWEN3_ONLINE_ATTENTION").as_deref() == Ok("true");
     let backend = if online {
         backend

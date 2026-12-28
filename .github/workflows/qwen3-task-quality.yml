@@ -36,7 +36,7 @@ on:
         options: ['2048', '4096', '8192']
         default: '2048'
       online_attention:
-        description: Online prefill on main with fused F32, calibrated Q4_0 VNNI or integer projections (HTTP requires Q4_0)
+        description: Online prefill on main with floating, calibrated Q4_0 VNNI or integer projections (HTTP requires Q4_0)
         type: boolean
         default: false
       compare_service:
@@ -117,7 +117,7 @@ jobs:
         if: >-
           inputs.compact_prefill && inputs.compact_prefill != 'none' &&
           (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' || inputs.fused_prefill ||
-          inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8 || inputs.online_attention ||
+          inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8 ||
           inputs.compare_service || (inputs.compact_prefill == 'bf16_dot' && inputs.avx2_only)) ||
           inputs.require_amx && (!inputs.compare_cpu || !inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.avx2_only && (inputs.compare_cpu || inputs.compare_service ||
@@ -128,7 +128,8 @@ jobs:
           inputs.k_imatrix && inputs.integer_only != 'q4_k' && inputs.integer_only != 'q5_k' ||
           (inputs.max_prompt == '4096' || inputs.max_prompt == '8192') && !inputs.compare_cpu ||
           (inputs.online_attention || inputs.compare_service) && (github.ref != 'refs/heads/main' ||
-          inputs.kv_q8 || inputs.vnni_only || (!inputs.fused_prefill && ((inputs.integer_only == 'none') != inputs.vnni_imatrix))) ||
+          inputs.kv_q8 || inputs.vnni_only || (!inputs.fused_prefill && inputs.compact_prefill == 'none' &&
+          ((inputs.integer_only == 'none') != inputs.vnni_imatrix))) ||
           inputs.compare_service && !inputs.vnni_imatrix && inputs.integer_only != 'q4_0' ||
           inputs.compare_cpu && (github.ref != 'refs/heads/main' || inputs.kv_q8 || inputs.vnni_only ||
           (!inputs.fused_prefill && inputs.compact_prefill == 'none' && ((inputs.integer_only == 'none') != inputs.vnni_imatrix)))

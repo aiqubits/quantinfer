@@ -77,6 +77,13 @@ class QualityPair(unittest.TestCase):
                 (root / 'control.json').write_text(json.dumps(control))
                 (root / 'task-quality.json').write_text(json.dumps(test))
                 self.assertEqual(verified_fused(root, 'ref', 'a', dtype, candidate)['mode'], candidate)
+                online = dict(test, online_attention=True, online_query_rows=1024 * 28)
+                (root / 'task-quality.json').write_text(json.dumps(online))
+                self.assertTrue(verified_fused(root, 'ref', 'a', dtype, candidate)['online_attention'])
+                with self.assertRaises(ValueError):
+                    compare(dict(control, online_attention=True, online_query_rows=1024 * 28), online)
+                with self.assertRaises(ValueError):
+                    compare(control, dict(online, online_query_rows=1023 * 28))
                 for args in [('stale', 'a', dtype, candidate), ('ref', 'wrong', dtype, candidate),
                              ('ref', 'a', 'f32', candidate), ('ref', 'a', dtype, None)]:
                     with self.assertRaises(ValueError):

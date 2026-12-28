@@ -47,6 +47,14 @@ class ComparisonTests(unittest.TestCase):
                         verify_dispatch({**cpu, **change}, dtype, mode, 132, 8)
                 with self.assertRaises(ValueError):
                     verify_dispatch(cpu, dtype, mode, 132, 8, online=True)
+                hit = dict(kernel='gqa_online_8x2' if isa == 'Avx512' else 'gqa_online_4x2',
+                           isa=isa, query_rows=128 * 28)
+                verify_dispatch(dict(cpu, gqa_online=hit), dtype, mode, 132, 8, online=True)
+                for wrong in [dict(hit, query_rows=132 * 28), dict(hit, isa='Scalar')]:
+                    with self.assertRaises(ValueError):
+                        verify_dispatch(dict(cpu, gqa_online=wrong), dtype, mode, 132, 8, online=True)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(cpu, gqa_online=hit), dtype, mode, 132, 8)
 
     def test_pinned_revision(self):
         root = Path(__file__).resolve().parents[1]

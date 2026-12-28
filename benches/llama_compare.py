@@ -91,7 +91,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     if (mode not in ('strict', 'q8_vnni', 'q8_avx2', 'integer', 'fused', *COMPACT_MODES)
             or (dynamic and dtype != 'q4_0')
             or (mode == 'fused' and dtype != 'f32')
-            or (compact and (COMPACT_MODES[mode] != dtype or online))
+            or (compact and COMPACT_MODES[mode] != dtype)
             or (not compact and dtype in COMPACT_MODES.values())
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
@@ -140,7 +140,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         rows = prompt_length // 8 * 8 * 28
         kernels = {'Avx2': 'gqa_online_4x2', 'Avx512': 'gqa_online_8x2'}
         expected = dict(kernel=kernels.get(isa), isa=isa, query_rows=rows)
-        if (not (dynamic or integer or fused) or not rows or isa not in kernels or cpu.get('gqa_online') != expected
+        if (not (dynamic or integer or fused or compact) or not rows or isa not in kernels or cpu.get('gqa_online') != expected
                 or cpu.get('gqa_prefill') or cpu.get('gqa_prefill_wide')):
             raise ValueError('online prefill did not cover the expected Qwen3 query rows')
     elif 'gqa_online' in cpu:

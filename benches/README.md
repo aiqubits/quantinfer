@@ -903,6 +903,14 @@ throughput at least 0.95. This gate covers internal regressions only.
 
 ### Compact floating-point projections against llama.cpp
 
+Add `-f online_attention=true` to a compact prefill pair to evaluate
+online attention on the candidate only. F16 FMA, BF16 FMA and native
+BF16 dot all require separate quality evidence for this combination.
+Both sides use F32 KV. The Rust scorer checks the exact number of full
+eight-query groups across the evaluation batches. The timing driver reads
+the mode from the matching quality report, verifies the arithmetic and
+requires every eligible query row to use online attention.
+
 Run `gh workflow run qwen3-task-quality.yml --ref main -f compact_prefill=f16_fma -f compare_cpu=true`.
 The other paired modes are `bf16_fma` and `bf16_dot`. Each checks both
 the ordered control and the requested arithmetic on the same compact

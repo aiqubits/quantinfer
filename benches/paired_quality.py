@@ -48,7 +48,7 @@ def check_compact_coverage(control, candidate):
     for row in (control, candidate):
         tokens = row['actual']['predicted_perplexity_tokens']
         if (type(tokens) is not int or tokens <= 0 or eligible < math.ceil(tokens / 128) * 196
-                or eligible > row['compact_projection_calls'] or row.get('online_attention') is not False):
+                or eligible > row['compact_projection_calls'] or type(row.get('online_attention')) is not bool):
             raise ValueError('invalid compact score coverage')
         fused = eligible if row['variant'].endswith('_fma') else 0
         native = eligible if row['variant'] == 'bf16_dot' else 0
