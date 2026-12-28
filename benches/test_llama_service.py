@@ -3,8 +3,8 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
-from llama_service import (COUNT, NAMES, PAIRS, REQUESTS, assess, check_affinity, check_counts,
-                           command, consume, payload, placement, workload)
+from llama_service import (LLAMA, COUNT, NAMES, PAIRS, REQUESTS, assess, check_affinity, check_counts,
+                           command, consume, finalize, payload, placement, service_table, workload)
 
 
 def stream_lines(name):
@@ -35,6 +35,92 @@ def samples():
     return {name: [dict(seconds=1 if i else 30, steal_fraction=.01,
                         streams=[dict(tokens=list(range(COUNT)), suppress_token_ids=[17], ttft_ms=100 if i else 300, tpot_ms=10)
                                  for _ in range(REQUESTS)]) for i in range(PAIRS + 1)] for name in NAMES}
+
+
+def report_for(profile):
+    cpus, client = placement(profile, [0, 1, 2])
+    context, prompts = workload(profile)
+    report = dict(llama_revision=LLAMA, measured_pairs=PAIRS, activation={"mode": "strict"},
+                  profile=profile, context_per_slot=context, server_cpus=cpus,
+                  client_cpu=client, suppress_token_ids=[17], cases=[])
+    for prompt in prompts:
+        for concurrency in (1, REQUESTS):
+            paired = samples()
+            for name, batches in paired.items():
+                for batch in batches:
+                    batch.update(workers_before=3, workers_after=3)
+                    for s in batch["streams"]:
+                        s["arrival_ms"] = [s["ttft_ms"] + i * s["tpot_ms"] for i in range(COUNT)]
+                    if name == "quantinfer":
+                        steps = COUNT - 1 if concurrency > 1 else 0
+                        prefill = (len(prompt) + 127) // 128
+                        forwards = REQUESTS * (prefill + COUNT - 1 - steps) + steps
+                        batch["metrics"] = dict(
+                            requests_total=4, requests_finished_total=4, requests_rejected_total=0,
+                            generated_tokens_total=32, batched_forward_steps_total=steps,
+                            batched_sequences_total=steps * REQUESTS, online_gqa_rows_total=0,
+                            paged_gqa_rows_total=0, q4_strict_calls_total=forwards * 196,
+                            q4_vnni_calls_total=0, q4_avx2_calls_total=0)
+            report["cases"].append(dict(prompt=prompt[:], concurrency=concurrency,
+                                        samples=paired, gate=assess(paired)))
+    return report
+
+
+class ServiceReplay(unittest.TestCase):
+    def test_replay_checks_profiles_and_retains_noise_failures(self):
+        for profile in ("short", "dual", "long", "dual-long"):
+            report = report_for(profile)
+            finalize(report)
+            self.assertTrue(report["accepted"])
+            case = report["cases"][-1]
+            case["samples"]["llama"][1]["steal_fraction"] = .02
+            case["gate"] = assess(case["samples"])
+            finalize(report)
+            self.assertFalse(report["accepted"])
+            self.assertIn("llama steal", service_table(report))
+
+    def test_rejects_partial_matrix_changed_batch_or_edited_latency(self):
+        for damage in ("profile", "missing", "duplicate", "prompt", "placement", "gate", "online",
+                       "dispatch", "paged", "worker", "suppress", "time", "warmup", "order", "error"):
+            with self.subTest(damage=damage):
+                report = report_for("dual")
+                report["accepted"] = True
+                cases = report["cases"]
+                batch = cases[0]["samples"]["quantinfer"][0]
+                stream = cases[-1]["samples"]["llama"][3]["streams"][1]
+                if damage == "profile":
+                    report["profile"] = "dual-long"
+                elif damage == "missing":
+                    cases.pop()
+                elif damage == "duplicate":
+                    cases[-1] = cases[-2]
+                elif damage == "prompt":
+                    cases[0]["prompt"][0] += 1
+                elif damage == "placement":
+                    report["client_cpu"] = 0
+                elif damage == "gate":
+                    cases[-1]["gate"]["passed"] = False
+                elif damage == "online":
+                    report["activation"]["online_attention"] = True
+                elif damage == "dispatch":
+                    batch["metrics"]["q4_strict_calls_total"] -= 1
+                elif damage == "paged":
+                    batch["metrics"]["paged_gqa_rows_total"] = 8
+                elif damage == "worker":
+                    batch["workers_before"] = 0
+                elif damage == "suppress":
+                    report["suppress_token_ids"] = [88]
+                elif damage == "time":
+                    stream["arrival_ms"][-1] += 1
+                elif damage == "warmup":
+                    batch["streams"][0]["arrival_ms"][0] += 1
+                elif damage == "order":
+                    stream["arrival_ms"][1] = 10
+                else:
+                    report["error"] = "GGUF changed"
+                with self.assertRaises(ValueError):
+                    finalize(report)
+                self.assertFalse(report["accepted"])
 
 
 class ServiceComparison(unittest.TestCase):

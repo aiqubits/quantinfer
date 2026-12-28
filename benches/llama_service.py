@@ -318,6 +318,68 @@ def assess(samples):
     return dict(summary=summary, quantinfer_over_llama=ratios, failures=failures, passed=not failures)
 
 
+def finalize(report):
+    """Recompute the HTTP gate from every raw stream, including dispatch on warm-ups."""
+    report["accepted"] = False
+    profile = report["profile"]
+    cpus, driver = report["server_cpus"], report["client_cpu"]
+    if (placement(profile, [*cpus, driver]) != (cpus, driver)
+            or report["llama_revision"] != LLAMA or report["measured_pairs"] != PAIRS
+            or "error" in report):
+        raise ValueError("invalid service configuration or incomplete run")
+    context, prompts = workload(profile)
+    matrix = [(prompt, n) for prompt in prompts for n in (1, REQUESTS)]
+    cases = report["cases"]
+    if (report["context_per_slot"] != context
+            or [(c["prompt"], c["concurrency"]) for c in cases] != matrix):
+        raise ValueError("incomplete or unexpected service workload matrix")
+    mode = report["activation"]["mode"]
+    online = report["activation"].get("online_attention", False)
+    suppressed = report["suppress_token_ids"]
+    for case, (prompt, concurrency) in zip(cases, matrix):
+        rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
+        samples = case["samples"]
+        if assess(samples) != case["gate"]:
+            raise ValueError("stored service gate disagrees with samples")
+        for name, batches in samples.items():
+            for batch in batches:
+                if (min(batch["workers_before"], batch["workers_after"]) <= 0
+                        or not math.isfinite(batch["seconds"]) or batch["seconds"] <= 0
+                        or not 0 <= batch["steal_fraction"] <= 1):
+                    raise ValueError("invalid service batch evidence")
+                if name == "quantinfer":
+                    delta = batch["metrics"]
+                    if delta.get("paged_gqa_rows_total") != 0:
+                        raise ValueError("expected contiguous service attention")
+                    check_counts(dict.fromkeys(delta, 0), delta, concurrency, mode,
+                                 prompt_length=len(prompt), online_rows=rows)
+                for sample in batch["streams"]:
+                    times = sample["arrival_ms"]
+                    if (sample["suppress_token_ids"] != suppressed or not suppressed
+                            or any(type(t) is not int or t < 0 for t in [*sample["tokens"], *suppressed])
+                            or len(times) != COUNT or times != sorted(times)
+                            or any(not math.isfinite(t) or t <= 0 for t in times)
+                            or not times[0] < times[-1] <= batch["seconds"] * 1000
+                            or times[0] != sample["ttft_ms"]
+                            or (times[-1] - times[0]) / (COUNT - 1) != sample["tpot_ms"]):
+                        raise ValueError("invalid service stream evidence or latency")
+    report["accepted"] = all(case["gate"]["passed"] for case in cases)
+
+
+def service_table(report):
+    lines = [f"### HTTP service ({report['profile']}, {report['activation']['mode']})",
+             "", "QuantInfer / llama.cpp. Throughput ≥ 0.90, p95 latency ≤ 1.15.",
+             "", "| Input | Streams | Tokens/s | TTFT p95 | TPOT p95 | Result |",
+             "| ---: | ---: | ---: | ---: | ---: | --- |"]
+    for case in report["cases"]:
+        gate = case["gate"]
+        ratio = gate["quantinfer_over_llama"]
+        result = ", ".join(gate["failures"]) or "pass"
+        lines.append(f"| {len(case['prompt'])} | {case['concurrency']} | {ratio['tokens_per_second']:.3f} "
+                     f"| {ratio['ttft_ms_p95']:.3f} | {ratio['tpot_ms_p95']:.3f} | {result} |")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in (*NAMES, "model", "output"):
@@ -368,8 +430,12 @@ def main():
                     path.write_text(json.dumps(report, indent=2, allow_nan=False))
         if report["gguf_sha256"] != digest(args.model):
             raise ValueError("GGUF changed during service measurement")
-        report["accepted"] = all(case["gate"]["passed"] for case in report["cases"])
+        finalize(report)
+        if path_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with Path(path_summary).open("a") as summary:
+                summary.write(service_table(report))
     except Exception as error:
+        report["accepted"] = False
         report["error"] = f"{type(error).__name__} {error}"
         raise
     finally:

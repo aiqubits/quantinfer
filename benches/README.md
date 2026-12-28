@@ -605,7 +605,26 @@ a single server core. The driver runs on another core. Every case has 20
 measured streams per server. Prompt reuse, mismatched greedy tokens,
 missing projection calls or missing multi-request batches invalidate a run.
 See `results/service.json` in the `qwen3-llama-service` artifact for the
-raw streams and the throughput, p95 TTFT and p95 TPOT gates.
+raw streams and the throughput, p95 TTFT and p95 TPOT gates. The Actions
+summary reports per-case ratios and failed checks. For a local replay
+of a completed artifact from the same protocol, run
+
+```bash
+PYTHONPATH=benches python3 - results/service.json <<'PYTHON'
+import json, sys
+from llama_service import finalize, service_table
+with open(sys.argv[1]) as source:
+    report = json.load(source)
+finalize(report)
+print(service_table(report))
+sys.exit(0 if report["accepted"] else 1)
+PYTHON
+```
+
+Replay checks the selected profile's prompts, stream counts, arrivals,
+completion and operator counters (including warm-up), and recomputes the
+latency, throughput and noise gates. It cannot independently verify host
+affinity, binary identity or paired quality from the stream file alone.
 
 ### Online prefill with integer activations
 
