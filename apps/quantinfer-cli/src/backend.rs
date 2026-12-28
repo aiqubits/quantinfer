@@ -226,10 +226,19 @@ pub fn cpu_execution_report(
             && backend.supports_f32_panels(&tensor.shape)
             && reader.uses_ggml_output_rows().map_err(|e| e.to_string())?
         {
-            kernels.insert("F32:panels".into(), serde_json::json!({
-                "dtype":"F32","layout":"output_panels_16",
-                "isa":format!("{:?}",backend.config().isa.effective()),"kernel":"f32_panel_6x16",
-            }));
+            let isa = backend.config().isa.effective();
+            let kernel = if isa == quantinfer::cpu::CpuIsa::Avx512 {
+                "f32_panel_13x32"
+            } else {
+                "f32_panel_6x16"
+            };
+            kernels.insert(
+                "F32:panels".into(),
+                serde_json::json!({
+                    "dtype":"F32","layout":"output_panels_16",
+                    "isa":format!("{isa:?}"),"kernel":kernel,
+                }),
+            );
             continue;
         }
         let compact = match tensor.dtype {

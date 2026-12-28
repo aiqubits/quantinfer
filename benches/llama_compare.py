@@ -18,8 +18,7 @@ METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
-STRICT_AVX512 = ('q4_0', 'q4_k', 'q5_k', 'q6_k')
-STRICT_AVX2 = (*STRICT_AVX512, 'f32')
+STRICT_X86 = ('q4_0', 'q4_k', 'q5_k', 'q6_k', 'f32')
 COMPACT_MODES = {'f16_fma': 'f16', 'bf16_fma': 'bf16', 'bf16_dot': 'bf16'}
 
 
@@ -121,16 +120,17 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     isa = cpu.get('effective_isa')
     if require_avx2:
         require_avx2_backend(cpu)
-    if require_avx2 and mode == 'strict' and dtype == 'f32':
+    if (require_avx512 or require_avx2) and mode == 'strict' and dtype == 'f32':
+        target = 'Avx512' if require_avx512 else 'Avx2'
         workers = cpu.get('effective_threads')
-        expected = dict(dtype='F32', layout='output_panels_16', isa='Avx2', kernel='f32_panel_6x16')
+        expected = dict(dtype='F32', layout='output_panels_16', isa=target,
+                        kernel='f32_panel_13x32' if require_avx512 else 'f32_panel_6x16')
         head = dict(dtype='F32', layout='output_rows', isa='Scalar', kernel='f32_output_dot')
         projections = [e for e in cpu.get('matmul_dispatch', []) if e != head]
-        if workers not in (1, 2) or projections != [expected]:
-            raise ValueError('strict Avx2 F32 projection dispatch required')
+        if isa != target or workers not in (1, 2) or projections != [expected]:
+            raise ValueError(f'strict {target} F32 projection dispatch required')
     elif require_avx512 or (require_avx2 and mode == 'strict'):
         target = 'Avx512' if require_avx512 else 'Avx2'
-        allowed = STRICT_AVX512 if require_avx512 else STRICT_AVX2
         expected = dict(dtype=dtype.upper(), layout='output_rows', isa=target,
                         kernel='decoded_k_output_dot' if dtype.endswith('_k') else 'q4_0_output_dot')
         if dtype == 'q6_k':
@@ -139,7 +139,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             if cpu.get('effective_threads') not in (1, 2):
                 raise ValueError('missing or invalid worker count for Q6_K')
         kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
-        if dtype not in allowed or mode != 'strict' or isa != target or kernels != [expected]:
+        if dtype not in STRICT_X86 or mode != 'strict' or isa != target or kernels != [expected]:
             raise ValueError(f'strict {target} {dtype} projection dispatch required')
     grouped = (grouped_gqa_rows(prompt_length, output_count, cpu.get('effective_threads', 1))
                if not pre_grouped_reference and isa in ('Avx2', 'Avx512') else 0)
@@ -248,12 +248,10 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             if (isa not in ('Avx512', 'Avx2') or cpu.get(f'{phase}_float_tile_calls', 0) != tiles
                     or cpu.get(f'{phase}_row_gemv_calls', 0) != gemv):
                 raise ValueError(f'unexpected F32 projection coverage in {phase}')
-        panel_key = f'{phase}_f32_panel_calls'
-        if require_avx2 or panel_key in cpu:
-            resident = (mode in ('strict', 'fused') and dtype == 'f32' and isa == 'Avx2'
-                        and cpu.get('effective_threads') in (1, 2))
-            if cpu.get(panel_key, 0) != (expected_calls if resident else 0):
-                raise ValueError(f'incomplete F32 panel coverage in {phase}')
+        resident = (mode in ('strict', 'fused') and dtype == 'f32' and isa in ('Avx2', 'Avx512')
+                    and cpu.get('effective_threads') in (1, 2))
+        if cpu.get(f'{phase}_f32_panel_calls', 0) != (expected_calls if resident else 0):
+            raise ValueError(f'incomplete F32 panel coverage in {phase}')
         calls = cpu.get(f'integer_{phase}', {})
         active = {key: count for key, count in calls.items() if count != 0}
         if active != ({dtype: expected_calls} if integer else {}):
@@ -461,7 +459,7 @@ def parse_args(argv=None):
     parser.add_argument('--avx2-only', action='store_true',
                         help='require AVX2 dispatch and reference for strict Q4_0/K/F32 or a verified AVX2 quality pair')
     parser.add_argument('--require-avx512', action='store_true',
-                        help='require AVX-512 on both sides of a strict Q4_0 or K comparison')
+                        help='require AVX-512 on both sides of a strict Q4_0/K/F32 comparison')
     parser.add_argument('--require-amx', action='store_true',
                         help='require native AMX for every aligned Q4_0 prefill chunk')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
@@ -470,13 +468,13 @@ def parse_args(argv=None):
     if (args.dtype in COMPACT_MODES.values() or args.compact_prefill) and (
             not args.fused_quality or COMPACT_MODES.get(args.compact_prefill) != args.dtype):
         parser.error('compact comparison requires matching --dtype, --compact-prefill and --fused-quality')
-    if args.require_avx512 and (args.dtype not in STRICT_AVX512 or args.avx2_only or args.require_amx
+    if args.require_avx512 and (args.dtype not in STRICT_X86 or args.avx2_only or args.require_amx
                                 or args.integer_quality or args.vnni_quality or args.fused_quality):
-        parser.error('--require-avx512 requires strict Q4_0 or K without activation or FMA options')
+        parser.error('--require-avx512 requires strict Q4_0/K/F32 without activation or FMA options')
     if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     if args.avx2_only and (args.require_amx or args.vnni_quality or args.compact_prefill == 'bf16_dot'
-                           or not (args.dtype in STRICT_AVX2 or args.integer_quality or args.fused_quality)):
+                           or not (args.dtype in STRICT_X86 or args.integer_quality or args.fused_quality)):
         parser.error('--avx2-only requires strict Q4_0/K/F32 or an integer or FMA quality pair without AMX')
     return args
 

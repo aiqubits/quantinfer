@@ -398,7 +398,9 @@ class VnniEvidenceTests(unittest.TestCase):
     def test_float_tiles_cover_every_prefill_chunk_and_skip_decode(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):
-            cpu = dict(effective_isa=isa, grouped_gqa_rows=3584, prefill_float_tile_calls=3136, decode_row_gemv_calls=25088)
+            cpu = dict(effective_isa=isa, effective_threads=1, grouped_gqa_rows=3584,
+                       prefill_float_tile_calls=3136, decode_row_gemv_calls=25088,
+                       prefill_f32_panel_calls=3136, decode_f32_panel_calls=25088)
             verify_dispatch(cpu, 'f32', 'strict', 2048, 128)
             for change in [dict(effective_isa='Scalar'), dict(prefill_float_tile_calls=0),
                            dict(prefill_float_tile_calls=3135), dict(decode_float_tile_calls=1),
@@ -422,6 +424,32 @@ class VnniEvidenceTests(unittest.TestCase):
                            dict(effective_threads=3)):
                 with self.assertRaises(ValueError):
                     verify_dispatch({**cpu, **change}, 'f32', 'strict', 256, 8, require_avx2=True)
+
+    def test_strict_avx512_f32_requires_dual_panels_and_complete_ordered_coverage(self):
+        from llama_compare import parse_args, verify_dispatch
+        args = parse_args(['--cli', 'cli', '--llama', 'probe', '--model', 'model', '--output', 'dir',
+                           '--dtype', 'f32', '--require-avx512'])
+        self.assertTrue(args.require_avx512)
+        head = dict(dtype='F32', layout='output_rows', isa='Scalar', kernel='f32_output_dot')
+        panel = dict(dtype='F32', layout='output_panels_16', isa='Avx512', kernel='f32_panel_13x32')
+        for threads in (1, 2):
+            cpu = dict(effective_isa='Avx512', effective_threads=threads, matmul_dispatch=[panel, head],
+                       prefill_float_tile_calls=392, decode_row_gemv_calls=1568,
+                       prefill_f32_panel_calls=392, decode_f32_panel_calls=1568)
+            verify_dispatch(cpu, 'f32', 'strict', 256, 8, require_avx512=True)
+            for change in (dict(matmul_dispatch=[dict(panel, kernel='f32_panel_6x16'), head]),
+                           dict(matmul_dispatch=[head]), dict(prefill_fused_float_calls=392),
+                           dict(effective_isa='Avx2'), dict(effective_threads=3),
+                           dict(prefill_f32_panel_calls=391), dict(decode_f32_panel_calls=0)):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    verify_dispatch({**cpu, **change}, 'f32', 'strict', 256, 8, require_avx512=True)
+            fused = dict(cpu, prefill_fused_float_calls=392)
+            verify_dispatch(fused, 'f32', 'fused', 256, 8)
+            del cpu['decode_f32_panel_calls'], fused['prefill_f32_panel_calls']
+            with self.assertRaises(ValueError):
+                verify_dispatch(cpu, 'f32', 'strict', 256, 8, require_avx512=True)
+            with self.assertRaises(ValueError):
+                verify_dispatch(fused, 'f32', 'fused', 256, 8)
 
     def test_avx2_fma_requires_all_resident_projection_calls_on_both_worker_counts(self):
         from llama_compare import verify_dispatch

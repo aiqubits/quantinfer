@@ -1,7 +1,10 @@
 //! F32 projections laid out as [output / 16, depth, 16] at model load.
-//! A 512-deep slice occupies 32 KiB. Each six-row tile streams it in order.
+//! Both kernels stream 32 KiB slices in order, 512×16 or 256×32.
 
 use crate::SimdIsa;
+
+#[cfg(target_arch = "x86_64")]
+mod wide;
 
 type Run = unsafe fn(&[f32], &[[f32; 16]], &mut [f32], usize, usize, bool);
 
@@ -13,8 +16,15 @@ impl F32PanelKernel {
         Self::for_workers(isa, 2)
     }
 
-    /// Prefetch the four decode streams only on the single-worker path.
+    /// AVX2 prefetches four decode streams on the single-worker path.
     pub fn for_workers(isa: SimdIsa, workers: usize) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512
+            && (1..=2).contains(&workers)
+            && std::arch::is_x86_feature_detected!("avx512f")
+        {
+            return Some(Self(wide::apply));
+        }
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx2
             && std::arch::is_x86_feature_detected!("avx2")
@@ -37,7 +47,7 @@ impl F32PanelKernel {
         assert!(x.len().is_multiple_of(k));
         assert_eq!((x.len() / k).checked_mul(n), Some(y.len()));
         assert_eq!(k.checked_mul(n / 16), Some(w.len()));
-        // SAFETY: the constructor checked AVX2 and FMA. All three buffers
+        // SAFETY: the constructor checked the required instruction set. All three buffers
         // cover complete rows, 512-deep slices and groups of four panels.
         unsafe { (self.0)(x, w, y, k, n, fused) }
     }
@@ -199,23 +209,28 @@ mod tests {
 
     #[test]
     fn ordered_and_fused_panels_match_every_tail_and_resume_depth_in_order() {
-        assert!(F32PanelKernel::for_isa(SimdIsa::Avx512).is_none());
         assert!(F32PanelKernel::for_isa(SimdIsa::Neon).is_none());
-        for workers in [0, 3, usize::MAX] {
-            assert!(F32PanelKernel::for_workers(SimdIsa::Avx2, workers).is_none());
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            check_isa(isa);
         }
-        let Some(kernel) = F32PanelKernel::for_isa(SimdIsa::Avx2) else {
+    }
+
+    fn check_isa(isa: SimdIsa) {
+        for workers in [0, 3, usize::MAX] {
+            assert!(F32PanelKernel::for_workers(isa, workers).is_none());
+        }
+        let Some(kernel) = F32PanelKernel::for_isa(isa) else {
             return;
         };
         let (k, n) = (1024, 128);
-        let x: Vec<f32> = (0..17 * k)
+        let x: Vec<f32> = (0..26 * k)
             .map(|i| ((i * 31 % 227) as f32 - 108.) / 71.)
             .collect();
         let w: Vec<[f32; 16]> = (0..n / 16 * k)
             .map(|i| std::array::from_fn(|j| ((i * 149 + j * 29) % 821) as f32 / 211. - 2.))
             .collect();
         for fused in [false, true] {
-            let mut expected = vec![0f32; 17 * n];
+            let mut expected = vec![0f32; 26 * n];
             for (src, out) in x.chunks_exact(k).zip(expected.chunks_exact_mut(n)) {
                 for (panel, dst) in w.chunks_exact(k).zip(out.as_chunks_mut::<16>().0) {
                     for (&v, row) in src.iter().zip(panel) {
@@ -226,10 +241,10 @@ mod tests {
                 }
             }
             for (workers, kernel) in [
-                (1, F32PanelKernel::for_workers(SimdIsa::Avx2, 1).unwrap()),
+                (1, F32PanelKernel::for_workers(isa, 1).unwrap()),
                 (2, kernel),
             ] {
-                for m in 1..=17 {
+                for m in 1..=26 {
                     let mut out = vec![f32::NAN; m * n];
                     kernel.apply(&x[..m * k], &w, &mut out, k, n, fused);
                     assert!(
@@ -239,6 +254,16 @@ mod tests {
                         "m={m} fused={fused} workers={workers}"
                     );
                 }
+            }
+        }
+        // Worker halves may contain exactly four 16-column streams.
+        for m in [1, 7] {
+            let mut full = vec![f32::NAN; m * n];
+            kernel.apply(&x[..m * k], &w, &mut full, k, n, false);
+            let mut half = vec![f32::NAN; m * n / 2];
+            kernel.apply(&x[..m * k], &w[..w.len() / 2], &mut half, k, n / 2, false);
+            for (a, b) in full.chunks_exact(n).zip(half.chunks_exact(n / 2)) {
+                assert!(a.iter().zip(b).all(|(v, w)| v.to_bits() == w.to_bits()));
             }
         }
         for (rows, k, n, panels, len) in [

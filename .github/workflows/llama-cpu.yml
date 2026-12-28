@@ -65,7 +65,7 @@ on:
         type: boolean
         default: false
       require_avx512:
-        description: Require AVX-512 on both sides of the strict Q4_0 or K CLI comparison
+        description: Require AVX-512 on both sides of the strict Q4_0/K/F32 CLI comparison
         type: boolean
         default: false
       require_amx:
@@ -105,11 +105,11 @@ jobs:
       REQUIRE_AVX512: ${{ inputs.require_avx512 || false }}
       SERVICE_PROFILE: ${{ inputs.service_profile }}
     steps:
-      - name: Check strict AVX-512 Q4_0 and K requirements before building
+      - name: Check strict AVX-512 Q4_0/K/F32 requirements before building
         if: inputs.require_avx512
         run: |
           set -euo pipefail
-          [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k)$ && "$SERVICE" == false && -z "$QUALITY_RUN" ]]
+          [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|f32)$ && "$SERVICE" == false && -z "$QUALITY_RUN" ]]
           [[ "$REQUIRE_AMX" == false && "$INTEGER" == false && "$FUSED" == false && "$COMPACT_PREFILL" == none ]]
           for flag in avx2 avx512f; do
             grep -qw "$flag" /proc/cpuinfo || {

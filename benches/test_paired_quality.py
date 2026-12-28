@@ -151,7 +151,8 @@ class QualityPair(unittest.TestCase):
             for args in [('ref', 'a', 'q4_0'), ('other', 'a', 'f32'), ('ref', 'b', 'f32')]:
                 with self.assertRaises(ValueError):
                     verified_fused(root, *args)
-        cpu = dict(effective_isa='Avx2', prefill_float_tile_calls=196,
+        cpu = dict(effective_isa='Avx2', effective_threads=1, prefill_float_tile_calls=196,
+                   prefill_f32_panel_calls=196, decode_f32_panel_calls=8*196,
                    prefill_fused_float_calls=196, decode_row_gemv_calls=8*196)
         verify_dispatch(cpu, 'f32', 'fused', 26, 8)
         for change in (dict(prefill_fused_float_calls=195), dict(decode_fused_float_calls=1)):

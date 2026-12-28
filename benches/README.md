@@ -811,18 +811,20 @@ unsupported compact formats. Decode still uses ordered products. The change
 in rounding can affect logits. Inspect `prefill_fused_float_calls` in the
 CPU execution report for actual dispatch.
 
-For F32 projections on AVX-512F the fused kernel prefetches the next
+For row-major F32 projections on AVX-512F the fused kernel prefetches the next
 weight rows within each depth block. On two workers, 24–31 input rows,
 at least 512 input columns and 512–4096 output columns divisible by 64,
 each worker can process half the output columns. This uses up to 248 KiB
 of extra scratch per active projection. Allocation failure retains row
 partitioning. Both paths accumulate in identical depth order.
 
-For one or two AVX2 workers on FMA-capable hosts, GGML F32 projections can retain
+For one or two workers on AVX2 with FMA or AVX-512F, GGML F32 projections can retain
 16-column stripes in place of the ordinary row-major copy. Both dimensions
 must be in 1024–4096, with depth divisible by 512 and output width by 128.
-A single worker visits the entire projection directly and prefetches four
-weight streams for decode. With two workers, eight to 32 rows split the
+A single worker visits the entire projection directly. AVX2 prefetches four
+weight streams for single-worker decode. AVX-512 pairs two adjacent stripes
+in a 13×32 prefill tile with 256 depth steps per slice. Decode prefetches
+eight streams for widths divisible by 128 and four for other worker splits. With two workers, eight to 32 rows split the
 columns with up to 256 KiB of temporary storage. Larger prompts split
 rows. Single-token decode and short tails retain
 separate multiply and add operations. Add `-f avx2_only=true` to the
@@ -830,7 +832,9 @@ workflow below to check all 196 resident projections per chunk and per
 decode step on both worker counts.
 For the same layout with separate multiplies and adds in every phase, use
 `gh workflow run llama-cpu.yml --ref main -f dtype=f32 -f avx2_only=true -f accept=true`.
-The strict comparison checks the physical layout and rejects any FMA hits.
+For the AVX-512 path use
+`gh workflow run llama-cpu.yml --ref main -f dtype=f32 -f require_avx512=true -f accept=true -f trace=true`.
+Both strict comparisons check the physical layout and reject any FMA hits.
 
 For the same-GGUF F32 evaluation, run
 `gh workflow run qwen3-task-quality.yml --ref main -f fused_prefill=true -f online_attention=true -f compare_cpu=true`.

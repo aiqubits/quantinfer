@@ -758,67 +758,72 @@ fn cli_uses_model_bound_templates_for_prompt_and_structured_messages() {
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
 #[test]
-fn avx2_f32_ggml_profile_counts_panel_prefill_and_decode_on_both_worker_counts() {
+fn x86_f32_ggml_profile_counts_panel_prefill_and_decode_on_both_worker_counts() {
     if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
         return;
     }
-    let root = tempfile::tempdir().unwrap();
-    let model = root.path().join("stripe.gguf");
-    write_fixture(&model, false, 64, 16, 128, DType::F32, Some(1024));
-    for fused in [false, true] {
-        let mut expected = None;
-        for workers in ["1", "2"] {
-            let report = root.path().join(format!("fma-{fused}-{workers}.json"));
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"));
-            cmd.args(["generate", "--input"]).arg(&model).args([
-                "--backend",
-                "cpu",
-                "--cpu-isa",
-                "avx2",
-                "--threads",
-                workers,
-            ]);
-            if fused {
-                cmd.args(["--fused-prefill", "--online-attention"]);
-            }
-            let output = cmd
-                .arg("--tokens")
-                .arg(["1"; 26].join(","))
-                .args(["--max-new-tokens", "2", "--profile-report"])
-                .arg(&report)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let generated = tokens(&output, "generated_tokens=");
-            assert_eq!(generated.len(), 2);
-            assert_eq!(
-                expected.get_or_insert_with(|| generated.clone()),
-                &generated
-            );
-            let profile: serde_json::Value =
-                serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
-            let cpu = &profile["metrics"]["cpu_execution"];
-            assert_eq!(cpu["prefill_float_tile_calls"], 7);
-            if fused {
-                assert_eq!(cpu["prefill_fused_float_calls"], 7);
-            } else {
-                assert!(cpu.get("prefill_fused_float_calls").is_none());
-            }
-            assert!(cpu["matmul_dispatch"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["kernel"] == "f32_panel_6x16" && e["layout"] == "output_panels_16"));
-            assert_eq!(cpu["decode_row_gemv_calls"], 14);
-            for (key, count) in [
-                ("prefill_f32_panel_calls", 7),
-                ("decode_f32_panel_calls", 14),
-            ] {
-                assert_eq!(cpu[key], count);
+    for (isa, kernel) in [("avx2", "f32_panel_6x16"), ("avx512", "f32_panel_13x32")] {
+        if isa == "avx512" && !std::arch::is_x86_feature_detected!("avx512f") {
+            continue;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let model = root.path().join("stripe.gguf");
+        write_fixture(&model, false, 64, 16, 128, DType::F32, Some(1024));
+        for fused in [false, true] {
+            let mut expected = None;
+            for workers in ["1", "2"] {
+                let report = root.path().join(format!("fma-{fused}-{workers}.json"));
+                let mut cmd = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"));
+                cmd.args(["generate", "--input"]).arg(&model).args([
+                    "--backend",
+                    "cpu",
+                    "--cpu-isa",
+                    isa,
+                    "--threads",
+                    workers,
+                ]);
+                if fused {
+                    cmd.args(["--fused-prefill", "--online-attention"]);
+                }
+                let output = cmd
+                    .arg("--tokens")
+                    .arg(["1"; 26].join(","))
+                    .args(["--max-new-tokens", "2", "--profile-report"])
+                    .arg(&report)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let generated = tokens(&output, "generated_tokens=");
+                assert_eq!(generated.len(), 2);
+                assert_eq!(
+                    expected.get_or_insert_with(|| generated.clone()),
+                    &generated
+                );
+                let profile: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+                let cpu = &profile["metrics"]["cpu_execution"];
+                assert_eq!(cpu["prefill_float_tile_calls"], 7);
+                if fused {
+                    assert_eq!(cpu["prefill_fused_float_calls"], 7);
+                } else {
+                    assert!(cpu.get("prefill_fused_float_calls").is_none());
+                }
+                assert!(cpu["matmul_dispatch"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|e| e["kernel"] == kernel && e["layout"] == "output_panels_16"));
+                assert_eq!(cpu["decode_row_gemv_calls"], 14);
+                for (key, count) in [
+                    ("prefill_f32_panel_calls", 7),
+                    ("decode_f32_panel_calls", 14),
+                ] {
+                    assert_eq!(cpu[key], count);
+                }
             }
         }
     }
