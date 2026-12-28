@@ -47,6 +47,116 @@ fn cache_length(cache: &KvCache, expected: usize, storage: KvStorage) {
     }
 }
 
+// PIQA contexts may all fit in one chunk. Exercise the cache-only layer
+// separately on consecutive public tokens, outside the scored counters.
+fn check_intermediate_chunk(
+    model: &CpuModel,
+    backend: &quantinfer::cpu::CpuScalar,
+    variant: &str,
+    reference: &Value,
+) -> Value {
+    use quantinfer::{core::DType, cpu::CpuScalar, kernel::KernelBackend};
+    let (dtype, counter): (_, fn() -> u64) = match variant {
+        "q4_ggml" => (DType::Q4_0, || CpuScalar::ggml_panel_calls().0),
+        "q4_k_ggml" => (DType::Q4_K, CpuScalar::q4_k_panel_rows),
+        "q5_k_ggml" => (DType::Q5_K, CpuScalar::q5_panel_rows),
+        "q6_k_ggml" => (DType::Q6_K, CpuScalar::q6_panel_rows),
+        "f32_ggml" => (DType::F32, CpuScalar::f32_panel_calls),
+        _ => return Value::Null,
+    };
+    if !backend.supports_kv_only_prefill(dtype) {
+        return Value::Null;
+    }
+
+    let windows = &reference["perplexity_windows"];
+    let mut prompt = tokens(&windows[0]);
+    let next = tokens(&windows[1]);
+    assert_eq!(prompt.pop(), Some(next[0]));
+    prompt.extend_from_slice(&next[..8]);
+    assert_eq!(prompt.len(), 136);
+    let width = model.vocab_size();
+    let mut full = model.new_cache(137).unwrap();
+    let mut selected = model.new_cache(137).unwrap();
+
+    let start = counter();
+    drop(model.forward(&prompt[..128], &mut full).unwrap());
+    let expected = model.forward(&prompt[128..], &mut full).unwrap();
+    let middle = counter();
+    let actual = model.prefill_last(&prompt, &mut selected, 128).unwrap();
+    let complete = middle.wrapping_sub(start);
+    let optimized = counter().wrapping_sub(middle);
+    let counts_rows = matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K);
+    let counts = if counts_rows {
+        (136 * 196, 128 * 191 + 8 * 192 + 4)
+    } else {
+        (2 * 196, 191 + 196)
+    };
+    assert_eq!((complete, optimized), counts, "intermediate chunk coverage");
+    let logits = identical_f32(
+        &expected.as_f32().unwrap()[7 * width..],
+        actual.as_f32().unwrap(),
+    );
+    let prefill_kv = check_matching_cache(&full, &selected, 136);
+    let expected = model.forward(&next[8..9], &mut full).unwrap();
+    let actual = model.forward_last(&next[8..9], &mut selected).unwrap();
+    let continuation = identical_f32(expected.as_f32().unwrap(), actual.as_f32().unwrap());
+    let decode_kv = check_matching_cache(&full, &selected, 137);
+    json!({"prompt_tokens":136,"chunk_tokens":128,"vocabulary":width,
+           "counter": if counts_rows {"panel_rows"} else {"panel_calls"},
+           "full":complete,"optimized":optimized,"logits_sha256":logits,
+           "continuation_sha256":continuation,"prefill_kv":prefill_kv,"decode_kv":decode_kv})
+}
+
+fn identical_f32(reference: &[f32], actual: &[f32]) -> String {
+    assert_eq!(reference.len(), actual.len());
+    for (i, (&a, &b)) in reference.iter().zip(actual).enumerate() {
+        assert!(
+            a.is_finite() && a.to_bits() == b.to_bits(),
+            "state mismatch at {i}: {a} vs {b}"
+        );
+    }
+    sha256_hex(
+        &actual
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn check_matching_cache(full: &KvCache, selected: &KvCache, length: usize) -> Vec<Value> {
+    cache_length(full, length, KvStorage::F32);
+    cache_length(selected, length, KvStorage::F32);
+    (0..28)
+        .map(|layer| {
+            let keys = identical_f32(
+                full.key_values(layer).unwrap(),
+                selected.key_values(layer).unwrap(),
+            );
+            let values = identical_f32(
+                full.value_values(layer).unwrap(),
+                selected.value_values(layer).unwrap(),
+            );
+            json!({"layer":layer,"keys_sha256":keys,"values_sha256":values})
+        })
+        .collect()
+}
+
+#[test]
+fn state_comparison_rejects_nonfinite_and_distinct_float_bits() {
+    assert_eq!(
+        identical_f32(&[1.0], &[1.0]),
+        sha256_hex(&1f32.to_le_bytes())
+    );
+    for (a, b) in [
+        (0.0, -0.0),
+        (1.0, 1.0 + f32::EPSILON),
+        (f32::NAN, f32::NAN),
+        (f32::INFINITY, f32::INFINITY),
+    ] {
+        assert!(std::panic::catch_unwind(|| identical_f32(&[a], &[b])).is_err());
+    }
+}
+
 #[derive(Debug, PartialEq)]
 struct Scores {
     perplexity: Vec<Vec<f64>>,
@@ -479,6 +589,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         KvStorage::F32
     };
+    let intermediate_chunk = check_intermediate_chunk(&model, &backend, &variant, &reference);
     let before = quantinfer::cpu::CpuScalar::gqa_online_rows();
     let before_compact = quantinfer::cpu::CpuScalar::compact_projection_calls();
     let before_native = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
@@ -722,6 +833,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),
         "perplexity_token_nll":scores.perplexity,"task_token_nll":scores.tasks,"package_parity":null});
+    report["intermediate_chunk"] = intermediate_chunk;
     report["q4_k_panel_rows"] = q4_k_panel_rows.into();
     report["q5_panel_rows"] = q5_panel_rows.into();
     report["q6_panel_rows"] = q6_panel_rows.into();

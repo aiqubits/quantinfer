@@ -330,8 +330,10 @@ Use `mode=ggml` for the same five cases, eight generated tokens, three measured
 pairs and 0.85 long-prompt TTFT ceiling on one Q4_0 GGUF. The reference is
 the last commit before the strict 16-channel kernel change. The same converter
 produces a single GGML output-row file for both binaries. The verifier checks
-every profiled process for all 196 strict projections per 128-token chunk and
-per decode step on both sides. It rejects native or dynamic Q4 dispatch and
+each profiled process. Both binaries execute 196 strict projections on
+the final prompt chunk and each decode step. Earlier chunks require 196
+on the historical baseline and 191 on the candidate, which retains only
+K and V in the last layer. The verifier rejects native or dynamic Q4 dispatch and
 compares all logits and retained K/V digests on the two-thread prompts.
 The default GGUF matrix shard still measures only 256 tokens for Q4_0.
 
@@ -617,12 +619,13 @@ identify which instructions executed a particular reference projection.
 For strict Q4_0 on AVX2 use
 `gh workflow run llama-cpu.yml --ref main -f avx2_only=true -f accept=true`.
 Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
-On both ISAs Q4_K, Q5_K and Q6_K must use resident panels in all 196
-projections during both prefill and decode. This includes a final one-row
-chunk. The generic tiled row counters must remain zero. In each chunk,
-192 projections process all rows. After the final KV append, O, gate, up
-and down process just the requested last row. A 26-token prompt therefore
-has 4996 projected rows. A 129-token prompt has 24776 across two chunks.
+On both ISAs Q4_K, Q5_K and Q6_K must use resident panels throughout.
+The generic tiled row counters must remain zero. Each intermediate chunk
+executes 191 full projections, including only K and V in the last layer.
+In the final chunk 192 projections process all rows and O, gate, up and
+down process just the requested last row. A 26-token prompt therefore
+has 4996 projected rows. A 129-token prompt has 24644 across two chunks
+(128 × 191 + 196). Each decode token uses all 196 panels.
 Full-sequence evaluation and calibration retain every row. Q6_K stores four
 six-bit codes in three bytes. On AVX-512 all three strict K formats pair
 adjacent 16-column panels for workers handling 8–128 rows and widths
@@ -649,10 +652,10 @@ and another across gate/up for single input rows. Both workers may take
 16-column tiles within a matrix. This preserves input order and the
 per-projection counters. The Qwen3 comparison checks
 `decode_k_panel_row_groups` for 56 groups per generated token and
-`prefill_k_panel_row_groups` for one final gate/up group per multi-row
-chunk plus 56 groups for any single-row tail. Both counts must be zero
-on one worker. A mixed
-group or a matrix below the parallel work threshold uses the individual
+`prefill_k_panel_row_groups` for one gate/up group when the final chunk
+has multiple rows or 56 groups for a one-row tail. Intermediate chunks
+have no one-row groups. Both counts must be zero on one worker. A mixed
+group or a matrix below the parallel work threshold uses individual
 projections.
 
 The manual workflow builds the reference with native detection disabled
@@ -837,9 +840,10 @@ be available. Other models retain strict execution. The counters
 Both options change logits. Check calibration and public quality separately
 before deployment.
 
-The HTTP driver requires exactly 196 projections per Qwen3 forward
-across all warm-up and timed requests. It accounts for one forward per
-128-token prompt chunk and seven more to generate eight tokens. Full
+The HTTP driver counts 196 projections per Qwen3 forward across all
+warm-up and timed requests, minus five for each intermediate 128-token
+chunk of each strict Q4_0 request. It accounts for one forward per
+prompt chunk and seven more to generate eight tokens. Full
 chunks occupy the entire token budget. Each group of N sequences sharing a
 forward reduces the total by N minus one. The driver uses the changes in
 `quantinfer_batched_sequences_total` and `quantinfer_batched_forward_steps_total`
@@ -1049,8 +1053,11 @@ eight streams for widths divisible by 128 and four for other worker splits. With
 columns with up to 256 KiB of temporary storage. Larger prompts split
 rows. Single-token decode and short tails retain
 separate multiply and add operations. Add `-f avx2_only=true` to the
-workflow below to check all 196 resident projections per chunk and per
-decode step on both worker counts.
+fused workflow below to check all 196 resident projections per chunk
+and per decode step on both worker counts. Ordered F32 uses 191 panels
+on intermediate chunks. In the final multi-row chunk it dispatches the
+last O, gate, up and down as four one-row products. A single-row final
+chunk and each decode step still dispatch all 196 one-row products.
 For the same layout with separate multiplies and adds in every phase, use
 `gh workflow run llama-cpu.yml --ref main -f dtype=f32 -f avx2_only=true -f accept=true`.
 For the AVX-512 path use
@@ -1130,6 +1137,17 @@ Q4_0 using strict floating activations on AVX2. Add `-f cohort=extended`
 for 256 PIQA questions. The scorer verifies the effective ISA and every
 strict Q4_0 projection for the actual context chunks and continuations.
 This selection does not request a timing comparison.
+
+The strict Q4_0, K and F32 GGUF controls also record `intermediate_chunk`
+on supported CPU backends. The scorer takes 136 consecutive tokens and
+one continuation from the first two perplexity windows, removing their
+one-token overlap. It compares two full forwards with a 128-token
+cache-only chunk followed by an eight-token last-position forward. Both
+paths must agree bit for bit at the prompt end and after the continuation.
+The report includes the full-vocabulary and per-layer KV digests and
+checks 392 versus 387 panel calls, or 26656 versus 25988 panel rows for K.
+The probe runs before the scored counters and does not change the samples
+used for perplexity or PIQA.
 
 For the isolated strict kernel comparison on AVX2, run
 `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib strict_avx2_panel_probe -- --ignored --nocapture --test-threads=1`.
