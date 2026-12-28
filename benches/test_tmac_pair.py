@@ -43,7 +43,7 @@ class TmacTests(unittest.TestCase):
         check_dispatch(trace, 26, False)
 
     def test_long_decode_requires_all_grouped_gqa_rows(self):
-        for length, grouped in [(1022, 31), (2048, 32), (4095, 1)]:
+        for length, grouped in [(1022, 31), (2048, 32), (4095, 32), (32767, 1)]:
             trace = fixture()["current"][0]["metrics"]["tmac_execution"]
             trace["prefill"] = phase(((length+127)//128)*196, length*196, length*28*12288)
             with self.assertRaisesRegex(ValueError, "decode"):

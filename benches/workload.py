@@ -26,7 +26,7 @@ def grouped_gqa_rows(prompt, decoded, workers):
         return 0
     # A decode window can cross either edge of the grouped implementation.
     first = max(1024, prompt + 1)
-    last = min(4096, prompt + decoded)
+    last = min(32768, prompt + decoded)
     return 28 * max(0, last - first + 1)
 
 

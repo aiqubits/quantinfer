@@ -4,6 +4,8 @@ use super::SimdIsa;
 const D: usize = 128;
 const KV: usize = 8 * D;
 const STACK_ROWS: usize = 4096;
+// Eight f32 score rows per token. Bound each long task to one MiB.
+const GROUPED_ROWS: usize = 32768;
 
 #[derive(Clone, Copy)]
 pub struct GqaDecode {
@@ -77,7 +79,7 @@ impl GqaDecode {
     /// Retain independent heads for more workers or compact storage.
     pub fn pairs_per_task<T: crate::KvElement>(rows: usize, workers: usize) -> usize {
         if workers <= 2
-            && (1024..=STACK_ROWS).contains(&rows)
+            && (1024..=GROUPED_ROWS).contains(&rows)
             && T::ROW == KV
             && size_of::<T>() == size_of::<f32>()
         {
@@ -102,11 +104,19 @@ impl GqaDecode {
         assert!(first <= 4 && q.len() == 8 * D && out.len() == 8 * D);
         assert!(T::ROW == KV && !k.is_empty() && k.len().is_multiple_of(KV) && k.len() == v.len());
         let n = k.len() / KV;
-        assert!(n <= STACK_ROWS);
-        // At most 128 KiB per active worker. Keep this stack frame separate
-        // from short decodes and the compact/paged fallbacks.
-        let mut scratch = [0.; 8 * STACK_ROWS];
-        let scores = &mut scratch[..8 * n];
+        assert!(n <= GROUPED_ROWS);
+        // Preserve the stack-only path through 4K. Longer sequences already
+        // use heap scores in pair(). Combine four allocations per task and
+        // keep the total number of score elements across the layer unchanged.
+        let mut stack;
+        let mut heap;
+        let scores = if n <= STACK_ROWS {
+            stack = [0.; 8 * STACK_ROWS];
+            &mut stack[..8 * n]
+        } else {
+            heap = vec![0.; 8 * n];
+            &mut heap[..]
+        };
         for (tile, rows) in k.chunks(TILE * KV).enumerate() {
             let start = tile * TILE;
             let end = start + rows.len() / KV;
@@ -615,15 +625,31 @@ mod tests {
             1
         );
         assert_eq!(GqaDecode::pairs_per_task::<f32>(STACK_ROWS, 1), 4);
-        assert_eq!(GqaDecode::pairs_per_task::<f32>(STACK_ROWS + 1, 1), 1);
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(STACK_ROWS + 1, 1), 4);
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(GROUPED_ROWS, 2), 4);
+        assert_eq!(GqaDecode::pairs_per_task::<f32>(GROUPED_ROWS + 1, 1), 1);
         let q = data(2 * KV, 47);
-        let k = data(STACK_ROWS * KV, 13);
+        let k = data((STACK_ROWS + 33) * KV, 13);
         let v = data(k.len(), 125);
         for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
             let Some(kernel) = GqaDecode::for_isa(isa) else {
                 continue;
             };
-            for n in [1, 7, 8, 31, 32, 33, 1024, 1031, 2049, 2080, STACK_ROWS] {
+            for n in [
+                1,
+                7,
+                8,
+                31,
+                32,
+                33,
+                1024,
+                1031,
+                2049,
+                2080,
+                STACK_ROWS,
+                STACK_ROWS + 1,
+                STACK_ROWS + 33,
+            ] {
                 let k = &k[..n * KV];
                 let v = &v[..n * KV];
                 let mut expected = [0.; 2 * KV];

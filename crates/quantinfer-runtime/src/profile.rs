@@ -178,8 +178,9 @@ impl MemoryPlan {
         } else {
             1
         };
-        // Beyond the fixed 4K stack buffer, eight KV heads can simultaneously
-        // allocate two score rows each. The worker count is unknown here.
+        // Above 4K, two grouped tasks can hold eight score rows each.
+        // The independent fallback can hold two rows for each of eight
+        // KV heads. Both fit the same bound regardless of worker count.
         let decode = if gqa && maximum_context_length > 4096 {
             16
         } else {
@@ -525,7 +526,11 @@ mod tests {
             (32768, 128, 48),
             (65536, 128, 48),
             (32768, 32, 32),
+            // Single-token decode across stack, grouped heap and pair boundaries.
+            (4096, 1, 1),
+            (4097, 1, 17),
             (32768, 1, 17),
+            (32769, 1, 17),
         ] {
             let plan = MemoryPlan::for_dense_generation(&model, 0, context, rows).unwrap();
             let compute = rows * (2048 * 8 + 128) * 4;

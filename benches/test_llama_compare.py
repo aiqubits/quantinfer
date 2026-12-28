@@ -149,7 +149,8 @@ class VnniEvidenceTests(unittest.TestCase):
     def test_grouped_f32_decode_window_counts_only_eligible_steps(self):
         from workload import grouped_gqa_rows
         for workers in (1, 2):
-            for length, expected in [(1019, 0), (1020, 1), (1023, 4), (4094, 2), (4096, 0)]:
+            for length, expected in [(1019, 0), (1020, 1), (1023, 4), (4094, 4),
+                                     (8192, 4), (32766, 2), (32768, 0)]:
                 self.assertEqual(grouped_gqa_rows(length, 4, workers), expected * 28)
         self.assertEqual(grouped_gqa_rows(2048, 4, 3), 0)
 
