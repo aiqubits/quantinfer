@@ -185,9 +185,19 @@ impl MemoryPlan {
         } else {
             0
         };
+        // Ordered AVX2 F32 prefill can retain eight lanes for each of
+        // eight query tiles per worker. Above 8192 tokens the number of
+        // tiles decreases. The retained allocation can survive into decode.
+        let batched = if gqa && !compact && prefill_tokens >= 64 && maximum_context_length >= 512 {
+            maximum_context_length.min(8192) * 128
+        } else {
+            0
+        };
         plan.temporary_workspace_bytes = maximum_context_length
-            .checked_mul(size_of::<f32>())
-            .and_then(|bytes| bytes.checked_mul(retained + decode))
+            .checked_mul(retained)
+            .map(|n| n.max(batched))
+            .and_then(|n| n.checked_add(maximum_context_length.checked_mul(decode)?))
+            .and_then(|n| n.checked_mul(size_of::<f32>()))
             .and_then(|scores| compute.checked_add(scores))
             .ok_or_else(|| {
                 RuntimeError::InvalidInput("workspace size overflows usize".to_owned())
@@ -506,16 +516,28 @@ mod tests {
             (4097, 4, 24),
             (127, 16, 8),
             (128, 16, 16),
+            (512, 63, 16),
+            (511, 64, 16),
+            (512, 64, 16),
             (2048, 128, 32),
+            (8192, 128, 48),
+            (16384, 128, 48),
             (32768, 128, 48),
+            (65536, 128, 48),
             (32768, 32, 32),
             (32768, 1, 17),
         ] {
             let plan = MemoryPlan::for_dense_generation(&model, 0, context, rows).unwrap();
             let compute = rows * (2048 * 8 + 128) * 4;
+            let decode = if context > 4096 { 16 } else { 0 };
+            let retained = match (context, rows) {
+                (512, 64) | (2048, 128) | (8192, 128) => 128,
+                (16384, 128) => 64,
+                _ => lanes - decode,
+            };
             assert_eq!(
                 plan.temporary_workspace_bytes,
-                compute + context * lanes * 4
+                compute + context * (retained + decode) * 4
             );
             assert!(plan.ensure_budget(plan.total_bytes().unwrap() - 1).is_err());
             let half = MemoryPlan::for_dense_generation_with_kv_storage(

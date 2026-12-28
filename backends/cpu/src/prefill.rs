@@ -73,14 +73,23 @@ impl CpuScalar {
         let invalid = || KernelError::InvalidInput("inconsistent GQA prefill buffers".into());
         let (rows, end) = validate_views(&input, output)?;
         let threads = self.effective_threads();
-        let (tile, lanes) = if wide { (8, 16) } else { (4, 8) };
+        // Only the narrow F32 path batches score tiles. Per worker the
+        // extra lanes taper off at 8192 tokens to stay within 2 MiB.
+        let batch = !wide && T::BATCH_PREFILL && rows >= 64 && (512..=32768).contains(&end);
+        let (tile, lanes) = if wide {
+            (8, 16)
+        } else if batch {
+            (4, 8 * (65536 / end).min(8))
+        } else {
+            (4, 8)
+        };
         let run = if wide {
             gqa_wide::<T>
         } else {
             gqa_with_buffer::<T>
         };
         if rows < 16 || end < 128 || threads == 1 {
-            if wide {
+            if wide || batch {
                 let count = end.checked_mul(lanes).ok_or_else(invalid)?;
                 reserve_scores(scores, count)?;
                 return run(
@@ -89,7 +98,7 @@ impl CpuScalar {
                     input.values,
                     input.start_position,
                     output,
-                    scores,
+                    &mut scores[..count],
                 )
                 .ok_or_else(invalid);
             }
@@ -103,9 +112,8 @@ impl CpuScalar {
             )
             .ok_or_else(invalid);
         }
-        // For the primary 1-2 core workload, bound the workspace to two
-        // score tiles. Earlier rows see fewer keys. Split near the
-        // median of the cumulative visible KV lengths, aligned to complete tiles.
+        // The two partitions receive disjoint bounded score buffers.
+        // Earlier rows see fewer keys. Split near the median of the cumulative visible KV lengths, aligned to complete tiles.
         let complete = rows / tile * tile;
         let start = input.start_position;
         let split = split_rows(start, complete, tile);

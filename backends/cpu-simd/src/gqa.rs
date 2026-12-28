@@ -1,6 +1,8 @@
 //! Four causal query positions share a KV head. Two query heads per position
 //! occupy adjacent AVX2 lanes. Neither dot products nor softmax are reassociated.
 
+#[cfg(target_arch = "x86_64")]
+mod batched;
 mod dense;
 pub use dense::DenseAttention;
 
@@ -21,6 +23,8 @@ const LANES: usize = ROWS * 2;
 pub trait KvElement: Sized + Sync {
     /// Number of physical storage units per token for 8 heads of width 128.
     const ROW: usize = KV;
+    /// Allow the backend to partition extra score spans for long prefills.
+    const BATCH_PREFILL: bool = false;
     /// Native blocks for an eight-key panel, when the decoder can transpose
     /// signed bytes before expanding them. Other types use the F32 panel.
     fn q8_panel(_input: &[Self]) -> Option<&[[quantinfer_core::Q8_0Block; 32]; 8]> {
@@ -40,6 +44,7 @@ pub trait KvElement: Sized + Sync {
 }
 
 impl KvElement for f32 {
+    const BATCH_PREFILL: bool = true;
     #[inline]
     fn head<'a>(input: &'a [Self], offset: usize, _: &'a mut [f32; 128]) -> &'a [f32; 128] {
         input[offset..offset + DIM].try_into().unwrap()
@@ -127,6 +132,8 @@ pub fn gqa_with_scores<T: KvElement>(
 
 /// Use caller-partitioned score storage for complete query tiles. Each
 /// partition is exclusive to one worker. The causal offset is absolute.
+/// Each extra complete 8-lane score span allows another four queries
+/// to reuse the same key and value loads, up to 32 queries in flight.
 pub fn gqa_with_buffer<T: KvElement>(
     queries: &[f32],
     keys: &[T],
@@ -207,20 +214,34 @@ fn run_strided<T: KvElement, const STRIDE: usize>(
                 }
                 &mut buf[..count]
             }
-            Some(Scores::Slice(buf)) => buf.get_mut(..count)?,
+            Some(Scores::Slice(buf)) => {
+                let groups = (buf.len() / count).clamp(1, 8);
+                buf.get_mut(..count * groups)?
+            }
             None => &mut suffix[..count],
         };
         // SAFETY: AVX2 is available. The checked complete rows and disjoint
         // slices bound the output prefix and all visible KV and score rows.
         unsafe {
-            x86::prefill(
-                &queries[..rows],
-                keys,
-                values.as_chunks::<STRIDE>().0,
-                start,
-                prefix.as_chunks_mut::<Q>().0,
-                scores.as_chunks_mut::<LANES>().0,
-            )
+            if scores.len() > count {
+                batched::prefill(
+                    &queries[..rows],
+                    keys,
+                    values.as_chunks::<STRIDE>().0,
+                    start,
+                    prefix.as_chunks_mut::<Q>().0,
+                    scores.as_chunks_mut::<LANES>().0,
+                );
+            } else {
+                x86::prefill(
+                    &queries[..rows],
+                    keys,
+                    values.as_chunks::<STRIDE>().0,
+                    start,
+                    prefix.as_chunks_mut::<Q>().0,
+                    scores.as_chunks_mut::<LANES>().0,
+                );
+            }
         }
         if borrowed {
             scores.fill(0.0);
@@ -245,13 +266,13 @@ mod x86 {
     use std::arch::x86_64::*;
 
     #[target_feature(enable = "avx2")]
-    fn load(row: &[f32; LANES]) -> __m256 {
+    pub(super) fn load(row: &[f32; LANES]) -> __m256 {
         // SAFETY: exactly eight initialized floats, no alignment required.
         unsafe { _mm256_loadu_ps(row.as_ptr()) }
     }
 
     #[target_feature(enable = "avx2")]
-    fn store(row: &mut [f32; LANES], data: __m256) {
+    pub(super) fn store(row: &mut [f32; LANES], data: __m256) {
         // SAFETY: the exclusive row has room for all eight floats.
         unsafe { _mm256_storeu_ps(row.as_mut_ptr(), data) }
     }
@@ -314,7 +335,7 @@ mod x86 {
     }
 
     #[target_feature(enable = "avx2")]
-    fn dot<const N: usize, T: KvElement, const STRIDE: usize>(
+    pub(super) fn dot<const N: usize, T: KvElement, const STRIDE: usize>(
         query: &[__m256; DIM],
         keys: &[[T; STRIDE]],
         offset: usize,

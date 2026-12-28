@@ -276,39 +276,44 @@ fn long_chunks_use_independent_scores_and_preserve_causal_order() {
 #[test]
 #[ignore = "release only, up to 128 MiB of synthetic KV"]
 fn long_context_dispatch_4k_to_32k() {
-    let cpu = backend(CpuIsa::detect(), true);
     assert_eq!(CpuIsa::Avx2.effective(), CpuIsa::Avx2);
     let kv = vec![0.; 32768 * 1024];
     let q = vec![1.; 128 * 2048];
-    let mut scores = Vec::new();
-    for end in [4096, 8192, 16384, 32768] {
-        for rows in [32, 128] {
-            let input = GqaPrefill {
-                queries: &q[..rows * 2048],
-                keys: &kv,
-                values: &kv,
-                query_heads: 16,
-                key_value_heads: 8,
-                head_dim: 128,
-                start_position: end - rows,
-            };
-            let mut output = vec![0.; rows * 2048];
-            let done = cpu
-                .gqa_prefill_with_scratch(input, &mut output, &mut scores)
-                .unwrap();
-            assert_eq!(done, rows);
-            assert!(output.iter().all(|&x| x == 0.));
-            let lanes = if rows == 128 && cpu.config().isa == CpuIsa::Avx512 {
-                16
-            } else {
-                8
-            };
-            assert!(scores.len() >= end * lanes);
-            assert!(scores.len() <= end * 16);
-            println!(
-                "end={end} completed={done}/{rows} score_bytes={}",
-                scores.len() * 4
-            );
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa {
+            continue;
+        }
+        let cpu = backend(isa, true);
+        for end in [4096, 8192, 16384, 32768] {
+            for rows in [32, 128] {
+                let mut scores = Vec::new();
+                let input = GqaPrefill {
+                    queries: &q[..rows * 2048],
+                    keys: &kv,
+                    values: &kv,
+                    query_heads: 16,
+                    key_value_heads: 8,
+                    head_dim: 128,
+                    start_position: end - rows,
+                };
+                let mut output = vec![0.; rows * 2048];
+                let done = cpu
+                    .gqa_prefill_with_scratch(input, &mut output, &mut scores)
+                    .unwrap();
+                assert_eq!(done, rows);
+                assert!(output.iter().all(|&x| x == 0.));
+                let lanes = match (rows, isa) {
+                    (128, CpuIsa::Avx512) => 16,
+                    (128, _) => 8 * (65536 / end).min(8),
+                    _ => 8,
+                };
+                assert_eq!(scores.len(), end * lanes);
+                assert!(scores.len() * 4 <= 2 * 1024 * 1024);
+                println!(
+                    "{isa:?} end={end} completed={done}/{rows} score_bytes={}",
+                    scores.len() * 4
+                );
+            }
         }
     }
 }
@@ -354,6 +359,29 @@ fn paged_kv_preserves_prefix_on_clone_truncate_and_page_crossings() {
         assert_eq!(paged.allocated_bytes(), 0);
         paged.set_storage(KvStorage::F16).unwrap();
         assert!(paged.set_page_tokens(size).is_err());
+    }
+}
+
+#[test]
+fn ordered_avx2_batches_match_scalar_across_workspace_thresholds() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    for (start, n) in [(448, 63), (447, 64), (448, 64), (485, 67), (1013, 128)] {
+        let q = tensor(n, 16, 91);
+        let mut reference = cache(start + n, KvStorage::F32);
+        let expected = run(&q, &mut reference, start, &CpuScalar::new());
+        for threads in [1, 2] {
+            let cpu = backend(CpuIsa::Avx2, true).with_threads(threads);
+            let mut kv = cache(start + n, KvStorage::F32);
+            let actual = run(&q, &mut kv, start, &cpu);
+            equal_bits(&expected, &actual);
+            let batched = n >= 64 && start + n >= 512;
+            let lanes = if batched { 64 } else { 8 };
+            let bytes = kv.workspace_allocated_bytes();
+            assert!(bytes >= (start + n) * lanes * 4);
+            assert!(bytes <= (start + n) * lanes * threads * 4);
+        }
     }
 }
 
