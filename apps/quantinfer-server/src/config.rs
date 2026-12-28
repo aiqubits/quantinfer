@@ -7,10 +7,16 @@ use std::time::Duration;
 
 use crate::engine;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Q8Activation {
+    Vnni,
+    Avx2,
+}
+
 pub(crate) struct Settings {
     pub(crate) bind: String,
     pub(crate) models: BTreeMap<String, PathBuf>,
-    pub(crate) q8_activation_model: Option<String>,
+    pub(crate) q8_activation_model: Option<(String, Q8Activation)>,
     pub(crate) online_attention_model: Option<String>,
     pub(crate) model_registry: Option<PathBuf>,
     pub(crate) studio: Option<StudioSettings>,
@@ -87,7 +93,17 @@ impl Settings {
                         settings.batch.tokens = limit;
                     }
                 }
-                "--q4-activation-q8" => settings.q8_activation_model = Some(value),
+                "--q4-activation-q8" | "--q4-activation-q8-avx2" => {
+                    if settings.q8_activation_model.is_some() {
+                        return Err("select only one Q4_0 activation mode".into());
+                    }
+                    let mode = if flag == "--q4-activation-q8" {
+                        Q8Activation::Vnni
+                    } else {
+                        Q8Activation::Avx2
+                    };
+                    settings.q8_activation_model = Some((value, mode));
+                }
                 "--online-attention" => settings.online_attention_model = Some(value),
                 "--numa-node" => settings.numa_node = Some(number()?),
                 "--kv-page-tokens" => settings.kv_page_tokens = Some(number()?),
@@ -129,19 +145,23 @@ impl Settings {
                 _ => return Err(format!("unknown server option {flag}")),
             }
         }
-        if let Some(ref name) = settings.q8_activation_model {
+        if let Some((name, _)) = &settings.q8_activation_model {
             if !settings.models.contains_key(name) {
-                return Err("--q4-activation-q8 must name a fixed --model".into());
+                return Err("Q4_0 activation mode must name a fixed --model".into());
             }
         }
         if let Some(ref name) = settings.online_attention_model {
-            if settings.q8_activation_model.as_ref() != Some(name)
+            if settings
+                .q8_activation_model
+                .as_ref()
+                .map(|(model, _)| model)
+                != Some(name)
                 || settings.kv_page_tokens.is_some()
                 || settings.kv_storage != quantinfer::runtime::KvStorage::F32
                 || settings.batch.tokens.get() < 8
                 || settings.context_length < 8
             {
-                return Err("--online-attention must name the --q4-activation-q8 model and requires contiguous F32 KV and at least eight context and batch tokens".into());
+                return Err("--online-attention must name the Q4_0 activation model and requires contiguous F32 KV and at least eight context and batch tokens".into());
             }
         }
         if settings.context_length == 0

@@ -21,6 +21,7 @@ pub struct Metrics {
     pub online_gqa_rows: AtomicU64,
     pub strict_panels: AtomicU64,
     pub vnni_panels: AtomicU64,
+    pub avx2_panels: AtomicU64,
 }
 
 #[derive(Clone, Copy)]
@@ -85,8 +86,13 @@ fn run(
         let paged = quantinfer::cpu::CpuScalar::gqa_paged_rows();
         let online = quantinfer::cpu::CpuScalar::gqa_online_rows();
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+        let avx2 = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls();
         let events = scheduler.poll_chunked(batch.sequences, batch.tokens);
         let (after_strict, after_vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
+        let avx2_calls = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls().wrapping_sub(avx2);
+        if avx2_calls != 0 {
+            metrics.avx2_panels.fetch_add(avx2_calls, Ordering::Relaxed);
+        }
         if after_strict != strict {
             metrics
                 .strict_panels

@@ -605,16 +605,18 @@ to AVX2. To also constrain the rest of the model to AVX2 in both quality
 runs, replace `-f compare_cpu=true` with `-f avx2_only=true`.
 The existing `integer_only=all` matrix continues to cover K and Q8_0.
 
-### Calibrated VNNI HTTP comparison
+### Calibrated Q4_0 HTTP comparison
 
-With a `cpu-simd` server build, specify `--model qwen3=model.gguf
---q4-activation-q8 qwen3` to opt in **only** for that fixed model. The name
-must occur in a `--model` option. All seven projections per layer must load
-as GGML Q4_0 panels and the CPU must support VNNI. Other models retain
-strict execution. The two counters `quantinfer_q4_strict_calls_total` and
-`quantinfer_q4_vnni_calls_total` on `/metrics` aggregate across all models.
-This flag changes logits. The server does not verify calibration or public
-quality at startup.
+With a `cpu-simd` server build, specify `--model qwen3=model.gguf` and
+choose one option for that fixed model. Use `--q4-activation-q8 qwen3`
+for VNNI or `--q4-activation-q8-avx2 qwen3` for AVX2 byte products.
+The name must occur in a `--model` option. All seven projections per
+layer must load as GGML Q4_0 panels and the selected instruction set must
+be available. Other models retain strict execution. The counters
+`quantinfer_q4_strict_calls_total`, `quantinfer_q4_vnni_calls_total` and
+`quantinfer_q4_avx2_calls_total` on `/metrics` aggregate across all models.
+Both options change logits. Check calibration and public quality separately
+before deployment.
 
 The HTTP driver requires exactly 196 projections per Qwen3 forward
 across all warm-up and timed requests. It accounts for one forward per
@@ -627,12 +629,13 @@ A missing sequence counter, a partial fallback or a mixed path fails the run.
 
 For measured comparisons run
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f compare_service=true`.
-Only a passing calibration and public quality pair enables HTTP timing.
-The driver checks the exact source commit, model hash and actual VNNI
+For AVX2, replace `-f vnni_imatrix=true` with `-f integer_only=q4_0`.
+Only a passing calibration and matching public quality pair enables HTTP timing.
+The driver checks the exact source commit, model hash and actual kernel
 dispatch. Both servers consume the same calibrated GGUF and use F32 KV.
 
 For online attention on AVX-512F or AVX2 with FMA, add `--online-attention qwen3` to the
-server command with `--q4-activation-q8 qwen3`. Both flags must name the same
+server command with either Q4_0 option. Both flags must name the same
 fixed model. Every layer needs 16 query heads, 8 KV heads and width 128.
 Use contiguous F32 KV and at least eight context and batch tokens. This
 option changes rounding during prefill. Incomplete eight-row tiles and

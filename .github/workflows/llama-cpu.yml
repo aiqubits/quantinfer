@@ -191,7 +191,10 @@ jobs:
         if: inputs.service_only
         run: |
           set -euo pipefail
-          [[ "$DTYPE" == q4_0 && "$INTEGER" == false && "$MAX_PROMPT" == 2048 ]]
+          [[ "$DTYPE" == q4_0 && "$MAX_PROMPT" == 2048 ]]
+          if [[ "$INTEGER" == true ]]; then
+            [[ -n "$QUALITY_RUN" && "$(jq -r .variant quality/task-quality.json)" == q4_0_integer ]]
+          fi
           python3 -m unittest discover -s benches -p test_llama_service.py
       - name: Build both CPU executables
         run: |
@@ -259,7 +262,11 @@ jobs:
             "${extra[@]}" --output model.gguf
           if [[ "$SERVICE" == true ]]; then
             service_options=(--profile "$SERVICE_PROFILE")
-            if [[ -n "$QUALITY_RUN" ]]; then service_options+=(--vnni-quality quality); fi
+            if [[ "$INTEGER" == true ]]; then
+              service_options+=(--avx2-quality quality)
+            elif [[ -n "$QUALITY_RUN" ]]; then
+              service_options+=(--vnni-quality quality)
+            fi
             python3 benches/llama_service.py "${service_options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/bin/llama-server" \
               --quantinfer target/release/quantinfer-server --output results
             exit 0

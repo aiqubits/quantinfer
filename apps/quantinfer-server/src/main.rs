@@ -29,7 +29,7 @@ use state::AppState;
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME [--online-attention NAME]] [--model-registry FILE] [--context-length N] [--threads N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
+        println!("quantinfer-server [--bind ADDRESS] [--model NAME=PATH] [--q4-activation-q8 NAME | --q4-activation-q8-avx2 NAME] [--online-attention NAME] [--model-registry FILE] [--context-length N] [--threads N] [--max-requests N] [--max-batch-sequences N] [--max-batch-tokens N] [--kv-budget-bytes N] [--kv-cache-dtype f32|f16|q8_0] [--kv-page-tokens N] [--numa-node N] [--request-timeout-ms N] [--requests-per-second N]");
         println!("Studio management on loopback: --studio-dir DIR --studio-converter PATH --studio-cli PATH");
         return;
     }
@@ -137,7 +137,10 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    use super::{config::Settings, routes::STUDIO_HTML};
+    use super::{
+        config::{Q8Activation, Settings},
+        routes::STUDIO_HTML,
+    };
 
     #[test]
     fn q8_activations_require_one_explicitly_named_fixed_model() {
@@ -147,9 +150,27 @@ mod tests {
         let mut args = models.to_vec();
         args.extend(["--q4-activation-q8", "b"]);
         assert_eq!(
-            parse(&args).unwrap().q8_activation_model.as_deref(),
-            Some("b")
+            parse(&args).unwrap().q8_activation_model,
+            Some(("b".to_string(), Q8Activation::Vnni))
         );
+        let mut avx2 = models.to_vec();
+        avx2.extend(["--q4-activation-q8-avx2", "a", "--online-attention", "a"]);
+        assert_eq!(
+            parse(&avx2).unwrap().q8_activation_model,
+            Some(("a".to_string(), Q8Activation::Avx2))
+        );
+        avx2.extend(["--q4-activation-q8", "a"]);
+        assert!(parse(&avx2).is_err());
+        assert!(parse(&["--q4-activation-q8-avx2", "a", "--model", "b=b.gguf"]).is_err());
+        assert!(parse(&[
+            "--q4-activation-q8-avx2",
+            "a",
+            "--model",
+            "a=a.gguf",
+            "--online-attention",
+            "b"
+        ])
+        .is_err());
         args.extend(["--q4-activation-q8", "a"]);
         assert!(parse(&args).is_err());
         assert!(parse(&["--model-registry", "models.json", "--q4-activation-q8", "a"]).is_err());

@@ -40,7 +40,7 @@ on:
         type: boolean
         default: false
       compare_service:
-        description: Run five HTTP service pairs after calibrated VNNI quality passes on main
+        description: Run five HTTP service pairs after calibrated Q4_0 VNNI or AVX2 quality passes on main
         type: boolean
         default: false
       service_profile:
@@ -129,7 +129,7 @@ jobs:
           (inputs.max_prompt == '4096' || inputs.max_prompt == '8192') && !inputs.compare_cpu ||
           (inputs.online_attention || inputs.compare_service) && (github.ref != 'refs/heads/main' ||
           inputs.kv_q8 || inputs.vnni_only || (!inputs.fused_prefill && ((inputs.integer_only == 'none') != inputs.vnni_imatrix))) ||
-          inputs.compare_service && !inputs.vnni_imatrix ||
+          inputs.compare_service && !inputs.vnni_imatrix && inputs.integer_only != 'q4_0' ||
           inputs.compare_cpu && (github.ref != 'refs/heads/main' || inputs.kv_q8 || inputs.vnni_only ||
           (!inputs.fused_prefill && inputs.compact_prefill == 'none' && ((inputs.integer_only == 'none') != inputs.vnni_imatrix)))
         run: exit 1
@@ -406,6 +406,7 @@ jobs:
     uses: ./.github/workflows/llama-cpu.yml
     with:
       dtype: q4_0
+      q4_avx2: ${{ inputs.integer_only == 'q4_0' }}
       paired_quality: true
       service_only: true
       service_profile: ${{ inputs.service_profile }}
