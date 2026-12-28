@@ -53,16 +53,22 @@ impl AffineQ8K {
     /// Select a local step from the block step and its first three binary
     /// subdivisions. A smaller group can use the finer grid without clipping.
     pub fn quantize_grouped(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
-        Self::grouped::<false>(isa, rows)
+        Self::grouped::<false, 8>(isa, rows)
     }
 
-    /// For Q4_K, allow all sixteen positive multiples of the base step.
+    /// Assign each group of 32 one of sixteen multiples of the base step.
     /// A signed 16-input sum still fits in i16 (16 * 127 * 16 = 32512).
     pub fn quantize_q4(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
-        Self::grouped::<true>(isa, rows)
+        Self::grouped::<true, 8>(isa, rows)
     }
 
-    /// Fit both K formats to one of two non-clipping grids per 256 values.
+    /// Give each 16-input partial sum its own scale without changing the
+    /// packed format or the 16-step limit on the integer correction.
+    pub fn quantize_halves(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        Self::grouped::<true, 16>(isa, rows)
+    }
+
+    /// Fit Q5_K to one of two non-clipping grids per 256 values.
     /// Both use the same 16 local factors and the same integer products.
     /// The second grid leaves two codes of headroom. Require lower squared
     /// error for both individual values and 32-element group sums. Group
@@ -121,32 +127,36 @@ impl AffineQ8K {
         }
     }
 
-    fn grouped<const FINE: bool>(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+    fn grouped<const FINE: bool, const COUNT: usize>(
+        isa: crate::SimdIsa,
+        rows: &[[f32; 256]],
+    ) -> Option<Vec<Self>> {
         #[cfg(target_arch = "x86_64")]
         if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
             // SAFETY: all rows are complete blocks and AVX2 is available.
-            return unsafe { Self::encode_x86::<FINE>(rows) };
+            return unsafe { Self::encode_x86::<FINE, COUNT>(rows) };
         }
         let _ = isa;
-        Self::encode::<FINE>(rows, |src, scale| {
-            src.map(|x| (x / scale).round().clamp(-127., 127.) as i8)
+        Self::encode::<FINE, COUNT>(rows, |src, scale| {
+            std::array::from_fn(|i| (src[i] / scale[i / 16]).round().clamp(-127., 127.) as i8)
         })
     }
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    fn encode_x86<const FINE: bool>(rows: &[[f32; 256]]) -> Option<Vec<Self>> {
-        Self::encode::<FINE>(rows, |src, scale| {
-            crate::activation::encode_avx2(src, scale)
+    fn encode_x86<const FINE: bool, const COUNT: usize>(rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        Self::encode::<FINE, COUNT>(rows, |src, scale| {
+            crate::activation::encode_halves_avx2(src, scale)
         })
     }
 
     // Positive IEEE-754 bit patterns are ordered by magnitude, with
     // infinities and NaNs above every finite value.
     #[inline(always)]
-    fn peaks(row: &[f32; 256]) -> Option<([u32; 8], f32)> {
-        let mut peaks = [0u32; 8];
-        for (dst, chunk) in peaks.iter_mut().zip(row.as_chunks::<32>().0) {
+    fn peaks<const COUNT: usize>(row: &[f32; 256]) -> Option<([u32; COUNT], f32)> {
+        const { assert!(COUNT == 8 || COUNT == 16) };
+        let mut peaks = [0u32; COUNT];
+        for (dst, chunk) in peaks.iter_mut().zip(row.chunks_exact(256 / COUNT)) {
             *dst = chunk.iter().map(|v| v.abs().to_bits()).max()?;
         }
         let peak = f32::from_bits(*peaks.iter().max()?);
@@ -156,14 +166,14 @@ impl AffineQ8K {
     // Inline the group loop into the ISA-specific entry point so peak
     // selection and scale rounding use the same instruction set as packing.
     #[inline(always)]
-    fn encode<const FINE: bool>(
+    fn encode<const FINE: bool, const COUNT: usize>(
         rows: &[[f32; 256]],
-        encode: impl Fn(&[f32; 32], f32) -> [i8; 32],
+        encode: impl Fn(&[f32; 32], [f32; 2]) -> [i8; 32],
     ) -> Option<Vec<Self>> {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let groups = row.as_chunks::<32>().0;
-            let (peaks, peak) = Self::peaks(row)?;
+            let (peaks, peak) = Self::peaks::<COUNT>(row)?;
             let base = (peak / 127.) * if FINE { 0.0625 } else { 0.125 };
             if base < f32::MIN_POSITIVE {
                 let (bytes, scale) = crate::activation::quantize(row)?;
@@ -171,10 +181,9 @@ impl AffineQ8K {
                 continue;
             }
             let mut bytes = [0; 256];
-            let mut factors = [1i16; 16];
-            for (g, (src, dst)) in groups.iter().zip(bytes.as_chunks_mut::<32>().0).enumerate() {
-                let max = f32::from_bits(peaks[g]);
-                let factor = if FINE {
+            let grid = peaks.map(|bits| {
+                let max = f32::from_bits(bits);
+                if FINE {
                     // Divide before multiplying to avoid overflow near f32::MAX.
                     ((max / peak) * 16.).ceil().max(1.) as i16
                 } else if max <= peak * 0.125 {
@@ -185,9 +194,17 @@ impl AffineQ8K {
                     4
                 } else {
                     8
-                };
-                factors[2 * g..2 * g + 2].fill(factor);
-                *dst = encode(src, base * f32::from(factor));
+                }
+            });
+            // One factor per 16 signed values. A 32-value group repeats
+            // its factor for the two independently corrected half sums.
+            let factors: [i16; 16] = std::array::from_fn(|i| grid[i / (16 / COUNT)]);
+            for ((src, dst), pair) in groups
+                .iter()
+                .zip(bytes.as_chunks_mut::<32>().0)
+                .zip(factors.as_chunks::<2>().0)
+            {
+                *dst = encode(src, pair.map(|v| base * f32::from(v)));
             }
             out.push(Self::pack_grouped(bytes, base, factors));
         }
@@ -457,6 +474,17 @@ mod x86 {
             // Q5_K uses at most 31*127*2 per signed i16 pair.
             for r in 0..M {
                 let scale = _mm256_permutevar8x32_epi32(factors[r], _mm256_set1_epi32(g as i32));
+                // The first 128-bit lane holds inputs 0..16, the other
+                // holds 16..32. Each needs its own duplicated multiplier.
+                let scale = _mm256_shuffle_epi8(
+                    scale,
+                    _mm256_setr_epi64x(
+                        0x0100010001000100,
+                        0x0100010001000100,
+                        0x0302030203020302,
+                        0x0302030203020302,
+                    ),
+                );
                 let chunk = &a[r].bytes.as_chunks::<32>().0[g];
                 let pairs = _mm256_maddubs_epi16(codes, load_signed(chunk));
                 total[r] = _mm256_add_epi32(total[r], _mm256_madd_epi16(pairs, scale));
@@ -943,16 +971,22 @@ mod activation_tests {
                     }),
                     0.039,
                 );
-                for g in 0..8 {
+                for i in 0..16 {
                     let f = match case {
                         0 => 1,
-                        1 | 2 => 16,
+                        1 => 16,
+                        2 => {
+                            if i % 2 == 0 {
+                                16
+                            } else {
+                                15
+                            }
+                        }
+                        _ if case % 2 == 0 && i % 2 == 1 => x.factors[i - 1],
                         _ => i16::from(byte() % 16) + 1,
                     };
-                    for i in 2 * g..2 * g + 2 {
-                        x.factors[i] = f;
-                        x.sums[i] *= f;
-                    }
+                    x.factors[i] = f;
+                    x.sums[i] *= f;
                 }
                 x
             });
@@ -1052,6 +1086,65 @@ mod activation_tests {
                 (f64::from(x) - value).powi(2)
             })
             .sum()
+    }
+
+    #[test]
+    fn half_grids_use_independent_factors_and_signed_corrections() {
+        // Exact binary steps expose swapped halves and ties of either sign.
+        let input: [f32; 256] = std::array::from_fn(|i| {
+            let factor = (1 + i / 16) as f32;
+            factor
+                * match i % 16 {
+                    0 => 127.,
+                    1 => -127.,
+                    2 => -0.,
+                    3 => 0.5,
+                    4 => -0.5,
+                    5 => -1.5,
+                    _ => 3.5,
+                }
+        });
+        let samples = [
+            input,
+            [0.; 256],
+            [f32::MAX; 256],
+            [f32::MIN_POSITIVE; 256],
+            [2032.; 256],
+            [-2032.; 256],
+        ];
+        let portable = AffineQ8K::quantize_halves(SimdIsa::Neon, &samples).unwrap();
+        for isa in [SimdIsa::Neon, SimdIsa::Avx2, SimdIsa::Avx512] {
+            let blocks = AffineQ8K::quantize_halves(isa, &samples).unwrap();
+            let x = &blocks[0];
+            assert_eq!(x.scale, 1.);
+            for (i, codes) in x.bytes.as_chunks::<16>().0.iter().enumerate() {
+                let factor = i as i16 + 1;
+                assert_eq!(x.factors[i], factor);
+                assert_eq!(
+                    codes,
+                    &[127, -127, 0, 1, -1, -2, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+                );
+                assert_eq!(x.sums[i], 38 * factor);
+            }
+            assert_eq!(blocks[4].sums, [32512; 16]);
+            assert_eq!(blocks[5].sums, [-32512; 16]);
+            for (actual, expected) in blocks.iter().zip(&portable) {
+                assert_eq!(actual.bytes, expected.bytes);
+                assert_eq!(actual.scale.to_bits(), expected.scale.to_bits());
+                assert_eq!(actual.factors, expected.factors);
+                assert_eq!(actual.sums, expected.sums);
+            }
+            for bad in [
+                f32::NAN,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::from_bits(1),
+            ] {
+                let mut tail = [0.; 256];
+                tail[255] = bad;
+                assert!(AffineQ8K::quantize_halves(isa, &[input, tail]).is_none());
+            }
+        }
     }
 
     #[test]

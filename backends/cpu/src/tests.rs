@@ -2612,6 +2612,21 @@ fn integer_dot_matches_independent_block_decode() {
                 }
                 continue;
             }
+            if kind == 0 {
+                // The Q4_K grid is selected independently for every 16
+                // inputs. Enumerate the ranges without using the encoder.
+                for half in chunk.as_chunks_mut::<16>().0 {
+                    let peak = half.iter().map(|v| v.abs()).fold(0., f32::max);
+                    let factor = (1..=16)
+                        .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
+                        .unwrap_or(16) as f32;
+                    let step = scale / 16. * factor;
+                    for v in half {
+                        *v = (*v / step).round().clamp(-127., 127.) * step;
+                    }
+                }
+                continue;
+            }
             // Compute both reconstructions from scratch and compare their
             // errors in f64, independently of SIMD packing and half sums.
             let mut decoded = [[0.; 256]; 2];
@@ -2638,9 +2653,8 @@ fn integer_dot_matches_independent_block_decode() {
                     offset_error[candidate] += bias * bias;
                 }
             }
-            // Q4_K keeps the full-range grid. Only Q5_K can switch
-            // to the second grid when it improves both error measures.
-            let use_trial = kind == 1 && error[1] < error[0] && offset_error[1] < offset_error[0];
+            // Q5_K switches grids only if both errors fall.
+            let use_trial = error[1] < error[0] && offset_error[1] < offset_error[0];
             chunk.copy_from_slice(&decoded[usize::from(use_trial)]);
         }
         for (i, &actual) in tensor.as_f32().unwrap().iter().enumerate() {
@@ -3490,9 +3504,11 @@ fn integer_tile_probe() {
         let input: Vec<_> = (0..4 * k)
             .map(|i| ((i * 433 % 271) as f32 - 123.) / 17.)
             .collect();
-        let q4_input =
-            quantinfer_backend_cpu_simd::AffineQ8K::quantize_q4(SimdIsa::Avx2, input.as_chunks().0)
-                .unwrap();
+        let q4_input = quantinfer_backend_cpu_simd::AffineQ8K::quantize_halves(
+            SimdIsa::Avx2,
+            input.as_chunks().0,
+        )
+        .unwrap();
         let q5_input = quantinfer_backend_cpu_simd::AffineQ8K::quantize_affine(
             SimdIsa::Avx2,
             input.as_chunks().0,
@@ -3907,7 +3923,7 @@ fn k_panel_probe() {
                         local_q4_four,
                         matmul_q4_k_output_rows,
                         AffineQ8K,
-                        quantize_q4
+                        quantize_halves
                     );
                     measure!(
                         q5,

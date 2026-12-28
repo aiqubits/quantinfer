@@ -104,11 +104,17 @@ pub(crate) fn pack_avx2([a, b, c, d]: [__m256i; 4]) -> [i8; 32] {
 #[inline]
 #[target_feature(enable = "avx2")]
 pub(crate) fn encode_avx2(src: &[f32; 32], scale: f32) -> [i8; 32] {
-    let step = _mm256_set1_ps(scale);
+    encode_halves_avx2(src, [scale; 2])
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn encode_halves_avx2(src: &[f32; 32], scales: [f32; 2]) -> [i8; 32] {
     pack_avx2(std::array::from_fn(|i| {
         // SAFETY: four complete, potentially unaligned eight-float ranges.
         let v = unsafe { _mm256_loadu_ps(src.as_ptr().add(i * 8)) };
-        signed_codes_avx2(v, step)
+        signed_codes_avx2(v, _mm256_set1_ps(scales[i / 2]))
     }))
 }
 

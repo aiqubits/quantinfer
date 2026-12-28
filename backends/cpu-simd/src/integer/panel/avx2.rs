@@ -4,6 +4,20 @@
 use super::{scale_and_min, Packed, Q4KBlock, Q5KBlock};
 use std::arch::x86_64::*;
 
+// Interleave one pair of bytes from each half. All eight lanes
+// can then be broadcast directly against the packed activation words.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn interleave(plane: &[u8; 32]) -> __m256i {
+    // SAFETY: the input contains two complete, possibly unaligned halves.
+    let lo = unsafe { _mm_loadu_si128(plane.as_ptr().cast()) };
+    let hi = unsafe { _mm_loadu_si128(plane.as_ptr().add(16).cast()) };
+    _mm256_inserti128_si256::<1>(
+        _mm256_castsi128_si256(_mm_unpacklo_epi16(lo, hi)),
+        _mm_unpackhi_epi16(lo, hi),
+    )
+}
+
 #[inline]
 #[target_feature(enable = "avx2")]
 fn affine(
@@ -16,25 +30,34 @@ fn affine(
 ) -> [__m256; 4] {
     let mut sum = [_mm256_setzero_si256(); 4];
     let mut mins = sum;
+    let upper = high.map(|h| interleave(h));
     for g in 0..8 {
+        let packed = interleave(&low.as_chunks::<32>().0[g / 2]);
+        let nibble = if g % 2 == 0 {
+            packed
+        } else {
+            _mm256_srli_epi16::<4>(packed)
+        };
+        let mut codes = _mm256_and_si256(nibble, _mm256_set1_epi8(15));
+        if let Some(hi) = upper {
+            let plane = _mm256_srl_epi16(hi, _mm_cvtsi32_si128(g as i32));
+            codes = _mm256_or_si256(
+                codes,
+                _mm256_slli_epi16::<4>(_mm256_and_si256(plane, _mm256_set1_epi8(1))),
+            );
+        }
+
         let (sc, m) = scale_and_min(s, g);
         let mut sums = [_mm256_setzero_si256(); 4];
         let scales: [_; 4] = std::array::from_fn(|r| {
-            // SAFETY: each 64-byte row holds 16 pairs of identical factors.
+            // SAFETY: each 64-byte row holds 16 pairs of local factors.
             let factors =
                 unsafe { _mm256_load_si256(a[r / 2].sums[8 + g].as_ptr().add(r % 2 * 8).cast()) };
             _mm256_mullo_epi16(factors, _mm256_set1_epi16(sc.into()))
         });
         let mut d = [_mm256_setzero_si256(); 4];
         for j in 0..8 {
-            // Eight low plane words per group, with an optional fifth bit per byte.
-            let val = u32::from_le_bytes(low.as_chunks::<4>().0[(g / 2) * 8 + j]);
-            let mut word = (val >> (4 * (g % 2))) & 0x0f0f0f0f;
-            if let Some(hi) = high {
-                let h = u32::from_le_bytes(hi.as_chunks::<4>().0[j]);
-                word |= ((h >> g) & 0x01010101) << 4;
-            }
-            let w = _mm256_set1_epi32(word as i32);
+            let w = _mm256_permutevar8x32_epi32(codes, _mm256_set1_epi32(j as i32));
             for r in 0..4 {
                 // SAFETY: each 64-byte aligned word row is two full AVX2 vectors.
                 let v = unsafe {

@@ -34,7 +34,7 @@ pub(super) fn batch(rows: &[[f32; 256]]) -> Option<Vec<AffineQ8K>> {
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let groups = row.as_chunks::<32>().0;
-        let (peaks, peak) = AffineQ8K::peaks(row)?;
+        let (peaks, peak) = AffineQ8K::peaks::<8>(row)?;
         let base = peak / 127. * 0.0625;
         if base < f32::MIN_POSITIVE {
             let (bytes, scale) = crate::activation::quantize(row)?;

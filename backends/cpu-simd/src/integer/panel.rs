@@ -11,6 +11,8 @@ pub struct KRows32 {
     #[cfg(target_arch = "x86_64")]
     local: bool,
     #[cfg(target_arch = "x86_64")]
+    split: bool,
+    #[cfg(target_arch = "x86_64")]
     isa: crate::SimdIsa,
 }
 
@@ -28,7 +30,13 @@ macro_rules! product {
                 })?
                 // SAFETY: only an AVX-512 VNNI IntegerDot can pack uniform
                 // scales or reach this arm of a local-scale dispatch.
-                unsafe { $kernel::<$local>(&self.data, weights) }
+                unsafe {
+                    if $local && self.split {
+                        $kernel::<$local, true>(&self.data, weights)
+                    } else {
+                        $kernel::<$local, false>(&self.data, weights)
+                    }
+                }
             }
             #[cfg(not(target_arch = "x86_64"))]
             {
@@ -62,8 +70,15 @@ impl KRows32 {
         {
             let (a, b) = rows.split_at(16 * stride);
             return Some(Self {
-                data: [pack(a, stride)?, pack(b, stride)?],
+                data: [pack(a, stride, dot.k_isa())?, pack(b, stride, dot.k_isa())?],
                 local: N != 0,
+                // Choose once per panel. Q5_K normally shares one factor
+                // across both halves and can add the products before scaling.
+                split: N != 0
+                    && dot.k_isa() == crate::SimdIsa::Avx512
+                    && rows
+                        .iter()
+                        .any(|a| a.factors.as_chunks::<2>().0.iter().any(|[x, y]| x != y)),
                 isa: dot.k_isa(),
             });
         }
@@ -84,7 +99,7 @@ mod avx2;
 use std::arch::x86_64::*;
 
 // Keep the original 5184 bytes per panel. Sixteen signed inputs times
-// the largest local factor fit in i16. Each group of 32 shares a multiplier.
+// the largest local factor fit in i16. Each 16-value half has its own factor.
 // Before Q6 bias correction 256 * 127 * 63 * 128 * 8 still fits in i32.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(64))]
@@ -94,7 +109,11 @@ struct Packed {
     scales: [f32; 16],
 }
 #[cfg(target_arch = "x86_64")]
-fn pack<const N: usize>(x: &[ActivationQ8K<N>], blocks: usize) -> Option<Vec<Packed>> {
+fn pack<const N: usize>(
+    x: &[ActivationQ8K<N>],
+    blocks: usize,
+    isa: crate::SimdIsa,
+) -> Option<Vec<Packed>> {
     const { assert!(std::mem::size_of::<Packed>() == 5184) };
     let rows = x.len() / blocks;
     let mut packed = Vec::new();
@@ -107,8 +126,21 @@ fn pack<const N: usize>(x: &[ActivationQ8K<N>], blocks: usize) -> Option<Vec<Pac
         };
         for r in 0..rows {
             let a = &x[r * blocks + b];
-            for (g, word) in a.bytes.as_chunks::<4>().0.iter().enumerate() {
-                block.bytes[g][r] = i32::from_le_bytes(word.map(|v| v as u8));
+            if N != 0 && isa == crate::SimdIsa::Avx2 {
+                // Accumulate the first and second halves in separate i16
+                // lanes so each half can keep its own signed multiplier.
+                for (g, group) in a.bytes.as_chunks::<32>().0.iter().enumerate() {
+                    for j in 0..8 {
+                        let bytes = group.as_chunks::<2>().0;
+                        let lo = u16::from_le_bytes(bytes[j].map(|v| v as u8));
+                        let hi = u16::from_le_bytes(bytes[8 + j].map(|v| v as u8));
+                        block.bytes[g * 8 + j][r] = i32::from(lo) | (i32::from(hi) << 16);
+                    }
+                }
+            } else {
+                for (g, word) in a.bytes.as_chunks::<4>().0.iter().enumerate() {
+                    block.bytes[g][r] = i32::from_le_bytes(word.map(|v| v as u8));
+                }
             }
             if N == 0 {
                 for (g, &v) in a.sums.iter().enumerate() {
@@ -117,8 +149,8 @@ fn pack<const N: usize>(x: &[ActivationQ8K<N>], blocks: usize) -> Option<Vec<Pac
             } else {
                 for (g, &[lo, hi]) in a.sums.as_chunks::<2>().0.iter().enumerate() {
                     block.sums[g][r] = i32::from(lo as u16) | (i32::from(hi) << 16);
-                    // Both signed half-sums in each lane use the same local step.
-                    block.sums[8 + g][r] = i32::from(a.factors[2 * g]) * 0x0001_0001;
+                    block.sums[8 + g][r] =
+                        i32::from(a.factors[2 * g]) | (i32::from(a.factors[2 * g + 1]) << 16);
                 }
             }
             block.scales[r] = a.scale;
@@ -143,7 +175,7 @@ fn scale_and_min(p: &[u8; 12], g: usize) -> (u8, u8) {
 #[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
-fn affine<const LOCAL: bool>(
+fn affine<const LOCAL: bool, const SPLIT: bool>(
     x: &[&Packed; 2],
     s: &[u8; 12],
     low: &[u8; 128],
@@ -175,23 +207,42 @@ fn affine<const LOCAL: bool>(
             }
         }
         for r in 0..2 {
-            dot[r] = _mm512_add_epi32(dot[r], partial[r]);
             if LOCAL {
                 // SAFETY: pairs of signed 16-element sums and factors each
                 // occupy one complete aligned vector per 32-element group.
                 let sums = unsafe { _mm512_load_si512(x[r].sums[g].as_ptr().cast()) };
                 let factors = unsafe { _mm512_load_si512(x[r].sums[8 + g].as_ptr().cast()) };
-                // The high word of the u6 broadcast is zero. The low
-                // word holds the entire product (at most 16 * 63).
-                dots[r] = _mm512_add_epi32(
-                    dots[r],
-                    _mm512_mullo_epi32(
-                        dot[r],
-                        _mm512_mullo_epi16(factors, _mm512_set1_epi32(sc.into())),
-                    ),
-                );
+                dots[r] = if !SPLIT {
+                    // A u6 broadcast leaves the high word zero. Its low
+                    // word holds the full product, at most 16 * 63.
+                    let scale = _mm512_mullo_epi16(factors, _mm512_set1_epi32(sc.into()));
+                    let both = _mm512_add_epi32(dot[r], partial[r]);
+                    _mm512_add_epi32(dots[r], _mm512_mullo_epi32(both, scale))
+                } else if hi.is_none() {
+                    let scales = _mm512_mullo_epi16(factors, _mm512_set1_epi16(sc.into()));
+                    // Sixteen Q4 products fit a signed word (16*15*127=30480).
+                    // Pair the first half's low word with the second half's
+                    // low word and multiply each by its own local factor.
+                    let pair = _mm512_mask_blend_epi16(
+                        0xaaaa_aaaa,
+                        partial[r],
+                        _mm512_slli_epi32::<16>(dot[r]),
+                    );
+                    _mm512_dpwssd_epi32(dots[r], pair, scales)
+                } else {
+                    // Q5 partial products can exceed i16. Widen both factors.
+                    let scales = _mm512_mullo_epi16(factors, _mm512_set1_epi16(sc.into()));
+                    let lo = _mm512_and_si512(scales, _mm512_set1_epi32(65535));
+                    let hi = _mm512_srli_epi32::<16>(scales);
+                    let value = _mm512_add_epi32(
+                        _mm512_mullo_epi32(partial[r], lo),
+                        _mm512_mullo_epi32(dot[r], hi),
+                    );
+                    _mm512_add_epi32(dots[r], value)
+                };
                 mins[r] = _mm512_dpwssd_epi32(mins[r], sums, _mm512_set1_epi16(min.into()));
             } else {
+                dot[r] = _mm512_add_epi32(dot[r], partial[r]);
                 // SAFETY: each aligned row holds sixteen complete group sums.
                 let sums = unsafe {
                     _mm512_add_epi32(
@@ -224,11 +275,14 @@ fn affine<const LOCAL: bool>(
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
-fn q4<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32] {
+fn q4<const LOCAL: bool, const SPLIT: bool>(
+    x: &[Vec<Packed>; 2],
+    weights: &[Q4KBlock],
+) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
-        let vals = affine::<LOCAL>(&a, &b.scales, &b.values, None, b.scale, b.min_scale);
+        let vals = affine::<LOCAL, SPLIT>(&a, &b.scales, &b.values, None, b.scale, b.min_scale);
         for r in 0..2 {
             acc[r] = _mm512_add_ps(acc[r], vals[r]);
         }
@@ -239,11 +293,14 @@ fn q4<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512bw,avx512vnni")]
-fn q5<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q5KBlock]) -> [f32; 32] {
+fn q5<const LOCAL: bool, const SPLIT: bool>(
+    x: &[Vec<Packed>; 2],
+    weights: &[Q5KBlock],
+) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
-        let vals = affine::<LOCAL>(
+        let vals = affine::<LOCAL, SPLIT>(
             &a,
             &b.scales,
             &b.values,
@@ -261,7 +318,10 @@ fn q5<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q5KBlock]) -> [f32; 32
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512vnni")]
-fn q6<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q6KBlock]) -> [f32; 32] {
+fn q6<const LOCAL: bool, const SPLIT: bool>(
+    x: &[Vec<Packed>; 2],
+    weights: &[Q6KBlock],
+) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
