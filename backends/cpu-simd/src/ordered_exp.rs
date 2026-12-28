@@ -1,8 +1,11 @@
 //! Ordered exponentials on Linux x86-64. Only use the vector result when it
 //! and the system expf must round to the same f32.
+use crate::SimdIsa;
 use std::arch::x86_64::*;
 use std::ffi::CStr;
 use std::sync::OnceLock;
+
+pub(crate) mod avx2;
 
 fn supported_version(version: &str) -> bool {
     version
@@ -60,18 +63,28 @@ pub(super) fn exponentiate(values: &mut [f32]) {
     }
 }
 
+/// Try the AVX-512 in-place activation, leaving the input intact on a miss.
+pub fn swiglu_in_place(gate: &mut [f32], up: &[f32]) -> bool {
+    swiglu_in_place_for(SimdIsa::Avx512, gate, up)
+}
+
 /// Apply SiLU(gate) * up without an intermediate buffer. On a dispatch
 /// miss the inputs are untouched and the caller should use scalar math.
-pub fn swiglu_in_place(gate: &mut [f32], up: &[f32]) -> bool {
-    if gate.len() < 2048
-        || gate.len() != up.len()
-        || !is_x86_feature_detected!("avx512f")
-        || !available()
-    {
+pub fn swiglu_in_place_for(isa: SimdIsa, gate: &mut [f32], up: &[f32]) -> bool {
+    if gate.len() < 2048 || gate.len() != up.len() || !available() {
         return false;
     }
-    // SAFETY: AVX-512F was checked on this host.
-    unsafe { swiglu(gate, up) };
+    match isa {
+        SimdIsa::Avx512 if is_x86_feature_detected!("avx512f") => {
+            // SAFETY: AVX-512F was checked on this host.
+            unsafe { swiglu(gate, up) };
+        }
+        SimdIsa::Avx2 if avx2::supported() => {
+            // SAFETY: both AVX2 and FMA were checked on this host.
+            unsafe { avx2::swiglu(gate, up) };
+        }
+        _ => return false,
+    }
     true
 }
 
@@ -166,11 +179,16 @@ mod tests {
         }
     }
 
-    fn check(values: &mut [f32]) {
+    fn check(values: &mut [f32], isa: SimdIsa) {
         let reference = values.to_vec();
-        // SAFETY: callers checked AVX-512F.
-        unsafe {
-            exponentiate(values);
+        match isa {
+            SimdIsa::Avx512 => {
+                assert!(is_x86_feature_detected!("avx512f"));
+                // SAFETY: checked AVX-512F above.
+                unsafe { exponentiate(values) };
+            }
+            SimdIsa::Avx2 => avx2::exponentiate(values),
+            SimdIsa::Neon => unreachable!(),
         }
         for (x, &actual) in reference.iter().zip(values.iter()) {
             assert_eq!(
@@ -184,9 +202,6 @@ mod tests {
 
     #[test]
     fn scalar_bits_at_range_reduction_rounding_and_tail_boundaries() {
-        if !is_x86_feature_detected!("avx512f") {
-            return;
-        }
         let mut values = Vec::new();
         for i in 0..=116 {
             let x = -(i as f32 + 0.5) * std::f32::consts::LN_2;
@@ -221,20 +236,45 @@ mod tests {
         for v in &mut values[half..] {
             *v = -*v;
         }
-        for length in [127, 2047, 2048, 2051, values.len()] {
-            check(&mut values[..length].to_vec());
+        for length in [
+            127,
+            1023,
+            1024,
+            1027,
+            2047,
+            2048,
+            2051,
+            4095,
+            4096,
+            4099,
+            values.len(),
+        ] {
+            check(&mut values[..length].to_vec(), SimdIsa::Avx2);
+            if is_x86_feature_detected!("avx512f") {
+                check(&mut values[..length].to_vec(), SimdIsa::Avx512);
+            }
         }
     }
 
     #[test]
     fn swiglu_keeps_scalar_bits_and_declines_without_writes() {
+        for (isa, supported) in [
+            (SimdIsa::Avx512, is_x86_feature_detected!("avx512f")),
+            (SimdIsa::Avx2, avx2::supported()),
+            (SimdIsa::Neon, false),
+        ] {
+            check_swiglu(isa, supported);
+        }
+    }
+
+    fn check_swiglu(isa: SimdIsa, supported: bool) {
         let mut gate = vec![1.; 2056];
         let up = vec![2.; 2056];
-        assert!(!swiglu_in_place(&mut gate, &up[..2055]));
-        assert!(!swiglu_in_place(&mut gate[..2047], &up[..2047]));
+        assert!(!swiglu_in_place_for(isa, &mut gate, &up[..2055]));
+        assert!(!swiglu_in_place_for(isa, &mut gate[..2047], &up[..2047]));
         assert_eq!(gate, vec![1.; 2056]);
-        if !is_x86_feature_detected!("avx512f") || !available() {
-            assert!(!swiglu_in_place(&mut gate, &up));
+        if !supported || !available() {
+            assert!(!swiglu_in_place_for(isa, &mut gate, &up));
             assert_eq!(gate, vec![1.; 2056]);
             return;
         }
@@ -266,7 +306,7 @@ mod tests {
         let up: Vec<_> = (0..2056).map(|i| (i % 31) as f32 * 0.25 - 3.).collect();
         for n in 2048..2056 {
             gate.copy_from_slice(&source);
-            assert!(swiglu_in_place(&mut gate[1..=n], &up[1..=n]));
+            assert!(swiglu_in_place_for(isa, &mut gate[1..=n], &up[1..=n]));
             assert_eq!(gate[0].to_bits(), source[0].to_bits());
             for i in 1..=n {
                 let g = source[i];
@@ -286,6 +326,17 @@ mod tests {
             is_x86_feature_detected!("avx512f") && available(),
             "eligible host required"
         );
+        scan(SimdIsa::Avx512);
+    }
+
+    #[test]
+    #[ignore = "release-only exhaustive comparison with the local glibc expf"]
+    fn scan_avx2_exp_inputs() {
+        assert!(avx2::supported() && available(), "eligible host required");
+        scan(SimdIsa::Avx2);
+    }
+
+    fn scan(isa: SimdIsa) {
         // For |x| < 2^-27 exp(x) rounds to 1 with substantial margin.
         let mut values = [0.; 8192];
         for sign in [0, 1 << 31] {
@@ -293,7 +344,7 @@ mod tests {
                 for (i, x) in values.iter_mut().enumerate() {
                     *x = f32::from_bits(sign | (start + i as u32));
                 }
-                check(&mut values);
+                check(&mut values, isa);
             }
         }
     }

@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from q4_prefill import (DECODE_REFERENCE, GGML_LABEL, GGML_REFERENCE, GQA_REFERENCE,
+from q4_prefill import (DECODE_REFERENCE, EXP_REFERENCE, GGML_LABEL, GGML_REFERENCE, GQA_REFERENCE,
                         LABEL, LONG, ORDERED_REFERENCE, verify)
 from test_workload_matrix import CURRENT, REFERENCE, fixture, write
 from workload import digest, gqa_dispatch
@@ -64,14 +64,14 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'TTFT ratio'):
             verify(self.root, CURRENT, REFERENCE)
 
-    def gguf_fixture(self, *, ordered=False):
+    def gguf_fixture(self, *, ordered=False, narrow=False):
         doc = read(self.path)
         doc['code_commits']['reference'] = ORDERED_REFERENCE if ordered else GGML_REFERENCE
         doc['partial_labels'] = GGML_LABEL
         entry = doc['artifacts'][0]
         entry['label'] = GGML_LABEL
         entry['configuration']['profile'] = 'gguf'
-        isa = 'Avx512' if ordered else 'Avx2'
+        isa = 'Avx512' if ordered and not narrow else 'Avx2'
         for side in ('current', 'reference'):
             path = self.root / f'{side}-state.json'
             write(path, dict(read(path), isa=isa))
@@ -105,6 +105,37 @@ class PrefillTests(unittest.TestCase):
                 raw['sha256'] = digest(path)
         write(self.path, doc)
         return doc, entry
+
+    def exp_fixture(self, narrow=False):
+        doc, _ = self.gguf_fixture(ordered=True, narrow=narrow)
+        doc['code_commits']['reference'] = EXP_REFERENCE
+        doc['host_before']['glibc'] = 'glibc 2.43'
+        write(self.path, doc)
+        scan = self.root.parent / 'exp-scan.log'
+        scan.write_text('Checking ordered expf with glibc 2.43\n'
+                        'test ordered_exp::tests::scan_avx2_exp_inputs ... ok\n')
+        return scan
+
+    def test_exp_pair_needs_matching_scan_and_baseline(self):
+        scan = self.exp_fixture()
+        with self.assertRaisesRegex(ValueError, 'pre-SwiGLU baseline'):
+            verify(self.root, CURRENT, ORDERED_REFERENCE, 'ordered-exp')
+        with self.assertRaisesRegex(ValueError, 'scan_ordered_exp_inputs'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
+        scan.write_text(scan.read_text() + 'test ordered_exp::tests::scan_ordered_exp_inputs ... ok\n')
+        result = verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
+        self.assertEqual(result['ttft_ratio'], 0.85)
+        self.assertEqual(result['exp_scan_sha256'], digest(scan))
+        scan.write_text(scan.read_text().replace('2.43', '2.41'))
+        with self.assertRaisesRegex(ValueError, 'scan libc differs'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
+
+    def test_exp_pair_requires_avx2_scan_even_without_avx512(self):
+        scan = self.exp_fixture(narrow=True)
+        self.assertTrue(verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')['passed'])
+        scan.write_text(scan.read_text().replace('... ok', '... ignored'))
+        with self.assertRaisesRegex(ValueError, 'scan_avx2_exp_inputs'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
 
     def test_ordered_pair_verifies_both_sides_and_warmups(self):
         with self.assertRaisesRegex(ValueError, 'pre-inline baseline'):

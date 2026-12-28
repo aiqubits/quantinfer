@@ -206,7 +206,7 @@ jobs:
           else
             grep -Fx 'verified Avx2' simd.log
           fi
-      - name: Check AVX-512 ordered softmax and SwiGLU against the host expf
+      - name: Check ordered softmax and SwiGLU against the host expf
         if: runner.os == 'Linux' && runner.arch == 'X64'
         run: bash benches/check_ordered_exp.sh
       - name: Verify AMX integer tiles and fallback on Linux x86-64

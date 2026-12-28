@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, GQA prefill or single-token GQA / GEMV / tied head'
+        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, ordered x86 expf, GQA prefill or single-token GQA / GEMV / tied head'
         type: choice
-        options: [q4, ggml, ordered, gqa, decode, gemv, head]
+        options: [q4, ggml, ordered, ordered-exp, gqa, decode, gemv, head]
         default: q4
         required: true
       baseline:
@@ -41,6 +41,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: 1.99.1
+      - name: Verify the ordered exponential on the pair host
+        if: inputs.mode == 'ordered-exp'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash benches/check_ordered_exp.sh | tee exp-scan.log
+          grep -Fx 'test ordered_exp::tests::scan_avx2_exp_inputs ... ok' exp-scan.log
+          if grep -qw avx512f /proc/cpuinfo; then
+            grep -Fx 'test ordered_exp::tests::scan_ordered_exp_inputs ... ok' exp-scan.log
+          fi
       - name: Pin the base and build matching CPU binaries
         shell: bash
         env:
@@ -82,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           label=q4_0-single-none
-          if [[ "$PAIR_MODE" == ggml || "$PAIR_MODE" == ordered ]]; then label=q4_0-gguf-none; fi
+          if [[ "$PAIR_MODE" == ggml || "$PAIR_MODE" == ordered || "$PAIR_MODE" == ordered-exp ]]; then label=q4_0-gguf-none; fi
           taskset -c "$CORES" python3 benches/qwen3-workload.py --source qwen3 --output paired \
             --only "$label" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
@@ -108,6 +118,7 @@ jobs:
           name: qwen3-q4-pair
           path: |
             build.sha256
+            exp-scan.log
             qwen3.sha256
             paired/**/*.json
             paired/**/*.log

@@ -10,7 +10,9 @@ from workload_matrix import ROOT, check_case, check_selection, read, require
 
 MAX_TTFT_RATIO = 0.85
 ORDERED_REFERENCE = '9d102ac3647559efe64046bd2f42ccf98dd28b65'
-GGUF_MODES = ('ggml', 'ordered')
+EXP_REFERENCE = '2e2af4fb2f73b54347dbce4726d45f150da14758'
+ORDERED_MODES = ('ordered', 'ordered-exp')
+GGUF_MODES = ('ggml', *ORDERED_MODES)
 MODES = ('q4', *GGUF_MODES, 'gqa', 'decode', 'gemv', 'head')
 HEAD_REFERENCE = 'c72526ac0942e4b6d9f1ab4872830ed4ad485c67'
 GEMV_REFERENCE = '5765666ac8f94bbd074995e09778b8ca312b4eec'
@@ -24,6 +26,8 @@ GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
 
 def check_mode(mode, reference):
     require(mode in MODES, 'unknown prefill comparison')
+    if mode == 'ordered-exp':
+        require(reference == EXP_REFERENCE, f'Ordered exp requires the pre-SwiGLU baseline {EXP_REFERENCE}')
     if mode == 'ordered':
         require(reference == ORDERED_REFERENCE, f'Ordered GQA requires the pre-inline baseline {ORDERED_REFERENCE}')
     if mode == 'ggml':
@@ -86,9 +90,11 @@ def check_dispatch(case, mode, decode_tokens=8):
             # GGML_REFERENCE predates grouped decode. Only the current
             # binary must report grouped rows in the eligible window.
             n = len(case['case']['tokens'])
-            verify_dispatch(cpu, 'q4_0', 'strict', n, decode_tokens, require_avx512=mode == 'ordered',
+            narrow = mode == 'ordered-exp' and cpu['effective_isa'] == 'Avx2'
+            verify_dispatch(cpu, 'q4_0', 'strict', n, decode_tokens, require_avx2=narrow,
+                            require_avx512=mode in ORDERED_MODES and not narrow,
                             pre_grouped_reference=mode == 'ggml' and row['label'].startswith('reference-'))
-            if mode == 'ordered':
+            if mode in ORDERED_MODES:
                 verify_attention(cpu, n, decode_tokens, case['case']['threads'], online=False)
             continue
         current = row['label'].startswith('current-')
@@ -181,6 +187,24 @@ def steady_pair(directory, current, reference):
     (directory / 'steady.json').write_text(json.dumps({'case': case, **result}, indent=2))
 
 
+def check_exp_scan(directory, host, entry):
+    # AVX-512 hosts may also use the narrow attention path for short inputs.
+    scan = directory.parent / 'exp-scan.log'
+    require(scan.is_file(), 'missing ordered expf scan')
+    lines = scan.read_text().splitlines()
+    libc = host.get('glibc')
+    require(isinstance(libc, str) and re.fullmatch(r'glibc 2\.(3[1-9]|4[0-4])', libc)
+            and f'Checking ordered expf with {libc}' in lines, 'expf scan libc differs')
+    isas = {raw['cpu_execution']['effective_isa'] for case in entry['cases'] for raw in case['raw']}
+    require(isas in ({'Avx2'}, {'Avx512'}), 'ordered exp requires a fixed x86 ISA')
+    names = ['scan_avx2_exp_inputs']
+    if 'Avx512' in isas:
+        names.append('scan_ordered_exp_inputs')
+    for name in names:
+        require(f'test ordered_exp::tests::{name} ... ok' in lines, f'missing successful {name}')
+    return digest(scan)
+
+
 def verify(directory, current, reference, mode='q4'):
     check_mode(mode, reference)
     path = directory / 'summary.json'
@@ -192,9 +216,11 @@ def verify(directory, current, reference, mode='q4'):
     summary = read(path)
     check_build(directory, summary)
     entry = summary['artifacts'][0]
+    if mode == 'ordered-exp':
+        report['exp_scan_sha256'] = check_exp_scan(directory, report['host'], entry)
     for case in entry['cases']:
         check_dispatch(case, mode)
-        if mode == 'ordered':
+        if mode in ORDERED_MODES:
             # check_selection already authenticated every sample, including warmups.
             for raw in case['raw']:
                 profile = read(directory / case['case']['name'] / raw['report'])

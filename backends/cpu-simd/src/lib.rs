@@ -13,7 +13,7 @@ pub use decode::GqaDecode;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 mod ordered_exp;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
-pub use ordered_exp::swiglu_in_place;
+pub use ordered_exp::{swiglu_in_place, swiglu_in_place_for};
 
 mod gqa;
 pub use gqa::{

@@ -2499,6 +2499,9 @@ fn swiglu_matches_elementwise_reference_across_threads_and_tails() {
         63,
         64,
         65,
+        2047,
+        2048,
+        2051,
         3072,
         262143,
         262144,
@@ -2523,14 +2526,23 @@ fn swiglu_matches_elementwise_reference_across_threads_and_tails() {
             .collect();
         let gate = Tensor::from_f32(vec![n], xs).unwrap();
         let up = Tensor::from_f32(vec![n], ys).unwrap();
-        for threads in [1, 2, 4] {
-            let cpu = CpuScalar::new().with_threads(threads);
-            for result in [
-                cpu.silu_mul(&gate, &up).unwrap(),
-                cpu.silu_mul_owned(gate.clone(), &up).unwrap(),
-            ] {
-                for (&a, &b) in result.as_f32().unwrap().iter().zip(&expected) {
-                    assert!(a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan());
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            for threads in [1, 2, 4] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                for result in [
+                    cpu.silu_mul(&gate, &up).unwrap(),
+                    cpu.silu_mul_owned(gate.clone(), &up).unwrap(),
+                ] {
+                    for (&a, &b) in result.as_f32().unwrap().iter().zip(&expected) {
+                        assert!(a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan());
+                    }
                 }
             }
         }
@@ -2556,38 +2568,74 @@ fn swiglu_probe() {
             .zip(up.as_f32().unwrap())
             .map(|(g, u)| g / (1. + (-g).exp()) * u)
             .collect();
-        for threads in [1, 2] {
-            let cpu = CpuScalar::new().with_threads(threads);
-            let mut samples = [[0.; 51]; 2];
-            for r in 0..52 {
-                for mode in [r % 2, 1 - r % 2] {
-                    let mut gate = Tensor::from_f32(vec![n], source.clone()).unwrap();
-                    let start = Instant::now();
-                    if mode == 0 {
-                        for (g, u) in gate
-                            .as_f32_mut()
-                            .unwrap()
-                            .iter_mut()
-                            .zip(up.as_f32().unwrap())
-                        {
-                            *g = *g / (1. + (-*g).exp()) * u;
+        for isa in [CpuIsa::Scalar, CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            for threads in [1, 2] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                #[cfg(all(
+                    feature = "simd",
+                    target_arch = "x86_64",
+                    target_os = "linux",
+                    target_env = "gnu"
+                ))]
+                let vector = cpu.float_isa().is_some_and(|simd| {
+                    quantinfer_backend_cpu_simd::swiglu_in_place_for(
+                        simd,
+                        &mut source.clone(),
+                        up.as_f32().unwrap(),
+                    )
+                });
+                #[cfg(not(all(
+                    feature = "simd",
+                    target_arch = "x86_64",
+                    target_os = "linux",
+                    target_env = "gnu"
+                )))]
+                let vector = false;
+                let mut samples = [[0.; 51]; 2];
+                for r in 0..52 {
+                    for mode in [r % 2, 1 - r % 2] {
+                        let mut gate = Tensor::from_f32(vec![n], source.clone()).unwrap();
+                        let start = Instant::now();
+                        if mode == 0 {
+                            for (g, u) in gate
+                                .as_f32_mut()
+                                .unwrap()
+                                .iter_mut()
+                                .zip(up.as_f32().unwrap())
+                            {
+                                *g = *g / (1. + (-*g).exp()) * u;
+                            }
+                        } else {
+                            gate = cpu.silu_mul_owned(gate, &up).unwrap();
                         }
-                    } else {
-                        gate = cpu.silu_mul_owned(gate, &up).unwrap();
+                        if r != 0 {
+                            samples[mode][r - 1] = start.elapsed().as_secs_f64() * 1e6;
+                        }
+                        assert!(gate
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(&reference)
+                            .all(|(a, b)| a.to_bits() == b.to_bits()));
                     }
-                    if r != 0 {
-                        samples[mode][r - 1] = start.elapsed().as_secs_f64() * 1e6;
-                    }
-                    assert_eq!(gate.as_f32().unwrap(), reference);
                 }
-            }
-            for v in &mut samples {
-                v.sort_by(f64::total_cmp);
-            }
-            eprintln!(
-                "rows={rows} threads={threads} scalar={:.2} owned={:.2} us",
-                samples[0][25], samples[1][25]
+                let mut ratios: [f64; 51] = std::array::from_fn(|i| samples[1][i] / samples[0][i]);
+                ratios.sort_by(f64::total_cmp);
+                for v in &mut samples {
+                    v.sort_by(f64::total_cmp);
+                }
+                eprintln!(
+                "rows={rows} threads={threads} isa={isa:?} vector={vector} scalar={:.2} owned={:.2} us paired_ratio={:.4}",
+                samples[0][25], samples[1][25], ratios[25]
             );
+            }
         }
     }
 }

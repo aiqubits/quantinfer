@@ -1392,8 +1392,9 @@ impl KernelBackend for CpuScalar {
             target_os = "linux",
             target_env = "gnu"
         ))]
-        if self.config.isa.effective() == super::CpuIsa::Avx512
-            && quantinfer_backend_cpu_simd::swiglu_in_place(values, up)
+        if self
+            .float_isa()
+            .is_some_and(|isa| quantinfer_backend_cpu_simd::swiglu_in_place_for(isa, values, up))
         {
             return Ok(gate);
         }

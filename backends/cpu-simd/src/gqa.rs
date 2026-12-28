@@ -372,6 +372,10 @@ mod x86 {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    use crate::ordered_exp::avx2::exponentiate;
+
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     // Keep scalar exp separate from vector operations to avoid spilling
     // live vector accumulators across every libm call.
     #[inline(never)]

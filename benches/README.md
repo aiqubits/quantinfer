@@ -342,6 +342,27 @@ gh workflow run q4-prefill.yml --ref main -f mode=ggml -f baseline="$base"
 python3 benches/q4_prefill.py paired --mode ggml --reference "$base" --current "$(git rev-parse HEAD)"
 ```
 
+#### Ordered exponential and SwiGLU comparison
+
+Use `mode=ordered-exp` to compare strict GGML Q4_0 against the revision
+immediately before vector SwiGLU. The host selects AVX2 with FMA or
+AVX-512. Both builds use the same effective ISA and the same GGUF.
+The Q4 panel, attention and tied-head checks include warmups. Keep
+`exp-scan.log` next to `build.sha256` for offline verification. The
+checker requires a successful AVX2 scan on the measured glibc and a
+successful wide scan when the model uses AVX-512.
+
+The same five workloads, three alternating measured pairs, state replay,
+memory and decode gates apply. The 2,048-token two-thread TTFT ratio
+must be at most 0.85. A kernel-only speedup cannot satisfy this gate.
+
+```sh
+base=2e2af4fb2f73b54347dbce4726d45f150da14758
+gh workflow run q4-prefill.yml --ref main -f mode=ordered-exp -f baseline="$base"
+# After unpacking qwen3-q4-pair at the measured candidate commit
+python3 benches/q4_prefill.py paired --mode ordered-exp --reference "$base" --current "$(git rev-parse HEAD)"
+```
+
 #### Incremental GQA prefill
 
 Use `mode=gqa` to isolate the change after the packed Q4 optimization. The
@@ -690,19 +711,19 @@ completion and operator counters (including warm-up), and recomputes the
 latency, throughput and noise gates. It cannot independently verify host
 affinity, binary identity or paired quality from the stream file alone.
 
-### Ordered AVX-512 softmax
+### Ordered x86 softmax and SwiGLU
 
 On x86-64 Linux with glibc 2.31 through 2.44 and the default SIMD
 floating-point control mode, ordered GQA evaluates exponentials in
-binary64 vectors for prefixes shared by at least 128 keys. Only scores
-in [-80, 0] qualify. Values near an F32 rounding midpoint and all other
+binary64 vectors. AVX-512 uses at least 128 shared keys, while AVX2 with
+FMA uses at least 512. Only scores in [-80, 0] qualify. Values near an F32 rounding midpoint and all other
 scores use the host scalar exponential. The denominator and weighted
 value reductions retain their original order. In-place SwiGLU uses the
 same exponential for at least 2,048 elements, accepting both signs in
 [-80, 80]. It retains division before multiplication and a scalar tail.
 
-Check the host with the following release test. It requires the vector
-path and compares the output bits against the system expf for every F32
+Use `bash benches/check_ordered_exp.sh` to run the applicable release
+tests on this host. Each test requires its specified vector path and compares the output bits against the system expf for every F32
 input with magnitude from 2⁻²⁷ through 80, including a block crossing
 each cutoff. Smaller magnitudes round to one. The normal unit
 suite also covers the triangular mask, exceptional inputs and short tails.
@@ -710,6 +731,18 @@ suite also covers the triangular mask, exceptional inputs and short tails.
 ```sh
 cargo test --release --locked -p quantinfer-backend-cpu-simd --lib \
   ordered_exp::tests::scan_ordered_exp_inputs -- --exact --ignored
+cargo test --release --locked -p quantinfer-backend-cpu-simd --lib \
+  ordered_exp::tests::scan_avx2_exp_inputs -- --exact --ignored
+```
+
+Run the paired in-place SwiGLU probe on one pinned core. The output gives
+the requested ISA, vector eligibility for this buffer, and the median
+of 51 alternating elapsed-time ratios against the scalar expression.
+Only rows with `vector=true` exercise the SIMD exponential.
+
+```sh
+taskset -c 0 cargo test --release --locked -p quantinfer-backend-cpu \
+  --features simd --lib tests::swiglu_probe -- --exact --ignored --nocapture
 ```
 
 ### Online prefill with integer activations
