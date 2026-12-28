@@ -1325,7 +1325,7 @@ impl CpuScalar {
         shape: &[usize],
     ) -> Option<quantinfer_backend_cpu_simd::F32PanelKernel> {
         let &[k, n] = shape else { return None };
-        if self.float_prefill != super::config::FloatPrefill::Fused
+        if self.float_prefill == super::config::FloatPrefill::Bf16
             || self.effective_threads() != 2
             || !(1024..=4096).contains(&k)
             || !k.is_multiple_of(512)
@@ -1358,7 +1358,7 @@ impl CpuScalar {
             .checked_mul(n)
             .ok_or_else(|| KernelError::InvalidInput("F32 panel output size overflow".into()))?;
         let x = self.f32_values(lhs, "lhs")?;
-        let fused = rows >= 8;
+        let fused = rows >= 8 && self.float_prefill == super::config::FloatPrefill::Fused;
         let half = weights.len() / 2;
         let split = |right: bool, out: &mut [f32]| {
             let start = usize::from(right) * half;
@@ -1391,7 +1391,7 @@ impl CpuScalar {
                             kernel.apply(input, weights, dst, k, n, fused);
                         })
                 });
-                if fused {
+                if rows >= 8 {
                     FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
                 }
             }

@@ -61,7 +61,7 @@ on:
         options: [short, long, dual, dual-long]
         default: short
       avx2_only:
-        description: Limit both sides of strict Q4_0 and K CLI comparisons to AVX2
+        description: Limit both sides of strict Q4_0, K and F32 CLI comparisons to AVX2
         type: boolean
         default: false
       require_avx512:
@@ -122,7 +122,7 @@ jobs:
           set -euo pipefail
           [[ "$SERVICE" == false && "$REQUIRE_AMX" == false && "$REQUIRE_AVX512" == false ]]
           if [[ -z "$QUALITY_RUN" ]]; then
-            [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k)$ && "$COMPACT_PREFILL" == none ]]
+            [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|f32)$ && "$COMPACT_PREFILL" == none ]]
             [[ "$INTEGER" == false && "$FUSED" == false ]]
           else
             [[ "$INTEGER" == true || "$FUSED" == true || "$COMPACT_PREFILL" == *_fma ]]

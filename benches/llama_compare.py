@@ -18,7 +18,7 @@ METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
-STRICT_AVX2 = ('q4_0', 'q4_k', 'q5_k', 'q6_k')
+STRICT_AVX2 = ('q4_0', 'q4_k', 'q5_k', 'q6_k', 'f32')
 COMPACT_MODES = {'f16_fma': 'f16', 'bf16_fma': 'bf16', 'bf16_dot': 'bf16'}
 
 
@@ -120,7 +120,16 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     isa = cpu.get('effective_isa')
     if require_avx2:
         require_avx2_backend(cpu)
-    if require_avx512 or (require_avx2 and mode == 'strict'):
+    if require_avx2 and mode == 'strict' and dtype == 'f32':
+        workers = cpu.get('effective_threads')
+        expected = (dict(dtype='F32', layout='output_panels_16', isa='Avx2', kernel='f32_panel_6x16')
+                    if workers == 2 else dict(dtype='F32', layout='row_major', isa='Avx2',
+                                              kernel='f32_scaled_add'))
+        head = dict(dtype='F32', layout='output_rows', isa='Scalar', kernel='f32_output_dot')
+        projections = [e for e in cpu.get('matmul_dispatch', []) if e != head]
+        if workers not in (1, 2) or projections != [expected]:
+            raise ValueError('strict Avx2 F32 projection dispatch required')
+    elif require_avx512 or (require_avx2 and mode == 'strict'):
         target = 'Avx512' if require_avx512 else 'Avx2'
         allowed = ('q4_0',) if require_avx512 else STRICT_AVX2
         expected = dict(dtype=dtype.upper(), layout='output_rows', isa=target,
@@ -247,7 +256,7 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                 raise ValueError(f'unexpected F32 projection coverage in {phase}')
         panel_key = f'{phase}_f32_panel_calls'
         if require_avx2 or panel_key in cpu:
-            resident = (mode == 'fused' and dtype == 'f32' and isa == 'Avx2'
+            resident = (mode in ('strict', 'fused') and dtype == 'f32' and isa == 'Avx2'
                         and cpu.get('effective_threads') == 2)
             if cpu.get(panel_key, 0) != (expected_calls if resident else 0):
                 raise ValueError(f'incomplete F32 panel coverage in {phase}')
@@ -456,7 +465,7 @@ def parse_args(argv=None):
     parser.add_argument('--compact-prefill', choices=tuple(COMPACT_MODES))
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
     parser.add_argument('--avx2-only', action='store_true',
-                        help='require AVX2 dispatch and reference for strict Q4_0/K or a verified AVX2 quality pair')
+                        help='require AVX2 dispatch and reference for strict Q4_0/K/F32 or a verified AVX2 quality pair')
     parser.add_argument('--require-avx512', action='store_true',
                         help='require AVX-512 on both sides of a strict Q4_0 comparison')
     parser.add_argument('--require-amx', action='store_true',
@@ -474,7 +483,7 @@ def parse_args(argv=None):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     if args.avx2_only and (args.require_amx or args.vnni_quality or args.compact_prefill == 'bf16_dot'
                            or not (args.dtype in STRICT_AVX2 or args.integer_quality or args.fused_quality)):
-        parser.error('--avx2-only requires strict Q4_0/K or an integer or FMA quality pair without AMX')
+        parser.error('--avx2-only requires strict Q4_0/K/F32 or an integer or FMA quality pair without AMX')
     return args
 
 

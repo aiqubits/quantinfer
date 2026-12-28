@@ -49,7 +49,7 @@ mod x86 {
         n: usize,
         fused: bool,
     ) {
-        if !fused {
+        if !fused && x.len() / k < 8 {
             for (input, out) in x.chunks_exact(k).zip(y.chunks_exact_mut(n)) {
                 for (dst, panels) in out
                     .as_chunks_mut::<64>()
@@ -81,6 +81,15 @@ mod x86 {
             return;
         }
 
+        if fused {
+            batch::<true>(x, w, y, k, n);
+        } else {
+            batch::<false>(x, w, y, k, n);
+        }
+    }
+
+    #[target_feature(enable = "avx2,fma")]
+    fn batch<const FUSED: bool>(x: &[f32], w: &[[f32; 16]], y: &mut [f32], k: usize, n: usize) {
         let m = x.len() / k;
         let full = m / 6 * 6;
         for (index, stripe) in w.chunks_exact(k).enumerate() {
@@ -88,17 +97,17 @@ mod x86 {
             for (i, panel) in stripe.as_chunks::<DEPTH>().0.iter().enumerate() {
                 let base = i * DEPTH;
                 for r in (0..full).step_by(6) {
-                    tile::<6>(&x[r * k..], &mut y[r * n..], panel, k, n, col, base);
+                    tile::<6, FUSED>(&x[r * k..], &mut y[r * n..], panel, k, n, col, base);
                 }
                 let x = &x[full * k..];
                 let y = &mut y[full * n..];
                 match m - full {
                     0 => (),
-                    1 => tile::<1>(x, y, panel, k, n, col, base),
-                    2 => tile::<2>(x, y, panel, k, n, col, base),
-                    3 => tile::<3>(x, y, panel, k, n, col, base),
-                    4 => tile::<4>(x, y, panel, k, n, col, base),
-                    5 => tile::<5>(x, y, panel, k, n, col, base),
+                    1 => tile::<1, FUSED>(x, y, panel, k, n, col, base),
+                    2 => tile::<2, FUSED>(x, y, panel, k, n, col, base),
+                    3 => tile::<3, FUSED>(x, y, panel, k, n, col, base),
+                    4 => tile::<4, FUSED>(x, y, panel, k, n, col, base),
+                    5 => tile::<5, FUSED>(x, y, panel, k, n, col, base),
                     _ => unreachable!(),
                 }
             }
@@ -107,7 +116,7 @@ mod x86 {
 
     #[target_feature(enable = "avx2,fma")]
     #[inline]
-    fn tile<const M: usize>(
+    fn tile<const M: usize, const FUSED: bool>(
         x: &[f32],
         y: &mut [f32],
         panel: &[[f32; 16]; DEPTH],
@@ -132,8 +141,13 @@ mod x86 {
                 let b = _mm256_loadu_ps(row.as_ptr().add(8));
                 for (r, pair) in sums.iter_mut().enumerate() {
                     let v = _mm256_set1_ps(*x.get_unchecked(r * k + base + i));
-                    pair[0] = _mm256_fmadd_ps(v, a, pair[0]);
-                    pair[1] = _mm256_fmadd_ps(v, b, pair[1]);
+                    if FUSED {
+                        pair[0] = _mm256_fmadd_ps(v, a, pair[0]);
+                        pair[1] = _mm256_fmadd_ps(v, b, pair[1]);
+                    } else {
+                        pair[0] = _mm256_add_ps(pair[0], _mm256_mul_ps(v, a));
+                        pair[1] = _mm256_add_ps(pair[1], _mm256_mul_ps(v, b));
+                    }
                 }
             }
             for (r, pair) in sums.into_iter().enumerate() {

@@ -222,6 +222,16 @@ pub fn cpu_execution_report(
         .iter()
         .filter(|t| t.shape.len() == 2 && t.name.starts_with("blk."))
     {
+        if tensor.dtype == GgmlType::F32
+            && backend.supports_f32_panels(&tensor.shape)
+            && reader.uses_ggml_output_rows().map_err(|e| e.to_string())?
+        {
+            kernels.insert("F32:panels".into(), serde_json::json!({
+                "dtype":"F32","layout":"output_panels_16",
+                "isa":format!("{:?}",backend.config().isa.effective()),"kernel":"f32_panel_6x16",
+            }));
+            continue;
+        }
         let compact = match tensor.dtype {
             GgmlType::F16 => Some(DType::F16),
             GgmlType::BF16 => Some(DType::BF16),
