@@ -7,6 +7,19 @@ from llama_compare import LLAMA, METRICS, summarize
 
 
 class ComparisonTests(unittest.TestCase):
+    def test_strict_q5_counts_rows_including_prompt_tail(self):
+        from llama_compare import verify_dispatch
+        cpu = dict(effective_isa='Avx512', q5_panel_rows_prefill=129 * 196,
+                   q5_panel_rows_decode=8 * 196)
+        verify_dispatch(cpu, 'q5_k', 'strict', 129, 8)
+        verify_dispatch(dict(effective_isa='Avx2'), 'q5_k', 'strict', 129, 8)
+        for change in (dict(q5_panel_rows_prefill=128 * 196), dict(q5_panel_rows_decode=0),
+                       dict(effective_isa='Avx2')):
+            with self.assertRaises(ValueError):
+                verify_dispatch({**cpu, **change}, 'q5_k', 'strict', 129, 8)
+        with self.assertRaises(ValueError):
+            verify_dispatch(cpu, 'q4_k', 'strict', 129, 8)
+
     def test_long_context_extends_all_existing_gates(self):
         from llama_compare import FIXTURE, workloads
         base = workloads(2048)

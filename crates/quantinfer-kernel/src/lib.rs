@@ -12,6 +12,37 @@ use quantinfer_core::{
     QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
 };
 
+/// Restore ordinary Q5_K rows if a model is used with another backend.
+/// This is a cold fallback. The loading backend consumes panels directly.
+pub fn q5_k_output_rows(rhs: &quantinfer_core::Q5KOutputPanels) -> Result<QuantizedTensorQ5K> {
+    let stride = rhs.shape().dims()[0] / 256;
+    let mut blocks = Vec::with_capacity(rhs.panels().len() * 16);
+    for group in rhs.panels().chunks_exact(stride) {
+        for lane in 0..16 {
+            for p in group {
+                let mut scales = [0; 12];
+                let v = |i: usize| p.params[i][lane];
+                for j in 0..4 {
+                    scales[j] = v(j) | ((v(j + 4) >> 4) << 6);
+                    scales[j + 4] = v(j + 8) | ((v(j + 12) >> 4) << 6);
+                    scales[j + 8] = (v(j + 4) & 15) | (v(j + 12) << 4);
+                }
+                blocks.push(quantinfer_core::Q5KBlock {
+                    scale: half::f16::from_bits(p.scale[lane]).to_f32(),
+                    min_scale: half::f16::from_bits(p.min[lane]).to_f32(),
+                    scales,
+                    high_bits: std::array::from_fn(|i| p.high[i][lane]),
+                    values: std::array::from_fn(|i| p.low[i][lane]),
+                });
+            }
+        }
+    }
+    Ok(QuantizedTensorQ5K::from_blocks(
+        rhs.shape().clone(),
+        blocks,
+    )?)
+}
+
 pub type Result<T> = std::result::Result<T, KernelError>;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -240,6 +271,19 @@ pub trait KernelBackend {
             .iter()
             .map(|w| self.matmul_q4_panels(lhs, w))
             .collect()
+    }
+
+    /// Directly interleaved GGML Q5_K blocks for strict projections.
+    fn supports_q5_k_panels(&self) -> bool {
+        false
+    }
+
+    fn matmul_q5_k_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q5KOutputPanels,
+    ) -> Result<Tensor> {
+        self.matmul_q5_k_output_rows(lhs, &q5_k_output_rows(rhs)?)
     }
 
     /// Persistent Q8_0 panels are independent of the GGML Q4_0 panel path.

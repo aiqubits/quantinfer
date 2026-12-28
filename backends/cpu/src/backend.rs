@@ -11,6 +11,7 @@ use super::config::CpuScalar;
 thread_local! {
     static COMPACT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BF16_PREFILL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static Q5_PANEL_ROWS: std::cell::Cell<u64> = const {std::cell::Cell::new(0)};
     static K_INPUT_BATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
     static Q8_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
@@ -25,6 +26,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Successful strict GGML Q5_K projection rows on this thread.
+    pub fn q5_panel_rows() -> u64 {
+        Q5_PANEL_ROWS.get()
+    }
+
     /// Successful F16 or BF16 projections retaining compact weights.
     pub fn compact_projection_calls() -> u64 {
         COMPACT_PROJECTIONS.get()
@@ -326,6 +332,24 @@ impl KernelBackend for CpuScalar {
         weights: &[&quantinfer_core::Q4OutputPanels],
     ) -> Result<Vec<Tensor>> {
         self.matmul_panels(lhs, weights)
+    }
+
+    #[cfg(feature = "simd")]
+    fn supports_q5_k_panels(&self) -> bool {
+        self.strict_q5_kernel().is_some()
+    }
+    #[cfg(feature = "simd")]
+    fn matmul_q5_k_panels(
+        &self,
+        lhs: &Tensor,
+        rhs: &quantinfer_core::Q5KOutputPanels,
+    ) -> Result<Tensor> {
+        if !self.supports_q5_k_panels() {
+            return self.matmul_q5_k_output_rows(lhs, &quantinfer_kernel::q5_k_output_rows(rhs)?);
+        }
+        let y = self.strict_q5_panels(lhs, rhs)?;
+        Q5_PANEL_ROWS.set(Q5_PANEL_ROWS.get().wrapping_add(y.shape().dims()[0] as u64));
+        Ok(y)
     }
 
     #[cfg(feature = "simd")]

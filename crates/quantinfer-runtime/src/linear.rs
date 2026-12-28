@@ -23,6 +23,7 @@ pub enum LinearWeight {
     PackedQ4_0(PackedQuantizedTensor4),
     PackedQ4_0OutputRows(PackedQuantizedTensor4),
     PanelsQ4_0(quantinfer_core::Q4OutputPanels),
+    PanelsQ5_K(quantinfer_core::Q5KOutputPanels),
     PanelsQ8_0(quantinfer_core::Q8OutputPanels),
     Lut4OutputRows(quantinfer_kernel::Lut4Weights),
     Q4_K(QuantizedTensorQ4K),
@@ -44,6 +45,7 @@ impl LinearWeight {
         match self {
             Self::CompactFloat { shape, .. } => shape,
             Self::PanelsQ4_0(p) => p.shape(),
+            Self::PanelsQ5_K(p) => p.shape(),
             Self::PanelsQ8_0(p) => p.shape(),
             Self::Lut4OutputRows(p) => p.logical_shape(),
             Self::F32(tensor) => tensor.shape(),
@@ -69,7 +71,7 @@ impl LinearWeight {
             | Self::PanelsQ4_0(_)
             | Self::PackedQ4_0OutputRows(_) => DType::Q4_0,
             Self::Q4_K(_) | Self::Q4_KOutputRows(_) => DType::Q4_K,
-            Self::Q5_K(_) | Self::Q5_KOutputRows(_) => DType::Q5_K,
+            Self::Q5_K(_) | Self::Q5_KOutputRows(_) | Self::PanelsQ5_K(_) => DType::Q5_K,
             Self::Q6_K(_) | Self::Q6_KOutputRows(_) => DType::Q6_K,
             Self::Lora { base, .. } => base.dtype(),
         }
@@ -177,6 +179,7 @@ impl LinearWeight {
             Self::Q4_0(weight) => Ok(backend.matmul_q4_0(input, weight)?),
             Self::PackedQ4_0(weight) => Ok(backend.matmul_q4_0_packed(input, weight)?),
             Self::PanelsQ4_0(p) => Ok(backend.matmul_q4_panels(input, p)?),
+            Self::PanelsQ5_K(p) => Ok(backend.matmul_q5_k_panels(input, p)?),
             Self::PanelsQ8_0(p) => Ok(backend.matmul_q8_panels(input, p)?),
             Self::Lut4OutputRows(p) => Ok(backend.matmul_lut4(input, p)?),
             Self::PackedQ4_0OutputRows(weight) => {
@@ -253,6 +256,12 @@ pub(crate) fn load_linear_for_backend(
         };
     }
     if reader.uses_ggml_output_rows()? {
+        if info.dtype == GgmlType::Q5_K
+            && backend.supports_q5_k_panels()
+            && matches!(info.shape.as_slice(),[k,n] if *k>0 && k.is_multiple_of(256) && *n>0 && n.is_multiple_of(16))
+        {
+            return crate::ggml::load_ggml_q5_k_panels(reader, name, rope_heads);
+        }
         if info.dtype == GgmlType::Q8_0
             && backend.supports_q8_panels()
             && matches!(info.shape.as_slice(),[_,n] if n.is_multiple_of(16))

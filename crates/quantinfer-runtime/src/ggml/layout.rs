@@ -83,6 +83,39 @@ pub(crate) fn load_ggml_lut4(
     Ok(LinearWeight::Lut4OutputRows(lut))
 }
 
+pub(crate) fn load_ggml_q5_k_panels(
+    reader: &GgufReader,
+    name: &str,
+    rope_heads: Option<usize>,
+) -> Result<LinearWeight> {
+    use quantinfer_core::Q5KOutputPanels;
+    let info = reader.tensor_info(name)?;
+    let invalid = || RuntimeError::InvalidInput(format!("invalid GGML Q5_K panel matrix {name}"));
+    let &[k, n] = info.shape.as_slice() else {
+        return Err(invalid());
+    };
+    if info.dtype != GgmlType::Q5_K
+        || k == 0
+        || !k.is_multiple_of(256)
+        || n == 0
+        || !n.is_multiple_of(16)
+    {
+        return Err(invalid());
+    }
+    let data = reader.tensor_data(name)?;
+    let (blocks, tail) = data.as_chunks::<176>();
+    let stride = k / 256;
+    if !tail.is_empty() || stride.checked_mul(n) != Some(blocks.len()) {
+        return Err(invalid());
+    }
+    let permutation = source_rows(name, n, rope_heads)?;
+    let panels = Q5KOutputPanels::from_ggml_blocks(&info.shape.clone().into(), |row, index| {
+        let physical = permutation.as_ref().map_or(row, |p| p[row]);
+        &blocks[physical * stride + index]
+    })?;
+    Ok(LinearWeight::PanelsQ5_K(panels))
+}
+
 /// Decode GGML blocks straight into the resident W8A8 layout. Only the
 /// Q/K source row indices need temporary storage, never a decoded matrix.
 pub(crate) fn load_ggml_q8_panels(

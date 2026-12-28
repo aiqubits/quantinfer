@@ -647,3 +647,85 @@ fn lut4_streaming_matches_ggml_decode_before_and_after_rotary_permutation() {
         assert!(crate::ggml::load_ggml_lut4(&reader, "weight", Some(0)).is_err());
     }
 }
+
+#[test]
+fn strict_q5_panels_match_rotary_output_rows_at_tile_boundaries() {
+    use quantinfer_backend_cpu::{CpuIsa, CpuRuntimeConfig};
+    let cpu = CpuScalar::with_config(CpuRuntimeConfig::default());
+    let k = 512;
+    for n in [16, 17, 32] {
+        let heads = (n != 17).then_some(2);
+        let values: Vec<_> = (0..k * n)
+            .map(|i| ((i * 37 + i / 31) % 719) as f32 * 0.021 - 6.7)
+            .collect();
+        let (reader, _) = fixture(DType::Q5_K, &[k, n], &values, true, true);
+        let raw = crate::ggml::load_ggml_linear(&reader, "weight", heads).unwrap();
+        let prepared = load_linear_for_backend(&reader, "weight", &cpu, heads).unwrap();
+        let active = cpu.supports_q5_k_panels() && n != 17;
+        assert_eq!(matches!(prepared, LinearWeight::PanelsQ5_K(_)), active);
+        assert_eq!(prepared.dtype(), DType::Q5_K);
+        assert_eq!(prepared.shape(), raw.shape());
+        let avx2 = CpuScalar::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::Avx2,
+            ..Default::default()
+        });
+        assert!(matches!(
+            load_linear_for_backend(&reader, "weight", &avx2, heads).unwrap(),
+            LinearWeight::Q5_KOutputRows(_)
+        ));
+        if let Ok(integer) = cpu.with_integer_activations() {
+            assert!(matches!(
+                load_linear_for_backend(&reader, "weight", &integer, heads).unwrap(),
+                LinearWeight::Q5_KOutputRows(_)
+            ));
+        }
+        if n.is_multiple_of(16) {
+            let (native, _) = fixture(DType::Q5_K, &[k, n], &values, false, false);
+            assert!(matches!(
+                load_linear_for_backend(&native, "weight", &cpu, None).unwrap(),
+                LinearWeight::Q5_K(_)
+            ));
+        }
+        if !active {
+            continue;
+        }
+        let (LinearWeight::Q5_KOutputRows(original), LinearWeight::PanelsQ5_K(p)) =
+            (&raw, &prepared)
+        else {
+            unreachable!()
+        };
+        assert_eq!(&quantinfer_kernel::q5_k_output_rows(p).unwrap(), original);
+        let check = Tensor::from_f32(vec![2, k], values[..2 * k].to_vec()).unwrap();
+        for fallback in [CpuScalar::new(), avx2] {
+            assert_eq!(
+                prepared.matmul(&fallback, &check).unwrap(),
+                raw.matmul(&fallback, &check).unwrap()
+            );
+        }
+        let mismatch = Tensor::from_f32(vec![1, 256], vec![0.; 256]).unwrap();
+        assert!(prepared.matmul(&cpu, &mismatch).is_err());
+        for rows in [1, 2, 3, 4, 8, 13, 16, 17, 26, 32, 33, 64, 65, 128, 129] {
+            let x = Tensor::from_f32(
+                vec![rows, k],
+                (0..rows * k)
+                    .map(|i| ((i * 41 + i / 3) % 53) as f32 * 0.013 - 0.19)
+                    .collect(),
+            )
+            .unwrap();
+            let reference = raw.matmul(&CpuScalar::new(), &x).unwrap();
+            for threads in [1, 2] {
+                let before = CpuScalar::q5_panel_rows();
+                let y = prepared.matmul(&cpu.with_threads(threads), &x).unwrap();
+                assert_eq!(CpuScalar::q5_panel_rows() - before, rows as u64);
+                assert!(
+                    y.as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(reference.as_f32().unwrap())
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "rows={rows} n={n} threads={threads}"
+                );
+            }
+        }
+    }
+}

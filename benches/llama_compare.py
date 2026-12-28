@@ -199,6 +199,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         batches = steps * 28 * 4 if integer and dtype.endswith('_k') else 0
         if cpu.get(f'k_input_batches_{phase}', 0) != batches:
             raise ValueError(f'incomplete K input sharing in {phase}')
+        # All 196 Qwen3 projections have complete groups of 16 outputs.
+        # Count rows, including any partial prefill chunk, in each phase.
+        strict_q5 = dtype == 'q5_k' and mode == 'strict' and isa == 'Avx512'
+        q5_rows = (prompt_length if phase == 'prefill' else output_count) * 196
+        if cpu.get(f'q5_panel_rows_{phase}', 0) != (q5_rows if strict_q5 else 0):
+            raise ValueError(f'unexpected strict Q5_K panel rows in {phase}')
         if w8_panels:
             # All Qwen3-0.6B projections have complete groups of 16 outputs.
             # A CPU advertising AVX-512 can still lack VNNI and select AVX2.

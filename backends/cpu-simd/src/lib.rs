@@ -19,6 +19,9 @@ pub use gqa::{
 mod lora;
 pub use lora::LoraTile;
 
+mod q5_panels;
+pub use q5_panels::StrictQ5K;
+
 mod ordered_k;
 pub use ordered_k::{OrderedKRow, OrderedKTile};
 

@@ -422,6 +422,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let (before_strict, before_vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_avx2 = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls();
     let before_amx = quantinfer::cpu::CpuScalar::amx_panels();
+    let before_q5 = quantinfer::cpu::CpuScalar::q5_panel_rows();
     let before_k = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let scores = score(&model, &reference, storage);
@@ -453,6 +454,18 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         0
     };
     assert_eq!(k_batches, expected_k, "unexpected K activation batches");
+    let q5_panel_rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5);
+    let expected_q5_rows = if variant == "q5_k_ggml"
+        && backend.config().isa.effective() == quantinfer::cpu::CpuIsa::Avx512
+    {
+        batches.iter().sum::<usize>() as u64 * 28 * 7
+    } else {
+        0
+    };
+    assert_eq!(
+        q5_panel_rows, expected_q5_rows,
+        "unexpected strict Q5_K panel coverage"
+    );
     let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let strict_calls = strict.wrapping_sub(before_strict);
     let vnni_calls = vnni.wrapping_sub(before_vnni);
@@ -600,6 +613,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
+        "q5_panel_rows":q5_panel_rows,
         "integer_projection_calls":integer_calls,"k_input_batches":k_batches,
         "compact_projection_calls":compact_calls,"native_bf16_calls":native_calls,
         "eligible_prefill_projections":eligible,
