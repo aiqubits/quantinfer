@@ -1,16 +1,22 @@
-//! GGML K export keeps source output rows, including non-square projections.
+//! GGML K and floating export keeps source output rows, including non-square projections.
 use quantinfer_format::{GgufReader, GgufValue};
 use quantinfer_quant::{
     NativeQ4KProvider, NativeQ5KProvider, NativeQ6KProvider, QuantizationProvider, QuantizedData,
 };
-use std::{fs, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-#[test]
-fn k_exports_describe_and_preserve_ggml_output_rows() {
-    let root = tempfile::tempdir().unwrap();
-    let config = root.path().join("config.json");
+fn value(seed: usize, i: usize) -> f32 {
+    ((i * 17 + i / 7 + seed * 19) % 97) as f32 * 0.00073 - 0.035
+}
+
+fn fixture(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let config = root.join("config.json");
     fs::write(&config,r#"{"model_type":"qwen3","vocab_size":4,"hidden_size":256,"intermediate_size":512,"num_hidden_layers":1,"num_attention_heads":4,"num_key_value_heads":2,"head_dim":64,"max_position_embeddings":32,"tie_word_embeddings":true}"#).unwrap();
-    let tokenizer = root.path().join("tokenizer.json");
+    let tokenizer = root.join("tokenizer.json");
     fs::write(
         &tokenizer,
         r#"{"model":{"vocab":{"a":0,"b":1,"c":2,"d":3},"merges":[]}}"#,
@@ -33,8 +39,6 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
     ];
     let mut header = serde_json::Map::new();
     let mut payload = Vec::new();
-    let value =
-        |seed: usize, i: usize| ((i * 17 + i / 7 + seed * 19) % 97) as f32 * 0.00073 - 0.035;
     for (seed, (name, shape)) in tensors.iter().enumerate() {
         let start = payload.len();
         for i in 0..shape.iter().product::<usize>() {
@@ -46,7 +50,7 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
         );
     }
     let header = serde_json::to_vec(&header).unwrap();
-    let weights = root.path().join("weights.safetensors");
+    let weights = root.join("weights.safetensors");
     fs::write(
         &weights,
         [
@@ -57,6 +61,13 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
         .concat(),
     )
     .unwrap();
+    (config, weights, tokenizer)
+}
+
+#[test]
+fn k_exports_describe_and_preserve_ggml_output_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let (config, weights, tokenizer) = fixture(root.path());
     let imatrix = root.path().join("imatrix.json");
     let mut channels = serde_json::Map::new();
     for name in [
@@ -167,5 +178,106 @@ fn k_exports_describe_and_preserve_ggml_output_rows() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn floating_projections_keep_output_order_manifest_and_quantization_separate() {
+    use quantinfer_format::{GgmlType, ModelManifest};
+    let root = tempfile::tempdir().unwrap();
+    let (config, weights, tokenizer) = fixture(root.path());
+    let command = |path: &Path| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_quantinfer-convert"));
+        cmd.arg("--config")
+            .arg(&config)
+            .arg("--weights")
+            .arg(&weights)
+            .arg("--output")
+            .arg(path);
+        cmd
+    };
+    for (dtype, ty, file_type, tolerance) in [
+        ("bf16", GgmlType::BF16, 32, 1.3e-4),
+        ("f16", GgmlType::F16, 1, 1.6e-5),
+    ] {
+        let mut reference = None;
+        for layout in ["ggml", "quantinfer", "qif"] {
+            let dir = root.path().join(format!("{dtype}-{layout}"));
+            fs::create_dir(&dir).unwrap();
+            let format = if layout == "qif" { "qif" } else { "gguf" };
+            let path = dir.join(format!("model.{format}"));
+            let manifest = dir.join("manifest.json");
+            let mut cmd = command(&path);
+            cmd.args(["--projection-dtype", dtype, "--output-format", format]);
+            if format == "gguf" {
+                cmd.args(["--gguf-layout", layout, "--manifest"])
+                    .arg(&manifest);
+            }
+            if layout == "ggml" {
+                cmd.arg("--tokenizer")
+                    .arg(&tokenizer)
+                    .args(["--tokenizer-pre", "qwen2"]);
+            }
+            let result = cmd.output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let source = quantinfer::cpu::ModelSource::open(&path).unwrap();
+            let reader = source.open_reader(None).unwrap();
+            if format == "gguf" {
+                let model =
+                    ModelManifest::from_json(&fs::read_to_string(&manifest).unwrap()).unwrap();
+                reader.validate_manifest(&model).unwrap();
+            } else {
+                reader.verify_qif().unwrap();
+            }
+            if layout == "ggml" {
+                assert_eq!(
+                    reader.metadata_value("general.file_type").unwrap(),
+                    Some(&GgufValue::U32(file_type))
+                );
+            }
+            assert_eq!(reader.tensors().iter().filter(|t| t.dtype == ty).count(), 7);
+            for name in [
+                "token_embd.weight",
+                "output_norm.weight",
+                "blk.0.attn_q_norm.weight",
+            ] {
+                assert_eq!(reader.tensor_info(name).unwrap().dtype, GgmlType::F32);
+            }
+            let matrix = reader.tensor_f32("blk.0.ffn_gate.weight").unwrap();
+            let data = matrix.as_f32().unwrap();
+            let mut canonical = Vec::new();
+            for out in 0..512 {
+                for k in 0..256 {
+                    let index = if layout == "ggml" {
+                        out * 256 + k
+                    } else {
+                        k * 512 + out
+                    };
+                    let actual = data[index];
+                    assert!(
+                        (actual - value(10, out * 256 + k)).abs() <= tolerance,
+                        "{dtype} {layout} row={out} k={k}"
+                    );
+                    canonical.push(actual.to_bits());
+                }
+            }
+            assert_eq!(
+                reference.get_or_insert_with(|| canonical.clone()),
+                &canonical
+            );
+        }
+    }
+    for args in [
+        vec!["--projection-dtype", "f64"],
+        vec!["--projection-dtype", "bf16", "--quantize", "q4_0"],
+    ] {
+        let path = root.path().join("invalid.gguf");
+        let result = command(&path).args(args).output().unwrap();
+        assert!(!result.status.success() && !path.exists());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("--projection-dtype"));
     }
 }

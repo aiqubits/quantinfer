@@ -9,6 +9,7 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use super::config::CpuScalar;
 
 thread_local! {
+    static COMPACT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BF16_PREFILL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static K_INPUT_BATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
@@ -23,6 +24,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Successful F16 or BF16 projections retaining compact weights.
+    pub fn compact_projection_calls() -> u64 {
+        COMPACT_PROJECTIONS.get()
+    }
+
     /// Completed native BF16 matrix products on the caller thread.
     pub fn bf16_prefill_calls() -> u64 {
         BF16_PREFILL.get()
@@ -578,6 +584,7 @@ impl KernelBackend for CpuScalar {
             })
             .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
         let output = self.float_rows(self.f32_values(lhs, "lhs")?, bits, rows, inner, n, kernel)?;
+        COMPACT_PROJECTIONS.set(COMPACT_PROJECTIONS.get().wrapping_add(1));
         if native {
             BF16_PREFILL.set(BF16_PREFILL.get().wrapping_add(1));
         }

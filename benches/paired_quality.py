@@ -27,6 +27,35 @@ def qualified_integer_formats(jobs, revision):
     return [dtype for name, dtype in expected.items() if status[name] == 'success']
 
 
+COMPACT_PAIRS = {('f16_ggml', 'f16_fma'), ('bf16_ggml', 'bf16_fma'), ('bf16_ggml', 'bf16_dot')}
+
+
+def check_compact_coverage(control, candidate):
+    if candidate['effective_isa'] not in ('Avx2', 'Avx512'):
+        raise ValueError('compact projections require SIMD')
+    if candidate['variant'] == 'bf16_dot' and candidate['effective_isa'] != 'Avx512':
+        raise ValueError('native BF16 requires AVX-512')
+    dtype = control['variant'].split('_')[0].upper()
+    matrices = [tensor for name, tensor in control['inventory'].items()
+                if name.startswith('blk.') and len(tensor['shape']) == 2]
+    if len(matrices) != 196 or any(t['dtype'] != dtype or t['output_rows'] is not True for t in matrices):
+        raise ValueError('invalid compact projection inventory')
+    for key in ('compact_projection_calls', 'eligible_prefill_projections'):
+        if (any(type(row.get(key)) is not int or row[key] <= 0 or row[key] % 196
+                for row in (control, candidate)) or control[key] != candidate[key]):
+            raise ValueError(f'invalid matched {key}')
+    eligible = control['eligible_prefill_projections']
+    for row in (control, candidate):
+        tokens = row['actual']['predicted_perplexity_tokens']
+        if (type(tokens) is not int or tokens <= 0 or eligible < math.ceil(tokens / 128) * 196
+                or eligible > row['compact_projection_calls'] or row.get('online_attention') is not False):
+            raise ValueError('invalid compact score coverage')
+        fused = eligible if row['variant'].endswith('_fma') else 0
+        native = eligible if row['variant'] == 'bf16_dot' else 0
+        if row['fused_float_calls'] != fused or row['native_bf16_calls'] != native:
+            raise ValueError('wrong compact prefill arithmetic')
+
+
 def compare(control, candidate, *, kv_q8=False):
     pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in INTEGER_DTYPES}
     pairs['q4_ggml'] = 'q4_vnni'
@@ -37,15 +66,21 @@ def compare(control, candidate, *, kv_q8=False):
             raise ValueError('expected F32 and Q8_0 KV on identical strict Q4 activations')
     elif any(row.get('kv_storage', 'f32') != 'f32' for row in (control, candidate)):
         raise ValueError('activation comparisons require F32 KV')
-    if control['variant'] not in pairs or pairs[control['variant']] != candidate['variant']:
+    compact = not kv_q8 and (control['variant'], candidate['variant']) in COMPACT_PAIRS
+    if not compact and (control['variant'] not in pairs or pairs[control['variant']] != candidate['variant']):
         raise ValueError('expected matching control and candidate variants, in order')
     for key in ('source_commit', 'artifact_sha256', 'reference_sha256', 'inventory',
                 'test_executable_sha256', 'effective_isa', 'effective_threads', 'baseline', 'protocol'):
         if not control[key] or control[key] != candidate[key]:
             raise ValueError(f'paired quality runs differ or lack {key}')
+    if compact:
+        check_compact_coverage(control, candidate)
     for row in (control, candidate):
+        for field in ('compact_projection_calls', 'native_bf16_calls'):
+            if type(row.get(field, 0)) is not int or (not compact and row.get(field, 0) != 0):
+                raise ValueError(f'unexpected {field}')
         fused = row.get('fused_float_calls', 0)
-        if type(fused) is not int or (row['variant'] != 'f32_fma' and fused != 0):
+        if type(fused) is not int or (not compact and row['variant'] != 'f32_fma' and fused != 0):
             raise ValueError('unexpected fused float projections')
         if row['variant'] in ('f32_fma', 'f32_ggml'):
             limit = row['protocol']['gates']['maximum_f32_token_nll_error']
@@ -90,13 +125,21 @@ def compare(control, candidate, *, kv_q8=False):
         raise ValueError(f'quality or verification failed for {failed}')
 
 
-def host_supports_pair(cpuinfo, *, online, vnni, fused=False, avx2_only=False):
+def host_supports_pair(cpuinfo, *, online, vnni, fused=False, avx2_only=False, compact=None):
     # Test each CPU separately. Integer K and Q8_0 projections require
     # AVX2, while Q4_0 x Q8 also requires a VNNI product.
     flags = [set(line.split(':', 1)[1].split()) for line in cpuinfo.splitlines()
              if line.partition(':')[0].strip() == 'flags' and ':' in line]
+    if compact == 'bf16_dot':
+        return not avx2_only and bool(flags) and all(
+            {'avx2', 'avx512f', 'avx512bw', 'avx512_bf16'} <= f for f in flags)
+    if compact is not None:
+        if compact not in ('f16_fma', 'bf16_fma'):
+            raise ValueError('unknown compact prefill mode')
+        fused = True
     return bool(flags) and all(
         'avx2' in f and (not (online or fused) or (not avx2_only and 'avx512f' in f) or 'fma' in f)
+        and (compact != 'f16_fma' or (not avx2_only and 'avx512f' in f) or 'f16c' in f)
         and (not vnni or 'avx_vnni' in f or {'avx512f', 'avx512vl', 'avx512_vnni'} <= f)
         for f in flags)
 
@@ -111,9 +154,10 @@ def main(args):
         print(json.dumps(formats, separators=(',', ':')))
         return
     online = os.environ.get('QUANTINFER_QWEN3_ONLINE_ATTENTION') == 'true'
-    if args in (['--check-host'], ['--check-integer-host'], ['--check-fused-host']):
+    if args in (['--check-host'], ['--check-integer-host'], ['--check-fused-host'], ['--check-compact-host']):
         if not host_supports_pair(Path('/proc/cpuinfo').read_text(), online=online, vnni=args == ['--check-host'],
                                   fused=args == ['--check-fused-host'],
+                                  compact=os.environ['COMPACT_PREFILL'] if args == ['--check-compact-host'] else None,
                                   avx2_only=os.environ.get('QUANTINFER_QWEN3_AVX2_ONLY') == 'true'):
             raise SystemExit('::error title=Unsupported CPU::Required projection or attention ISA unavailable. No quality pair was measured.')
         return

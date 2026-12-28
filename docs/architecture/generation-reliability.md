@@ -22,6 +22,19 @@ They include unquantized embeddings, normalization and output tensors. An
 unaligned projection appears in `fallbacks`. A non-float request that encodes no
 quantized tensors fails. Check file size separately for storage comparisons.
 
+Use `--projection-dtype bf16` or `--projection-dtype f16` to store the
+seven attention and MLP matrices per layer in compact floating point. This
+works with QIF, native GGUF and GGML output-row GGUF. Norms, the vocabulary
+head and the input embedding retain their defaults. The projection setting
+is mutually exclusive with integer quantization and mixed-precision plans.
+Check `tensors_by_storage` and the manifest when comparing file layouts.
+
+```sh
+quantinfer-convert --config config.json --weights model.safetensors \
+  --tokenizer tokenizer.json --tokenizer-pre qwen2 --gguf-layout ggml \
+  --projection-dtype bf16 --output-format gguf --output projections-bf16.gguf
+```
+
 Optional native QIF flags `--embedding-dtype f16|bf16` and
 `--deduplicate-tied-head` affect the embedding and LM head. Deduplication
 requires tied weights and matching SHA-256 over decoded F32 values in their

@@ -777,3 +777,15 @@ weights using FMA and native BF16 on one and two workers.
 cargo test --release --locked -p quantinfer-backend-cpu --features simd \
   --lib native_bf16_prefill_probe -- --ignored --nocapture --test-threads=1
 ```
+
+Use the public task workflow to compare strict compact weights and one
+opt-in projection kernel on identical GGML output rows. Select
+`compact_prefill=f16_fma`, `bf16_fma` or `bf16_dot`. Both reports must pass
+the same frozen accuracy and perplexity limits. Online attention and
+performance comparisons are separate. The verifier checks 196 projection
+matrices, all scored batches including tails, and candidate calls on chunks
+of at least eight rows. An unsupported ISA fails the preflight.
+
+```sh
+gh workflow run qwen3-task-quality.yml --ref main -f compact_prefill=bf16_dot
+```

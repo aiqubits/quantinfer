@@ -19,6 +19,42 @@ class QualityPair(unittest.TestCase):
                             actual={'correct': 22, 'token_normalized_correct': 23})
         self.test = dict(self.control, variant='q4_vnni')
 
+    def test_compact_projection_requires_matching_hardware(self):
+        cpuinfo = 'flags: avx2 fma avx512f avx512bw avx512_bf16'
+        for mode in ('f16_fma', 'bf16_fma', 'bf16_dot'):
+            self.assertTrue(host_supports_pair(cpuinfo, online=False, vnni=False, compact=mode))
+            self.assertFalse(host_supports_pair(cpuinfo + '\nflags: avx2', online=False, vnni=False,
+                                                compact=mode))
+            self.assertEqual(host_supports_pair(cpuinfo, online=False, vnni=False, compact=mode,
+                                                avx2_only=True), mode == 'bf16_fma')
+        self.assertTrue(host_supports_pair('flags: avx2 f16c fma', online=False, vnni=False, compact='f16_fma'))
+        self.assertFalse(host_supports_pair('flags: avx2 avx512f', online=False, vnni=False, compact='bf16_dot'))
+
+    def test_compact_pairs_reject_expansion_wrong_isa_and_partial_coverage(self):
+        for dtype, candidate in [('f16', 'f16_fma'), ('bf16', 'bf16_fma'), ('bf16', 'bf16_dot')]:
+            inventory = {f'blk.{i}.weight': dict(dtype=dtype.upper(), shape=[64, 32], output_rows=True)
+                         for i in range(196)}
+            control = dict(self.control, variant=dtype + '_ggml', inventory=inventory,
+                           actual=dict(self.control['actual'], predicted_perplexity_tokens=1024),
+                           eligible_prefill_projections=9*196, compact_projection_calls=10*196,
+                           native_bf16_calls=0, fused_float_calls=0, online_attention=False)
+            key = 'native_bf16_calls' if candidate == 'bf16_dot' else 'fused_float_calls'
+            test = dict(control, variant=candidate, **{key: 9*196})
+            compare(control, test)
+            for change in ({key: 8*196}, {key: 9*196+1}, dict(compact_projection_calls=9*196),
+                           dict(eligible_prefill_projections=7*196), dict(online_attention=True),
+                           dict(artifact_sha256='other')):
+                with self.assertRaises(ValueError):
+                    compare(control, dict(test, **change))
+            with self.assertRaises(ValueError):
+                compare(dict(control, **{key: 196}), test)
+            if candidate == 'bf16_dot':
+                with self.assertRaises(ValueError):
+                    compare(dict(control, effective_isa='Avx2'), dict(test, effective_isa='Avx2'))
+            inventory['blk.0.weight']['dtype'] = 'F32'
+            with self.assertRaises(ValueError):
+                compare(control, test)
+
     def test_fused_preflight_respects_avx2_ceiling(self):
         for flags, ceiling, expected in [('avx2', False, False), ('avx2 fma', True, True),
                                           ('avx2 avx512f', True, False), ('avx2 avx512f', False, True)]:

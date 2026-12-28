@@ -121,6 +121,8 @@ fn score(model: &CpuModel, reference: &Value, storage: KvStorage) -> Scores {
 
 fn paired_dtype(variant: &str) -> Option<GgmlType> {
     match variant {
+        "f16_ggml" | "f16_fma" => Some(GgmlType::F16),
+        "bf16_ggml" | "bf16_fma" | "bf16_dot" => Some(GgmlType::BF16),
         "f32_ggml" | "f32_fma" => Some(GgmlType::F32),
         "q4_vnni" | "q4_ggml" | "q4_q8_kv" => Some(GgmlType::Q4_0),
         "q4_k_integer" | "q4_k_ggml" => Some(GgmlType::Q4_K),
@@ -371,11 +373,17 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     } else {
         backend
     };
-    let fused = variant == "f32_fma";
-    let backend = if fused {
+    let fused = matches!(variant.as_str(), "f32_fma" | "f16_fma" | "bf16_fma");
+    let native = variant == "bf16_dot";
+    let compact = matches!(paired_dtype(&variant), Some(GgmlType::F16 | GgmlType::BF16));
+    let backend = if native {
+        backend
+            .with_bf16_prefill()
+            .expect("native AVX-512 BF16 required")
+    } else if fused {
         backend
             .with_fused_prefill()
-            .expect("F32 fused prefill requires AVX-512F or AVX2 with FMA")
+            .expect("fused prefill requires AVX-512F or AVX2 with FMA")
     } else if variant.ends_with("_integer") {
         backend
             .with_integer_activations()
@@ -404,6 +412,8 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         KvStorage::F32
     };
     let before = quantinfer::cpu::CpuScalar::gqa_online_rows();
+    let before_compact = quantinfer::cpu::CpuScalar::compact_projection_calls();
+    let before_native = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_strict = quantinfer::cpu::CpuScalar::ggml_panel_calls().0;
     let before_k = quantinfer::cpu::CpuScalar::k_input_batches();
@@ -453,13 +463,27 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     }
     let fused_calls =
         quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
-    let expected_fused = if fused {
-        batches.iter().filter(|&&n| n >= 8).count() * 28 * 7
+    let eligible = batches.iter().filter(|&&n| n >= 8).count() as u64 * 28 * 7;
+    let compact_calls =
+        quantinfer::cpu::CpuScalar::compact_projection_calls().wrapping_sub(before_compact);
+    let native_calls = quantinfer::cpu::CpuScalar::bf16_prefill_calls().wrapping_sub(before_native);
+    let expected_compact = if compact {
+        batches.len() as u64 * 28 * 7
     } else {
         0
     };
     assert_eq!(
-        fused_calls, expected_fused as u64,
+        compact_calls, expected_compact,
+        "incomplete compact projections"
+    );
+    assert_eq!(
+        native_calls,
+        if native { eligible } else { 0 },
+        "unexpected BF16 dot coverage"
+    );
+    let expected_fused = if fused { eligible } else { 0 };
+    assert_eq!(
+        fused_calls, expected_fused,
         "unexpected fused projection count"
     );
     let online_rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(before);
@@ -548,6 +572,8 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
         "integer_projection_calls":integer_calls,"k_input_batches":k_batches,
+        "compact_projection_calls":compact_calls,"native_bf16_calls":native_calls,
+        "eligible_prefill_projections":eligible,
         "fused_float_calls":fused_calls,"strict_q4_panel_calls":strict_calls,
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),

@@ -8,7 +8,9 @@ use std::io::Seek;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use quantinfer_core::{QuantizationAxis, QuantizationScheme, Shape, Tensor};
+use quantinfer_core::{
+    DType, QuantizationAxis, QuantizationScheme, Shape, Tensor, TensorStorageDescriptor,
+};
 use quantinfer_format::{
     canonical_dense_tensor_name, is_embedding_storage_name, sha256_hex, sha256_reader,
     transpose_dense_layout, ExecutionVariant, GgufSpool, GgufValue, GgufWriter, ModelManifest,
@@ -115,6 +117,7 @@ pub(crate) fn run() -> Result<(), String> {
             ("--replace-package", false),
             ("--deduplicate-tied-head", false),
             ("--embedding-dtype", true),
+            ("--projection-dtype", true),
             ("--quantize", true),
             ("--mixed-precision", true),
             ("--mixed-precision-policy", true),
@@ -207,6 +210,23 @@ pub(crate) fn run() -> Result<(), String> {
         manifest_path.as_deref(),
         ggml_layout,
     )?;
+    let requested_dtype = optional_value(&arguments, "--projection-dtype");
+    if requested_dtype.is_some()
+        && (quantization != QuantizationScheme::None
+            || mixed_precision.is_some()
+            || mixed_precision_policy.is_some()
+            || optimization_options.is_some())
+    {
+        return Err(
+            "--projection-dtype conflicts with quantized or mixed-precision projections".into(),
+        );
+    }
+    let projection_dtype = match requested_dtype.as_deref() {
+        None | Some("f32") => DType::F32,
+        Some("bf16") => DType::BF16,
+        Some("f16") => DType::F16,
+        _ => return Err("--projection-dtype must be f32, f16 or bf16".into()),
+    };
     let optimize_path = optimization_options.as_ref().map(|o| o.policy.as_path());
     let precision_report = optimization_options.as_ref().map(|o| o.report.as_path());
     if use_ggml && quantization != QuantizationScheme::Q8_0 {
@@ -252,7 +272,11 @@ pub(crate) fn run() -> Result<(), String> {
             );
         }
         Some(match quantization {
-            QuantizationScheme::None => 0,
+            QuantizationScheme::None => match projection_dtype {
+                DType::BF16 => 32,
+                DType::F16 => 1,
+                _ => 0,
+            },
             QuantizationScheme::Q4_0 => 2,
             QuantizationScheme::Q8_0 => 7,
             // llama_ftype values, pinned llama.cpp include/llama.h:
@@ -625,9 +649,26 @@ pub(crate) fn run() -> Result<(), String> {
                 }
             }
         };
-        let mut descriptor = provider
-            .storage_descriptor(Shape::from(shape.clone()))
-            .map_err(|error| format!("cannot describe tensor {name}: {error}"))?;
+        let compact = if is_projection {
+            projection_dtype
+        } else if embedding || head {
+            match embedding_dtype.as_str() {
+                "bf16" => DType::BF16,
+                "f16" => DType::F16,
+                _ => DType::F32,
+            }
+        } else {
+            DType::F32
+        };
+        let logical = Shape::from(shape.clone());
+        let mut descriptor = if compact != DType::F32 {
+            TensorStorageDescriptor::floating(compact, logical)
+                .map_err(|error| format!("cannot describe tensor {name}: {error}"))?
+        } else {
+            provider
+                .storage_descriptor(logical)
+                .map_err(|error| format!("cannot describe tensor {name}: {error}"))?
+        };
         if ggml_layout && shape.len() == 2 {
             if is_embedding_storage_name(output_name) {
                 descriptor.logical_shape = Shape::from(vec![shape[1], shape[0]]);
@@ -643,9 +684,9 @@ pub(crate) fn run() -> Result<(), String> {
             descriptor,
             checksum_sha256: None,
         });
-        let write_result = if (embedding || head) && embedding_dtype == "bf16" {
+        let write_result = if compact == DType::BF16 {
             spool.append(|writer| writer.add_bf16_tensor(output_name, shape, &values))
-        } else if (embedding || head) && embedding_dtype == "f16" {
+        } else if compact == DType::F16 {
             spool.append(|writer| writer.add_f16_tensor(output_name, shape, &values))
         } else if scheme == QuantizationScheme::None {
             spool.append(|writer| writer.add_f32_tensor(output_name, shape, &values))
@@ -723,7 +764,9 @@ pub(crate) fn run() -> Result<(), String> {
         .path()
         .join(output_path.file_name().ok_or("invalid output path")?);
     let mut entries = Vec::new();
-    let requested = artifact_quantization.name();
+    let requested = requested_dtype
+        .as_deref()
+        .unwrap_or_else(|| artifact_quantization.name());
     if output_format == "qif" {
         let model_id = output_path
             .file_stem()

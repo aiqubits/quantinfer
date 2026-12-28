@@ -12,6 +12,11 @@ on:
         description: Limit quality to AVX2 for strict calibrated Q4_0, integer pairs or fused F32 pairs
         type: boolean
         default: false
+      compact_prefill:
+        description: Pair strict compact weights and fused or native BF16 prefill on main
+        type: choice
+        options: [none, f16_fma, bf16_fma, bf16_dot]
+        default: none
       fused_prefill:
         description: Pair strict and fused F32 projections on the same GGUF (main only)
         type: boolean
@@ -110,6 +115,10 @@ jobs:
           python-version: '3.12'
       - name: Require a manual main activation pair for performance comparisons
         if: >-
+          inputs.compact_prefill && inputs.compact_prefill != 'none' &&
+          (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' || inputs.fused_prefill ||
+          inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8 || inputs.online_attention ||
+          inputs.compare_cpu || inputs.compare_service || (inputs.compact_prefill == 'bf16_dot' && inputs.avx2_only)) ||
           inputs.require_amx && (!inputs.compare_cpu || !inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.avx2_only && (inputs.compare_cpu || inputs.compare_service ||
           inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8) ||
@@ -167,7 +176,8 @@ jobs:
       fail-fast: false
       matrix:
         variant: >-
-          ${{ fromJSON(inputs.fused_prefill && '["f32_fma"]'
+          ${{ fromJSON(inputs.compact_prefill && inputs.compact_prefill != 'none' && format('["{0}"]', inputs.compact_prefill)
+          || inputs.fused_prefill && '["f32_fma"]'
           || inputs.integer_only == 'all' && '["q4_k_integer","q5_k_integer","q6_k_integer","q8_0_integer"]'
           || (inputs.integer_only && inputs.integer_only != 'none') && format('["{0}_integer"]', inputs.integer_only)
           || (inputs.vnni_only || inputs.vnni_imatrix) && '["q4_vnni"]'
@@ -191,11 +201,12 @@ jobs:
         if: endsWith(matrix.variant, '_integer') && (inputs.vnni_only || inputs.vnni_imatrix)
         run: exit 1
       - name: Check required SIMD projection and attention support before building
-        if: inputs.avx2_only || endsWith(matrix.variant, '_integer') || matrix.variant == 'f32_fma'
+        if: inputs.avx2_only || endsWith(matrix.variant, '_integer') || matrix.variant == 'f32_fma' || matrix.variant == inputs.compact_prefill
         env:
+          COMPACT_PREFILL: ${{ matrix.variant }}
           QUANTINFER_QWEN3_ONLINE_ATTENTION: ${{ inputs.online_attention || false }}
           QUANTINFER_QWEN3_AVX2_ONLY: ${{ inputs.avx2_only || false }}
-          CHECK: ${{ matrix.variant == 'f32_fma' && '--check-fused-host' || '--check-integer-host' }}
+          CHECK: ${{ matrix.variant == inputs.compact_prefill && '--check-compact-host' || matrix.variant == 'f32_fma' && '--check-fused-host' || '--check-integer-host' }}
         run: python3 benches/paired_quality.py "$CHECK"
       - name: Check VNNI availability before building either half of a pair
         if: matrix.variant == 'q4_vnni'
@@ -232,7 +243,10 @@ jobs:
             rm -- calibration-f32.qif
             sha256sum imatrix.json > imatrix.sha256
           fi
-          if [[ "$VARIANT" == f32_fma || "$VARIANT" == *_integer || "$VARIANT" == q4_vnni || "$VARIANT" == q4_ggml || "$VARIANT" == q4_q8_kv ]]; then
+          if [[ "$VARIANT" == f16_fma || "$VARIANT" == bf16_fma || "$VARIANT" == bf16_dot ]]; then
+            "${convert[@]}" --projection-dtype "${VARIANT%_*}" --output-format gguf --gguf-layout ggml \
+              --tokenizer-pre qwen2 --output model.gguf
+          elif [[ "$VARIANT" == f32_fma || "$VARIANT" == *_integer || "$VARIANT" == q4_vnni || "$VARIANT" == q4_ggml || "$VARIANT" == q4_q8_kv ]]; then
             extra=()
             dtype=q4_0
             if [[ "$VARIANT" == f32_fma ]]; then dtype=f32; fi
@@ -260,7 +274,7 @@ jobs:
       - name: Gate every scored token, public task accuracy and perplexity
         shell: bash
         env:
-          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ (matrix.variant == 'f32_fma' || matrix.variant == 'q4_vnni' || matrix.variant == 'q4_ggml' || matrix.variant == 'q4_q8_kv' || endsWith(matrix.variant, '_integer')) && 'model.gguf' || 'model.qif' }}
+          QUANTINFER_QWEN3_TASK_MODEL: ${{ github.workspace }}/${{ (matrix.variant == inputs.compact_prefill || matrix.variant == 'f32_fma' || matrix.variant == 'q4_vnni' || matrix.variant == 'q4_ggml' || matrix.variant == 'q4_q8_kv' || endsWith(matrix.variant, '_integer')) && 'model.gguf' || 'model.qif' }}
           QUANTINFER_QWEN3_TASK_REFERENCE: ${{ github.workspace }}/reference/reference.json
           CONTROL_REPORT: ${{ github.workspace }}/control.json
           QUANTINFER_QWEN3_TASK_REPORT: ${{ github.workspace }}/task-quality.json
@@ -278,6 +292,8 @@ jobs:
           compare_args=()
           case "$QUANTINFER_QWEN3_TASK_VARIANT" in
             f32_fma) control=f32_ggml ;;
+            f16_fma) control=f16_ggml ;;
+            bf16_fma|bf16_dot) control=bf16_ggml ;;
             q4_vnni) control=q4_ggml ;;
             q4_q8_kv) control=q4_ggml; compare_args=(--kv-q8) ;;
             *_integer) control="${QUANTINFER_QWEN3_TASK_VARIANT%_integer}_ggml" ;;
@@ -314,7 +330,7 @@ jobs:
             test ! -e rejected-report.json
           done
       - name: Record held-out multilingual generation diagnostics separately
-        if: matrix.variant != 'f32_fma' && matrix.variant != 'q4_vnni' && matrix.variant != 'q4_ggml' && matrix.variant != 'q4_q8_kv' && !endsWith(matrix.variant, '_integer')
+        if: matrix.variant != inputs.compact_prefill && matrix.variant != 'f32_fma' && matrix.variant != 'q4_vnni' && matrix.variant != 'q4_ggml' && matrix.variant != 'q4_q8_kv' && !endsWith(matrix.variant, '_integer')
         run: |
           cargo build --release --locked -p quantinfer-server --features cpu-simd
           python3 tests/conformance/qwen3_heldout.py --server target/release/quantinfer-server \
