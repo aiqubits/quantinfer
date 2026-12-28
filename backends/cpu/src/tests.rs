@@ -18,6 +18,13 @@ fn k_output_rows_kernel_probe() {
         std::env::var("QUANTINFER_K_PROBE_OUTPUT").expect("set output bit archive path"),
     )
     .unwrap();
+    let isa = match std::env::var("QUANTINFER_K_PROBE_ISA").as_deref() {
+        Ok("avx512") => CpuIsa::Avx512,
+        Ok("scalar") => CpuIsa::Scalar,
+        Ok("avx2") | Err(_) => CpuIsa::Avx2,
+        Ok(name) => panic!("unexpected ISA {name}"),
+    };
+    assert_eq!(isa.effective(), isa);
     for rows in [1, 26, 256] {
         let lhs = Tensor::from_f32(
             vec![rows, inner],
@@ -28,7 +35,7 @@ fn k_output_rows_kernel_probe() {
         .unwrap();
         for threads in [1, 2] {
             let backend = CpuScalar::with_config(CpuRuntimeConfig {
-                isa: CpuIsa::Avx2,
+                isa,
                 threads,
                 workspace_reuse: true,
             });
@@ -102,6 +109,67 @@ fn k_prefill_reuses_decoding_without_changing_order_or_worker_tails() {
                     (if rows < 4 { rows } else { rows.div_ceil(4) }) * outputs * inner / 256,
                     "rows={rows}, threads={threads}, isa={isa:?}"
                 );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "simd")]
+#[test]
+fn ordered_k_tiles_reuse_one_decode_per_sixteen_rows_and_match_scalar() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (k, n) = (768, 24);
+    let shape = quantinfer_core::Shape::new(vec![k, n]).unwrap();
+    let (a, b, c) = k_weight_fixture(k, n);
+    let scalar = CpuScalar::new();
+    let project = |cpu: &CpuScalar, input: &Tensor| {
+        [
+            cpu.matmul_q4_k_output_rows(input, &a).unwrap(),
+            cpu.matmul_q5_k_output_rows(input, &b).unwrap(),
+            cpu.matmul_q6_k_output_rows(input, &c).unwrap(),
+        ]
+    };
+    for m in [
+        1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 23, 26, 31, 32, 33, 48, 67, 128,
+    ] {
+        let x = Tensor::from_f32(
+            vec![m, k],
+            (0..m * k)
+                .map(|i| ((i * 73 + 11) % 101) as f32 / 43. - 1.)
+                .collect(),
+        )
+        .unwrap();
+        let expected = project(&scalar, &x);
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            for threads in [1, 2, 4] {
+                let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    threads,
+                    workspace_reuse: true,
+                });
+                for (got, want) in project(&cpu, &x).iter().zip(&expected) {
+                    assert_eq!(got.shape(), want.shape());
+                    assert!(
+                        got.as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(want.as_f32().unwrap())
+                            .all(|(a, b)| a.to_bits() == b.to_bits()),
+                        "{m} rows, {isa:?}, {threads} threads"
+                    );
+                }
+                if threads == 1 && m >= 8 {
+                    let calls = AtomicUsize::new(0);
+                    cpu.matmul_output_rows_k(&x, &shape, n * k / 256, 256, |block, out| {
+                        calls.fetch_add(1, Ordering::Relaxed);
+                        super::k_blocks::q4(&a.blocks()[block], out);
+                    })
+                    .unwrap();
+                    assert_eq!(calls.load(Ordering::Relaxed), m.div_ceil(16) * n * k / 256);
+                }
             }
         }
     }

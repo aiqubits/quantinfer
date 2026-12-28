@@ -19,6 +19,9 @@ pub use gqa::{
 mod lora;
 pub use lora::LoraTile;
 
+mod ordered_k;
+pub use ordered_k::OrderedKTile;
+
 mod float_tiles;
 pub use float_tiles::FloatTile;
 

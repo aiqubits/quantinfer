@@ -1429,6 +1429,88 @@ impl CpuScalar {
         Ok(block.scale * f32::from(block.scales[subblock]) * (i32::from(q) - 32) as f32)
     }
 
+    // A single token cannot fill a row tile. Keep eight independent
+    // column sums live so consecutive products never need a horizontal sum.
+    #[cfg(feature = "simd")]
+    fn ordered_k_decode(
+        &self,
+        input: &[f32],
+        outputs: usize,
+        decode: &(impl Fn(usize, &mut [f32; 256]) + Sync),
+    ) -> Result<Tensor> {
+        let blocks = input.as_chunks::<256>().0;
+        let mut result = vec![0.; outputs];
+        let compute = |(group, y): (usize, &mut [f32; 8])| {
+            let mut weights = [[0.; 256]; 8];
+            let mut sums = [0.; 8];
+            for (i, x) in blocks.iter().enumerate() {
+                for (col, w) in weights.iter_mut().enumerate() {
+                    decode((group * 8 + col) * blocks.len() + i, w);
+                }
+                for (k, &a) in x.iter().enumerate() {
+                    for col in 0..8 {
+                        sums[col] += a * weights[col][k];
+                    }
+                }
+            }
+            *y = sums;
+        };
+        let slices = result.as_chunks_mut::<8>().0;
+        let threads = self.effective_threads();
+        if threads > 1 && input.len().saturating_mul(outputs) >= 32_768 {
+            Self::pool_for(threads)?
+                .install(|| slices.par_iter_mut().enumerate().for_each(compute));
+        } else {
+            slices.iter_mut().enumerate().for_each(compute);
+        }
+        Ok(Tensor::from_f32(vec![1, outputs], result)?)
+    }
+
+    // One 256-element K block at a time. Transpose each activation slice
+    // once for all outputs. No persistent copy of the decoded weights.
+    #[cfg(feature = "simd")]
+    fn ordered_k_rows(
+        tile: quantinfer_backend_cpu_simd::OrderedKTile,
+        x: &[f32],
+        y: &mut [f32],
+        inner: usize,
+        outputs: usize,
+        decode: &impl Fn(usize, &mut [f32; 256]),
+    ) {
+        let blocks = inner / 256;
+        let mut inputs = [[0.; 16]; 256];
+        let mut weights = [[0.; 256]; 8];
+        for (src, dst) in x.chunks(16 * inner).zip(y.chunks_mut(16 * outputs)) {
+            for block in 0..blocks {
+                for (row, values) in src.chunks_exact(inner).enumerate() {
+                    for (a, &v) in inputs.iter_mut().zip(&values[block * 256..][..256]) {
+                        a[row] = v;
+                    }
+                }
+                for first in (0..outputs).step_by(8) {
+                    let mut sums = [[0.; 16]; 8];
+                    for (col, w) in weights.iter_mut().enumerate() {
+                        decode((first + col) * blocks + block, w);
+                    }
+                    if block > 0 {
+                        for (row, values) in dst.chunks_exact(outputs).enumerate() {
+                            for (s, &v) in sums.iter_mut().zip(&values[first..][..8]) {
+                                s[row] = v;
+                            }
+                        }
+                    }
+                    tile.accumulate(&inputs, &weights, &mut sums);
+                    // Inactive lanes never participate in any other lane's sum.
+                    for (row, values) in dst.chunks_exact_mut(outputs).enumerate() {
+                        for (v, s) in values[first..][..8].iter_mut().zip(&sums) {
+                            *v = s[row];
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn matmul_output_rows_k<F>(
         &self,
         lhs: &Tensor,
@@ -1469,14 +1551,34 @@ impl CpuScalar {
         }
         #[cfg(feature = "simd")]
         let dot = self.config.isa.decoded_k_dot();
+        #[cfg(feature = "simd")]
+        if rows == 1 && outputs.is_multiple_of(8) && dot.is_some() {
+            return self.ordered_k_decode(self.f32_values(lhs, "lhs")?, outputs, &decode);
+        }
         if rows >= 4 {
             let left = self.f32_values(lhs, "lhs")?;
             let elements = rows.checked_mul(outputs).ok_or_else(|| {
                 KernelError::InvalidInput("matmul output size overflows usize".into())
             })?;
             let mut result = vec![0.0; elements];
+            #[cfg(feature = "simd")]
+            let tile = self
+                .float_isa()
+                .and_then(quantinfer_backend_cpu_simd::OrderedKTile::for_isa);
             let compute = |start_row: usize, result: &mut [f32]| {
                 let group_rows = result.len() / outputs;
+                #[cfg(feature = "simd")]
+                if let Some(tile) = tile.filter(|_| group_rows >= 8 && outputs.is_multiple_of(8)) {
+                    let start = start_row * inner;
+                    return Self::ordered_k_rows(
+                        tile,
+                        &left[start..start + group_rows * inner],
+                        result,
+                        inner,
+                        outputs,
+                        &decode,
+                    );
+                }
                 for row in (0..group_rows).step_by(4) {
                     let count = (group_rows - row).min(4);
                     let first = (start_row + row) * inner;

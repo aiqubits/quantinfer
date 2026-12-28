@@ -1,0 +1,84 @@
+//! Strict K-quant projections. Each lane is a different token. Eight
+//! independent outputs share that activation and preserve ascending K order.
+use super::SimdIsa;
+
+type Inputs = [[f32; 16]; 256];
+type Weights = [[f32; 256]; 8];
+type Sums = [[f32; 16]; 8];
+
+#[derive(Clone, Copy, Debug)]
+pub struct OrderedKTile(unsafe fn(&Inputs, &Weights, &mut Sums));
+
+impl OrderedKTile {
+    pub fn for_isa(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        match isa {
+            SimdIsa::Avx512 if std::arch::is_x86_feature_detected!("avx512f") => {
+                return Some(Self(x86::wide))
+            }
+            SimdIsa::Avx2 if std::arch::is_x86_feature_detected!("avx2") => {
+                return Some(Self(x86::narrow))
+            }
+            _ => {}
+        }
+        let _ = isa;
+        None
+    }
+
+    /// Advance an existing 16-token by eight-output sum by one K block.
+    pub fn accumulate(self, x: &Inputs, w: &Weights, y: &mut Sums) {
+        // SAFETY: the only constructor checks the ISA of this function.
+        unsafe { (self.0)(x, w, y) }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    macro_rules! kernel {
+        ($name:ident, $isa:literal, $width:literal, $load:ident, $set:ident,
+         $add:ident, $mul:ident, $store:ident) => {
+            #[target_feature(enable = $isa)]
+            pub(super) fn $name(x: &Inputs, w: &Weights, y: &mut Sums) {
+                for lane in (0..16).step_by($width) {
+                    // SAFETY: 8 or 16 contiguous lanes fit in every input
+                    // and output row. Unaligned moves require no padding.
+                    unsafe {
+                        let mut sums = y.each_ref().map(|row| $load(row.as_ptr().add(lane)));
+                        for (i, a) in x.iter().enumerate() {
+                            let values = $load(a.as_ptr().add(lane));
+                            for col in 0..8 {
+                                sums[col] = $add(sums[col], $mul(values, $set(w[col][i])));
+                            }
+                        }
+                        for (row, sum) in y.iter_mut().zip(sums) {
+                            $store(row.as_mut_ptr().add(lane), sum);
+                        }
+                    }
+                }
+            }
+        };
+    }
+    kernel!(
+        wide,
+        "avx512f",
+        16,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_add_ps,
+        _mm512_mul_ps,
+        _mm512_storeu_ps
+    );
+    kernel!(
+        narrow,
+        "avx2",
+        8,
+        _mm256_loadu_ps,
+        _mm256_set1_ps,
+        _mm256_add_ps,
+        _mm256_mul_ps,
+        _mm256_storeu_ps
+    );
+}
