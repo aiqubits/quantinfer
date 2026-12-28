@@ -219,8 +219,8 @@ mod tests {
         })
         .unwrap();
         let blocks = panels.to_output_rows().unwrap();
-        let x: Vec<f32> = (0..12 * k).map(|i| ((i % 33) as f32 - 16.) / 13.).collect();
-        let mut expected = [0f32; 12 * 16];
+        let x: Vec<f32> = (0..65 * k).map(|i| ((i % 33) as f32 - 16.) / 13.).collect();
+        let mut expected = [0f32; 65 * 16];
         for (src, dst) in x.chunks_exact(k).zip(expected.as_chunks_mut::<16>().0) {
             for (sum, row) in dst.iter_mut().zip(blocks.blocks().as_chunks::<2>().0) {
                 for (a, b) in src.as_chunks::<256>().0.iter().zip(row) {
@@ -237,7 +237,7 @@ mod tests {
         let mut row = [f32::NAN; 16];
         kernel.row(x[..k].as_chunks::<256>().0, w, &mut row);
         assert_eq!(row.map(f32::to_bits), expected.map(f32::to_bits)[..16]);
-        for rows in 1..=12 {
+        for rows in (1..=12).chain([32, 33, 63, 64, 65]) {
             let mut out = vec![f32::NAN; rows * 16];
             kernel.batch(&x[..rows * k], w, &mut out, k, 16);
             assert!(out

@@ -6,7 +6,7 @@ use super::{
 };
 use std::arch::x86_64::*;
 
-const STEP: usize = 8;
+const PAIRED_KEYS: usize = 6;
 
 #[target_feature(enable = "avx2")]
 pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
@@ -19,15 +19,20 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
 ) {
     // Use a different register layout for the short causal triangle.
     if start + queries.len() <= 32 {
-        run::<T, STRIDE, true>(queries, keys, values, start, output, buf);
+        run::<T, STRIDE, true, 8>(queries, keys, values, start, output, buf);
+    } else if T::BATCH_PREFILL
+        && queries.len() >= 2 * ROWS
+        && (512..=2048).contains(&(start + queries.len()))
+    {
+        run::<T, STRIDE, false, PAIRED_KEYS>(queries, keys, values, start, output, buf);
     } else {
-        run::<T, STRIDE, false>(queries, keys, values, start, output, buf);
+        run::<T, STRIDE, false, 8>(queries, keys, values, start, output, buf);
     }
 }
 
 #[target_feature(enable = "avx2")]
 #[inline(never)]
-fn run<T: KvElement, const STRIDE: usize, const SHORT: bool>(
+fn run<T: KvElement, const STRIDE: usize, const SHORT: bool, const STEP: usize>(
     queries: &[[f32; Q]],
     keys: &[[T; STRIDE]],
     values: &[[T; STRIDE]],
@@ -58,11 +63,36 @@ fn run<T: KvElement, const STRIDE: usize, const SHORT: bool>(
             }
             let buf = &mut buf[..end * qs.len()];
             // All tiles can see keys through the first query position.
-            // Reuse each eight-key block before advancing through KV.
+            // Reuse each common key block across queries. The remaining
+            // causal triangle is scored per tile, including an odd tile.
             let full = (begin + 1) / STEP * STEP;
             for k in (0..full).step_by(STEP) {
-                for (q, score) in transposed.iter().zip(buf.chunks_exact_mut(end)) {
-                    dot::<STEP, _, STRIDE>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
+                let shared = &keys[k..k + STEP];
+                if STEP == PAIRED_KEYS {
+                    let mut pairs = buf.chunks_exact_mut(2 * end);
+                    for (query, scores) in transposed.as_chunks::<2>().0.iter().zip(&mut pairs) {
+                        let (a, b) = scores.split_at_mut(end);
+                        paired_dot(
+                            query,
+                            shared,
+                            offset,
+                            &mut a[k..k + STEP],
+                            &mut b[k..k + STEP],
+                        );
+                    }
+                    let tail = pairs.into_remainder();
+                    if !tail.is_empty() {
+                        dot::<STEP, _, STRIDE>(
+                            &transposed[qs.len() - 1],
+                            shared,
+                            offset,
+                            &mut tail[k..k + STEP],
+                        );
+                    }
+                } else {
+                    for (q, score) in transposed.iter().zip(buf.chunks_exact_mut(end)) {
+                        dot::<STEP, _, STRIDE>(q, shared, offset, &mut score[k..k + STEP]);
+                    }
                 }
             }
             for (i, (q, score)) in transposed.iter().zip(buf.chunks_exact_mut(end)).enumerate() {
@@ -88,6 +118,36 @@ fn run<T: KvElement, const STRIDE: usize, const SHORT: bool>(
             }
             weighted::<T, STRIDE, SHORT>(outs, &values[..end], offset, buf, begin);
         }
+    }
+}
+
+// Two query tiles share each broadcast. Twelve accumulators leave
+// room for both queries, the current key and one temporary on AVX2.
+#[target_feature(enable = "avx2")]
+fn paired_dot<T: KvElement, const STRIDE: usize>(
+    queries: &[[__m256; DIM]; 2],
+    keys: &[[T; STRIDE]],
+    offset: usize,
+    first: &mut [[f32; LANES]],
+    second: &mut [[f32; LANES]],
+) {
+    let mut decoded = [[0.; DIM]; PAIRED_KEYS];
+    let mut rows = keys.iter();
+    let keys = decoded
+        .each_mut()
+        .map(|dst| T::head(rows.next().unwrap(), offset, dst));
+    let mut sums = [[_mm256_set1_ps(-0.); PAIRED_KEYS]; 2];
+    for (d, (&x, &y)) in queries[0].iter().zip(&queries[1]).enumerate() {
+        for (i, key) in keys.iter().enumerate() {
+            let v = _mm256_set1_ps(key[d]);
+            sums[0][i] = _mm256_add_ps(sums[0][i], _mm256_mul_ps(x, v));
+            sums[1][i] = _mm256_add_ps(sums[1][i], _mm256_mul_ps(y, v));
+        }
+    }
+    let scale = _mm256_set1_ps((DIM as f32).sqrt().recip());
+    for i in 0..PAIRED_KEYS {
+        store(&mut first[i], _mm256_mul_ps(sums[0][i], scale));
+        store(&mut second[i], _mm256_mul_ps(sums[1][i], scale));
     }
 }
 
@@ -216,7 +276,17 @@ mod tests {
             (92, 36),
             (93, 36),
             (253, 36),
+            // Boundaries of the shared six-key loop. Vary the visible
+            // prefix modulo six and finish on an odd tile or partial row.
+            (499, 12),
+            (500, 12),
+            (497, 17),
+            (503, 14),
+            (502, 14),
+            (507, 11),
             (479, 65),
+            (2036, 12),
+            (2037, 12),
             (2001, 19),
         ] {
             let end = start + rows;

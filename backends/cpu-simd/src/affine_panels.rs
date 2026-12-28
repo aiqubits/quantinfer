@@ -238,23 +238,29 @@ pub(crate) mod x86 {
                             $store(dst.as_mut_ptr(), part);
                         }
                     });
-                    for (group, dst) in out.as_chunks_mut::<N>().0.iter_mut().enumerate() {
-                        let mut sums: [[_; L]; N] = std::array::from_fn(|r| {
-                            std::array::from_fn(|i| $load(dst[r].as_ptr().add($width * i)))
-                        });
-                        for (w, a) in decoded.iter().zip(x) {
-                            let values: [_; L] =
-                                std::array::from_fn(|i| $load(a.as_ptr().add(i * $width)));
-                            for (col, sum) in sums.iter_mut().enumerate() {
-                                let v = $set1(w[group * N + col]);
-                                for (s, input) in sum.iter_mut().zip(values) {
-                                    *s = $add(*s, $mul(input, v));
+                    // At 64 tokens a full activation tile alone spans 64 KiB.
+                    // Reuse a 16 KiB slice across output groups, storing the
+                    // partial sums in the existing tile in increasing K order.
+                    let depth = if $width == 16 && L == 4 { 64 } else { 256 };
+                    for (decoded, x) in decoded.chunks_exact(depth).zip(x.chunks_exact(depth)) {
+                        for (group, dst) in out.as_chunks_mut::<N>().0.iter_mut().enumerate() {
+                            let mut sums: [[_; L]; N] = std::array::from_fn(|r| {
+                                std::array::from_fn(|i| $load(dst[r].as_ptr().add($width * i)))
+                            });
+                            for (w, a) in decoded.iter().zip(x) {
+                                let values: [_; L] =
+                                    std::array::from_fn(|i| $load(a.as_ptr().add(i * $width)));
+                                for (col, sum) in sums.iter_mut().enumerate() {
+                                    let v = $set1(w[group * N + col]);
+                                    for (s, input) in sum.iter_mut().zip(values) {
+                                        *s = $add(*s, $mul(input, v));
+                                    }
                                 }
                             }
-                        }
-                        for (row, acc) in dst.iter_mut().zip(sums) {
-                            for (i, v) in acc.into_iter().enumerate() {
-                                $store(row.as_mut_ptr().add(i * $width), v);
+                            for (row, acc) in dst.iter_mut().zip(sums) {
+                                for (i, v) in acc.into_iter().enumerate() {
+                                    $store(row.as_mut_ptr().add(i * $width), v);
+                                }
                             }
                         }
                     }
@@ -463,6 +469,33 @@ mod tests {
                 assert_eq!(value.to_bits(), expected.to_bits());
                 assert_eq!(y[g * 16 + lane].to_bits(), expected.to_bits());
             }
+        }
+
+        // Cross all four K slices, then the 64-token tile boundary.
+        let x: Vec<[f32; 256]> = (0..65)
+            .map(|r| std::array::from_fn(|d| ((r * 43 + d * 71) % 371) as f32 / 29. - 6.))
+            .collect();
+        let mut expected = vec![0.; 65 * 16];
+        for (input, out) in x.iter().zip(expected.as_chunks_mut::<16>().0) {
+            kernel.row(
+                std::slice::from_ref(input),
+                std::slice::from_ref(&panel),
+                out,
+            );
+        }
+        for rows in [32, 33, 63, 64, 65] {
+            let mut out = vec![f32::NAN; rows * 16];
+            kernel.batch(
+                x[..rows].as_flattened(),
+                std::slice::from_ref(&panel),
+                &mut out,
+                256,
+                16,
+            );
+            assert!(out
+                .iter()
+                .zip(&expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits()));
         }
     }
 
