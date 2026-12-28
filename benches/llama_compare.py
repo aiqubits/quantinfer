@@ -102,7 +102,8 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             # The paired matrix is limited to one or two physical cores.
             full, tail = divmod(prompt_length, 128)
             workers = cpu.get('effective_threads', 1)
-            tiled = tail if tail % 32 == 0 and tail // 32 >= workers else 0
+            single = 24 <= tail <= 32 and workers <= 2
+            tiled = tail if single or (tail % 32 == 0 and tail // 32 >= workers) else 0
             k_panel_rows = (128 * full + tiled) * 28 * 7
     if cpu.get('k_panel_rows_prefill', 0) != k_panel_rows or cpu.get('k_panel_rows_decode', 0) != 0:
         raise ValueError('unexpected interleaved K row coverage')

@@ -1027,7 +1027,7 @@ impl CpuScalar {
         })
     }
 
-    /// Completed output rows across all 32-row K panel projections.
+    /// Completed real output rows across K panel projections, excluding padding.
     pub fn k_panel_rows() -> u64 {
         K_PANEL_ROWS.get()
     }
@@ -1035,44 +1035,46 @@ impl CpuScalar {
     #[cfg(feature = "simd")]
     pub(crate) fn use_k_panel(&self, lhs: &Tensor) -> bool {
         // Keep the additional packed input below 512 KiB per group.
-        // Require a full tile per worker and leave short/tail chunks on
-        // the four-row path, where the pool can divide work more finely.
+        // A single nearly full tile can split columns between two workers.
+        // Larger chunks still need one complete row tile per worker.
         let &[rows, 1024 | 2048 | 3072] = lhs.shape().dims() else {
             return false;
         };
-        (32..=128).contains(&rows)
-            && rows.is_multiple_of(32)
-            && rows / 32 >= self.effective_threads()
+        let threads = self.effective_threads();
+        ((24..=32).contains(&rows) && threads <= 2
+            || (64..=128).contains(&rows) && rows.is_multiple_of(32) && rows / 32 >= threads)
             && self
                 .integer_dot
                 .is_some_and(|dot| dot.k_isa() == quantinfer_backend_cpu_simd::SimdIsa::Avx512)
     }
 
     #[cfg(feature = "simd")]
-    pub(crate) fn k_group<T: Sync, W: Sync>(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn k_group<T: Sync, W: Sync, const N: usize>(
         &self,
         lhs: &Tensor,
         weights: &[&T],
         view: fn(&T) -> (&Shape, &[W]),
-        dot: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K], &[W]) -> f32 + Sync,
-        four: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K], &[W]) -> [f32; 4] + Sync,
+        quantize: impl FnOnce(
+            quantinfer_backend_cpu_simd::SimdIsa,
+            &[[f32; 256]],
+        ) -> Option<Vec<quantinfer_backend_cpu_simd::ActivationQ8K<N>>>,
+        dot: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K<N>], &[W]) -> f32 + Sync,
+        four: impl Fn(&[quantinfer_backend_cpu_simd::ActivationQ8K<N>], &[W]) -> [f32; 4] + Sync,
         wide: KProduct<W>,
     ) -> Result<Vec<Tensor>> {
         if weights.is_empty() {
             return Ok(Vec::new());
         }
-        let input = self.prepare_integer(
-            lhs,
-            quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
-        )?;
+        let input = self.prepare_integer(lhs, quantize)?;
         // Share both the input quantization and the interleaved lanes
         // across QKV or gate/up. Allocation failure keeps the four-row path.
         let panels: Option<Vec<_>> = if self.use_k_panel(lhs) {
             self.integer_dot.and_then(|isa| {
                 input
                     .x
-                    .chunks_exact(32 * input.stride)
-                    .map(|rows| KRows32::pack(isa, rows))
+                    .chunks(32 * input.stride)
+                    .map(|rows| KRows32::pack_rows(isa, rows, input.stride))
                     .collect()
             })
         } else {
@@ -1676,9 +1678,32 @@ impl<A: Sync> IntegerInput<A> {
         let mut result = vec![0.; elements];
         let parallel = self.threads > 1 && elements.saturating_mul(inner) >= 32768;
         if let Some((tiles, wide)) = panels {
+            if tiles.len() == 1 && parallel && outputs > 1 {
+                // Split each row into disjoint halves without materializing
+                // a temporary transposed output or repeating either dot.
+                let mid = outputs.div_ceil(2);
+                let (mut left, mut right): (Vec<_>, Vec<_>) = result
+                    .chunks_exact_mut(outputs)
+                    .map(|row| row.split_at_mut(mid))
+                    .unzip();
+                let (first, last) = weights.split_at(mid * stride);
+                let part = |out: &mut [&mut [f32]], w: &[W]| {
+                    for (col, block) in w.chunks_exact(stride).enumerate() {
+                        for (row, value) in out.iter_mut().zip(wide(&tiles[0], block)) {
+                            row[col] = value;
+                        }
+                    }
+                };
+                rayon::join(|| part(&mut left, first), || part(&mut right, last));
+                return Ok(Tensor::from_f32(vec![rows, outputs], result)?);
+            }
             let compute = |(tile, dst): (usize, &mut [f32])| {
                 for (col, w) in weights.chunks_exact(stride).enumerate() {
-                    for (r, value) in wide(&tiles[tile], w).into_iter().enumerate() {
+                    for (r, value) in wide(&tiles[tile], w)
+                        .into_iter()
+                        .take(dst.len() / outputs)
+                        .enumerate()
+                    {
                         dst[r * outputs + col] = value;
                     }
                 }

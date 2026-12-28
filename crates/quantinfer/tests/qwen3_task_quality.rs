@@ -406,8 +406,37 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let before = quantinfer::cpu::CpuScalar::gqa_online_rows();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
     let before_strict = quantinfer::cpu::CpuScalar::ggml_panel_calls().0;
+    let before_k = quantinfer::cpu::CpuScalar::k_input_batches();
+    let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let scores = score(&model, &reference, storage);
     let batches = scored_batches(&reference);
+    let integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
+    let integer_calls: [u64; 4] =
+        std::array::from_fn(|i| integer[i].wrapping_sub(before_integer[i]));
+    let k_batches = quantinfer::cpu::CpuScalar::k_input_batches().wrapping_sub(before_k);
+    let expected_calls = [
+        "q4_k_integer",
+        "q5_k_integer",
+        "q6_k_integer",
+        "q8_0_integer",
+    ]
+    .map(|name| {
+        if variant == name {
+            batches.len() as u64 * 28 * 7
+        } else {
+            0
+        }
+    });
+    assert_eq!(
+        integer_calls, expected_calls,
+        "unexpected integer projection coverage"
+    );
+    let expected_k = if expected_calls[..3].iter().any(|&n| n > 0) {
+        batches.len() as u64 * 28 * 4
+    } else {
+        0
+    };
+    assert_eq!(k_batches, expected_k, "unexpected K activation batches");
     let strict_calls = quantinfer::cpu::CpuScalar::ggml_panel_calls()
         .0
         .wrapping_sub(before_strict);
@@ -518,6 +547,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "protocol":protocol,"cohort":cohort,"protocol_sha256":reference["protocol_sha256"],"reference_sha256":hash_file(&reference_path),"test_source_sha256":sha256_hex(include_bytes!("qwen3_task_quality.rs")),
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
+        "integer_projection_calls":integer_calls,"k_input_batches":k_batches,
         "fused_float_calls":fused_calls,"strict_q4_panel_calls":strict_calls,
         "online_attention":online,"online_query_rows":online_rows,
         "requested_isa":format!("{:?}",backend.config().isa),"effective_isa":format!("{:?}",backend.config().isa.effective()),"effective_threads":backend.effective_threads(),

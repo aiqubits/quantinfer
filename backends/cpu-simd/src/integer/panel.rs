@@ -8,17 +8,20 @@ use super::{ActivationQ8K, IntegerDot, Q4KBlock, Q5KBlock, Q6KBlock};
 pub struct KRows32 {
     #[cfg(target_arch = "x86_64")]
     data: [Vec<Packed>; 2],
+    #[cfg(target_arch = "x86_64")]
+    local: bool,
 }
 
 macro_rules! product {
-    ($name:ident,$weight:ty) => {
+    ($name:ident,$weight:ty,$kernel:ident,$local:literal) => {
         pub fn $name(&self, weights: &[$weight]) -> [f32; 32] {
             #[cfg(target_arch = "x86_64")]
             {
                 assert_eq!(weights.len(), self.data[0].len());
                 // SAFETY: pack requires an IntegerDot constructed with AVX-512F
                 // and VNNI detected on this host. Both halves have equal lengths.
-                unsafe { $name(&self.data, weights) }
+                assert_eq!(self.local, $local);
+                unsafe { $kernel::<$local>(&self.data, weights) }
             }
             #[cfg(not(target_arch = "x86_64"))]
             {
@@ -30,30 +33,48 @@ macro_rules! product {
 }
 impl KRows32 {
     pub fn pack(dot: IntegerDot, rows: &[ActivationQ8K]) -> Option<Self> {
+        if !rows.len().is_multiple_of(32) {
+            return None;
+        }
+        Self::pack_rows(dot, rows, rows.len() / 32)
+    }
+
+    /// Pack 17 to 32 complete rows. Columns for absent rows have zero
+    /// bytes and scales. Callers only copy the original number of rows.
+    pub fn pack_rows<const N: usize>(
+        dot: IntegerDot,
+        rows: &[ActivationQ8K<N>],
+        stride: usize,
+    ) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
         if dot.k_isa() == crate::SimdIsa::Avx512
-            && !rows.is_empty()
-            && rows.len().is_multiple_of(32)
+            && stride > 0
+            && rows.len().is_multiple_of(stride)
+            && (17..=32).contains(&(rows.len() / stride))
         {
-            let (a, b) = rows.split_at(rows.len() / 2);
+            let (a, b) = rows.split_at(16 * stride);
             return Some(Self {
-                data: [pack(a)?, pack(b)?],
+                data: [pack(a, stride)?, pack(b, stride)?],
+                local: N != 0,
             });
         }
-        let _ = (dot, rows);
+        let _ = (dot, rows, stride);
         None
     }
 
-    product!(q4, Q4KBlock);
-    product!(q5, Q5KBlock);
-    product!(q6, Q6KBlock);
+    product!(q4, Q4KBlock, q4, false);
+    product!(q5, Q5KBlock, q5, false);
+    product!(local_q4, Q4KBlock, q4, true);
+    product!(local_q5, Q5KBlock, q5, true);
+    product!(q6, Q6KBlock, q6, false);
 }
 
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
-// All three fields start on a 64-byte boundary. The integer ranges are
-// bounded by 256 * 127 * 63 * 128, including the Q6 signed correction.
+// Keep the original 5184 bytes per panel. Sixteen signed inputs times
+// the largest local factor fit in i16. Each group of 32 shares a multiplier.
+// Before Q6 bias correction 256 * 127 * 63 * 128 * 8 still fits in i32.
 #[cfg(target_arch = "x86_64")]
 #[repr(C, align(64))]
 struct Packed {
@@ -62,8 +83,9 @@ struct Packed {
     scales: [f32; 16],
 }
 #[cfg(target_arch = "x86_64")]
-fn pack(x: &[ActivationQ8K]) -> Option<Vec<Packed>> {
-    let blocks = x.len() / 16;
+fn pack<const N: usize>(x: &[ActivationQ8K<N>], blocks: usize) -> Option<Vec<Packed>> {
+    const { assert!(std::mem::size_of::<Packed>() == 5184) };
+    let rows = x.len() / blocks;
     let mut packed = Vec::new();
     packed.try_reserve_exact(blocks).ok()?;
     for b in 0..blocks {
@@ -72,13 +94,20 @@ fn pack(x: &[ActivationQ8K]) -> Option<Vec<Packed>> {
             sums: [[0; 16]; 16],
             scales: [0.; 16],
         };
-        for r in 0..16 {
+        for r in 0..rows {
             let a = &x[r * blocks + b];
             for (g, word) in a.bytes.as_chunks::<4>().0.iter().enumerate() {
                 block.bytes[g][r] = i32::from_le_bytes(word.map(|v| v as u8));
             }
-            for (g, &v) in a.sums.iter().enumerate() {
-                block.sums[g][r] = v as i32;
+            if N == 0 {
+                for (g, &v) in a.sums.iter().enumerate() {
+                    block.sums[g][r] = v as i32;
+                }
+            } else {
+                for (g, &[lo, hi]) in a.sums.as_chunks::<2>().0.iter().enumerate() {
+                    block.sums[g][r] = i32::from(lo as u16) | (i32::from(hi) << 16);
+                    block.sums[8 + g][r] = a.factors[2 * g].trailing_zeros() as i32;
+                }
             }
             block.scales[r] = a.scale;
         }
@@ -102,7 +131,7 @@ fn scale_and_min(p: &[u8; 12], g: usize) -> (u8, u8) {
 #[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "avx512f,avx512vnni")]
-fn affine(
+fn affine<const LOCAL: bool>(
     x: &[&Packed; 2],
     s: &[u8; 12],
     low: &[u8; 128],
@@ -131,21 +160,36 @@ fn affine(
             }
         }
         for r in 0..2 {
-            // SAFETY: each aligned row holds sixteen complete group sums.
-            let sums = unsafe {
-                _mm512_add_epi32(
-                    _mm512_load_si512(x[r].sums[2 * g].as_ptr().cast()),
-                    _mm512_load_si512(x[r].sums[2 * g + 1].as_ptr().cast()),
-                )
-            };
-            dots[r] = _mm512_add_epi32(
-                dots[r],
-                _mm512_mullo_epi32(dot[r], _mm512_set1_epi32(sc.into())),
-            );
-            mins[r] = _mm512_add_epi32(
-                mins[r],
-                _mm512_mullo_epi32(sums, _mm512_set1_epi32(min.into())),
-            );
+            if LOCAL {
+                // SAFETY: pairs of signed 16-element sums and shifts each
+                // occupy one complete aligned vector per 32-element group.
+                let sums = unsafe { _mm512_load_si512(x[r].sums[g].as_ptr().cast()) };
+                let shifts = unsafe { _mm512_load_si512(x[r].sums[8 + g].as_ptr().cast()) };
+                dots[r] = _mm512_add_epi32(
+                    dots[r],
+                    _mm512_mullo_epi32(
+                        _mm512_sllv_epi32(dot[r], shifts),
+                        _mm512_set1_epi32(sc.into()),
+                    ),
+                );
+                mins[r] = _mm512_dpwssd_epi32(mins[r], sums, _mm512_set1_epi16(min.into()));
+            } else {
+                // SAFETY: each aligned row holds sixteen complete group sums.
+                let sums = unsafe {
+                    _mm512_add_epi32(
+                        _mm512_load_si512(x[r].sums[2 * g].as_ptr().cast()),
+                        _mm512_load_si512(x[r].sums[2 * g + 1].as_ptr().cast()),
+                    )
+                };
+                dots[r] = _mm512_add_epi32(
+                    dots[r],
+                    _mm512_mullo_epi32(dot[r], _mm512_set1_epi32(sc.into())),
+                );
+                mins[r] = _mm512_add_epi32(
+                    mins[r],
+                    _mm512_mullo_epi32(sums, _mm512_set1_epi32(min.into())),
+                );
+            }
         }
     }
     std::array::from_fn(|r| {
@@ -162,11 +206,11 @@ fn affine(
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512vnni")]
-fn q4(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32] {
+fn q4<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
-        let vals = affine(&a, &b.scales, &b.values, None, b.scale, b.min_scale);
+        let vals = affine::<LOCAL>(&a, &b.scales, &b.values, None, b.scale, b.min_scale);
         for r in 0..2 {
             acc[r] = _mm512_add_ps(acc[r], vals[r]);
         }
@@ -177,11 +221,11 @@ fn q4(x: &[Vec<Packed>; 2], weights: &[Q4KBlock]) -> [f32; 32] {
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512vnni")]
-fn q5(x: &[Vec<Packed>; 2], weights: &[Q5KBlock]) -> [f32; 32] {
+fn q5<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q5KBlock]) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
-        let vals = affine(
+        let vals = affine::<LOCAL>(
             &a,
             &b.scales,
             &b.values,
@@ -199,7 +243,7 @@ fn q5(x: &[Vec<Packed>; 2], weights: &[Q5KBlock]) -> [f32; 32] {
 }
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx512f,avx512vnni")]
-fn q6(x: &[Vec<Packed>; 2], weights: &[Q6KBlock]) -> [f32; 32] {
+fn q6<const LOCAL: bool>(x: &[Vec<Packed>; 2], weights: &[Q6KBlock]) -> [f32; 32] {
     let mut acc = [_mm512_setzero_ps(); 2];
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];

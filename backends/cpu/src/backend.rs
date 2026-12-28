@@ -228,7 +228,7 @@ impl CpuScalar {
 
 #[cfg(feature = "simd")]
 macro_rules! k_integer_group {
-    ($group:ident,$one:ident,$ty:ty,$dot:ident,$four:ident,$index:literal) => {
+    ($group:ident,$one:ident,$ty:ty,$dot:ident,$four:ident,$index:literal,$activation:ident,$quantize:ident) => {
         fn $group(&self, lhs: &Tensor, weights: &[&$ty]) -> Result<Vec<Tensor>> {
             let Some(dot) = self.integer_dot else {
                 return weights.iter().map(|w| self.$one(lhs, w)).collect();
@@ -237,6 +237,7 @@ macro_rules! k_integer_group {
                 lhs,
                 weights,
                 |w| (w.shape(), w.blocks()),
+                quantinfer_backend_cpu_simd::$activation::$quantize,
                 |x, w| dot.$dot(x, w),
                 |x, w| dot.$four(x, w),
                 quantinfer_backend_cpu_simd::KRows32::$dot,
@@ -776,18 +777,22 @@ impl KernelBackend for CpuScalar {
         matmul_q4_k_group,
         matmul_q4_k_output_rows,
         QuantizedTensorQ4K,
-        q4,
-        q4_four,
-        0
+        local_q4,
+        local_q4_four,
+        0,
+        AffineQ8K,
+        quantize_grouped
     );
     #[cfg(feature = "simd")]
     k_integer_group!(
         matmul_q5_k_group,
         matmul_q5_k_output_rows,
         QuantizedTensorQ5K,
-        q5,
-        q5_four,
-        1
+        local_q5,
+        local_q5_four,
+        1,
+        AffineQ8K,
+        quantize_grouped
     );
     #[cfg(feature = "simd")]
     k_integer_group!(
@@ -796,7 +801,9 @@ impl KernelBackend for CpuScalar {
         QuantizedTensorQ6K,
         q6,
         q6_four,
-        2
+        2,
+        ActivationQ8K,
+        quantize_blocks
     );
 
     fn matmul_q4_k_output_rows(&self, lhs: &Tensor, rhs: &QuantizedTensorQ4K) -> Result<Tensor> {
@@ -812,9 +819,9 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
-                    |x, w| dot.q4(x, w),
-                    |x, w| dot.q4_four(x, w),
+                    quantinfer_backend_cpu_simd::AffineQ8K::quantize_grouped,
+                    |x, w| dot.local_q4(x, w),
+                    |x, w| dot.local_q4_four(x, w),
                 )
                 .inspect(|_| Self::record_k(0, 1));
         }
@@ -840,9 +847,9 @@ impl KernelBackend for CpuScalar {
                     lhs,
                     rhs.shape(),
                     rhs.blocks(),
-                    quantinfer_backend_cpu_simd::ActivationQ8K::quantize_blocks,
-                    |x, w| dot.q5(x, w),
-                    |x, w| dot.q5_four(x, w),
+                    quantinfer_backend_cpu_simd::AffineQ8K::quantize_grouped,
+                    |x, w| dot.local_q5(x, w),
+                    |x, w| dot.local_q5_four(x, w),
                 )
                 .inspect(|_| Self::record_k(1, 1));
         }

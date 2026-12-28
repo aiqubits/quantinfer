@@ -2270,8 +2270,19 @@ fn integer_dot_matches_independent_block_decode() {
         for chunk in x.chunks_mut(if kind == 3 { 32 } else { 256 }) {
             let scale = chunk.iter().map(|v| v.abs()).fold(0., f32::max) / 127.;
             if scale > 0. {
-                for v in chunk {
-                    *v = (*v / scale).round().clamp(-127., 127.) * scale;
+                for group in chunk.chunks_mut(32) {
+                    let peak = group.iter().map(|v| v.abs()).fold(0., f32::max);
+                    let mut step = scale;
+                    if kind < 2 {
+                        for _ in 0..3 {
+                            if peak <= 127. * step * 0.5 {
+                                step *= 0.5;
+                            }
+                        }
+                    }
+                    for v in group {
+                        *v = (*v / step).round().clamp(-127., 127.) * step;
+                    }
                 }
             }
         }
@@ -3061,7 +3072,7 @@ fn integer_tiles_are_bit_exact_with_decode_and_uneven_thread_splits() {
             .map(|x| project(&Tensor::from_f32(vec![1, k], x.to_vec()).unwrap()))
             .collect();
         for m in [
-            1, 3, 4, 5, 7, 8, 9, 12, 15, 26, 27, 31, 32, 33, 64, 96, 128, 129,
+            1, 3, 4, 5, 7, 8, 9, 12, 15, 23, 24, 26, 27, 31, 32, 33, 64, 96, 128, 129,
         ] {
             let x = Tensor::from_f32(vec![m, k], input[..m * k].to_vec()).unwrap();
             let before = CpuScalar::k_panel_rows();
@@ -3077,12 +3088,14 @@ fn integer_tiles_are_bit_exact_with_decode_and_uneven_thread_splits() {
                     );
                 }
             }
-            let expected =
-                if wide && m <= 128 && m.is_multiple_of(32) && m / 32 >= cpu.effective_threads() {
-                    3 * m as u64
-                } else {
-                    0
-                };
+            let expected = if wide
+                && ((24..=32).contains(&m) && cpu.effective_threads() <= 2
+                    || m <= 128 && m.is_multiple_of(32) && m / 32 >= cpu.effective_threads())
+            {
+                3 * m as u64
+            } else {
+                0
+            };
             assert_eq!(CpuScalar::k_panel_rows() - before, expected);
         }
     }
@@ -3104,7 +3117,12 @@ fn integer_tile_probe() {
         let input: Vec<_> = (0..4 * k)
             .map(|i| ((i * 433 % 271) as f32 - 123.) / 17.)
             .collect();
-        let a = ActivationQ8K::quantize_blocks(SimdIsa::Avx2, input.as_chunks().0).unwrap();
+        let a = quantinfer_backend_cpu_simd::AffineQ8K::quantize_grouped(
+            SimdIsa::Avx2,
+            input.as_chunks().0,
+        )
+        .unwrap();
+        let q6_input = ActivationQ8K::quantize_blocks(SimdIsa::Avx2, input.as_chunks().0).unwrap();
         let b = ActivationQ8::quantize_blocks(SimdIsa::Avx2, input.as_chunks().0).unwrap();
         macro_rules! measure {
             ($w:ident,$x:ident,$one:ident,$four:ident) => {{
@@ -3149,9 +3167,9 @@ fn integer_tile_probe() {
                 );
             }};
         }
-        measure!(q4, a, q4, q4_four);
-        measure!(q5, a, q5, q5_four);
-        measure!(q6, a, q6, q6_four);
+        measure!(q4, a, local_q4, local_q4_four);
+        measure!(q5, a, local_q5, local_q5_four);
+        measure!(q6, q6_input, q6, q6_four);
         measure!(q8, b, q8, q8_four);
     }
 }
@@ -3437,7 +3455,7 @@ fn fused_prefill_probe() {
 #[test]
 #[ignore = "release-only 32-row VNNI versus four-row K projections, including activation packing"]
 fn k_panel_probe() {
-    use quantinfer_backend_cpu_simd::{ActivationQ8K, SimdIsa};
+    use quantinfer_backend_cpu_simd::SimdIsa;
     use std::time::Instant;
     for threads in [1, 2] {
         let cpu = CpuScalar::with_config(CpuRuntimeConfig {
@@ -3459,7 +3477,7 @@ fn k_panel_probe() {
             )
             .unwrap();
             macro_rules! measure {
-                ($weights:ident,$single:ident,$four:ident,$project:ident) => {{
+                ($weights:ident,$single:ident,$four:ident,$project:ident,$ty:ident,$quantize:ident) => {{
                     let before = CpuScalar::k_panel_rows();
                     let mut ratios = Vec::new();
                     for trial in 0..12 {
@@ -3472,7 +3490,7 @@ fn k_panel_probe() {
                                     &x,
                                     $weights.shape(),
                                     $weights.blocks(),
-                                    ActivationQ8K::quantize_blocks,
+                                    quantinfer_backend_cpu_simd::$ty::$quantize,
                                     |a, w| dot.$single(a, w),
                                     |a, w| dot.$four(a, w),
                                 )
@@ -3503,9 +3521,30 @@ fn k_panel_probe() {
                     );
                 }};
             }
-            measure!(q4, q4, q4_four, matmul_q4_k_output_rows);
-            measure!(q5, q5, q5_four, matmul_q5_k_output_rows);
-            measure!(q6, q6, q6_four, matmul_q6_k_output_rows);
+            measure!(
+                q4,
+                local_q4,
+                local_q4_four,
+                matmul_q4_k_output_rows,
+                AffineQ8K,
+                quantize_grouped
+            );
+            measure!(
+                q5,
+                local_q5,
+                local_q5_four,
+                matmul_q5_k_output_rows,
+                AffineQ8K,
+                quantize_grouped
+            );
+            measure!(
+                q6,
+                q6,
+                q6_four,
+                matmul_q6_k_output_rows,
+                ActivationQ8K,
+                quantize_blocks
+            );
         }
     }
 }

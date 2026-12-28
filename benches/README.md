@@ -424,6 +424,24 @@ For Qwen3-0.6B, each 128-token prefill chunk (including a partial chunk)
 and each decode step must record 196 projections and 112 Q8_K input batches.
 The `k_input_batches_prefill` and `k_input_batches_decode` counters include
 one batch each for QKV, attention output, gate/up and down per layer.
+The public likelihood scorer checks these totals for every context chunk,
+perplexity window and nonempty continuation. It records integer calls in
+Q4_K, Q5_K, Q6_K, Q8_0 order and checks the strict control for zero calls.
+
+With integer activations, Q4_K and Q5_K use one signed byte per input
+and a binary multiplier per 32 inputs. The step in each group is the
+256-input block step or one half, one quarter or one eighth of it.
+The scale and minimum correction both use the multiplier. Q6_K retains
+the uniform block step. These changes affect the opt-in activation path.
+The GGUF file, strict arithmetic and Q8_0 format remain unchanged.
+
+For the 1–2 core comparison, the AVX-512 VNNI path packs 24–32 input
+rows into one 32-row panel and splits output columns between workers.
+Only real rows count toward `k_panel_rows_prefill`. Larger complete tiles
+still divide by rows. A 26-token Qwen3 request must report 5096 panel
+rows, with no panel rows in decode. AVX2 without VNNI uses the output-row
+kernel and reports no packed K rows.
+
 Run `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib grouped_k_probe -- --ignored --nocapture --test-threads=1`
 to compare shared and independent QKV projections on identical inputs.
 

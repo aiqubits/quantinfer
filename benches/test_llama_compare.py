@@ -223,10 +223,10 @@ class IntegerEvidenceTests(unittest.TestCase):
                        k_input_batches_prefill=112, k_input_batches_decode=112)
             wide = dict(dtype=dtype.upper(), layout='output_rows', isa='Avx512', kernel='k_q8_k_avx512_vnni')
             fallback = dict(wide, isa='Avx2', kernel='k_q8_k_avx2')
-            for kernel in (wide, fallback):
-                verify_dispatch(dict(cpu, matmul_dispatch=[kernel]), dtype, 'integer', 26, 1)
-            for n, threads, covered in [(26, 1, 0), (32, 1, 32), (32, 2, 0), (64, 2, 64),
-                                        (128, 2, 128), (154, 1, 128), (2048, 2, 2048)]:
+            verify_dispatch(dict(cpu, matmul_dispatch=[fallback]), dtype, 'integer', 26, 1)
+            for n, threads, covered in [(23, 2, 0), (24, 1, 24), (26, 1, 26), (26, 2, 26),
+                                        (31, 2, 31), (32, 1, 32), (32, 2, 32), (33, 1, 0),
+                                        (64, 2, 64), (128, 2, 128), (154, 1, 154), (2048, 2, 2048)]:
                 steps = (n + 127) // 128
                 data = dict(cpu, effective_threads=threads, matmul_dispatch=[wide],
                             integer_prefill={dtype: 196 * steps}, k_input_batches_prefill=112 * steps,

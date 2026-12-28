@@ -57,35 +57,54 @@ fn avx2<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
     if scale == 0. {
         return (peak == 0.).then_some((output, scale));
     }
-    for (src, bytes) in row
+    for (src, dst) in row
         .as_chunks::<32>()
         .0
         .iter()
         .zip(output.as_chunks_mut::<32>().0)
     {
-        let [a, b, c, d] = std::array::from_fn(|i| {
-            // SAFETY: four complete, potentially unaligned eight-float ranges.
-            let input = unsafe { _mm256_loadu_ps(src.as_ptr().add(i * 8)) };
-            let abs = _mm256_andnot_ps(_mm256_set1_ps(-0.), input);
-            let x = _mm256_div_ps(abs, _mm256_set1_ps(scale));
-            // Round ties away from zero, matching f32::round. Adding 0.5
-            // before truncation would misround the float just below 0.5.
-            let whole = _mm256_cvttps_epi32(x);
-            let frac = _mm256_sub_ps(x, _mm256_cvtepi32_ps(whole));
-            let carry = _mm256_cmp_ps::<_CMP_GE_OQ>(frac, _mm256_set1_ps(0.5));
-            let code = _mm256_sub_epi32(whole, _mm256_castps_si256(carry));
-            _mm256_sign_epi32(
-                _mm256_min_epi32(code, _mm256_set1_epi32(127)),
-                _mm256_castps_si256(input),
-            )
-        });
-        // Packs are lane-local. Restore consecutive groups of four bytes.
-        let packed = _mm256_packs_epi16(_mm256_packs_epi32(a, b), _mm256_packs_epi32(c, d));
-        let packed = _mm256_permutevar8x32_epi32(packed, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
-        // SAFETY: exactly 32 initialized bytes fit the destination.
-        unsafe { _mm256_storeu_si256(bytes.as_mut_ptr().cast(), packed) };
+        *dst = encode_avx2(src, scale);
     }
     Some((output, scale))
+}
+
+pub(crate) fn encode_group(isa: crate::SimdIsa, src: &[f32; 32], scale: f32) -> [i8; 32] {
+    #[cfg(target_arch = "x86_64")]
+    if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 is available. The caller supplies a complete group.
+        return unsafe { encode_avx2(src, scale) };
+    }
+    let _ = isa;
+    src.map(|x| (x / scale).round().clamp(-127., 127.) as i8)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn encode_avx2(src: &[f32; 32], scale: f32) -> [i8; 32] {
+    use std::arch::x86_64::*;
+    let mut bytes = [0; 32];
+    let [a, b, c, d] = std::array::from_fn(|i| {
+        // SAFETY: four complete, potentially unaligned eight-float ranges.
+        let input = unsafe { _mm256_loadu_ps(src.as_ptr().add(i * 8)) };
+        let abs = _mm256_andnot_ps(_mm256_set1_ps(-0.), input);
+        let x = _mm256_div_ps(abs, _mm256_set1_ps(scale));
+        // Round ties away from zero, matching f32::round. Adding 0.5
+        // before truncation would misround the float just below 0.5.
+        let whole = _mm256_cvttps_epi32(x);
+        let frac = _mm256_sub_ps(x, _mm256_cvtepi32_ps(whole));
+        let carry = _mm256_cmp_ps::<_CMP_GE_OQ>(frac, _mm256_set1_ps(0.5));
+        let code = _mm256_sub_epi32(whole, _mm256_castps_si256(carry));
+        _mm256_sign_epi32(
+            _mm256_min_epi32(code, _mm256_set1_epi32(127)),
+            _mm256_castps_si256(input),
+        )
+    });
+    // Packs are lane-local. Restore consecutive groups of four bytes.
+    let packed = _mm256_packs_epi16(_mm256_packs_epi32(a, b), _mm256_packs_epi32(c, d));
+    let packed = _mm256_permutevar8x32_epi32(packed, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+    // SAFETY: exactly 32 initialized bytes fit the destination.
+    unsafe { _mm256_storeu_si256(bytes.as_mut_ptr().cast(), packed) };
+    bytes
 }
 /// Dispatch once per projection, retaining the caller's requested ISA ceiling.
 /// Preallocate exactly one activation record per complete input block.
