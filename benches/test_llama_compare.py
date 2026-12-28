@@ -192,7 +192,8 @@ class IntegerEvidenceTests(unittest.TestCase):
         for dtype in INTEGER_DTYPES:
             cpu = {f'integer_{phase}': {dtype: 196} for phase in ('prefill', 'decode')}
             if dtype.endswith('_k'):
-                cpu.update(effective_isa='Avx2', k_input_batches_prefill=112, k_input_batches_decode=112, matmul_dispatch=[
+                cpu.update(effective_isa='Avx2', k_panel_rows_prefill=0 if dtype == 'q6_k' else 26*196,
+                           k_input_batches_prefill=112, k_input_batches_decode=112, matmul_dispatch=[
                     dict(dtype=dtype.upper(), layout='output_rows', isa='Avx2', kernel='k_q8_k_avx2')])
             else:
                 panel = dict(isa='Avx2', output_channels=16, avx2_calls=196, vnni_calls=0)
@@ -223,10 +224,13 @@ class IntegerEvidenceTests(unittest.TestCase):
                        k_input_batches_prefill=112, k_input_batches_decode=112)
             wide = dict(dtype=dtype.upper(), layout='output_rows', isa='Avx512', kernel='k_q8_k_avx512_vnni')
             fallback = dict(wide, isa='Avx2', kernel='k_q8_k_avx2')
-            verify_dispatch(dict(cpu, matmul_dispatch=[fallback]), dtype, 'integer', 26, 1)
+            verify_dispatch(dict(cpu, matmul_dispatch=[fallback], k_panel_rows_prefill=0 if dtype == 'q6_k' else 26*196),
+                            dtype, 'integer', 26, 1)
             for n, threads, covered in [(23, 2, 0), (24, 1, 24), (26, 1, 26), (26, 2, 26),
                                         (31, 2, 31), (32, 1, 32), (32, 2, 32), (33, 1, 0),
                                         (64, 2, 64), (128, 2, 128), (154, 1, 154), (2048, 2, 2048)]:
+                if dtype == 'q6_k' and (n % 32 != 0 or n // 32 < threads):
+                    covered = n // 128 * 128
                 steps = (n + 127) // 128
                 data = dict(cpu, effective_threads=threads, matmul_dispatch=[wide],
                             integer_prefill={dtype: 196 * steps}, k_input_batches_prefill=112 * steps,
@@ -236,9 +240,13 @@ class IntegerEvidenceTests(unittest.TestCase):
                     verify_dispatch(dict(data, k_panel_rows_decode=196), dtype, 'integer', n, 1)
                 with self.assertRaises(ValueError):
                     verify_dispatch(dict(data, k_panel_rows_prefill=196 * covered + 1), dtype, 'integer', n, 1)
+                narrow = dict(data, matmul_dispatch=[fallback],
+                              k_panel_rows_prefill=0 if dtype == 'q6_k' else covered * 196)
+                verify_dispatch(narrow, dtype, 'integer', n, 1)
+                with self.assertRaises(ValueError):
+                    verify_dispatch(dict(narrow, k_panel_rows_prefill=narrow['k_panel_rows_prefill']+1),
+                                    dtype, 'integer', n, 1)
                 if covered:
-                    with self.assertRaises(ValueError):
-                        verify_dispatch(dict(data, matmul_dispatch=[fallback]), dtype, 'integer', n, 1)
                     with self.assertRaises(ValueError):
                         verify_dispatch(dict(data, k_panel_rows_prefill=0), dtype, 'integer', n, 1)
             for phase in ('prefill', 'decode'):

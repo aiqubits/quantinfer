@@ -870,7 +870,7 @@ mod activation_tests {
                         let x = &$input;
                         let w = std::slice::from_ref(&$w);
                         let tile = dot.$four(x, w);
-                        if dot.k_isa() == SimdIsa::Avx512 {
+                        if dot.k_isa() == SimdIsa::Avx512 || !x[0].factors.is_empty() {
                             let rows: Vec<_> = x.iter().cycle().take(32).cloned().collect();
                             let packed = KRows32::pack_rows(dot, &rows, 1).unwrap();
                             for (r, v) in packed.$one(w).iter().enumerate() {

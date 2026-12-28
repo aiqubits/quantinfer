@@ -435,12 +435,15 @@ The scale and minimum correction both use the multiplier. Q6_K retains
 the uniform block step. These changes affect the opt-in activation path.
 The GGUF file, strict arithmetic and Q8_0 format remain unchanged.
 
-For the 1–2 core comparison, the AVX-512 VNNI path packs 24–32 input
-rows into one 32-row panel and splits output columns between workers.
-Only real rows count toward `k_panel_rows_prefill`. Larger complete tiles
-still divide by rows. A 26-token Qwen3 request must report 5096 panel
-rows, with no panel rows in decode. AVX2 without VNNI uses the output-row
-kernel and reports no packed K rows.
+For the 1–2 core comparison, AVX2 and AVX-512 VNNI pack 24–32
+Q4_K or Q5_K inputs into one 32-row panel, splitting output columns
+between workers. Only real rows count toward `k_panel_rows_prefill`.
+A 26-token Qwen3 request reports 5096 panel rows and none during decode.
+Longer complete tiles divide by rows. Q6_K uses interleaved panels only
+with AVX-512 VNNI and at least one complete 32-row tile per worker.
+Measure the actual packed and four-row kernels with
+`cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib k_panel_probe -- --ignored --nocapture --test-threads=1`.
+The probe checks each output bit after every interleaved pair.
 
 Run `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib grouped_k_probe -- --ignored --nocapture --test-threads=1`
 to compare shared and independent QKV projections on identical inputs.

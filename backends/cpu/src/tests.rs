@@ -3088,14 +3088,9 @@ fn integer_tiles_are_bit_exact_with_decode_and_uneven_thread_splits() {
                     );
                 }
             }
-            let expected = if wide
-                && ((24..=32).contains(&m) && cpu.effective_threads() <= 2
-                    || m <= 128 && m.is_multiple_of(32) && m / 32 >= cpu.effective_threads())
-            {
-                3 * m as u64
-            } else {
-                0
-            };
+            let full = m <= 128 && m.is_multiple_of(32) && m / 32 >= cpu.effective_threads();
+            let affine = full || ((24..=32).contains(&m) && cpu.effective_threads() <= 2);
+            let expected = m as u64 * (2 * u64::from(affine) + u64::from(wide && full));
             assert_eq!(CpuScalar::k_panel_rows() - before, expected);
         }
     }
@@ -3209,7 +3204,7 @@ fn grouped_k_products_reuse_activations_without_changing_bits_or_counting_errors
                         let mut counts = CpuScalar::integer_projection_calls();
                         let out = cpu.$group(&x, &[&$q, &$k, &$k]).unwrap();
                         assert_eq!(out.len(), 3);
-                        let expected = if cpu.use_k_panel(&x) {
+                        let expected = if cpu.use_k_panel(&x, $idx != 2) {
                             3 * rows as u64
                         } else {
                             0
@@ -3453,98 +3448,106 @@ fn fused_prefill_probe() {
 
 #[cfg(feature = "simd")]
 #[test]
-#[ignore = "release-only 32-row VNNI versus four-row K projections, including activation packing"]
+#[ignore = "release-only 32-row AVX2 or VNNI versus four-row K projections, including activation packing"]
 fn k_panel_probe() {
     use quantinfer_backend_cpu_simd::SimdIsa;
     use std::time::Instant;
-    for threads in [1, 2] {
-        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
-            isa: CpuIsa::Avx512,
-            threads,
-            workspace_reuse: true,
-        })
-        .with_integer_activations()
-        .unwrap();
-        let dot = cpu.integer_dot.unwrap();
-        assert_eq!(dot.k_isa(), SimdIsa::Avx512);
-        for k in [1024, 2048, 3072] {
-            let (q4, q5, q6) = k_weight_fixture(k, 1024);
-            let x = Tensor::from_f32(
-                vec![128, k],
-                (0..128 * k)
-                    .map(|i| ((i * 197 % 353) as f32 - 160.) / 19.)
-                    .collect(),
-            )
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        for threads in [1, 2] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                threads,
+                workspace_reuse: true,
+            })
+            .with_integer_activations()
             .unwrap();
-            macro_rules! measure {
-                ($weights:ident,$single:ident,$four:ident,$project:ident,$ty:ident,$quantize:ident) => {{
-                    let before = CpuScalar::k_panel_rows();
-                    let mut ratios = Vec::new();
-                    for trial in 0..12 {
-                        let mut out = [None, None];
-                        let mut times = [0.; 2];
-                        for i in [trial % 2, 1 - trial % 2] {
-                            let start = Instant::now();
-                            let y = if i == 0 {
-                                cpu.integer_rows(
-                                    &x,
-                                    $weights.shape(),
-                                    $weights.blocks(),
-                                    quantinfer_backend_cpu_simd::$ty::$quantize,
-                                    |a, w| dot.$single(a, w),
-                                    |a, w| dot.$four(a, w),
-                                )
-                            } else {
-                                cpu.$project(&x, &$weights)
-                            }
-                            .unwrap();
-                            times[i] = start.elapsed().as_secs_f64();
-                            out[i] = Some(y);
-                        }
-                        let [a, b] = out.map(Option::unwrap);
-                        assert!(a
-                            .as_f32()
-                            .unwrap()
-                            .iter()
-                            .zip(b.as_f32().unwrap())
-                            .all(|(a, b)| a.to_bits() == b.to_bits()));
-                        if trial > 0 {
-                            ratios.push(times[1] / times[0]);
-                        }
-                    }
-                    assert_eq!(CpuScalar::k_panel_rows() - before, 128 * 12);
-                    ratios.sort_by(f64::total_cmp);
-                    eprintln!(
-                        "PANEL {} threads={threads} k={k} ratio={:.4}",
-                        stringify!($weights),
-                        ratios[5]
-                    );
-                }};
+            let dot = cpu.integer_dot.unwrap();
+            if isa == CpuIsa::Avx512 && dot.k_isa() != SimdIsa::Avx512 {
+                continue;
             }
-            measure!(
-                q4,
-                local_q4,
-                local_q4_four,
-                matmul_q4_k_output_rows,
-                AffineQ8K,
-                quantize_grouped
-            );
-            measure!(
-                q5,
-                local_q5,
-                local_q5_four,
-                matmul_q5_k_output_rows,
-                AffineQ8K,
-                quantize_grouped
-            );
-            measure!(
-                q6,
-                q6,
-                q6_four,
-                matmul_q6_k_output_rows,
-                ActivationQ8K,
-                quantize_blocks
-            );
+            for m in [26, 128] {
+                for k in [1024, 2048, 3072] {
+                    let (q4, q5, q6) = k_weight_fixture(k, 1024);
+                    let x = Tensor::from_f32(
+                        vec![m, k],
+                        (0..m * k)
+                            .map(|i| ((i * 197 % 353) as f32 - 160.) / 19.)
+                            .collect(),
+                    )
+                    .unwrap();
+                    macro_rules! measure {
+                        ($weights:ident,$single:ident,$four:ident,$project:ident,$ty:ident,$quantize:ident) => {{
+                            let before = CpuScalar::k_panel_rows();
+                            let mut ratios = Vec::new();
+                            for trial in 0..12 {
+                                let mut out = [None, None];
+                                let mut times = [0.; 2];
+                                for i in [trial % 2, 1 - trial % 2] {
+                                    let start = Instant::now();
+                                    let y = if i == 0 {
+                                        cpu.integer_rows(
+                                            &x,
+                                            $weights.shape(),
+                                            $weights.blocks(),
+                                            quantinfer_backend_cpu_simd::$ty::$quantize,
+                                            |a, w| dot.$single(a, w),
+                                            |a, w| dot.$four(a, w),
+                                        )
+                                    } else {
+                                        cpu.$project(&x, &$weights)
+                                    }
+                                    .unwrap();
+                                    times[i] = start.elapsed().as_secs_f64();
+                                    out[i] = Some(y);
+                                }
+                                let [a, b] = out.map(Option::unwrap);
+                                assert!(a
+                                    .as_f32()
+                                    .unwrap()
+                                    .iter()
+                                    .zip(b.as_f32().unwrap())
+                                    .all(|(a, b)| a.to_bits() == b.to_bits()));
+                                if trial > 0 {
+                                    ratios.push(times[1] / times[0]);
+                                }
+                            }
+                            assert_eq!(CpuScalar::k_panel_rows() - before, m as u64 * 12);
+                            ratios.sort_by(f64::total_cmp);
+                            eprintln!(
+                                "PANEL {} isa={isa:?} rows={m} threads={threads} k={k} ratio={:.4}",
+                                stringify!($weights),
+                                ratios[5]
+                            );
+                        }};
+                    }
+                    measure!(
+                        q4,
+                        local_q4,
+                        local_q4_four,
+                        matmul_q4_k_output_rows,
+                        AffineQ8K,
+                        quantize_grouped
+                    );
+                    measure!(
+                        q5,
+                        local_q5,
+                        local_q5_four,
+                        matmul_q5_k_output_rows,
+                        AffineQ8K,
+                        quantize_grouped
+                    );
+                    if isa == CpuIsa::Avx512 && m == 128 {
+                        measure!(
+                            q6,
+                            q6,
+                            q6_four,
+                            matmul_q6_k_output_rows,
+                            ActivationQ8K,
+                            quantize_blocks
+                        );
+                    }
+                }
+            }
         }
     }
 }

@@ -97,12 +97,12 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                 or kernels[0].get('isa') not in allowed
                 or kernels[0].get('kernel') != allowed[kernels[0]['isa']]):
             raise ValueError(f'invalid K integer projection dispatch: {kernels}')
-        if kernels[0]['isa'] == 'Avx512':
+        if kernels[0]['isa'] == 'Avx512' or dtype in ('q4_k', 'q5_k'):
             # The GGUF uses K=1024, 2048 or 3072 in all seven projections.
             # The paired matrix is limited to one or two physical cores.
             full, tail = divmod(prompt_length, 128)
             workers = cpu.get('effective_threads', 1)
-            single = 24 <= tail <= 32 and workers <= 2
+            single = dtype != 'q6_k' and 24 <= tail <= 32 and workers <= 2
             tiled = tail if single or (tail % 32 == 0 and tail // 32 >= workers) else 0
             k_panel_rows = (128 * full + tiled) * 28 * 7
     if cpu.get('k_panel_rows_prefill', 0) != k_panel_rows or cpu.get('k_panel_rows_decode', 0) != 0:

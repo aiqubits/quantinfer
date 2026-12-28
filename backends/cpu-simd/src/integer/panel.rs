@@ -1,26 +1,33 @@
-//! Interleave 32 Q8_K input rows. Each pair of VNNI instructions
-//! uses one broadcast weight word and two vectors of four signed input
-//! bytes per row. The scalar order of the floating block sums is unchanged.
+//! Interleave up to 32 Q8_K rows. Each broadcast weight word serves
+//! two AVX-512 VNNI vectors or four AVX2 vectors of signed inputs.
+//! Floating block sums retain the original order.
 use super::{ActivationQ8K, IntegerDot, Q4KBlock, Q5KBlock, Q6KBlock};
 
-/// Complete set of 32 rows, available only on a VNNI-enabled K dispatch.
+/// A checked K product batch. AVX2 supports affine local scales only.
 /// Shares one temporary activation panel across all outputs and projections.
 pub struct KRows32 {
     #[cfg(target_arch = "x86_64")]
     data: [Vec<Packed>; 2],
     #[cfg(target_arch = "x86_64")]
     local: bool,
+    #[cfg(target_arch = "x86_64")]
+    isa: crate::SimdIsa,
 }
 
 macro_rules! product {
-    ($name:ident,$weight:ty,$kernel:ident,$local:literal) => {
+    ($name:ident,$weight:ty,$kernel:ident,$local:literal $(,$narrow:ident)?) => {
         pub fn $name(&self, weights: &[$weight]) -> [f32; 32] {
             #[cfg(target_arch = "x86_64")]
             {
                 assert_eq!(weights.len(), self.data[0].len());
-                // SAFETY: pack requires an IntegerDot constructed with AVX-512F
-                // and VNNI detected on this host. Both halves have equal lengths.
                 assert_eq!(self.local, $local);
+                $(if self.isa == crate::SimdIsa::Avx2 {
+                    // SAFETY: pack_rows requires an AVX2 IntegerDot. Both
+                    // halves contain exactly one panel per weight block.
+                    return unsafe { avx2::$narrow(&self.data,weights) };
+                })?
+                // SAFETY: only an AVX-512 VNNI IntegerDot can pack uniform
+                // scales or reach this arm of a local-scale dispatch.
                 unsafe { $kernel::<$local>(&self.data, weights) }
             }
             #[cfg(not(target_arch = "x86_64"))]
@@ -47,7 +54,8 @@ impl KRows32 {
         stride: usize,
     ) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
-        if dot.k_isa() == crate::SimdIsa::Avx512
+        if (dot.k_isa() == crate::SimdIsa::Avx512
+            || (N == 16 && dot.k_isa() == crate::SimdIsa::Avx2))
             && stride > 0
             && rows.len().is_multiple_of(stride)
             && (17..=32).contains(&(rows.len() / stride))
@@ -56,6 +64,7 @@ impl KRows32 {
             return Some(Self {
                 data: [pack(a, stride)?, pack(b, stride)?],
                 local: N != 0,
+                isa: dot.k_isa(),
             });
         }
         let _ = (dot, rows, stride);
@@ -64,11 +73,13 @@ impl KRows32 {
 
     product!(q4, Q4KBlock, q4, false);
     product!(q5, Q5KBlock, q5, false);
-    product!(local_q4, Q4KBlock, q4, true);
-    product!(local_q5, Q5KBlock, q5, true);
+    product!(local_q4, Q4KBlock, q4, true, q4);
+    product!(local_q5, Q5KBlock, q5, true, q5);
     product!(q6, Q6KBlock, q6, false);
 }
 
+#[cfg(target_arch = "x86_64")]
+mod avx2;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64::*;
 
