@@ -3,7 +3,7 @@
 //! Floating block sums retain the original order.
 use super::{ActivationQ8K, IntegerDot, Q4KBlock, Q5KBlock, Q6KBlock};
 
-/// A checked K product batch. AVX2 supports affine local scales only.
+/// A checked K product batch. AVX2 supports local affine products and uniform Q6_K.
 /// Shares one temporary activation panel across all outputs and projections.
 pub struct KRows32 {
     #[cfg(target_arch = "x86_64")]
@@ -28,8 +28,10 @@ macro_rules! product {
                     // halves contain exactly one panel per weight block.
                     return unsafe { avx2::$narrow(&self.data,weights) };
                 })?
-                // SAFETY: only an AVX-512 VNNI IntegerDot can pack uniform
-                // scales or reach this arm of a local-scale dispatch.
+                // Uniform Q4/5 panels are VNNI-only. Reject a
+                // mismatched AVX2 Q6 panel before entering a wide kernel.
+                assert_eq!(self.isa, crate::SimdIsa::Avx512);
+                // SAFETY: AVX-512 panels require an AVX-512 VNNI IntegerDot.
                 unsafe {
                     if $local && self.split {
                         $kernel::<$local, true>(&self.data, weights)
@@ -47,13 +49,15 @@ macro_rules! product {
     };
 }
 impl KRows32 {
+    /// Full uniform panels that also permit Q4_K and Q5_K (VNNI only).
     pub fn pack(dot: IntegerDot, rows: &[ActivationQ8K]) -> Option<Self> {
-        if !rows.len().is_multiple_of(32) {
+        if dot.k_isa() != crate::SimdIsa::Avx512 || !rows.len().is_multiple_of(32) {
             return None;
         }
         Self::pack_rows(dot, rows, rows.len() / 32)
     }
 
+    /// On AVX2, uniform panels are only valid for Q6_K.
     /// Pack 17 to 32 complete rows. Columns for absent rows have zero
     /// bytes and scales. Callers only copy the original number of rows.
     pub fn pack_rows<const N: usize>(
@@ -62,8 +66,7 @@ impl KRows32 {
         stride: usize,
     ) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
-        if (dot.k_isa() == crate::SimdIsa::Avx512
-            || (N == 16 && dot.k_isa() == crate::SimdIsa::Avx2))
+        if (dot.k_isa() == crate::SimdIsa::Avx512 || dot.k_isa() == crate::SimdIsa::Avx2)
             && stride > 0
             && rows.len().is_multiple_of(stride)
             && (17..=32).contains(&(rows.len() / stride))
@@ -90,7 +93,7 @@ impl KRows32 {
     product!(q5, Q5KBlock, q5, false);
     product!(local_q4, Q4KBlock, q4, true, q4);
     product!(local_q5, Q5KBlock, q5, true, q5);
-    product!(q6, Q6KBlock, q6, false);
+    product!(q6, Q6KBlock, q6, false, q6);
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -142,7 +145,19 @@ fn pack<const N: usize>(
                     block.bytes[g][r] = i32::from_le_bytes(word.map(|v| v as u8));
                 }
             }
-            if N == 0 {
+            if N == 0 && isa == crate::SimdIsa::Avx2 {
+                // Each pair of input bytes in a word feeds one maddubs
+                // lane. Precompute its unsigned Q6_K offset once per row.
+                for (g, half) in a.bytes.as_chunks::<16>().0.iter().enumerate() {
+                    let mut offsets = [0i16; 2];
+                    for &[a, b, c, d] in half.as_chunks::<4>().0 {
+                        offsets[0] += i16::from(a) + i16::from(b);
+                        offsets[1] += i16::from(c) + i16::from(d);
+                    }
+                    let [lo, hi] = offsets.map(|v| v * 32);
+                    block.sums[g][r] = i32::from(lo as u16) | (i32::from(hi) << 16);
+                }
+            } else if N == 0 {
                 for (g, &v) in a.sums.iter().enumerate() {
                     block.sums[g][r] = v as i32;
                 }
@@ -317,7 +332,7 @@ fn q5<const LOCAL: bool, const SPLIT: bool>(
     unsafe { std::mem::transmute::<[__m512; 2], [f32; 32]>(acc) }
 }
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f,avx512vnni")]
+#[target_feature(enable = "avx2,avx512f,avx512vnni")]
 fn q6<const LOCAL: bool, const SPLIT: bool>(
     x: &[Vec<Packed>; 2],
     weights: &[Q6KBlock],
@@ -326,37 +341,36 @@ fn q6<const LOCAL: bool, const SPLIT: bool>(
     for (i, b) in weights.iter().enumerate() {
         let a = [&x[0][i], &x[1][i]];
         let mut dots = [_mm512_setzero_si512(); 2];
-        for g in 0..16 {
-            let mut dot = [_mm512_setzero_si512(); 2];
-            for j in 0..4 {
-                // Each half of a Q6_K block has four groups of 32
-                // codes. The same two planes supply two 16-code scales.
-                let lo = u32::from_le_bytes(
-                    b.low_bits.as_chunks::<4>().0[(g / 8) * 16 + (g % 4) * 4 + j],
-                );
-                let hi = u32::from_le_bytes(
-                    b.high_bits.as_chunks::<4>().0[(g / 8) * 8 + (g % 2) * 4 + j],
-                );
-                let codes = ((lo >> ((g / 4 % 2) * 4)) & 0x0f0f0f0f)
-                    | (((hi >> ((g / 2 % 4) * 2)) & 0x03030303) << 4);
-                for r in 0..2 {
-                    // SAFETY: this aligned row contains sixteen four-byte words.
-                    let input = unsafe { _mm512_load_si512(a[r].bytes[4 * g + j].as_ptr().cast()) };
-                    dot[r] = _mm512_dpbusd_epi32(dot[r], _mm512_set1_epi32(codes as i32), input);
+        for i in 0..8 {
+            // Decode 32 adjacent codes once, feeding two 16-input scales.
+            let codes = _mm512_castsi256_si512(super::x86::q6_codes(b, i));
+            for half in 0..2 {
+                let g = 2 * i + half;
+                let mut dot = [_mm512_setzero_si512(); 2];
+                for j in 0..4 {
+                    // Only the low eight dwords of the cast are read.
+                    let w =
+                        _mm512_permutexvar_epi32(_mm512_set1_epi32((4 * half + j) as i32), codes);
+                    for r in 0..2 {
+                        // SAFETY: this aligned row contains sixteen four-byte words.
+                        let input =
+                            unsafe { _mm512_load_si512(a[r].bytes[4 * g + j].as_ptr().cast()) };
+                        dot[r] = _mm512_dpbusd_epi32(dot[r], w, input);
+                    }
                 }
-            }
-            for r in 0..2 {
-                // SAFETY: each aligned row holds sixteen complete group sums.
-                let bias = unsafe {
-                    _mm512_slli_epi32::<5>(_mm512_load_si512(a[r].sums[g].as_ptr().cast()))
-                };
-                dots[r] = _mm512_add_epi32(
-                    dots[r],
-                    _mm512_mullo_epi32(
-                        _mm512_sub_epi32(dot[r], bias),
-                        _mm512_set1_epi32(b.scales[g] as i32),
-                    ),
-                );
+                for r in 0..2 {
+                    // SAFETY: each aligned row holds sixteen complete group sums.
+                    let bias = unsafe {
+                        _mm512_slli_epi32::<5>(_mm512_load_si512(a[r].sums[g].as_ptr().cast()))
+                    };
+                    dots[r] = _mm512_add_epi32(
+                        dots[r],
+                        _mm512_mullo_epi32(
+                            _mm512_sub_epi32(dot[r], bias),
+                            _mm512_set1_epi32(b.scales[g] as i32),
+                        ),
+                    );
+                }
             }
         }
         for r in 0..2 {

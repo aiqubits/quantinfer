@@ -303,6 +303,29 @@ fn scored_batches(reference: &Value) -> Vec<usize> {
     rows
 }
 
+// Each of the seven projections per layer has an eligible K dimension.
+// Count real rows in actual forwards, excluding panel padding and decode.
+fn expected_k_panel_rows(batches: &[usize], workers: usize) -> u64 {
+    let rows: usize = batches
+        .iter()
+        .copied()
+        .filter(|&n| match n {
+            24..=32 => workers <= 2,
+            64 | 96 | 128 => workers <= n / 32,
+            _ => false,
+        })
+        .sum();
+    rows as u64 * 28 * 7
+}
+
+#[test]
+fn integer_panel_coverage_respects_batch_boundaries_and_worker_count() {
+    let batches = [1, 23, 24, 26, 31, 32, 33, 64, 80, 96, 128, 129];
+    for (workers, rows) in [(1, 401), (2, 401), (3, 224), (4, 128), (5, 0)] {
+        assert_eq!(expected_k_panel_rows(&batches, workers), rows * 196);
+    }
+}
+
 #[test]
 fn scored_batch_counts_keep_short_tails_and_skip_empty_continuations() {
     let reference = json!({"perplexity_windows":[[],[]],"tasks":[
@@ -424,6 +447,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
     let before_amx = quantinfer::cpu::CpuScalar::amx_panels();
     let before_q4_k = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5 = quantinfer::cpu::CpuScalar::q5_panel_rows();
+    let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k = quantinfer::cpu::CpuScalar::k_input_batches();
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let scores = score(&model, &reference, storage);
@@ -455,6 +479,16 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         0
     };
     assert_eq!(k_batches, expected_k, "unexpected K activation batches");
+    let k_panel_rows = quantinfer::cpu::CpuScalar::k_panel_rows().wrapping_sub(before_k_panels);
+    let expected_panels = if expected_k > 0 {
+        expected_k_panel_rows(&batches, backend.effective_threads())
+    } else {
+        0
+    };
+    assert_eq!(
+        k_panel_rows, expected_panels,
+        "unexpected integer K panel coverage"
+    );
     let q4_k_panel_rows = quantinfer::cpu::CpuScalar::q4_k_panel_rows().wrapping_sub(before_q4_k);
     let q5_panel_rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5);
     use quantinfer::kernel::KernelBackend;
@@ -617,7 +651,7 @@ fn qwen3_public_tasks_perplexity_and_mixed_container_parity() {
         "artifact_sha256":hash_file(&path),"inventory":source_inventory,"baseline":baseline,"actual":actual,
         "perplexity_ratio":ratio,"maximum_independent_token_nll_error":maximum,"failures":failures,
         "q4_k_panel_rows":q4_k_panel_rows,"q5_panel_rows":q5_panel_rows,
-        "integer_projection_calls":integer_calls,"k_input_batches":k_batches,
+        "integer_projection_calls":integer_calls,"k_input_batches":k_batches,"k_panel_rows":k_panel_rows,
         "compact_projection_calls":compact_calls,"native_bf16_calls":native_calls,
         "eligible_prefill_projections":eligible,
         "fused_float_calls":fused_calls,"strict_q4_panel_calls":strict_calls,

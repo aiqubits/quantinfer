@@ -1124,7 +1124,7 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
-    pub(crate) fn use_k_panel(&self, lhs: &Tensor, affine: bool) -> bool {
+    pub(crate) fn use_k_panel(&self, lhs: &Tensor) -> bool {
         // Keep the additional packed input below 512 KiB per group.
         // A single nearly full tile can split columns between two workers.
         // Larger chunks still need one complete row tile per worker.
@@ -1133,11 +1133,8 @@ impl CpuScalar {
         };
         let threads = self.effective_threads();
         let full = (32..=128).contains(&rows) && rows.is_multiple_of(32) && rows / 32 >= threads;
-        let short = affine && (24..=32).contains(&rows) && threads <= 2;
-        (full || short)
-            && self.integer_dot.is_some_and(|dot| {
-                affine || dot.k_isa() == quantinfer_backend_cpu_simd::SimdIsa::Avx512
-            })
+        let short = (24..=32).contains(&rows) && threads <= 2;
+        (full || short) && self.integer_dot.is_some()
     }
 
     #[cfg(feature = "simd")]
@@ -1161,7 +1158,7 @@ impl CpuScalar {
         let input = self.prepare_integer(lhs, quantize)?;
         // Share both the input quantization and the interleaved lanes
         // across QKV or gate/up. Allocation failure keeps the four-row path.
-        let panels: Option<Vec<_>> = if self.use_k_panel(lhs, N != 0) {
+        let panels: Option<Vec<_>> = if self.use_k_panel(lhs) {
             self.integer_dot.and_then(|isa| {
                 input
                     .x

@@ -914,6 +914,60 @@ mod activation_tests {
     use crate::SimdIsa;
 
     #[test]
+    fn q6_panel_corrects_wrapping_words_before_signed_scaling() {
+        let Some(avx2) = IntegerDot::for_isa(SimdIsa::Avx2) else {
+            return;
+        };
+        for dot in [avx2, IntegerDot::for_isa(SimdIsa::Avx512).unwrap()] {
+            for sign in [-127i8, 127] {
+                let x = vec![ActivationQ8K::<0>::pack([sign; 256], 1.); 26];
+                assert!(KRows32::pack_rows(dot, &x, 0).is_none());
+                assert!(KRows32::pack_rows(dot, &x, 2).is_none());
+                let panel = KRows32::pack_rows(dot, &x, 1).unwrap();
+                for (bits, weight) in [(0, -32), (255, 31)] {
+                    for scale in [i8::MIN, i8::MAX] {
+                        let b = Q6KBlock {
+                            scale: 1.,
+                            scales: [scale; 16],
+                            low_bits: [bits; 128],
+                            high_bits: [bits; 64],
+                        };
+                        let y = panel.q6(&[b]);
+                        let expected = (256 * i32::from(sign) * weight * i32::from(scale)) as f32;
+                        assert_eq!(y[..26], [expected; 26]);
+                        assert_eq!(y[26..], [0.; 6]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn avx2_uniform_panel_rejects_vnni_only_products() {
+        let Some(dot) = IntegerDot::avx2() else {
+            return;
+        };
+        let x = vec![ActivationQ8K::<0>::pack([1; 256], 1.); 32];
+        assert!(KRows32::pack(dot, &x).is_none());
+        let panel = KRows32::pack_rows(dot, &x, 1).unwrap();
+        let q4 = Q4KBlock {
+            scale: 1.,
+            min_scale: 0.,
+            scales: [0; 12],
+            values: [0; 128],
+        };
+        let q5 = Q5KBlock {
+            scale: 1.,
+            min_scale: 0.,
+            scales: [0; 12],
+            values: [0; 128],
+            high_bits: [0; 32],
+        };
+        assert!(std::panic::catch_unwind(|| panel.q4(&[q4])).is_err());
+        assert!(std::panic::catch_unwind(|| panel.q5(&[q5])).is_err());
+    }
+
+    #[test]
     fn k_dot_respects_isa_ceiling_and_matches_scalar_integer_groups() {
         assert!(IntegerDot::for_isa(SimdIsa::Neon).is_none());
         let Some(avx2) = IntegerDot::for_isa(SimdIsa::Avx2) else {
@@ -1036,7 +1090,7 @@ mod activation_tests {
                         let x = &$input;
                         let w = std::slice::from_ref(&$w);
                         let tile = dot.$four(x, w);
-                        if dot.k_isa() == SimdIsa::Avx512 || !x[0].factors.is_empty() {
+                        if dot.k_isa() == SimdIsa::Avx512 || !x[0].factors.is_empty() || $i == 2 {
                             let rows: Vec<_> = x.iter().cycle().take(32).cloned().collect();
                             let packed = KRows32::pack_rows(dot, &rows, 1).unwrap();
                             for (r, v) in packed.$one(w).iter().enumerate() {

@@ -429,18 +429,20 @@ perplexity window and nonempty continuation. It records integer calls in
 Q4_K, Q5_K, Q6_K, Q8_0 order and checks the strict control for zero calls.
 
 With integer activations, Q4_K and Q5_K use one signed byte per input
-and a binary multiplier per 32 inputs. The step in each group is the
-256-input block step or one half, one quarter or one eighth of it.
-The scale and minimum correction both use the multiplier. Q6_K retains
-the uniform block step. These changes affect the opt-in activation path.
-The GGUF file, strict arithmetic and Q8_0 format remain unchanged.
+and a local multiplier from 1 through 16. Q4_K chooses its multiplier
+per 16 inputs. Q5_K uses one per 32 inputs and can select a second
+block step if it lowers squared errors for both individual values and
+group sums. The scale and minimum correction both use the multiplier.
+Q6_K retains the uniform block step. The GGUF file, strict arithmetic
+and Q8_0 format remain unchanged.
 
 For the 1–2 core comparison, AVX2 and AVX-512 VNNI pack 24–32
-Q4_K or Q5_K inputs into one 32-row panel, splitting output columns
-between workers. Only real rows count toward `k_panel_rows_prefill`.
-A 26-token Qwen3 request reports 5096 panel rows and none during decode.
-Longer complete tiles divide by rows. Q6_K uses interleaved panels only
-with AVX-512 VNNI and at least one complete 32-row tile per worker.
+Q4_K, Q5_K or Q6_K inputs into one 32-row panel, splitting output
+columns between workers. Only real rows count toward
+`k_panel_rows_prefill`. A 26-token Qwen3 request reports 5096 panel
+rows and none during decode. Longer complete tiles divide by rows.
+The public scorer also verifies `k_panel_rows` over the eligible
+perplexity, context and continuation batches.
 Measure the actual packed and four-row kernels with
 `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib k_panel_probe -- --ignored --nocapture --test-threads=1`.
 The probe checks each output bit after every interleaved pair.

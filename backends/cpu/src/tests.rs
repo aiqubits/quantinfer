@@ -3481,8 +3481,8 @@ fn integer_tiles_are_bit_exact_with_decode_and_uneven_thread_splits() {
                 }
             }
             let full = m <= 128 && m.is_multiple_of(32) && m / 32 >= cpu.effective_threads();
-            let affine = full || ((24..=32).contains(&m) && cpu.effective_threads() <= 2);
-            let expected = m as u64 * (2 * u64::from(affine) + u64::from(wide && full));
+            let tiled = full || ((24..=32).contains(&m) && cpu.effective_threads() <= 2);
+            let expected = 3 * m as u64 * u64::from(tiled);
             assert_eq!(CpuScalar::k_panel_rows() - before, expected);
         }
     }
@@ -3601,7 +3601,7 @@ fn grouped_k_products_reuse_activations_without_changing_bits_or_counting_errors
                         let mut counts = CpuScalar::integer_projection_calls();
                         let out = cpu.$group(&x, &[&$q, &$k, &$k]).unwrap();
                         assert_eq!(out.len(), 3);
-                        let expected = if cpu.use_k_panel(&x, $idx != 2) {
+                        let expected = if cpu.use_k_panel(&x) {
                             3 * rows as u64
                         } else {
                             0
@@ -3933,16 +3933,14 @@ fn k_panel_probe() {
                         AffineQ8K,
                         quantize_affine
                     );
-                    if isa == CpuIsa::Avx512 && m == 128 {
-                        measure!(
-                            q6,
-                            q6,
-                            q6_four,
-                            matmul_q6_k_output_rows,
-                            ActivationQ8K,
-                            quantize_blocks
-                        );
-                    }
+                    measure!(
+                        q6,
+                        q6,
+                        q6_four,
+                        matmul_q6_k_output_rows,
+                        ActivationQ8K,
+                        quantize_blocks
+                    );
                 }
             }
         }
