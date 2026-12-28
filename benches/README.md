@@ -539,6 +539,33 @@ The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
 Use `-f accept=true` for five pairs with enforced speed and token gates.
+
+The driver saves each reference probe JSON alongside the CLI profiles and
+logs. It checks the input IDs, requested threads and context, generated IDs,
+decode duration and rate for both runtimes. Each QuantInfer profile must
+also match the CLI and whole-GGUF hashes, dispatch counts and contiguous
+F32 KV usage. This model uses 229376 bytes per cached token. Capacity
+includes eight spare slots. A separate operator trace must reproduce the
+measured run's output. To recheck an extracted artifact with the matching
+revision of the driver, run
+
+```bash
+PYTHONPATH=benches python3 - results <<'PYTHON'
+import json, sys
+from pathlib import Path
+from llama_compare import comparison_table, finalize
+directory = Path(sys.argv[1])
+report = json.loads((directory / 'comparison.json').read_text())
+finalize(report, directory)
+print(comparison_table(report))
+sys.exit(0 if report['full_request_accepted'] else 1)
+PYTHON
+```
+
+Older archives without per-process reference JSON support summary checks
+only. A full-request replay also checks latency for formats with a
+decode-only workflow gate.
+
 For strict Q4_0 and K weights on AVX-512, add `-f require_avx512=true` to this manual
 CLI run, or pass `--require-avx512` to the local comparison. The workflow
 checks the host before downloading the model. The driver records the
@@ -975,6 +1002,17 @@ two workers and averages at least 24 rows each. Smaller AVX2 tests and
 all AVX-512F tests use a four-row baseline.
 AVX-512F shares decoded weights directly across five to eight input rows
 and retains the same reduction tree and block order.
+
+Strict Q4_0 single-row projections with two workers use four contiguous
+output ranges when both dimensions are 1024–3072. Ranges start on
+16-column boundaries. The worker that finishes first can take another
+range. The input reduction and block order are unchanged.
+
+For AVX2 RMSNorm, plain inputs with at least 16 rows and 128–1024
+channels divisible by eight interleave two independent eight-row sums.
+An extra eight complete rows use one sum. Residual normalization, wider
+rows and RMSNorm with RoPE retain eight-row groups. Incomplete groups
+use the scalar tail.
 
 ### Native BF16 dot products
 

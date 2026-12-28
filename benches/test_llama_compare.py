@@ -1,5 +1,7 @@
 """Cross-runtime speed observations are separate from bit-exact native gates."""
 import copy
+import json
+from tempfile import TemporaryDirectory
 from pathlib import Path
 import unittest
 
@@ -238,6 +240,90 @@ class ComparisonTests(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=change):
                     finalize(stale)
                 self.assertNotIn('accepted', stale)
+
+    @staticmethod
+    def write_records(directory, report):
+        from workload import gqa_dispatch
+        report.update(host=dict(affinity=[0, 2]), llama_revision=LLAMA,
+                      activation=dict(mode='strict'), require_amx=False, trace=True,
+                      binary_sha256=dict(cli='binary'), gguf_sha256='model')
+        for case in report['cases']:
+            prompt, count, threads = case['prompt'], case['count'], case['threads']
+            case['affinity'] = [0, 2][:threads]
+            case['operator_timings'] = dict(prefill=dict(gqa=7), decode=dict(lm_head=8))
+            key = f'{len(prompt)}-{threads}-{count}'
+            capacity = len(prompt) + count + 8
+            head = dict(isa='Avx2', kernel='tied_bf16_128', calls=1)
+            cpu = VnniEvidenceTests.panels('Avx2', 'strict', ((len(prompt)+127)//128)*196, 196*count)
+            cpu.update(requested_threads=threads, effective_threads=threads, tied_bf16_bytes=311164928,
+                       tied_bf16_prefill=head, tied_bf16_decode=dict(head, calls=count))
+            cpu.update(gqa_dispatch('Avx2', len(prompt), 128, count, threads, online=False))
+            for name, samples in case['samples'].items():
+                for i, row in enumerate(samples):
+                    raw = dict(row, profile_decode_ms=(count - 1) * 1000 / row['profile_decode_tokens_per_sec'])
+                    dest = directory / f'{name}-{key}-{i}'
+                    if name == 'llama':
+                        raw.update(threads=threads, prompt_tokens=prompt, requested_context=capacity)
+                        dest.with_suffix('.json').write_text(json.dumps(raw))
+                        continue
+                    log = f"prompt_tokens={prompt}\ngenerated_tokens={raw.pop('tokens')}\n"
+                    raw.update(cpu_execution=cpu, prefill_chunk_size=min(128, len(prompt)),
+                               shared_lm_head_bytes=622329856, decode_tokens=count, kv_cache_dtype='f32',
+                               max_sequence_length=capacity, kv_cache_bytes=229376 * (capacity-8),
+                               kv_cache_capacity_bytes=229376 * capacity, kv_cache_allocated_bytes=229376 * capacity)
+                    profile = dict(metrics=raw, artifact_sha256='model', cli_sha256='binary',
+                                   artifact_digest_scope='whole_file')
+                    dest.with_suffix('.log').write_text(log)
+                    dest.with_suffix('.json').write_text(json.dumps(profile))
+            cpu['operator_timings'] = case['operator_timings']
+            (directory / f'trace-{key}.log').write_text(log)
+            (directory / f'trace-{key}.json').write_text(json.dumps(profile))
+
+    def test_raw_replay_checks_each_runtime_kv_and_separate_trace(self):
+        from llama_compare import finalize
+        report = self.matrix(dtype='q4_0')
+        with TemporaryDirectory() as root:
+            directory = Path(root)
+            self.write_records(directory, report)
+            finalize(report, directory)
+            self.assertTrue(report['full_request_accepted'])
+            for filename, field, value in [
+                    ('llama-26-1-8-0', 'threads', 2),
+                    ('llama-26-2-8-5', 'prompt_tokens', [1]),
+                    ('llama-26-2-8-0', 'tokens', [True] * 8),
+                    ('llama-256-2-8-3', 'ttft_ms', 99.),
+                    ('llama-2048-2-128-4', 'requested_context', 128),
+                    ('quantinfer-26-2-8-5', 'kv_cache_bytes', 0),
+                    ('quantinfer-256-1-8-2', 'kv_cache_capacity_bytes', 1),
+                    ('quantinfer-2048-2-128-0', 'kv_cache_allocated_bytes', 0),
+                    ('quantinfer-26-1-8-2', 'profile_decode_ms', 10.),
+                    ('quantinfer-26-1-8-3', 'cpu_execution.requested_threads', 2),
+                    ('quantinfer-2048-2-8-3', 'decode_tokens', 7),
+                    ('trace-2048-2-8', 'cpu_execution.operator_timings', {})]:
+                path = directory / (filename + '.json')
+                original = path.read_text()
+                obj = json.loads(original)
+                row = obj.get('metrics', obj)
+                for key in field.split('.')[:-1]:
+                    row = row[key]
+                row[field.split('.')[-1]] = value
+                path.write_text(json.dumps(obj))
+                with self.assertRaises(ValueError, msg=field):
+                    finalize(report, directory)
+                self.assertNotIn('accepted', report)
+                path.write_text(original)
+            for name in ('quantinfer-26-1-8-0', 'trace-26-1-8'):
+                path = directory / (name + '.log')
+                log = path.read_text()
+                for key in ('prompt_tokens', 'generated_tokens'):
+                    path.write_text(log.replace(key + '=[', key + '=[9, ', 1))
+                    with self.assertRaises(ValueError):
+                        finalize(report, directory)
+                path.write_text(log)
+            (directory / 'llama-2048-2-128-5.json').unlink()
+            with self.assertRaises(FileNotFoundError):
+                finalize(report, directory)
+            self.assertNotIn('accepted', report)
 
     def test_total_latency_and_per_case_targets(self):
         from llama_compare import assess

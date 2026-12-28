@@ -62,8 +62,12 @@ int main(int argc, char **argv) {
         // Match the CLI profiler, including the unmeasured final KV update.
         forward(&output.back(), 1);
     }
-    std::printf("{\"prefill_ms\":%.9f,\"ttft_ms\":%.9f,\"profile_decode_tokens_per_sec\":%.9f,\"tokens\":[",
-                ms(start, prefilled), ms(start, first), (count-1)*1000.0/ms(first, last));
+    // Echo the actual input and requested context outside the measured region.
+    std::printf("{\"threads\":%d,\"requested_context\":%u,\"prompt_tokens\":[", threads, cp.n_ctx);
+    for (size_t i = 0; i < prompt.size(); ++i) std::printf("%s%d", i ? "," : "", prompt[i]);
+    std::printf("],\"prefill_ms\":%.9f,\"ttft_ms\":%.9f,\"profile_decode_ms\":%.9f,"
+                "\"profile_decode_tokens_per_sec\":%.9f,\"tokens\":[",
+                ms(start, prefilled), ms(start, first), ms(first, last), (count-1)*1000.0/ms(first, last));
     for (int i = 0; i < count; ++i) std::printf("%s%d", i ? "," : "", output[i]);
     std::puts("]}");
     llama_free(ctx);

@@ -475,7 +475,21 @@ impl CpuScalar {
             let panels = weight.panels();
             let mut result = vec![0.; rows * columns];
             if parallel && rows == 1 && columns >= 32 {
-                let chunk = columns.div_ceil(threads).div_ceil(16) * 16;
+                // In a two-worker strict Q4 GEMV, give each worker two
+                // contiguous ranges. Either can finish the other half of
+                // a busy worker's range. Keep at least 16 panels per full
+                // chunk to amortize prefetch and scheduling.
+                let tasks = if G == 4
+                    && !kernel.quantizes_input()
+                    && threads == 2
+                    && (1024..=3072).contains(&inner)
+                    && (1024..=3072).contains(&columns)
+                {
+                    4
+                } else {
+                    threads
+                };
+                let chunk = columns.div_ceil(tasks).div_ceil(16) * 16;
                 result
                     .par_chunks_mut(chunk)
                     .enumerate()

@@ -1614,13 +1614,13 @@ fn ordered_rms_rows_preserve_residuals_and_scalar_tails() {
             .map(|x| x.to_bits())
             .collect::<Vec<_>>()
     };
-    for width in [64, 128, 129, 136, 1024, 3072] {
+    for width in [64, 128, 129, 136, 1024, 1032, 3072] {
         let w = Tensor::from_f32(
             vec![width],
             (0..width).map(|i| (i as f32 - 27.) / 17.).collect(),
         )
         .unwrap();
-        for rows in [1, 7, 8, 15, 16, 26, 128] {
+        for rows in [1, 7, 8, 15, 16, 17, 23, 24, 26, 31, 32, 39, 40, 128] {
             let tensor = |stride| {
                 Tensor::from_f32(
                     vec![rows, width],
@@ -1901,6 +1901,33 @@ mod output_panels {
             assert_eq!(a.to_bits(), b.to_bits(), "output {i}: {a} vs {b}");
         }
     }
+    #[test]
+    fn dual_strict_q4_decode_preserves_partial_panel_ranges() {
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                threads: 2,
+                isa,
+                ..Default::default()
+            });
+            // Include exact quarters and one, two and three extra panels.
+            for (k, n) in [
+                (1024, 1008),
+                (1024, 1024),
+                (1024, 1040),
+                (2048, 1056),
+                (3072, 1072),
+                (1024, 3072),
+                (1024, 3088),
+            ] {
+                let (x, q, p) = fixture(1, k, n);
+                check(cpu, &x, &q, &p);
+            }
+        }
+    }
+
     #[test]
     fn avx2_q4_groups_match_integer_rows_without_using_vnni_or_amx() {
         use quantinfer_core::DType;

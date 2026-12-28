@@ -345,7 +345,59 @@ def verify_attention(cpu, prompt_length, decoded, threads, *, online):
         raise ValueError(f'incomplete Qwen3 GQA dispatch: {observed}, expected {expected}')
 
 
-def measure(args, name, prompt, threads, count, label, *, trace=False):
+def read_sample(dest, run, prompt, threads, count, *, reference=False, trace=False):
+    """Check a single stored probe output or CLI profile and its token log."""
+    profile = json.loads(dest.with_suffix('.json').read_text())
+    if reference:
+        row = profile
+        if (trace or row['threads'] != threads or row['prompt_tokens'] != prompt
+                or row['requested_context'] != len(prompt) + count + 8):
+            raise ValueError(f'{dest}: unexpected llama.cpp workload')
+    else:
+        row = profile['metrics']
+        log = dest.with_suffix('.log').read_text()
+        prompts = re.findall(r'^prompt_tokens=(\[[0-9, ]*\])$', log, re.MULTILINE)
+        if len(prompts) != 1 or json.loads(prompts[0]) != prompt:
+            raise ValueError(f'{dest}: unexpected CLI prompt')
+        row['tokens'] = generated_tokens(log)
+        cpu = row['cpu_execution']
+        online = run['activation'].get('online_attention', False)
+        verify_tied_head(row, count)
+        verify_attention(cpu, len(prompt), count, threads, online=online)
+        verify_dispatch(cpu, run['dtype'], run['activation']['mode'], len(prompt), count,
+                        online=online, require_amx=run['require_amx'],
+                        require_avx512=run.get('require_avx512', False), require_avx2=run.get('avx2_only', False))
+        if (cpu['requested_threads'] != threads or cpu['effective_threads'] != threads
+                or row['prefill_chunk_size'] != min(128, len(prompt))
+                or profile['artifact_digest_scope'] != 'whole_file'
+                or profile['cli_sha256'] != run['binary_sha256']['cli']
+                or profile['artifact_sha256'] != run['gguf_sha256']):
+            raise ValueError('QuantInfer CPU settings or GGUF changed')
+        # Contiguous F32 K and V, 28 layers, 8 heads of width 128. The
+        # last unmeasured forward pass also appends one token to the cache.
+        stride = 2 * 28 * 8 * 128 * 4
+        used = len(prompt) + count
+        if (row['decode_tokens'] != count or row['kv_cache_dtype'] != 'f32'
+                or row['max_sequence_length'] != used + 8 or row['kv_cache_bytes'] != used * stride
+                or row['kv_cache_capacity_bytes'] != (used + 8) * stride
+                or row['kv_cache_allocated_bytes'] != (used + 8) * stride):
+            raise ValueError(f'{dest}: incorrect decode length or F32 KV accounting')
+        timings = cpu.get('operator_timings', {})
+        if ((trace and (set(timings) != {'prefill', 'decode'} or not all(timings.values())))
+                or (not trace and timings)):
+            raise ValueError(f'{dest}: missing or unexpected operator trace')
+    if not math.isclose(row['profile_decode_tokens_per_sec'] * row['profile_decode_ms'],
+                        1000 * (count - 1), rel_tol=1e-9):
+        raise ValueError(f'{dest}: decode rate disagrees with duration')
+    if (len(row['tokens']) != count or any(type(t) is not int or not 0 <= t < 151936 for t in row['tokens'])
+            or any(not math.isfinite(row[k]) or row[k] <= 0 for k in METRICS)):
+        raise ValueError('incomplete output or invalid timing')
+    if trace:
+        return row['tokens'], timings
+    return {k: row[k] for k in (*METRICS, 'tokens')}
+
+
+def measure(args, run, name, prompt, threads, count, label, *, trace=False):
     dest = args.output / label
     with dest.with_suffix('.log').open('w') as log:
         if name == 'llama':
@@ -354,7 +406,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
                                     timeout=3600)
             log.write(result.stderr)
             result.check_returncode()
-            row = json.loads(result.stdout)
+            dest.with_suffix('.json').write_text(result.stdout)
         else:
             command = [args.cli, 'generate', '--input', args.model, '--backend', 'cpu',
                        '--tokens', ','.join(map(str, prompt)), '--threads', str(threads),
@@ -377,23 +429,7 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=log, text=True, timeout=3600)
             log.write(result.stdout)
             result.check_returncode()
-            report = json.loads(dest.with_suffix('.json').read_text())
-            row = report['metrics']
-            row['tokens'] = generated_tokens(result.stdout)
-            verify_tied_head(row, count)
-            verify_attention(row['cpu_execution'], len(prompt), count, threads, online=args.online_attention)
-            verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
-                            len(prompt), count, online=args.online_attention, require_amx=args.require_amx,
-                            require_avx512=args.require_avx512, require_avx2=args.avx2_only)
-            if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
-                    or row['prefill_chunk_size'] != min(128, len(prompt)) or report['cli_sha256'] != args.cli_hash
-                    or report['artifact_sha256'] != args.hash):
-                raise ValueError('QuantInfer CPU settings or GGUF changed')
-    if len(row['tokens']) != count or any(not math.isfinite(row[k]) or row[k] <= 0 for k in METRICS):
-        raise ValueError('incomplete output or invalid timing')
-    if trace:
-        return row['cpu_execution']['operator_timings']
-    return {k: row[k] for k in (*METRICS, 'tokens')}
+    return read_sample(dest, run, prompt, threads, count, reference=name == 'llama', trace=trace)
 
 
 def summarize(samples, steal, pairs=3):
@@ -453,7 +489,36 @@ def fixed_prompt(length):
     return prompt
 
 
-def finalize(report):
+def verify_records(report, directory):
+    """Rebuild the samples from raw files, including warmups and separate traces."""
+    if report['llama_revision'] != LLAMA:
+        raise ValueError('unexpected llama.cpp revision')
+    if report.get('avx2_only'):
+        verify_avx2_reference(report['llama_cpu_features'])
+    if report.get('require_avx512'):
+        verify_avx512_reference(report['llama_cpu_features'])
+    cpus = report['host']['affinity']
+    if len(cpus) != 2 or len(set(cpus)) != 2:
+        raise ValueError('expected two distinct benchmark CPUs')
+    for case in report['cases']:
+        prompt, threads, count = case['prompt'], case['threads'], case['count']
+        key = f'{len(prompt)}-{threads}-{count}'
+        if case['affinity'] != cpus[:threads]:
+            raise ValueError(f'{key}: affinity mismatch')
+        for name, samples in case['samples'].items():
+            for i, expected in enumerate(samples):
+                dest = directory / f'{name}-{key}-{i}'
+                if read_sample(dest, report, prompt, threads, count, reference=name == 'llama') != expected:
+                    raise ValueError(f'{dest}: raw sample disagrees with comparison')
+        if report['trace']:
+            ids, timings = read_sample(directory / f'trace-{key}', report, prompt, threads, count, trace=True)
+            if ids != case['samples']['quantinfer'][0]['tokens'] or timings != case.get('operator_timings'):
+                raise ValueError(f'{key}: trace does not match the workload or stored timings')
+        elif 'operator_timings' in case:
+            raise ValueError(f'{key}: unexpected trace timings')
+
+
+def finalize(report, directory=None):
     cases = report['cases']
     # Replaying a partial upload must not qualify it for acceptance, even
     # when the gates for all cases present in the file are green.
@@ -472,6 +537,8 @@ def finalize(report):
             raise ValueError('unexpected output length')
         if summary != case['summary'] or assess(summary, length, report['dtype']) != case['gate']:
             raise ValueError('stored summary or gate disagrees with paired samples')
+    if directory is not None:
+        verify_records(report, directory)
     report['acceptance_scope'] = 'full_request' if report['dtype'] == 'q4_0' else 'decode'
     report['all_targets_met'] = all(c['gate']['passed'] for c in cases)
     report['accepted'] = (report['mode'] == 'accept' and report['measured_pairs'] == 5
@@ -548,7 +615,6 @@ def parse_args(argv=None):
 
 def main():
     args = parse_args()
-    args.cli_hash = digest(args.cli)
     pairs = 5 if args.accept else 3
     args.output.mkdir(exist_ok=False)
     args.hash = digest(args.model)
@@ -556,7 +622,7 @@ def main():
     if len(cpus) != 2:
         raise ValueError('two physical cores on one NUMA node required')
     report = dict(source_commit=os.environ.get('GITHUB_SHA'), dtype=args.dtype,
-                  require_amx=args.require_amx, max_prompt=args.max_prompt,
+                  require_amx=args.require_amx, max_prompt=args.max_prompt, trace=args.trace,
                   mode='accept' if args.accept else 'diagnostic', measured_pairs=pairs,
                   host=host_report(cpus), gguf_sha256=args.hash, llama_revision=LLAMA,
                   binary_sha256={k: digest(getattr(args, k)) for k in ('cli', 'llama')}, cases=[])
@@ -594,19 +660,19 @@ def main():
             for name in (samples if i % 2 == 0 else reversed(samples)):
                 label = f'{name}-{n}-{threads}-{count}-{i}'
                 print(label, flush=True)
-                samples[name].append(measure(args, name, prompt, threads, count, label))
+                samples[name].append(measure(args, report, name, prompt, threads, count, label))
         summary = summarize(samples, steal_fraction(before, cpu_counters(selected)), pairs)
         gate = assess(summary, n, args.dtype)
         print(f'{n=} {threads=} {count=} {gate}', flush=True)
         report['cases'].append(dict(prompt=prompt, threads=threads, count=count,
                                     affinity=selected, samples=samples, summary=summary, gate=gate))
         if args.trace:
-            report['cases'][-1]['operator_timings'] = measure(
-                args, 'quantinfer', prompt, threads, count, f'trace-{n}-{threads}-{count}', trace=True)
+            _, report['cases'][-1]['operator_timings'] = measure(
+                args, report, 'quantinfer', prompt, threads, count, f'trace-{n}-{threads}-{count}', trace=True)
         (args.output/'comparison.json').write_text(json.dumps(report, indent=2, allow_nan=False))
     if digest(args.model) != args.hash:
         raise ValueError('GGUF modified during comparison')
-    finalize(report)
+    finalize(report, args.output)
     (args.output/'comparison.json').write_text(json.dumps(report, indent=2, allow_nan=False))
     table = comparison_table(report)
     print(table)

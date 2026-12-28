@@ -57,7 +57,7 @@ fn run<const D: usize>(
         let c = &cos[base..base + half];
         let s = &sin[base..base + half];
         for group in token.chunks_exact_mut(8 * D) {
-            let scales = inverse_scales(group, D, epsilon);
+            let [scales] = inverse_scales::<1>(group, D, epsilon);
             for (row, scale) in group.as_chunks_mut::<D>().0.iter_mut().zip(scales) {
                 let inv = _mm256_set1_ps(scale);
                 for i in (0..half).step_by(8) {
@@ -86,6 +86,8 @@ fn run<const D: usize>(
 /// Normalize complete groups of eight contiguous rows. When `residual`
 /// is provided, add the input into it first and normalize the sum.
 /// Returns the number of elements consumed, leaving the tail untouched.
+/// Plain rows up to 1024 channels use two independent eight-row sums
+/// when their combined input fits in 64 KiB.
 pub fn rms_norm_rows(
     input: &[f32],
     residual: Option<&mut [f32]>,
@@ -107,7 +109,19 @@ pub fn rms_norm_rows(
     if std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: all buffers have the same complete rows, with a stride
         // divisible by eight. AVX2 was checked above.
-        return unsafe { normalize(input, residual, weight, epsilon, out) };
+        return unsafe {
+            // Two groups hide the dependency between consecutive adds.
+            // Keep the eight-row working set for wider and residual rows.
+            if residual.is_none() && width <= 1024 && input.len() / width >= 16 {
+                let pair = normalize::<2>(input, None, weight, epsilon, out);
+                if input.len() - pair < 8 * width {
+                    return pair;
+                }
+                pair + normalize::<1>(&input[pair..], None, weight, epsilon, &mut out[pair..])
+            } else {
+                normalize::<1>(input, residual, weight, epsilon, out)
+            }
+        };
     }
     let _ = epsilon;
     0
@@ -115,7 +129,7 @@ pub fn rms_norm_rows(
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn normalize(
+fn normalize<const GROUPS: usize>(
     input: &[f32],
     mut residual: Option<&mut [f32]>,
     weight: &[f32],
@@ -124,7 +138,7 @@ fn normalize(
 ) -> usize {
     use std::arch::x86_64::*;
     let width = weight.len();
-    let block = 8 * width;
+    let block = GROUPS * 8 * width;
     let full = input.len() / block * block;
     for start in (0..full).step_by(block) {
         let x = &input[start..start + block];
@@ -138,13 +152,13 @@ fn normalize(
         } else {
             x
         };
-        let scales = inverse_scales(rows, width, epsilon);
+        let scales = inverse_scales::<GROUPS>(rows, width, epsilon);
         let output = &mut out[start..start + block];
-        for (row, scale) in scales.into_iter().enumerate() {
+        for (row, scale) in scales.into_iter().flatten().enumerate() {
             let inv = _mm256_set1_ps(scale);
             for d in (0..width).step_by(8) {
                 let i = row * width + d;
-                // SAFETY: all eight rows and the weight vector span this
+                // SAFETY: the row and the weight vector span this
                 // eight-channel group, and the output is exclusive.
                 unsafe {
                     let x = _mm256_loadu_ps(rows.as_ptr().add(i));
@@ -161,23 +175,32 @@ fn normalize(
 #[cfg(target_arch = "x86_64")]
 #[inline]
 #[target_feature(enable = "avx2")]
-fn inverse_scales(rows: &[f32], width: usize, epsilon: f32) -> [f32; 8] {
+fn inverse_scales<const GROUPS: usize>(
+    rows: &[f32],
+    width: usize,
+    epsilon: f32,
+) -> [[f32; 8]; GROUPS] {
     use crate::decode::x86::transpose;
     use std::arch::x86_64::*;
-    // Each lane visits its own row in the original channel order.
-    let mut sums = _mm256_set1_ps(-0.);
+    // Interleave two independent sums when 16 rows are available.
+    // Each lane still visits its own row in the original channel order.
+    let mut sums = [_mm256_set1_ps(-0.); GROUPS];
     for i in (0..width).step_by(8) {
-        for v in transpose(rows, width, i) {
-            sums = _mm256_add_ps(sums, _mm256_mul_ps(v, v));
+        for (g, sum) in sums.iter_mut().enumerate() {
+            for v in transpose(&rows[g * 8 * width..], width, i) {
+                *sum = _mm256_add_ps(*sum, _mm256_mul_ps(v, v));
+            }
         }
     }
-    let mean = _mm256_div_ps(sums, _mm256_set1_ps(width as f32));
-    let rms = _mm256_sqrt_ps(_mm256_add_ps(mean, _mm256_set1_ps(epsilon)));
-    let inv = _mm256_div_ps(_mm256_set1_ps(1.), rms);
-    let mut scales = [0.; 8];
-    // SAFETY: scales contains one vector.
-    unsafe { _mm256_storeu_ps(scales.as_mut_ptr(), inv) };
-    scales
+    sums.map(|sum| {
+        let mean = _mm256_div_ps(sum, _mm256_set1_ps(width as f32));
+        let rms = _mm256_sqrt_ps(_mm256_add_ps(mean, _mm256_set1_ps(epsilon)));
+        let inv = _mm256_div_ps(_mm256_set1_ps(1.), rms);
+        let mut scales = [0.; 8];
+        // SAFETY: scales contains one vector.
+        unsafe { _mm256_storeu_ps(scales.as_mut_ptr(), inv) };
+        scales
+    })
 }
 
 #[cfg(test)]
