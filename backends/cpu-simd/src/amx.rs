@@ -7,7 +7,22 @@ const M: usize = 16;
 const N: usize = 16;
 const K: usize = 32;
 
+const _: () = {
+    assert!(size_of::<ActivationQ8>() == 40);
+    assert!(std::mem::offset_of!(ActivationQ8, correction) == 32);
+    assert!(std::mem::offset_of!(ActivationQ8, scale) == 36);
+    assert!(size_of::<Q4Panel>() == 320);
+    assert!(std::mem::offset_of!(Q4Panel, scales) == 256);
+};
+
 unsafe extern "C" {
+    fn qi_amx_output(
+        a: *const ActivationQ8,
+        b: *const Q4Panel,
+        out: *mut f32,
+        blocks: usize,
+        columns: usize,
+    );
     fn qi_amx_int8_available() -> std::ffi::c_int;
     fn qi_amx_dots(a: *const i8, b: *const u8, out: *mut i32, count: usize);
 }
@@ -47,6 +62,21 @@ pub fn amx_output_panel(a: &[ActivationQ8], b: &[Q4Panel], out: &mut [f32]) -> b
         || !amx_int8_available()
     {
         return false;
+    }
+    if std::arch::is_x86_feature_detected!("avx512f") {
+        // SAFETY: AMX, tile permission and AVX-512F were checked on this
+        // worker. The nonaliasing slices above contain exactly 16*blocks
+        // inputs, columns/16*blocks panels and 16*columns outputs.
+        unsafe {
+            qi_amx_output(
+                a.as_ptr(),
+                b.as_ptr(),
+                out.as_mut_ptr(),
+                a.len() / M,
+                out.len() / M,
+            );
+        }
+        return true;
     }
     output_panel(a, b, out, |left, right, dst| {
         assert_eq!(left.len(), right.len());
@@ -164,7 +194,7 @@ mod tests {
     #[test]
     fn interleaved_batches_match_raw_dots_including_short_final_batch() {
         use quantinfer_core::{PackedQuantizedTensor4, Q4OutputPanels};
-        for blocks in [1, 3, 4, 5, 10, 32] {
+        for blocks in [1, 3, 4, 5, 10, 31, 32, 33, 64, 97] {
             let a: Vec<_> = (0..M * blocks)
                 .map(|r| {
                     ActivationQ8::quantize(&std::array::from_fn(|i| {

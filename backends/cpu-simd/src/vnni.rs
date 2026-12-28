@@ -4,6 +4,7 @@ use super::SimdIsa;
 use quantinfer_core::PackedQ4_0Block;
 
 #[derive(Clone, Debug)]
+#[repr(C)]
 pub struct ActivationQ8 {
     pub(crate) bytes: [i8; 32],
     pub(crate) correction: i32,

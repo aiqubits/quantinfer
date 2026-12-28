@@ -7,6 +7,8 @@ fn main() {
         cc::Build::new()
             .file("src/amx.c")
             .flag_if_supported("-std=c11")
+            // Block scaling matches Rust FP32 VNNI bit-for-bit.
+            .flag("-ffp-contract=off")
             .compile("quantinfer_amx");
     }
 }

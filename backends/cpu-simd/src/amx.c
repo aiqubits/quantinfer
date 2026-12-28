@@ -24,12 +24,13 @@ struct tile_config {
 };
 _Static_assert(sizeof(struct tile_config) == 64, "tile palette layout");
 
+static const struct tile_config config __attribute__((aligned(64))) = {
+    .palette = 1, .bytes = {64,32,64}, .rows = {16,16,8},
+};
+
 // D[16,16] = signed A[16,32] times unsigned B[32,16] in 4-byte dot order.
 __attribute__((target("amx-tile,amx-int8")))
 void qi_amx_dots(const int8_t *a, const uint8_t *b, int32_t *out, size_t count) {
-    static const struct tile_config config __attribute__((aligned(64))) = {
-        .palette = 1, .bytes = {64,32,64}, .rows = {16,16,8},
-    };
     _tile_loadconfig(&config);
     // Each K block has its own scales. Keep separate integer outputs
     // under one palette and let the caller scale them in input order.
@@ -39,6 +40,84 @@ void qi_amx_dots(const int8_t *a, const uint8_t *b, int32_t *out, size_t count) 
         _tile_loadd(2, b + i * 512, 64);
         _tile_dpbsud(0, 1, 2);
         _tile_stored(0, out + i * 256, 64);
+    }
+    _tile_release();
+}
+
+// Match the two #[repr(C)] panel types. Activations are staged once for
+// every output channel. A 32-block window (1024 inputs) fits in L1 along
+// with the current Q4 column, expanded nibbles and integer tile.
+struct activation_q8 {
+    int8_t bytes[32];
+    int32_t correction;
+    float scale;
+};
+struct q4_panel {
+    uint8_t groups[4][64];
+    float scales[16];
+};
+_Static_assert(sizeof(struct activation_q8) == 40, "ActivationQ8 layout");
+_Static_assert(sizeof(struct q4_panel) == 320, "Q4Panel layout");
+
+__attribute__((target("amx-tile,amx-int8,avx512f")))
+void qi_amx_output(const struct activation_q8 *restrict a,
+                   const struct q4_panel *restrict b, float *restrict out,
+                   size_t blocks, size_t columns) {
+    enum { window = 32 };
+    _Alignas(64) int8_t left[window][16][32];
+    _Alignas(64) int32_t correction[window][16];
+    _Alignas(64) float scale[window][16];
+    _Alignas(64) uint8_t right[8][64];
+    _Alignas(64) int32_t dots[16][16];
+    const __m512i mask = _mm512_set1_epi32(0x0f0f0f0f);
+    _tile_loadconfig(&config);
+    for (size_t start = 0; start < blocks; start += window) {
+        const size_t len = blocks - start < window ? blocks - start : window;
+        for (int r = 0; r < 16; ++r) {
+            for (size_t k = 0; k < len; ++k) {
+                const struct activation_q8 *x = &a[r * blocks + start + k];
+                __builtin_memcpy(left[k][r], x->bytes, 32);
+                correction[k][r] = x->correction;
+                scale[k][r] = x->scale;
+            }
+        }
+        for (size_t col = 0; col < columns; col += 16) {
+            __m512 sum[16];
+            #pragma GCC unroll 16
+            for (int r = 0; r < 16; ++r)
+                sum[r] = start ? _mm512_loadu_ps(out + r * columns + col) : _mm512_setzero_ps();
+            for (size_t k = 0; k < len; ++k) {
+                const struct q4_panel *w = &b[(col / 16) * blocks + start + k];
+                _tile_zero(0);
+                // GCC's tile load intrinsic only names the pointer in its
+                // inline assembly. Keep staging writes visible to both loads.
+                __asm__ volatile ("" :: "m"(left[k]));
+                _tile_loadd(1, left[k], 32);
+                #pragma GCC unroll 4
+                for (int g = 0; g < 4; ++g) {
+                    const __m512i src = _mm512_loadu_si512(w->groups[g]);
+                    _mm512_store_si512(right[g], _mm512_and_si512(src, mask));
+                    _mm512_store_si512(right[4 + g], _mm512_and_si512(_mm512_srli_epi32(src, 4), mask));
+                }
+                __asm__ volatile ("" :: "m"(right));
+                _tile_loadd(2, right, 64);
+                _tile_dpbsud(0, 1, 2);
+                _tile_stored(0, dots, 64);
+                const __m512 ws = _mm512_loadu_ps(w->scales);
+                // Block scales differ, so FP32 reduction must remain in K
+                // order with two multiplies and an unfused add, as in VNNI.
+                #pragma GCC unroll 16
+                for (int r = 0; r < 16; ++r) {
+                    const __m512i value = _mm512_sub_epi32(
+                        _mm512_load_si512(dots[r]), _mm512_set1_epi32(correction[k][r]));
+                    const __m512 s = _mm512_mul_ps(ws, _mm512_set1_ps(scale[k][r]));
+                    sum[r] = _mm512_add_ps(sum[r], _mm512_mul_ps(_mm512_cvtepi32_ps(value), s));
+                }
+            }
+            #pragma GCC unroll 16
+            for (int r = 0; r < 16; ++r)
+                _mm512_storeu_ps(out + r * columns + col, sum[r]);
+        }
     }
     _tile_release();
 }
