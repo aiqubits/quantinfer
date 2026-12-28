@@ -1,5 +1,8 @@
 //! Ordered F32 accumulation with F32 or resident 16-bit weights. Every
 //! register owns independent output columns. Inner products never reassociate.
+#[cfg(target_arch = "x86_64")]
+mod bf16;
+
 use super::SimdIsa;
 use quantinfer_core::DType;
 
@@ -85,6 +88,21 @@ impl FloatTile<f32> {
 }
 
 impl FloatTile<u16> {
+    /// Round activations to BF16, then accumulate adjacent BF16 pairs in F32.
+    /// The caller must supply resident BF16 bits, never FP16.
+    pub fn native_bf16(isa: SimdIsa) -> Option<Self> {
+        #[cfg(target_arch = "x86_64")]
+        if isa == SimdIsa::Avx512
+            && std::arch::is_x86_feature_detected!("avx512f")
+            && std::arch::is_x86_feature_detected!("avx512bw")
+            && std::arch::is_x86_feature_detected!("avx512bf16")
+        {
+            return Some(Self(bf16::run, bf16::run));
+        }
+        let _ = isa;
+        None
+    }
+
     pub fn compact(isa: SimdIsa, dtype: DType) -> Option<Self> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {

@@ -9,6 +9,7 @@ use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use super::config::CpuScalar;
 
 thread_local! {
+    static BF16_PREFILL: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static K_INPUT_BATCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static INTEGER_PROJECTIONS: std::cell::Cell<[u64; 4]> = const {std::cell::Cell::new([0; 4])};
     static Q8_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
@@ -22,6 +23,11 @@ thread_local! {
 }
 
 impl CpuScalar {
+    /// Completed native BF16 matrix products on the caller thread.
+    pub fn bf16_prefill_calls() -> u64 {
+        BF16_PREFILL.get()
+    }
+
     /// Completed integer projection calls on this thread, in Q4_K, Q5_K,
     /// Q6_K, Q8_0 order. Excludes strict, failed and native QIF operations.
     pub fn integer_projection_calls() -> [u64; 4] {
@@ -555,10 +561,16 @@ impl KernelBackend for CpuScalar {
         {
             return Err(invalid());
         }
+        use super::config::FloatPrefill;
+        let native = self.float_prefill == FloatPrefill::Bf16
+            && rows >= 8
+            && dtype == quantinfer_core::DType::BF16;
         let kernel = self
             .float_isa()
             .and_then(|isa| {
-                if self.fused_prefill && rows >= 8 {
+                if native {
+                    quantinfer_backend_cpu_simd::FloatTile::native_bf16(isa)
+                } else if self.float_prefill == FloatPrefill::Fused && rows >= 8 {
                     quantinfer_backend_cpu_simd::FloatTile::compact_fma(isa, dtype)
                 } else {
                     quantinfer_backend_cpu_simd::FloatTile::compact(isa, dtype)
@@ -566,6 +578,9 @@ impl KernelBackend for CpuScalar {
             })
             .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
         let output = self.float_rows(self.f32_values(lhs, "lhs")?, bits, rows, inner, n, kernel)?;
+        if native {
+            BF16_PREFILL.set(BF16_PREFILL.get().wrapping_add(1));
+        }
         Ok(Tensor::from_f32(vec![rows, n], output)?)
     }
 

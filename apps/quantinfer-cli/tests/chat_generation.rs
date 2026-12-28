@@ -3,7 +3,7 @@ use quantinfer_tokenizer::{TOKENIZER_CONFIG_METADATA_KEY, TOKENIZER_CONFIG_SHA25
 use std::{fs, process::Command};
 
 fn fixture(path: &std::path::Path, with_template: bool) {
-    fixture_with_attention(path, with_template, 16, 2, 4);
+    fixture_with_attention(path, with_template, 16, 2, 4, false);
 }
 
 fn fixture_with_attention(
@@ -12,14 +12,17 @@ fn fixture_with_attention(
     context: u32,
     heads: u32,
     dim: u32,
+    bf16: bool,
 ) {
+    let hidden: usize = if bf16 { 64 } else { 8 };
+    let ffn = 2 * hidden;
     let mut writer = GgufWriter::new();
     writer.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
     for (key, value) in [
         ("vocab_size", 4),
         ("context_length", context),
-        ("embedding_length", 8),
-        ("feed_forward_length", 16),
+        ("embedding_length", hidden as u32),
+        ("feed_forward_length", ffn as u32),
         ("block_count", 1),
         ("attention.head_count", heads),
         ("attention.head_count_kv", heads / 2),
@@ -50,19 +53,19 @@ fn fixture_with_attention(
     }
     let query_width = (heads * dim) as usize;
     for (name, shape) in [
-        ("token_embd.weight", vec![4, 8]),
-        ("output_norm.weight", vec![8]),
-        ("blk.0.attn_norm.weight", vec![8]),
+        ("token_embd.weight", vec![4, hidden]),
+        ("output_norm.weight", vec![hidden]),
+        ("blk.0.attn_norm.weight", vec![hidden]),
         ("blk.0.attn_q_norm.weight", vec![dim as usize]),
         ("blk.0.attn_k_norm.weight", vec![dim as usize]),
-        ("blk.0.ffn_norm.weight", vec![8]),
-        ("blk.0.attn_q.weight", vec![8, query_width]),
-        ("blk.0.attn_k.weight", vec![8, query_width / 2]),
-        ("blk.0.attn_v.weight", vec![8, query_width / 2]),
-        ("blk.0.attn_output.weight", vec![query_width, 8]),
-        ("blk.0.ffn_gate.weight", vec![8, 16]),
-        ("blk.0.ffn_up.weight", vec![8, 16]),
-        ("blk.0.ffn_down.weight", vec![16, 8]),
+        ("blk.0.ffn_norm.weight", vec![hidden]),
+        ("blk.0.attn_q.weight", vec![hidden, query_width]),
+        ("blk.0.attn_k.weight", vec![hidden, query_width / 2]),
+        ("blk.0.attn_v.weight", vec![hidden, query_width / 2]),
+        ("blk.0.attn_output.weight", vec![query_width, hidden]),
+        ("blk.0.ffn_gate.weight", vec![hidden, ffn]),
+        ("blk.0.ffn_up.weight", vec![hidden, ffn]),
+        ("blk.0.ffn_down.weight", vec![ffn, hidden]),
     ] {
         let count: usize = shape.iter().product();
         let values: Vec<f32> = (0..count)
@@ -74,9 +77,91 @@ fn fixture_with_attention(
                 }
             })
             .collect();
-        writer.add_f32_tensor(name, shape, &values).unwrap();
+        if bf16 && name.starts_with("blk.") && shape.len() == 2 {
+            writer.add_bf16_tensor(name, shape, &values).unwrap();
+        } else {
+            writer.add_f32_tensor(name, shape, &values).unwrap();
+        }
     }
     fs::write(path, writer.finish().unwrap()).unwrap();
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn native_bf16_cli_checks_hardware_and_counts_only_full_prefill() {
+    let root = tempfile::tempdir().unwrap();
+    let model = root.path().join("projections.gguf");
+    fixture_with_attention(&model, false, 64, 4, 32, true);
+    let supported = std::arch::is_x86_feature_detected!("avx512f")
+        && std::arch::is_x86_feature_detected!("avx512bw")
+        && std::arch::is_x86_feature_detected!("avx512bf16");
+    for (i, (chunk, args)) in [
+        ("12", vec![]),
+        ("12", vec!["--bf16-prefill"]),
+        ("7", vec!["--bf16-prefill"]),
+        ("12", vec!["--bf16-prefill", "--fused-prefill"]),
+        ("12", vec!["--fused-prefill"]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i == 4
+            && !std::arch::is_x86_feature_detected!("avx512f")
+            && !(std::arch::is_x86_feature_detected!("avx2")
+                && std::arch::is_x86_feature_detected!("fma"))
+        {
+            continue;
+        }
+        let report = root.path().join(format!("report-{i}.json"));
+        let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+            .args(["generate", "--input"])
+            .arg(&model)
+            .args([
+                "--backend",
+                "cpu",
+                "--prefill-chunk-size",
+                chunk,
+                "--threads",
+                "2",
+                "--max-new-tokens",
+                "1",
+                "--tokens",
+            ])
+            .arg(["1"; 26].join(","))
+            .args(args)
+            .arg("--profile-report")
+            .arg(&report)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&output.stderr);
+        if matches!(i, 2 | 3) || (i == 1 && !supported) {
+            assert!(!output.status.success() && !report.exists());
+            assert!(
+                err.contains(if i == 1 {
+                    "BF16 prefill requires cpu-simd"
+                } else {
+                    "--bf16-prefill requires CPU"
+                }),
+                "{err}"
+            );
+            continue;
+        }
+        assert!(output.status.success(), "{err}");
+        let profile: serde_json::Value =
+            serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+        let cpu = &profile["metrics"]["cpu_execution"];
+        // 12 + 12 + 2 prompt tokens, seven projections per chunk. Neither
+        // the two-row tail nor the following decode is a BF16 dot tile.
+        assert_eq!(
+            cpu.get("prefill_bf16_dot_calls").and_then(|x| x.as_u64()),
+            (i == 1).then_some(14)
+        );
+        assert_eq!(
+            cpu.get("prefill_fused_float_calls")
+                .and_then(|x| x.as_u64()),
+            (i == 4).then_some(14)
+        );
+    }
 }
 
 #[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
@@ -87,7 +172,7 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
     }
     let root = tempfile::tempdir().unwrap();
     let model = root.path().join("attention.gguf");
-    fixture_with_attention(&model, false, 400, 16, 128);
+    fixture_with_attention(&model, false, 400, 16, 128, false);
     // Each process does one decode step as well. It must not change the count.
     // A short F32 tail borrows its output suffix. Compact storage always
     // uses separate score tiles and can therefore process all eight rows.

@@ -756,3 +756,24 @@ For the isolated strict kernel comparison on AVX2, run
 `cargo test --release --locked -p quantinfer-backend-cpu --features simd --lib strict_avx2_panel_probe -- --ignored --nocapture --test-threads=1`.
 Each pair compares the same packed weights and input against the original
 four-row traversal, includes activation reordering, and checks all output bits.
+
+### Native BF16 dot products
+
+Use `quantinfer-cli generate --bf16-prefill` with a `cpu-simd` build on
+AVX-512F, BW and BF16 hardware. All transformer projection matrices must be
+BF16 with output widths divisible by 32. Use a chunk size of at least eight
+and omit inference profiles, memory budgets and `--fused-prefill`. This
+experimental option rounds activations to BF16 and uses VDPBF16PS with F32
+accumulators. Small final chunks and single-token decode retain the ordered
+kernels. Quality must be assessed separately for this rounding mode.
+
+The CLI rejects a missing instruction set or partial projection dispatch.
+With `--profile-report`, check `metrics.cpu_execution.prefill_bf16_dot_calls`
+against the number of projection matrices times the number of chunks of
+eight or more rows. The optional paired kernel check compares resident BF16
+weights using FMA and native BF16 on one and two workers.
+
+```sh
+cargo test --release --locked -p quantinfer-backend-cpu --features simd \
+  --lib native_bf16_prefill_probe -- --ignored --nocapture --test-threads=1
+```

@@ -106,13 +106,21 @@ impl Default for CpuRuntimeConfig {
     }
 }
 
+#[cfg(feature = "simd")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FloatPrefill {
+    Strict,
+    Fused,
+    Bf16,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CpuScalar {
     pub(crate) config: CpuRuntimeConfig,
     #[cfg(feature = "simd")]
     pub(crate) online: bool,
     #[cfg(feature = "simd")]
-    pub(crate) fused_prefill: bool,
+    pub(crate) float_prefill: FloatPrefill,
     #[cfg(feature = "simd")]
     pub(crate) q8_dot: Option<quantinfer_backend_cpu_simd::VnniDot>,
     #[cfg(feature = "simd")]
@@ -147,7 +155,7 @@ impl CpuScalar {
             #[cfg(feature = "simd")]
             online: false,
             #[cfg(feature = "simd")]
-            fused_prefill: false,
+            float_prefill: FloatPrefill::Strict,
             #[cfg(feature = "simd")]
             q8_dot: None,
             #[cfg(feature = "simd")]
@@ -165,12 +173,32 @@ impl CpuScalar {
             .is_some()
         {
             return Ok(Self {
-                fused_prefill: true,
+                float_prefill: FloatPrefill::Fused,
                 ..self
             });
         }
         Err(KernelError::Unsupported(
             "fused prefill requires cpu-simd with AVX-512F or AVX2 and FMA".into(),
+        ))
+    }
+
+    /// Select native BF16 dot products for compact BF16 matrices with at
+    /// least eight input rows. The activation conversion changes logits.
+    /// Strict ordered products are retained for other dtypes and decode.
+    pub fn with_bf16_prefill(self) -> Result<Self> {
+        #[cfg(feature = "simd")]
+        if self
+            .float_isa()
+            .and_then(quantinfer_backend_cpu_simd::FloatTile::native_bf16)
+            .is_some()
+        {
+            return Ok(Self {
+                float_prefill: FloatPrefill::Bf16,
+                ..self
+            });
+        }
+        Err(KernelError::Unsupported(
+            "BF16 prefill requires cpu-simd with AVX-512F, BW and BF16".into(),
         ))
     }
 

@@ -3551,3 +3551,163 @@ fn k_panel_probe() {
         }
     }
 }
+
+#[cfg(feature = "simd")]
+#[test]
+fn native_bf16_dispatch_rounds_activations_keeps_f32_sums_and_excludes_decode() {
+    use half::bf16;
+    use quantinfer_core::DType;
+    let backend = |isa| {
+        CpuScalar::with_config(CpuRuntimeConfig {
+            isa,
+            threads: 2,
+            workspace_reuse: true,
+        })
+    };
+    assert!(CpuScalar::new().with_bf16_prefill().is_err());
+    assert!(backend(CpuIsa::Avx2).with_bf16_prefill().is_err());
+    let strict = backend(CpuIsa::Avx512);
+    let available = {
+        #[cfg(target_arch = "x86_64")]
+        {
+            CpuIsa::Avx512.effective() == CpuIsa::Avx512
+                && std::arch::is_x86_feature_detected!("avx512bw")
+                && std::arch::is_x86_feature_detected!("avx512bf16")
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            false
+        }
+    };
+    let native = strict.with_bf16_prefill();
+    assert_eq!(native.is_ok(), available);
+    let Ok(native) = native else {
+        println!("native BF16 unavailable, verified explicit decline");
+        return;
+    };
+    for (k, n) in [
+        (1, 32),
+        (31, 64),
+        (32, 32),
+        (63, 32),
+        (64, 96),
+        (65, 32),
+        (129, 64),
+    ] {
+        let sample = |i: usize| ((i * 107 + 41) % 521) as f32 / 153. - 1.7;
+        let bits = (0..k * n)
+            .map(|i| bf16::from_f32(sample(i)).to_bits())
+            .collect::<Vec<_>>();
+        for m in [1, 7, 8, 9, 10, 11, 26, 32, 65] {
+            let x = (0..m * k).map(|i| sample(3 * i + 59)).collect::<Vec<_>>();
+            let input = Tensor::from_f32(vec![m, k], x.clone()).unwrap();
+            let compute = |cpu: CpuScalar, dtype| {
+                cpu.matmul_compact_float(&input, dtype, &[k, n], &bits)
+                    .unwrap()
+            };
+            let before = CpuScalar::bf16_prefill_calls();
+            let control = compute(strict, DType::BF16);
+            assert_eq!(compute(native, DType::F16), compute(strict, DType::F16));
+            assert_eq!(CpuScalar::bf16_prefill_calls(), before);
+            let got = compute(native, DType::BF16);
+            assert_eq!(
+                CpuScalar::bf16_prefill_calls().wrapping_sub(before),
+                u64::from(m >= 8)
+            );
+            if m < 8 {
+                assert_eq!(got, control);
+                continue;
+            }
+            let y = got.as_f32().unwrap();
+            for r in 0..m {
+                for col in 0..n {
+                    let mut sum = 0f64;
+                    let mut norm = 0f64;
+                    for d in 0..k {
+                        let product = bf16::from_f32(x[r * k + d]).to_f64()
+                            * bf16::from_bits(bits[d * n + col]).to_f64();
+                        sum += product;
+                        norm += product.abs();
+                    }
+                    let error = (f64::from(y[r * n + col]) - sum).abs();
+                    assert!(
+                        error <= norm * 2e-6,
+                        "m={m} k={k} n={n} row={r} col={col} error={error}"
+                    );
+                }
+            }
+        }
+    }
+    println!("verified native AVX512 BF16 prefill and strict decode");
+}
+
+#[cfg(feature = "simd")]
+#[test]
+#[ignore = "paired compact FMA and native BF16 projection on a capable host"]
+fn native_bf16_prefill_probe() {
+    use half::bf16;
+    use quantinfer_core::DType;
+    use std::{hint::black_box, time::Instant};
+    let mut state = 331u32;
+    let mut random = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state as i32 as f32 / (1u32 << 31) as f32
+    };
+    let (k, n) = (1024, 1024);
+    let weights = (0..k * n)
+        .map(|_| bf16::from_f32(random()).to_bits())
+        .collect::<Vec<_>>();
+    for threads in [1, 2] {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+            isa: CpuIsa::Avx512,
+            threads,
+            workspace_reuse: true,
+        });
+        assert_eq!(cpu.effective_threads(), threads);
+        let methods = [
+            cpu.with_fused_prefill().unwrap(),
+            cpu.with_bf16_prefill()
+                .expect("native AVX-512 BF16 hardware required"),
+        ];
+        for m in [8, 26, 128] {
+            let input =
+                Tensor::from_f32(vec![m, k], (0..m * k).map(|_| random()).collect()).unwrap();
+            let mut times = [[0u128; 7]; 2];
+            let mut relative = 0.;
+            for i in 0..8 {
+                let mut results = [None, None];
+                for j in [i % 2, 1 - i % 2] {
+                    let start = Instant::now();
+                    let before = CpuScalar::bf16_prefill_calls();
+                    let y = methods[j]
+                        .matmul_compact_float(&input, DType::BF16, &[k, n], &weights)
+                        .unwrap();
+                    let elapsed = start.elapsed().as_nanos();
+                    assert_eq!(
+                        CpuScalar::bf16_prefill_calls().wrapping_sub(before),
+                        j as u64
+                    );
+                    if i > 0 {
+                        times[j][i - 1] = elapsed;
+                    }
+                    results[j] = Some(black_box(y));
+                }
+                let [Some(a), Some(b)] = results else {
+                    unreachable!()
+                };
+                let mut err = 0f64;
+                let mut norm = 0f64;
+                for (&x, &y) in a.as_f32().unwrap().iter().zip(b.as_f32().unwrap()) {
+                    err += f64::from(x - y).powi(2);
+                    norm += f64::from(x).powi(2);
+                }
+                relative = (err / norm).sqrt();
+                assert!(relative < 0.005);
+            }
+            for t in &mut times {
+                t.sort_unstable();
+            }
+            eprintln!("BF16 threads={threads} m={m} k={k} n={n} fma_ns={} native_ns={} relative_l2={relative:.6}",times[0][3],times[1][3]);
+        }
+    }
+}

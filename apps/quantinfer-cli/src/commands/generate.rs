@@ -49,6 +49,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             ("--trace-cpu-operators", false),
             ("--online-attention", false),
             ("--fused-prefill", false),
+            ("--bf16-prefill", false),
             ("--q4-activation-q8", false),
             ("--integer-activations", false),
             ("--inference-profile", true),
@@ -453,21 +454,38 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         dynamic
     };
-    let dynamic = if options.has("--fused-prefill") {
+    let native_bf16 = options.has("--bf16-prefill");
+    let mut expected_bf16 = 0u64;
+    let dynamic = if options.has("--fused-prefill") || native_bf16 {
         use quantinfer_format::GgmlType;
         let mut projections = reader
             .tensors()
             .iter()
             .filter(|t| t.name.starts_with("blk.") && t.shape.len() == 2)
             .peekable();
-        if backend != Backend::Cpu
-            || inference_profile.is_some()
-            || memory_budget_bytes.is_some()
-            || prefill_chunk_size
-                .unwrap_or(prompt_tokens.len())
-                .min(prompt_tokens.len())
-                < 8
-            || projections.peek().is_none()
+        let chunk = prefill_chunk_size.unwrap_or(prompt_tokens.len());
+        let supported = backend == Backend::Cpu
+            && inference_profile.is_none()
+            && memory_budget_bytes.is_none()
+            && chunk.min(prompt_tokens.len()) >= 8
+            && projections.peek().is_some();
+        if native_bf16 {
+            if !supported
+                || options.has("--fused-prefill")
+                || !projections
+                    .clone()
+                    .all(|t| t.dtype == GgmlType::BF16 && t.shape[1].is_multiple_of(32))
+            {
+                return Err("--bf16-prefill requires CPU, BF16 projections with output width divisible by 32, at least eight tokens per full chunk and no --fused-prefill, inference profile or memory budget".into());
+            }
+            let chunks = prompt_tokens
+                .chunks(chunk)
+                .filter(|tokens| tokens.len() >= 8)
+                .count();
+            expected_bf16 = (chunks as u64)
+                .checked_mul(projections.count() as u64)
+                .ok_or("BF16 projection count overflow")?;
+        } else if !supported
             || !projections
                 .all(|t| matches!(t.dtype, GgmlType::F32 | GgmlType::F16 | GgmlType::BF16))
         {
@@ -477,9 +495,17 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             Some(cpu) => cpu,
             None => crate::backend::resolve_cpu(&reader, manifest, None, threads)?,
         };
-        let cpu = cpu.with_fused_prefill().map_err(|e| e.to_string())?;
-        eprintln!("warning: experimental fused prefill changes rounding and may change logits");
-        Some(cpu)
+        if native_bf16 {
+            let cpu = cpu.with_bf16_prefill().map_err(|e| e.to_string())?;
+            eprintln!(
+                "warning: experimental BF16 prefill rounds activations and may change logits"
+            );
+            Some(cpu)
+        } else {
+            let cpu = cpu.with_fused_prefill().map_err(|e| e.to_string())?;
+            eprintln!("warning: experimental fused prefill changes rounding and may change logits");
+            Some(cpu)
+        }
     } else {
         dynamic
     };
@@ -596,6 +622,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_row = quantinfer::cpu::CpuScalar::row_gemv_calls();
     let before_float = quantinfer::cpu::CpuScalar::float_projection_calls();
     let before_fused = quantinfer::cpu::CpuScalar::fused_projection_calls();
+    let before_bf16 = quantinfer::cpu::CpuScalar::bf16_prefill_calls();
     let before_panels = quantinfer::cpu::CpuScalar::ggml_panel_calls();
     let before_k_panels = quantinfer::cpu::CpuScalar::k_panel_rows();
     let before_k_batches = quantinfer::cpu::CpuScalar::k_input_batches();
@@ -630,6 +657,12 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
+    let bf16_calls = quantinfer::cpu::CpuScalar::bf16_prefill_calls().wrapping_sub(before_bf16);
+    if native_bf16 && bf16_calls != expected_bf16 {
+        return Err(format!(
+            "incomplete native BF16 prefill dispatch ({bf16_calls} of {expected_bf16} projections)"
+        ));
+    }
     let prefill_workspace_allocated_bytes = cache.workspace_allocated_bytes();
     let online_rows = quantinfer::cpu::CpuScalar::gqa_online_rows().wrapping_sub(before_online);
     if online {
@@ -657,6 +690,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let calls = quantinfer::cpu::CpuScalar::float_projection_calls().wrapping_sub(before_float);
         if calls > 0 {
             report["prefill_float_tile_calls"] = calls.into();
+        }
+        if bf16_calls > 0 {
+            report["prefill_bf16_dot_calls"] = bf16_calls.into();
         }
         let calls = quantinfer::cpu::CpuScalar::fused_projection_calls().wrapping_sub(before_fused);
         if calls > 0 {

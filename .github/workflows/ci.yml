@@ -225,4 +225,14 @@ jobs:
             --test chat_generation -- --exact gqa_profile_counts_actual_tiles_and_separates_decode \
             | tee gqa-profile.log
           grep -F 'test result: ok. 1 passed; 0 failed;' gqa-profile.log
+          cargo test --release --locked -p quantinfer-cli --features cpu-simd \
+            --test chat_generation -- --exact native_bf16_cli_checks_hardware_and_counts_only_full_prefill \
+            | tee bf16-profile.log
+          grep -F 'test result: ok. 1 passed; 0 failed;' bf16-profile.log
+          if grep -Fxq 'verified native AVX512 BF16 prefill and strict decode' simd.log; then
+            cargo test --release --locked -p quantinfer-backend-cpu --features simd \
+              --lib native_bf16_prefill_probe -- --ignored --nocapture --test-threads=1
+          else
+            grep -Fx 'native BF16 unavailable, verified explicit decline' simd.log
+          fi
       - run: cargo check --locked -p quantinfer-cli --features cpu-simd

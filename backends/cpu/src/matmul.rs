@@ -1169,7 +1169,7 @@ impl CpuScalar {
         } else {
             y.chunks_mut(chunk).enumerate().for_each(compute);
         }
-        if self.fused_prefill && rows >= 8 {
+        if self.float_prefill == super::config::FloatPrefill::Fused && rows >= 8 {
             FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
         }
         FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
@@ -1215,11 +1215,13 @@ impl CpuScalar {
         }
         #[cfg(feature = "simd")]
         if rows >= 8 && inner >= 64 && columns >= 32 && columns.is_multiple_of(32) {
-            if let Some(tile) = self.float_isa().and_then(if self.fused_prefill {
-                quantinfer_backend_cpu_simd::FloatTile::full_fma
-            } else {
-                quantinfer_backend_cpu_simd::FloatTile::full
-            }) {
+            if let Some(tile) = self.float_isa().and_then(
+                if self.float_prefill == super::config::FloatPrefill::Fused {
+                    quantinfer_backend_cpu_simd::FloatTile::full_fma
+                } else {
+                    quantinfer_backend_cpu_simd::FloatTile::full
+                },
+            ) {
                 return self.float_rows(lhs_values, rhs_values, rows, inner, columns, tile);
             }
         }
