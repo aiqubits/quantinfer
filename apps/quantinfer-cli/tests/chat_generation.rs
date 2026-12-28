@@ -105,10 +105,17 @@ fn write_fixture(
             })
             .collect();
         let projection = name.starts_with("blk.") && shape.len() == 2;
-        if dtype == DType::Q6_K && projection {
+        if matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K) && projection {
             let tensor = quantinfer_core::Tensor::from_f32(shape, values).unwrap();
-            let w = quantinfer::quant::quantize_q6_k(&tensor).unwrap();
-            writer.add_q6_k_tensor(name, &w);
+            match dtype {
+                DType::Q4_K => writer
+                    .add_q4_k_tensor(name, &quantinfer::quant::quantize_q4_k(&tensor).unwrap()),
+                DType::Q5_K => writer
+                    .add_q5_k_tensor(name, &quantinfer::quant::quantize_q5_k(&tensor).unwrap()),
+                DType::Q6_K => writer
+                    .add_q6_k_tensor(name, &quantinfer::quant::quantize_q6_k(&tensor).unwrap()),
+                _ => unreachable!(),
+            }
         } else if dtype == DType::BF16 && projection {
             writer.add_bf16_tensor(name, shape, &values).unwrap();
         } else {
@@ -915,6 +922,61 @@ fn x86_q6_ggml_profile_counts_all_strict_rows_including_the_last_chunk() {
                 assert!(cpu.get(&key).is_none());
             }
             assert!(cpu.get(format!("ordered_k_tile_rows_{phase}")).is_none());
+        }
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "cpu-simd"))]
+#[test]
+fn avx2_affine_profile_records_only_completed_column_tiles() {
+    if !std::arch::is_x86_feature_detected!("avx2")
+        || !std::arch::is_x86_feature_detected!("fma")
+        || !std::arch::is_x86_feature_detected!("f16c")
+    {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    for (dtype, key) in [
+        (DType::Q4_K, "q4_k_panel_rows_prefill"),
+        (DType::Q5_K, "q5_panel_rows_prefill"),
+    ] {
+        let model = root.path().join(format!("{dtype:?}.gguf"));
+        write_fixture(&model, false, 160, 4, 128, dtype, Some(256));
+        for (rows, q4, q5) in [(15, 8, 8), (26, 26, 26), (32, 32, 0), (33, 33, 17)] {
+            let report = root.path().join(format!("{dtype:?}-{rows}.json"));
+            let output = Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+                .args(["generate", "--input"])
+                .arg(&model)
+                .args([
+                    "--backend",
+                    "cpu",
+                    "--cpu-isa",
+                    "avx2",
+                    "--threads",
+                    "2",
+                    "--tokens",
+                ])
+                .arg(vec!["1"; rows].join(","))
+                .args(["--max-new-tokens", "2", "--profile-report"])
+                .arg(&report)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let profile: serde_json::Value =
+                serde_json::from_slice(&fs::read(&report).unwrap()).unwrap();
+            let cpu = &profile["metrics"]["cpu_execution"];
+            assert_eq!(cpu[key], rows * 7);
+            let hit = if dtype == DType::Q4_K { q4 } else { q5 };
+            assert_eq!(
+                cpu["avx2_affine_rows_prefill"].as_u64().unwrap_or_default(),
+                hit * 7
+            );
+            assert!(cpu.get("avx2_affine_rows_decode").is_none());
+            assert!(cpu.get("paired_k_rows_prefill").is_none());
         }
     }
 }

@@ -680,6 +680,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q4_k_panels = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
+    let before_avx2_affine = quantinfer::cpu::CpuScalar::avx2_affine_rows();
     let before_paired_k = quantinfer::cpu::CpuScalar::paired_k_rows();
     let before_q6_panels = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
@@ -795,6 +796,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if rows != 0 {
             report["q5_panel_rows_prefill"] = rows.into();
         }
+        let rows = quantinfer::cpu::CpuScalar::avx2_affine_rows().wrapping_sub(before_avx2_affine);
+        if rows != 0 {
+            report["avx2_affine_rows_prefill"] = rows.into();
+        }
         let rows = quantinfer::cpu::CpuScalar::paired_k_rows().wrapping_sub(before_paired_k);
         if rows != 0 {
             report["paired_k_rows_prefill"] = rows.into();
@@ -835,6 +840,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_integer = quantinfer::cpu::CpuScalar::integer_projection_calls();
     let before_q4_k_panels = quantinfer::cpu::CpuScalar::q4_k_panel_rows();
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
+    let before_avx2_affine = quantinfer::cpu::CpuScalar::avx2_affine_rows();
     let before_paired_k = quantinfer::cpu::CpuScalar::paired_k_rows();
     let before_q6_panels = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
@@ -946,6 +952,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let rows = quantinfer::cpu::CpuScalar::q5_panel_rows().wrapping_sub(before_q5_panels);
         if rows != 0 {
             report["q5_panel_rows_decode"] = rows.into();
+        }
+        let rows = quantinfer::cpu::CpuScalar::avx2_affine_rows().wrapping_sub(before_avx2_affine);
+        if rows != 0 {
+            report["avx2_affine_rows_decode"] = rows.into();
         }
         let rows = quantinfer::cpu::CpuScalar::paired_k_rows().wrapping_sub(before_paired_k);
         if rows != 0 {

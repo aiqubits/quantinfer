@@ -1,16 +1,15 @@
-//! Strict Q4_K and Q5_K. Use paired output panels or token tiles for prefill.
+//! Strict Q4_K and Q5_K. Use output panels or token tiles for prefill.
 //! Keep separate multiplies and additions in ascending input order.
 
 use super::SimdIsa;
 use quantinfer_core::AffineKPanel;
 
-// True only if all rows in this worker slice used paired output panels.
-pub(crate) type KBatch<P> = unsafe fn(&[f32], &[P], &mut [f32], usize, usize) -> bool;
+pub(crate) type KBatch<P, R = bool> = unsafe fn(&[f32], &[P], &mut [f32], usize, usize) -> R;
 
 #[derive(Clone, Copy)]
 pub struct StrictAffineK<const H: usize> {
     row: unsafe fn(&[[f32; 256]], &[AffineKPanel<H>], &mut [f32; 16]),
-    batch: KBatch<AffineKPanel<H>>,
+    batch: KBatch<AffineKPanel<H>, (usize, usize)>,
 }
 
 pub type StrictQ5K = StrictAffineK<32>;
@@ -63,16 +62,26 @@ impl<const H: usize> StrictAffineK<H> {
         k: usize,
         n: usize,
     ) -> usize {
+        self.batch_output_rows(x, panels, out, k, n).0
+    }
+
+    /// Compute the projection and report rows processed across output
+    /// columns as (paired AVX-512 panels, single AVX2 panels). Rows
+    /// handled by the token kernel are excluded from both counts.
+    pub fn batch_output_rows(
+        self,
+        x: &[f32],
+        panels: &[AffineKPanel<H>],
+        out: &mut [f32],
+        k: usize,
+        n: usize,
+    ) -> (usize, usize) {
         assert!(k > 0 && k.is_multiple_of(256) && n > 0 && n.is_multiple_of(16));
         assert_eq!((k / 256).checked_mul(n / 16), Some(panels.len()));
         assert!(x.len().is_multiple_of(k));
         assert_eq!((x.len() / k).checked_mul(n), Some(out.len()));
         // SAFETY: feature detection at construction. Dimensions checked above.
-        if unsafe { (self.batch)(x, panels, out, k, n) } {
-            x.len() / k
-        } else {
-            0
-        }
+        unsafe { (self.batch)(x, panels, out, k, n) }
     }
 }
 
@@ -421,7 +430,7 @@ pub(crate) mod x86 {
         y: &mut [f32],
         k: usize,
         n: usize,
-    ) -> bool {
+    ) -> (usize, usize) {
         let paired = crate::f32_panels::wide::paired_k(x, w, y, k, n, |panel, dst| {
             // SAFETY: the unpacker visits all 256 complete output vectors.
             unsafe {
@@ -434,8 +443,9 @@ pub(crate) mod x86 {
                 batch(x, w, y, k, n);
             }
         }
-        paired
+        (if paired { x.len() / k } else { 0 }, 0)
     }
+
     #[target_feature(enable = "avx2,fma,f16c")]
     pub(super) unsafe fn batch256<const H: usize>(
         mut x: &[f32],
@@ -443,7 +453,36 @@ pub(crate) mod x86 {
         mut y: &mut [f32],
         k: usize,
         n: usize,
-    ) -> bool {
+    ) -> (usize, usize) {
+        let rows = x.len() / k;
+        // Keep the full 16-row token tile for Q5_K. The 6x16 column
+        // kernel is faster for the neighboring partial tiles.
+        if (8..=128).contains(&rows) && !(H == 32 && rows == 16) {
+            let mut data = [[0.; 16]; 256];
+            for (j, stripe) in w.chunks_exact(k / 256).enumerate() {
+                for (d, b) in stripe.iter().enumerate() {
+                    // SAFETY: this function enables AVX2, FMA and F16C.
+                    // Each decoded vector pair fills one 16-element row.
+                    unsafe {
+                        unpack256::<H, false>(b, |i, pair| {
+                            for (dst, v) in data[i].as_chunks_mut::<8>().0.iter_mut().zip(pair) {
+                                _mm256_storeu_ps(dst.as_mut_ptr(), v);
+                            }
+                        });
+                    }
+                    crate::f32_panels::x86::update::<false, 256>(
+                        x,
+                        y,
+                        &data,
+                        k,
+                        n,
+                        j * 16,
+                        d * 256,
+                    );
+                }
+            }
+            return (0, rows);
+        }
         while !x.is_empty() {
             let count = (x.len() / k).min(32);
             let (src, tail) = x.split_at(count * k);
@@ -459,7 +498,7 @@ pub(crate) mod x86 {
             x = tail;
             y = rest;
         }
-        false
+        (0, 0)
     }
 }
 

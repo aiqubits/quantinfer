@@ -760,6 +760,7 @@ fn check_strict_k_panels(cpu: CpuScalar) {
                 for threads in [1, 2] {
                     let before = count();
                     let paired = CpuScalar::paired_k_rows();
+                    let narrow = CpuScalar::avx2_affine_rows();
                     let worker = cpu.with_threads(threads);
                     let y = prepared.matmul(&worker, &x).unwrap();
                     let split = if rows * k * n >= 32768 {
@@ -768,18 +769,29 @@ fn check_strict_k_panels(cpu: CpuScalar) {
                         1
                     };
                     let span = rows.div_ceil(split);
-                    let expected = if worker.config().isa.effective()
-                        == quantinfer_backend_cpu::CpuIsa::Avx512
-                        && n % 32 == 0
-                    {
-                        (0..rows)
-                            .step_by(span)
-                            .map(|i| span.min(rows - i))
-                            .filter(|r| (8..=128).contains(r))
-                            .sum::<usize>()
+                    let isa = worker.config().isa.effective();
+                    let groups = (0..rows)
+                        .step_by(span)
+                        .map(|i| span.min(rows - i))
+                        .filter(|r| (8..=128).contains(r));
+                    let expected = if isa == quantinfer_backend_cpu::CpuIsa::Avx512 && n % 32 == 0 {
+                        groups.clone().sum::<usize>()
                     } else {
                         0
                     };
+                    let expected_avx2 =
+                        if isa == quantinfer_backend_cpu::CpuIsa::Avx2 && dtype != DType::Q6_K {
+                            groups
+                                .filter(|&r| dtype != DType::Q5_K || r != 16)
+                                .sum::<usize>()
+                        } else {
+                            0
+                        };
+                    assert_eq!(
+                        CpuScalar::avx2_affine_rows() - narrow,
+                        expected_avx2 as u64,
+                        "{dtype:?} rows={rows} n={n} threads={threads}"
+                    );
                     assert_eq!(
                         CpuScalar::paired_k_rows() - paired,
                         expected as u64,

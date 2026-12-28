@@ -158,21 +158,23 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                 or (mode == 'bf16_dot' and isa != 'Avx512')
                 or cpu.get('compact_projection_bytes') != 2 * 28 * 15 * 1024**2):
             raise ValueError('incomplete compact residency or SIMD dispatch')
-    paired_rows = 0
-    if mode == 'strict' and dtype in ('q4_k', 'q5_k', 'q6_k') and isa == 'Avx512':
+    paired_rows = narrow_rows = 0
+    if mode == 'strict' and dtype.endswith('_k') and isa in ('Avx2', 'Avx512'):
         workers = cpu.get('effective_threads')
         if workers not in (1, 2):
-            raise ValueError('missing or invalid worker count for paired K panels')
-        # Every Qwen3 projection has a multiple of 32 output columns.
-        # A final partial chunk can have only one eligible worker.
+            raise ValueError('missing or invalid worker count for strict K panels')
+        # All 196 Qwen3 projections have complete pairs of output panels.
+        # A partial 128-token chunk can have only one eligible worker.
         full, tail = divmod(prompt_length, 128)
-        paired_rows = full * 128
-        if tail:
-            span = (tail + workers - 1) // workers
-            paired_rows += sum(r for r in (span, tail - span) if r >= 8)
-    if (cpu.get('paired_k_rows_prefill', 0) != paired_rows * 196
-            or cpu.get('paired_k_rows_decode', 0) != 0):
-        raise ValueError('unexpected paired K panel coverage')
+        span = (tail + workers - 1) // workers
+        active = [r for r in (span, tail - span) if r >= 8]
+        if isa == 'Avx512':
+            paired_rows = full * 128 + sum(active)
+        elif dtype in ('q4_k', 'q5_k'):
+            narrow_rows = full * 128 + sum(r for r in active if dtype != 'q5_k' or r != 16)
+    for key, rows in [('paired_k_rows', paired_rows), ('avx2_affine_rows', narrow_rows)]:
+        if cpu.get(key + '_prefill', 0) != rows * 196 or cpu.get(key + '_decode', 0) != 0:
+            raise ValueError(f'unexpected strict K projection coverage: {key}')
     k_panel_rows = 0
     if integer and dtype.endswith('_k'):
         # The effective float ISA can be AVX-512 on a host without VNNI.

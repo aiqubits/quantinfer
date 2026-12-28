@@ -558,8 +558,12 @@ divisible by 32. The two 256-deep stripes occupy 32 KiB of worker stack.
 Other shapes keep the token kernel. The profile counts completed rows
 in `paired_k_rows_prefill` after each worker finishes. The comparison
 checks this count independently of total resident rows, including uneven
-prompt tails, and rejects any paired decode hits. AVX2 and integer
-activation paths retain their existing kernels.
+prompt tails, and rejects any paired decode hits. On AVX2, Q4_K and
+Q5_K decode one 16 KiB panel into the ordered 6×16 kernel for 8–128
+rows per worker. Q5_K retains the token kernel for exactly 16 rows.
+`avx2_affine_rows_prefill` counts only completed 6×16 projections by
+row, so a 33-token Q5_K chunk on two workers contributes 17 rows per
+projection. Integer activations and single-token decode are unchanged.
 The manual workflow builds the reference with native detection disabled
 and pins QuantInfer to AVX2. The local equivalent is `--avx2-only` with
 an AVX2-only reference build. Both require AVX2, FMA, F16C and BMI2 in

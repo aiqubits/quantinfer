@@ -82,7 +82,7 @@ class ComparisonTests(unittest.TestCase):
             cpu = {'effective_isa': 'Avx512', 'effective_threads': 1,
                    'paired_k_rows_prefill': 128 * 196, key + '_prefill': 129 * 196, key + '_decode': 8 * 196}
             verify_dispatch(cpu, dtype, 'strict', 129, 8)
-            verify_dispatch(dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0), dtype, 'strict', 129, 8)
+            verify_dispatch(dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0, avx2_affine_rows_prefill=128 * 196), dtype, 'strict', 129, 8)
             verify_dispatch(dict(effective_isa='Scalar'), dtype, 'strict', 129, 8)
             with self.assertRaises(ValueError):
                 verify_dispatch(dict(effective_isa='Avx2'), dtype, 'strict', 129, 8)
@@ -282,6 +282,9 @@ class VnniEvidenceTests(unittest.TestCase):
                            matmul_dispatch=[kernel])
                 cpu[panel + '_prefill'] = tokens * 196
                 cpu[panel + '_decode'] = 8 * 196
+                if dtype != 'q6_k':
+                    active = 128 if tokens == 129 or (tokens == 141 and threads == 2) else tokens
+                    cpu['avx2_affine_rows_prefill'] = active * 196
                 verify_dispatch(cpu, dtype, 'strict', tokens, 8, require_avx2=True)
                 for bad in (dict(requested_isa='Auto'), dict(effective_isa='Avx512'),
                             dict(matmul_dispatch=[]), dict(matmul_dispatch=[dict(kernel, kernel='k_q8_k_avx2')]),
@@ -289,6 +292,21 @@ class VnniEvidenceTests(unittest.TestCase):
                             {panel + '_prefill': (tokens - 1) * 196}, {panel + '_decode': 0}):
                     with self.subTest(dtype=dtype, bad=bad), self.assertRaises(ValueError):
                         verify_dispatch({**cpu, **bad}, dtype, 'strict', tokens, 8, require_avx2=True)
+
+    def test_avx2_affine_reports_partial_workers_and_full_q5_token_tiles(self):
+        from llama_compare import verify_dispatch
+        for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
+            for workers, tail, q4, q5 in [(1, 16, 16, 0), (2, 15, 8, 8), (2, 26, 26, 26),
+                                          (2, 31, 31, 15), (2, 32, 32, 0), (2, 33, 33, 17)]:
+                rows = 128 + (q4 if dtype == 'q4_k' else q5)
+                cpu = dict(effective_isa='Avx2', effective_threads=workers, avx2_affine_rows_prefill=rows * 196)
+                cpu[key + '_prefill'] = (128 + tail) * 196
+                cpu[key + '_decode'] = 8 * 196
+                verify_dispatch(cpu, dtype, 'strict', 128 + tail, 8)
+                for change in (dict(avx2_affine_rows_prefill=0), dict(avx2_affine_rows_prefill=rows * 196 + 1),
+                               dict(avx2_affine_rows_decode=1), dict(paired_k_rows_prefill=196)):
+                    with self.assertRaises(ValueError):
+                        verify_dispatch({**cpu, **change}, dtype, 'strict', 128 + tail, 8)
 
     def test_strict_avx512_k_requires_each_resident_projection(self):
         from llama_compare import verify_dispatch, parse_args

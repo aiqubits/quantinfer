@@ -42,6 +42,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static AVX2_AFFINE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAIRED_K_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static ORDERED_K_TILE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static K_PANEL_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1126,6 +1127,11 @@ impl CpuScalar {
         })
     }
 
+    /// Strict Q4_K and Q5_K rows processed by the AVX2 output-column kernel.
+    pub fn avx2_affine_rows() -> u64 {
+        AVX2_AFFINE_ROWS.get()
+    }
+
     /// Actual rows accumulated in paired K panels, summed across workers.
     pub fn paired_k_rows() -> u64 {
         PAIRED_K_ROWS.get()
@@ -1782,7 +1788,7 @@ impl CpuScalar {
             rhs.shape(),
             rhs.panels(),
             |x, w, y| kernel.row(x, w, y),
-            |x, w, y, k, n| kernel.batch_paired_rows(x, w, y, k, n),
+            |x, w, y, k, n| kernel.batch_output_rows(x, w, y, k, n),
         )
     }
 
@@ -1809,7 +1815,7 @@ impl CpuScalar {
             rhs.shape(),
             rhs.panels(),
             |x, w, y| kernel.row(x, w, y),
-            |x, w, y, k, n| kernel.batch_paired_rows(x, w, y, k, n),
+            |x, w, y, k, n| (kernel.batch_paired_rows(x, w, y, k, n), 0),
         )
     }
 
@@ -1820,7 +1826,7 @@ impl CpuScalar {
         shape: &Shape,
         w: &[P],
         row: impl Fn(&[[f32; 256]], &[P], &mut [f32; 16]) + Sync,
-        batch: impl Fn(&[f32], &[P], &mut [f32], usize, usize) -> usize + Sync,
+        batch: impl Fn(&[f32], &[P], &mut [f32], usize, usize) -> (usize, usize) + Sync,
     ) -> Result<Tensor> {
         let (rows, k) = self.expect_matrix(lhs, "lhs")?;
         if shape.dims()[0] != k {
@@ -1841,19 +1847,20 @@ impl CpuScalar {
         })?;
         let mut result = vec![0.; len];
         let threads = self.effective_threads();
-        let paired = if threads > 1 && len.saturating_mul(k) >= 32768 {
+        let (paired, avx2) = if threads > 1 && len.saturating_mul(k) >= 32768 {
             let span = rows.div_ceil(threads);
             Self::pool_for(threads)?.install(|| {
                 result
                     .par_chunks_mut(span * n)
                     .zip(x.par_chunks(span * k))
                     .map(|(out, src)| batch(src, w, out, k, n))
-                    .sum::<usize>()
+                    .reduce(|| (0, 0), |(a, b), (c, d)| (a + c, b + d))
             })
         } else {
             batch(x, w, &mut result, k, n)
         };
         let tensor = Tensor::from_f32(vec![rows, n], result)?;
+        AVX2_AFFINE_ROWS.set(AVX2_AFFINE_ROWS.get().wrapping_add(avx2 as u64));
         PAIRED_K_ROWS.set(PAIRED_K_ROWS.get().wrapping_add(paired as u64));
         Ok(tensor)
     }
