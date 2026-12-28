@@ -405,6 +405,8 @@ def main():
                 if args.numa_scaling_pairs:
                     report["numa_scaling"] = numa_service.run_scaling(
                         numa_plan, samples, run, args.numa_scaling_pairs)
+                    numa_service.verify_scaling(report["numa_scaling"], args.numa_scaling_pairs,
+                                                require_imc=args.numa_imc_bandwidth)
                 else:
                     report["numa_diagnostic"] = numa_service.run_replicas(numa_plan, samples, run)
         report["passed"] = True

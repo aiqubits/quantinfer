@@ -192,7 +192,11 @@ TOKENS_PER_ROUND = 3 * 8 + 1
 
 
 def delivered_tokens(row):
-    return TOKENS_PER_ROUND * row["rounds"]
+    rounds = row["rounds"]
+    if (type(rounds) is not int or rounds <= 0 or row["concurrency"] != 4
+            or row["requests"] != rounds * 4 or row["disconnects"] != rounds):
+        raise ValueError("NUMA request counts disagree with completed rounds")
+    return TOKENS_PER_ROUND * rounds
 
 
 def worker_ticks(pid, workers, proc=Path("/proc")):
@@ -269,13 +273,27 @@ def run_replicas(plan, sample_dir, run):
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(plan)) as pool:
         tasks = {node: pool.submit(worker, node, cpus) for node, cpus in plan.items()}
         results = {node: task.result() for node, task in tasks.items()}
+    return {"replicas": results, **replica_window(results)}
+
+
+def replica_seconds(row):
+    start, end = (row["numa"][key] for key in ("start_monotonic", "end_monotonic"))
+    if not math.isfinite(start) or not math.isfinite(end) or end <= start or end - start != row["seconds"]:
+        raise ValueError("invalid NUMA measurement window")
+    return end - start
+
+
+def replica_window(results):
+    """The common active interval and aggregate delivery over the full union."""
+    for row in results.values():
+        replica_seconds(row)
     starts = [row["numa"]["start_monotonic"] for row in results.values()]
     ends = [row["numa"]["end_monotonic"] for row in results.values()]
     overlap = min(ends) - max(starts)
     if overlap <= 0:
         raise ValueError("replica measurements did not overlap")
     tokens = sum(delivered_tokens(row) for row in results.values())
-    return {"replicas": results, "overlap_seconds": overlap,
+    return {"overlap_seconds": overlap,
             "aggregate_delivered_tokens_per_second": tokens / (max(ends) - min(starts))}
 
 
@@ -301,7 +319,7 @@ def paired_latency(solo, both):
     return ratios
 
 
-def imc_rates(numa):
+def imc_rates(numa, seconds):
     measurement = numa.get("imc")
     if measurement is None:
         return None, {}
@@ -311,7 +329,11 @@ def imc_rates(numa):
     events = sorted(tuple(event[k] for k in keys) for event in measurement["events"])
     if not events or measurement["bytes_per_cas"] != 64:
         raise ValueError("missing or invalid NUMA bandwidth events")
-    return events, measurement["gb_per_second"]
+    from numa_imc import event_rates
+    rates = event_rates(measurement["events"], seconds)
+    if rates != measurement["gb_per_second"]:
+        raise ValueError("stored IMC rates disagree with counter deltas")
+    return events, rates
 
 
 def scaling_ratios(isolated, concurrent):
@@ -320,35 +342,56 @@ def scaling_ratios(isolated, concurrent):
     if len(isolated) < 2 or isolated.keys() != replicas.keys():
         raise ValueError("matching isolated and concurrent replicas required")
 
+    for key, value in replica_window(replicas).items():
+        if concurrent.get(key) != value:
+            raise ValueError("NUMA aggregate disagrees with replica measurement windows")
+
     def ratio(value, reference):
         if not all(math.isfinite(v) and v > 0 for v in (value, reference)):
             raise ValueError("positive finite replica measurements required")
         return value / reference
 
     def rate(row):
-        return ratio(delivered_tokens(row), row["seconds"])
+        return ratio(delivered_tokens(row), replica_seconds(row))
 
     per_node = {}
+    sockets = set()
+    occupied = set()
     for node, solo in isolated.items():
         both = replicas[node]
+        if str(solo["numa"]["node"]) != str(node):
+            raise ValueError("NUMA placement disagrees with replica key")
         for key in ("node", "allowed_cpus", "client_cpu", "service_threads"):
             if solo["numa"][key] != both["numa"][key]:
                 raise ValueError(f"replica placement changed on node {node}")
+        placement = solo["numa"]
+        cpus = placement["allowed_cpus"]
+        assigned = {*cpus, placement["client_cpu"]}
+        if (not cpus or len(cpus) != placement["service_threads"] or len(assigned) != len(cpus) + 1
+                or any(type(cpu) is not int or cpu < 0 for cpu in assigned) or assigned & occupied):
+            raise ValueError("expected separate service and driver CPUs on every NUMA node")
+        occupied.update(assigned)
         if (solo["kv_page_tokens"], solo["concurrency"]) != (both["kv_page_tokens"], both["concurrency"]):
             raise ValueError(f"service settings changed on node {node}")
         metrics = {"delivered_tokens_per_second": ratio(rate(both), rate(solo))}
         if solo["numa"]["service_threads"] > 1:
             metrics["worker_cpu_seconds_per_token"] = ratio(worker_cost(both), worker_cost(solo))
         metrics.update(paired_latency(solo, both))
-        first, baseline = imc_rates(solo["numa"])
-        second, measured = imc_rates(both["numa"])
+        first, baseline = imc_rates(solo["numa"], solo["seconds"])
+        second, measured = imc_rates(both["numa"], both["seconds"])
         if first != second:
             raise ValueError(f"IMC events changed on node {node}")
         if first:
+            socket = first[0][0]
+            if socket in sockets:
+                raise ValueError("IMC events on different replicas must cover distinct sockets")
+            sockets.add(socket)
             for direction in ("read", "write"):
                 metrics[f"imc_{direction}_gb_per_second"] = ratio(
                     measured[direction], baseline[direction])
         per_node[node] = metrics
+    if sockets and len(sockets) != len(isolated):
+        raise ValueError("incomplete IMC events across replicas")
     return {
         "aggregate_efficiency": ratio(concurrent["aggregate_delivered_tokens_per_second"],
                                       sum(rate(row) for row in isolated.values())),
@@ -378,17 +421,57 @@ def run_scaling(plan, sample_dir, run, pairs):
                     isolated[node] = single["replicas"][node]
             else:
                 concurrent = run_replicas(plan, folder, run)
-        paired_streams = {node: 2 * min(solo["rounds"], concurrent["replicas"][node]["rounds"])
-                          for node, solo in isolated.items()}
         samples.append({"order": order, "isolated": isolated, "concurrent": concurrent,
-                        "paired_streams": paired_streams,
-                        "ratios": scaling_ratios(isolated, concurrent)})
+                        **pair_metrics(isolated, concurrent)})
+    return {"samples": samples, "median_ratios": median_ratios(samples)}
 
+
+def pair_metrics(isolated, concurrent):
+    ratios = scaling_ratios(isolated, concurrent)
+    streams = {node: 2 * min(solo["rounds"], concurrent["replicas"][node]["rounds"])
+               for node, solo in isolated.items()}
+    return {"paired_streams": streams, "ratios": ratios}
+
+
+def median_ratios(samples):
     ratios = [sample["ratios"] for sample in samples]
+    plan = ratios[0]["per_node"]
     summary = {key: statistics.median(row[key] for row in ratios)
                for key in ("aggregate_efficiency", "overlap_fraction")}
     summary["per_node"] = {
         node: {key: statistics.median(row["per_node"][node][key] for row in ratios)
                for key in ratios[0]["per_node"][node]} for node in plan
     }
-    return {"samples": samples, "median_ratios": summary}
+    return summary
+
+
+def verify_scaling(report, pairs, *, require_imc=False):
+    """Replay the recorded pairs, including after JSON converts node keys to strings."""
+    samples = report["samples"]
+    if pairs < 1 or len(samples) != pairs:
+        raise ValueError("incomplete NUMA scaling pairs")
+
+    def settings(row):
+        placement = row["numa"]
+        events, _ = imc_rates(placement, row["seconds"])
+        if require_imc and not events:
+            raise ValueError("missing requested IMC measurements")
+        return (placement["allowed_cpus"], placement["client_cpu"], placement["service_threads"],
+                row["kv_page_tokens"], row["concurrency"], events)
+
+    reference = {node: settings(row) for node, row in samples[0]["isolated"].items()}
+    for index, sample in enumerate(samples):
+        order = ["isolated", "concurrent"]
+        if index % 2:
+            order.reverse()
+        isolated = sample["isolated"]
+        if sample["order"] != order or isolated.keys() != reference.keys():
+            raise ValueError("NUMA measurement order or node set changed")
+        for node, row in isolated.items():
+            if settings(row) != reference[node]:
+                raise ValueError("NUMA settings changed between pairs")
+        for key, value in pair_metrics(isolated, sample["concurrent"]).items():
+            if sample.get(key) != value:
+                raise ValueError(f"inconsistent NUMA {key}")
+    if report.get("median_ratios") != median_ratios(samples):
+        raise ValueError("inconsistent NUMA median ratios")

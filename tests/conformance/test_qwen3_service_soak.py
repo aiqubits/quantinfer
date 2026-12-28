@@ -229,7 +229,8 @@ class NumaServiceTests(unittest.TestCase):
             self.assertEqual(root.name, f"node-{node}")
             self.assertEqual(cpus, {node})
             barrier.wait(timeout=3)
-            return dict(numa=dict(start_monotonic=node, end_monotonic=node + 10), rounds=10)
+            return dict(numa=dict(start_monotonic=node, end_monotonic=node + 10), rounds=10, seconds=10,
+                        requests=40, disconnects=10, concurrency=4)
         with tempfile.TemporaryDirectory() as tmp:
             result = run_replicas({0: {0}, 1: {1}}, Path(tmp), run)
             self.assertEqual(result["overlap_seconds"], 9)
@@ -244,7 +245,7 @@ class NumaScalingTests(unittest.TestCase):
     def sample(node, scale=1):
         return dict(numa=dict(node=node, allowed_cpus=[node], client_cpu=2 + node,
                               service_threads=1, start_monotonic=0, end_monotonic=10 * scale),
-                    kv_page_tokens=32, concurrency=4, seconds=10 * scale, rounds=10,
+                    kv_page_tokens=32, concurrency=4, seconds=10 * scale, rounds=10, requests=40, disconnects=10,
                     complete_streams=[dict(case=str(i % 3), ttft_ms=scale * 5,
                                            tpot_ms=scale * 6, duration_ms=scale * 7)
                                       for i in range(20)])
@@ -346,13 +347,27 @@ class NumaScalingTests(unittest.TestCase):
                 row["numa"]["imc"] = dict(
                     bytes_per_cas=64, gb_per_second=dict(read=scale, write=3 / scale),
                     events=[dict(socket=node, cpu=node, pmu="imc", type=4, config=i,
-                                 direction=direction, cas=scale * 123)
+                                 direction=direction, enabled_ns=10_000_000_000,
+                                 running_ns=10_000_000_000,
+                                 cas=156_250_000 * scale if i == 0 else 468_750_000 // scale)
                             for i, direction in enumerate(("read", "write"))])
         record = replicas[1]["numa"]["imc"]
         record["events"].reverse()
         rates = scaling_ratios(solo, concurrent)["per_node"][1]
         self.assertEqual(rates["imc_read_gb_per_second"], 2)
         self.assertEqual(rates["imc_write_gb_per_second"], .5)
+        record["gb_per_second"]["read"] *= 2
+        with self.assertRaisesRegex(ValueError, "counter deltas"):
+            scaling_ratios(solo, concurrent)
+        record["gb_per_second"]["read"] /= 2
+        for run in (solo, replicas):
+            for event in run[1]["numa"]["imc"]["events"]:
+                event["socket"] = 0
+        with self.assertRaisesRegex(ValueError, "distinct sockets"):
+            scaling_ratios(solo, concurrent)
+        for run in (solo, replicas):
+            for event in run[1]["numa"]["imc"]["events"]:
+                event["socket"] = 1
         record["events"][0]["config"] += 1
         with self.assertRaisesRegex(ValueError, "IMC events"):
             scaling_ratios(solo, concurrent)
@@ -388,12 +403,71 @@ class NumaScalingTests(unittest.TestCase):
         self.assertEqual(summary["per_node"][0]["ttft_ms_p95"], 2)
         self.assertEqual(summary["per_node"][1]["tpot_ms_p99"], 3)
 
+    def test_scaling_replays_all_pairs_after_json_round_trip(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from numa_service import run_scaling, verify_scaling
+
+        def run(root, placement):
+            node, _, barrier = placement
+            barrier.wait(timeout=3)
+            return self.sample(node, 1 if root.parent.name == "isolated" else 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_scaling({0: {0}, 1: {1}}, Path(tmp), run, 3)
+        raw = json.dumps(result, allow_nan=False)
+        verify_scaling(json.loads(raw), 3)
+        with self.assertRaises(ValueError):
+            verify_scaling(json.loads(raw), 2)
+        with self.assertRaisesRegex(ValueError, "missing requested IMC"):
+            verify_scaling(json.loads(raw), 3, require_imc=True)
+        for change in ("order", "node", "placement", "seconds", "stream", "overlap", "throughput",
+                       "paired", "ratio", "median"):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                evidence = json.loads(raw)
+                sample = evidence["samples"][1]
+                concurrent = sample["concurrent"]
+                both = concurrent["replicas"]["1"]
+                solo = sample["isolated"]["1"]
+                if change == "order":
+                    sample["order"].reverse()
+                elif change == "node":
+                    both["numa"]["node"] = solo["numa"]["node"] = 2
+                elif change == "placement":
+                    both["numa"]["client_cpu"] = solo["numa"]["client_cpu"] = 9
+                elif change == "seconds":
+                    solo["seconds"] += .5
+                elif change == "stream":
+                    both["complete_streams"][1]["tpot_ms"] *= 100
+                elif change == "overlap":
+                    concurrent["overlap_seconds"] += 1
+                elif change == "throughput":
+                    concurrent["aggregate_delivered_tokens_per_second"] += .1
+                elif change == "paired":
+                    sample["paired_streams"]["1"] -= 2
+                elif change == "ratio":
+                    sample["ratios"]["per_node"]["1"]["ttft_ms_p95"] += .1
+                else:
+                    evidence["median_ratios"]["aggregate_efficiency"] += .1
+                verify_scaling(evidence, 3)
+
+    def test_scaling_rejects_reused_service_or_driver_cpus_even_in_matching_phases(self):
+        from numa_service import scaling_ratios
+        for change in (dict(client_cpu=1), dict(client_cpu=2), dict(allowed_cpus=[0]),
+                       dict(service_threads=2), dict(allowed_cpus=[2])):
+            solo = {node: self.sample(node) for node in (0, 1)}
+            solo[1]["numa"].update(change)
+            concurrent = dict(replicas=solo, overlap_seconds=10, aggregate_delivered_tokens_per_second=50)
+            with self.assertRaisesRegex(ValueError, "separate service and driver CPUs"):
+                scaling_ratios(solo, concurrent)
+
     def test_rejects_different_placement_workload_and_invalid_timing(self):
         from numa_service import scaling_ratios
         isolated = {node: self.sample(node) for node in (0, 1)}
         for key, value in [("client_cpu", 8), ("allowed_cpus", [5]), ("service_threads", 4),
                            ("kv_page_tokens", 16), ("concurrency", 3), ("seconds", 0),
-                           ("seconds", float("nan"))]:
+                           ("requests", 39), ("disconnects", 9), ("seconds", float("nan"))]:
             replicas = {node: self.sample(node) for node in (0, 1)}
             row = replicas[1]
             (row if key in row else row["numa"])[key] = value
@@ -484,6 +558,19 @@ class ImcTests(unittest.TestCase):
             discover(self.plan, self.sys)
         with self.assertRaisesRegex(ValueError, "no Intel"):
             discover(self.plan, self.sys / "missing")
+
+    def test_imc_replay_rejects_partial_duplicate_and_multiplexed_channels(self):
+        from numa_imc import discover, event_rates
+        events = [dict(e, enabled_ns=10**9, running_ns=10**9, cas=10**6)
+                  for e in discover(self.plan, self.sys)[7]]
+        self.assertEqual(event_rates(events, 1), dict(read=.128, write=.128))
+        for bad in (events[:-1], [*events, events[0]],
+                    [dict(events[0], running_ns=999_999_999), *events[1:]],
+                    [dict(events[0], socket=0), *events[1:]],
+                    [dict(events[0], cpu=8), *events[1:]],
+                    [dict(events[0], cas=-1), *events[1:]]):
+            with self.assertRaises(ValueError):
+                event_rates(bad, 1)
 
     def test_counter_abi_and_error_cleanup(self):
         from contextlib import ExitStack

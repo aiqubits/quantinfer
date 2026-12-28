@@ -921,6 +921,32 @@ These measurements describe scaling on the selected host. They do not
 establish performance relative to another server. A run without the
 scaling option keeps the existing `numa_diagnostic` report.
 
+For a recorded five-pair run with IMC counters, replay the measurements
+from the repository root at the revision that produced the report.
+
+```bash
+PYTHONPATH=tests/conformance python3 - service-quality.json <<'PYTHON'
+import json, sys
+from pathlib import Path
+from numa_service import verify_scaling
+
+report = json.loads(Path(sys.argv[1]).read_text())
+verify_scaling(report["numa_scaling"], 5, require_imc=True)
+print(report["numa_scaling"]["median_ratios"])
+PYTHON
+```
+
+Use the actual requested pair count. Omit `require_imc=True` for runs
+without bandwidth counters. Replay checks per-replica timing, request
+and disconnect counts, paired streams, worker CPU time when applicable,
+disjoint service and client CPU IDs, phase order and placement. It
+recalculates the common active interval and aggregate throughput over
+the entire wall interval. For IMC runs it recomputes rates from CAS and
+active nanoseconds for both directions of each channel. The check
+rejects multiplexed events, a missing direction, shared sockets and
+inconsistent summaries. It cannot reconstruct hardware topology from
+the CPU IDs alone. Keep the original machine and placement records.
+
 ### Fused floating-point prefill
 
 For a CPU model whose projection weights are F32, F16 or BF16, add

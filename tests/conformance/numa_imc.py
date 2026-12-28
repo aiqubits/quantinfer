@@ -102,19 +102,44 @@ def snapshot(counters):
     return [(event, struct.unpack("=QQQ", os.read(fd, 24))) for event, fd in counters]
 
 
+def event_rates(rows, seconds):
+    """Recompute decimal GB/s from CAS deltas and non-multiplexed PMU windows."""
+    rates = {"read": [], "write": []}
+    channels = {}
+    sockets = set()
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("invalid IMC measurement interval")
+    for row in rows:
+        count, enabled, running = (row.get(k) for k in ("cas", "enabled_ns", "running_ns"))
+        if (any(type(v) is not int for v in (count, enabled, running)) or count < 0
+                or enabled <= 0 or running != enabled):
+            raise ValueError("IMC counter reset, unavailable or multiplexed")
+        if abs(enabled / 1e9 / seconds - 1) > .01:
+            raise ValueError("IMC interval differs from the service measurement")
+        sockets.add(row["socket"])
+        identity = (row["type"], row["cpu"])
+        directions = channels.setdefault(row["pmu"], {})
+        direction = row["direction"]
+        if direction not in rates or direction in directions:
+            raise ValueError("unexpected or duplicate IMC event")
+        if directions and identity not in directions.values():
+            raise ValueError("mismatched IMC channel representatives")
+        directions[direction] = identity
+        rates[direction].append(count * 64 / enabled)  # bytes/ns = decimal GB/s
+    if len(sockets) != 1 or any(directions.keys() != rates.keys() for directions in channels.values()):
+        raise ValueError("expected one socket and read/write events for every IMC channel")
+    totals = {direction: math.fsum(values) for direction, values in rates.items()}
+    if not all(totals.values()):
+        raise ValueError("missing read or write traffic")
+    return totals
+
+
 def bandwidth(before, after, seconds):
-    rates = {"read": 0., "write": 0.}
     rows = []
     for (event, start), (other, end) in zip(before, after, strict=True):
+        if event != other:
+            raise ValueError("IMC counter changed")
         count, enabled, running = (b - a for a, b in zip(start, end, strict=True))
-        if event != other or count < 0 or enabled <= 0 or running != enabled:
-            raise ValueError("IMC counter changed, reset, unavailable or multiplexed")
-        if not math.isfinite(seconds) or seconds <= 0 or abs(enabled / 1e9 / seconds - 1) > .01:
-            raise ValueError("IMC interval differs from the service measurement")
-        rate = count * 64 / enabled  # bytes/ns = decimal GB/s
-        rates[event["direction"]] += rate
         rows.append({**event, "cas": count, "enabled_ns": enabled, "running_ns": running})
-    if not all(rates.values()):
-        raise ValueError("missing read or write traffic")
     return {"scope": "physical socket, all processes", "bytes_per_cas": 64,
-            "gb_per_second": rates, "events": rows}
+            "gb_per_second": event_rates(rows, seconds), "events": rows}
