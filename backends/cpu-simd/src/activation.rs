@@ -1,6 +1,9 @@
 //! Symmetric dynamic activations for GGML projections. The 32- and
 //! 256-value formats share rounding, but each has one scale per block.
 
+#[cfg(target_arch = "x86_64")]
+use std::arch::x86_64::*;
+
 pub(crate) fn quantize<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
     const { assert!(N == 32 || N == 256) };
     #[cfg(target_arch = "x86_64")]
@@ -29,28 +32,27 @@ fn scalar<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
 }
 
 #[cfg(target_arch = "x86_64")]
+#[inline]
 #[target_feature(enable = "avx2")]
 fn avx2<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
-    use std::arch::x86_64::*;
-    let mut maximum = _mm256_setzero_ps();
-    let mut invalid = maximum;
+    // IEEE-754 magnitudes sort as unsigned words. Either infinity or
+    // a NaN will become the maximum and fail the single finite test.
+    let mut maximum = _mm256_setzero_si256();
     for chunk in row.as_chunks::<8>().0 {
-        // SAFETY: chunk holds exactly one vector.
-        let x = unsafe { _mm256_loadu_ps(chunk.as_ptr()) };
-        let v = _mm256_andnot_ps(_mm256_set1_ps(-0.), x);
-        let bad = _mm256_cmp_ps::<_CMP_NLE_UQ>(v, _mm256_set1_ps(f32::MAX));
-        invalid = _mm256_or_ps(invalid, bad);
-        maximum = _mm256_max_ps(maximum, v);
+        // SAFETY: chunk holds exactly one vector, possibly unaligned.
+        let v = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
+        maximum = _mm256_max_epu32(maximum, _mm256_and_si256(v, _mm256_set1_epi32(i32::MAX)));
     }
-    if _mm256_movemask_ps(invalid) != 0 {
+    let halves = _mm_max_epu32(
+        _mm256_castsi256_si128(maximum),
+        _mm256_extracti128_si256::<1>(maximum),
+    );
+    let pair = _mm_max_epu32(halves, _mm_shuffle_epi32::<0x4e>(halves));
+    let word = _mm_max_epu32(pair, _mm_shuffle_epi32::<0xb1>(pair));
+    let peak = f32::from_bits(_mm_cvtsi128_si32(word) as u32);
+    if !peak.is_finite() {
         return None;
     }
-    let halves = _mm_max_ps(
-        _mm256_castps256_ps128(maximum),
-        _mm256_extractf128_ps::<1>(maximum),
-    );
-    let pair = _mm_max_ps(halves, _mm_movehl_ps(halves, halves));
-    let peak = _mm_cvtss_f32(_mm_max_ss(pair, _mm_shuffle_ps::<0x55>(pair, pair)));
     let scale = peak / 127.;
 
     let mut output = [0i8; N];
@@ -69,33 +71,47 @@ fn avx2<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
 }
 
 #[cfg(target_arch = "x86_64")]
+#[inline]
 #[target_feature(enable = "avx2")]
-pub(crate) fn encode_avx2(src: &[f32; 32], scale: f32) -> [i8; 32] {
-    use std::arch::x86_64::*;
-    let mut bytes = [0; 32];
-    let [a, b, c, d] = std::array::from_fn(|i| {
-        // SAFETY: four complete, potentially unaligned eight-float ranges.
-        let input = unsafe { _mm256_loadu_ps(src.as_ptr().add(i * 8)) };
-        let abs = _mm256_andnot_ps(_mm256_set1_ps(-0.), input);
-        let x = _mm256_div_ps(abs, _mm256_set1_ps(scale));
-        // Round ties away from zero, matching f32::round. Adding 0.5
-        // before truncation would misround the float just below 0.5.
-        let whole = _mm256_cvttps_epi32(x);
-        let frac = _mm256_sub_ps(x, _mm256_cvtepi32_ps(whole));
-        let carry = _mm256_cmp_ps::<_CMP_GE_OQ>(frac, _mm256_set1_ps(0.5));
-        let code = _mm256_sub_epi32(whole, _mm256_castps_si256(carry));
-        _mm256_sign_epi32(
-            _mm256_min_epi32(code, _mm256_set1_epi32(127)),
-            _mm256_castps_si256(input),
-        )
-    });
+pub(crate) fn signed_codes_avx2(v: __m256, step: __m256) -> __m256i {
+    let abs = _mm256_andnot_ps(_mm256_set1_ps(-0.), v);
+    let x = _mm256_div_ps(abs, step);
+    // Truncate after adding the float directly below 0.5. With
+    // round-to-nearest-even, 0.5 + this bias rounds to 1, whereas
+    // the predecessor of 0.5 plus itself is the predecessor of 1.
+    // At larger half-integers the bias shortfall is below half an
+    // ulp of the integer result. A value below the tie cannot cross it.
+    let half = _mm256_set1_ps(f32::from_bits(0.5f32.to_bits() - 1));
+    let magnitude = _mm256_cvttps_epi32(_mm256_add_ps(x, half));
+    _mm256_sign_epi32(
+        _mm256_min_epi32(magnitude, _mm256_set1_epi32(127)),
+        _mm256_castps_si256(v),
+    )
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn pack_avx2([a, b, c, d]: [__m256i; 4]) -> [i8; 32] {
     // Packs are lane-local. Restore consecutive groups of four bytes.
     let packed = _mm256_packs_epi16(_mm256_packs_epi32(a, b), _mm256_packs_epi32(c, d));
-    let packed = _mm256_permutevar8x32_epi32(packed, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
-    // SAFETY: exactly 32 initialized bytes fit the destination.
-    unsafe { _mm256_storeu_si256(bytes.as_mut_ptr().cast(), packed) };
-    bytes
+    let bytes = _mm256_permutevar8x32_epi32(packed, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+    // SAFETY: both types are exactly 32 bytes and every bit pattern is valid.
+    unsafe { std::mem::transmute::<__m256i, [i8; 32]>(bytes) }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx2")]
+pub(crate) fn encode_avx2(src: &[f32; 32], scale: f32) -> [i8; 32] {
+    let step = _mm256_set1_ps(scale);
+    pack_avx2(std::array::from_fn(|i| {
+        // SAFETY: four complete, potentially unaligned eight-float ranges.
+        let v = unsafe { _mm256_loadu_ps(src.as_ptr().add(i * 8)) };
+        signed_codes_avx2(v, step)
+    }))
+}
+
 /// Dispatch once per projection, retaining the caller's requested ISA ceiling.
 /// Preallocate exactly one activation record per complete input block.
 pub(crate) fn batch<const N: usize, A>(
@@ -109,10 +125,29 @@ pub(crate) fn batch<const N: usize, A>(
         // SAFETY: AVX-512F is available and both lengths consist of full vectors.
         return unsafe { wide_batch(rows, pack) };
     }
+    #[cfg(target_arch = "x86_64")]
+    if isa == crate::SimdIsa::Avx2 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the requested ISA is supported and N is a multiple of 32.
+        return unsafe { narrow_batch(rows, pack) };
+    }
     let _ = isa;
     let mut result = Vec::with_capacity(rows.len());
     for row in rows {
         let (bytes, scale) = quantize(row)?;
+        result.push(pack(bytes, scale));
+    }
+    Some(result)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn narrow_batch<const N: usize, A>(
+    rows: &[[f32; N]],
+    pack: impl Fn([i8; N], f32) -> A,
+) -> Option<Vec<A>> {
+    let mut result = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (bytes, scale) = avx2(row)?;
         result.push(pack(bytes, scale));
     }
     Some(result)
@@ -124,7 +159,6 @@ fn wide_batch<const N: usize, A>(
     rows: &[[f32; N]],
     pack: impl Fn([i8; N], f32) -> A,
 ) -> Option<Vec<A>> {
-    use std::arch::x86_64::*;
     let mut result = Vec::with_capacity(rows.len());
     for row in rows {
         let mut peak = _mm512_setzero_si512();
@@ -221,6 +255,17 @@ mod tests {
             let mut mixed = [f32::MAX; 256];
             mixed[i] = f32::from_bits(0xff80_0001);
             check(mixed);
+        }
+        // Division by 127 either underflows or produces a subnormal.
+        // In particular, 190 units round to a one-unit step and both
+        // signs must saturate instead of wrapping during the final pack.
+        for bits in [1, 63, 64, 127, 190, 191] {
+            let peak = f32::from_bits(bits);
+            let mut values = [-0.; 256];
+            values[254] = peak;
+            values[255] = -peak;
+            check(values);
+            check::<32>(values[224..].try_into().unwrap());
         }
         let mut seed = 12345u32;
         for gain in [

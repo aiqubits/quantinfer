@@ -9,22 +9,10 @@ use std::arch::x86_64::*;
 fn encode(src: &[f32; 32], scale: f32, cost: &mut __m256, offsets: &mut f32) -> [i8; 32] {
     let step = _mm256_set1_ps(scale);
     let mut sum = _mm256_setzero_ps();
-    let [a, b, c, d] = std::array::from_fn(|i| {
+    let codes = std::array::from_fn(|i| {
         // SAFETY: four complete eight-float slices, unaligned loads.
         let v = unsafe { _mm256_loadu_ps(src.as_ptr().add(8 * i)) };
-        let abs = _mm256_andnot_ps(_mm256_set1_ps(-0.), v);
-        let x = _mm256_div_ps(abs, step);
-        // Truncate after adding the float directly below 0.5. With
-        // round-to-nearest-even, 0.5 + this bias rounds to 1, whereas
-        // the predecessor of 0.5 plus itself is the predecessor of 1.
-        // At larger half-integers the bias shortfall is below half an
-        // ulp of the integer result. A value below the tie cannot cross it.
-        let half = _mm256_set1_ps(f32::from_bits(0.5f32.to_bits() - 1));
-        let magnitude = _mm256_cvttps_epi32(_mm256_add_ps(x, half));
-        let q = _mm256_sign_epi32(
-            _mm256_min_epi32(magnitude, _mm256_set1_epi32(127)),
-            _mm256_castps_si256(v),
-        );
+        let q = crate::activation::signed_codes_avx2(v, step);
         let err = _mm256_sub_ps(v, _mm256_mul_ps(_mm256_cvtepi32_ps(q), step));
         *cost = _mm256_add_ps(*cost, _mm256_mul_ps(err, err));
         sum = _mm256_add_ps(sum, err);
@@ -32,10 +20,7 @@ fn encode(src: &[f32; 32], scale: f32, cost: &mut __m256, offsets: &mut f32) -> 
     });
     let bias = lanes(sum).iter().sum::<f32>();
     *offsets += bias * bias;
-    let packed = _mm256_packs_epi16(_mm256_packs_epi32(a, b), _mm256_packs_epi32(c, d));
-    let bytes = _mm256_permutevar8x32_epi32(packed, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
-    // SAFETY: both types are exactly 32 bytes and every bit pattern is valid.
-    unsafe { std::mem::transmute::<__m256i, [i8; 32]>(bytes) }
+    crate::activation::pack_avx2(codes)
 }
 
 #[target_feature(enable = "avx2")]
