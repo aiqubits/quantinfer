@@ -105,64 +105,125 @@ pub(super) fn quantize_grid<const MAX: u8>(
     if let Ok((mut candidate, _)) =
         encode_block::<MAX>(chunk, fitted.map(|p| p.0), fitted.map(|p| p.1))
     {
-        // Each scale is stored in six bits. Search nearby integer pairs
-        // using the actual F16 global scales and F32 reconstruction order.
-        let mut total = 0.;
-        for i in 0..8 {
-            let values = &chunk[i * 32..(i + 1) * 32];
-            let w = &weights[i * 32..(i + 1) * 32];
-            if w.iter().all(|&weight| weight == 0.) {
-                continue;
-            }
-            let (s, m) = (candidate.scales[i], candidate.mins[i]);
-            let mut error = f64::INFINITY;
-            // Visit nearby codes first to get an early upper bound. Each
-            // remaining term is nonnegative for validated channel weights.
-            const STEPS: [i8; 9] = [0, -1, 1, -2, 2, -3, 3, -4, 4];
-            for ds in STEPS {
-                let Some(scale @ 1..=63) = s.checked_add_signed(ds) else {
-                    continue;
-                };
-                for dm in STEPS {
-                    let Some(min @ 0..=63) = m.checked_add_signed(dm) else {
-                        continue;
-                    };
-                    let d = candidate.scale * f32::from(scale);
-                    let offset = candidate.min_scale * f32::from(min);
-                    let mut loss = 0.;
-                    let mut codes = [0; 32];
-                    for j in 0..32 {
-                        codes[j] = code::<MAX>(values[j], f64::from(d), f64::from(offset));
-                        loss += residual(values[j], d * f32::from(codes[j]) - offset, w[j]);
-                        if loss >= error {
-                            break;
-                        }
-                    }
-                    if loss < error {
-                        error = loss;
-                        candidate.scales[i] = scale;
-                        candidate.mins[i] = min;
-                        candidate.codes[i * 32..(i + 1) * 32].copy_from_slice(&codes);
-                    }
-                }
-            }
-            total += error;
-        }
-        let control = (0..8)
-            .map(|i| {
-                let d = best.scale * f32::from(best.scales[i]);
-                let offset = best.min_scale * f32::from(best.mins[i]);
-                (i * 32..(i + 1) * 32)
-                    .map(|j| residual(chunk[j], d * f32::from(best.codes[j]) - offset, weights[j]))
-                    .sum::<f64>()
-            })
-            .sum::<f64>();
-        if total < control {
+        search_local::<MAX>(&mut candidate, chunk, weights, &STEPS, &STEPS);
+        if stored_loss(&candidate, chunk, weights) < stored_loss(&best, chunk, weights) {
             best = candidate;
         }
     }
     refine::<MAX>(&mut best, chunk, weights);
+    regrid::<MAX>(&mut best, chunk, weights);
     Ok(best)
+}
+
+const STEPS: [i8; 9] = [0, -1, 1, -2, 2, -3, 3, -4, 4];
+
+// Match the two levels of stored scales and F32 reconstruction in the kernel.
+// Keep the same within-group reduction order as the first search.
+fn stored_loss(grid: &Grid, chunk: &[f32; 256], weights: &[f32; 256]) -> f64 {
+    (0..8)
+        .map(|i| {
+            let d = grid.scale * f32::from(grid.scales[i]);
+            let m = grid.min_scale * f32::from(grid.mins[i]);
+            (i * 32..(i + 1) * 32)
+                .map(|j| residual(chunk[j], d * f32::from(grid.codes[j]) - m, weights[j]))
+                .sum::<f64>()
+        })
+        .sum()
+}
+
+fn search_local<const MAX: u8>(
+    candidate: &mut Grid,
+    chunk: &[f32; 256],
+    weights: &[f32; 256],
+    scale_steps: &[i8],
+    min_steps: &[i8],
+) {
+    for i in 0..8 {
+        let values = &chunk[i * 32..(i + 1) * 32];
+        let w = &weights[i * 32..(i + 1) * 32];
+        if w.iter().all(|&weight| weight == 0.) {
+            // Even silent groups need codes on the current grid.
+            let d = f64::from(candidate.scale) * f64::from(candidate.scales[i]);
+            let m = f64::from(candidate.min_scale) * f64::from(candidate.mins[i]);
+            for (dst, &x) in candidate.codes[i * 32..(i + 1) * 32].iter_mut().zip(values) {
+                *dst = code::<MAX>(x, d, m);
+            }
+            continue;
+        }
+        let (s, m) = (candidate.scales[i], candidate.mins[i]);
+        let mut error = f64::INFINITY;
+        // Visit nearby codes first to get an early upper bound. Each
+        // remaining term is nonnegative for validated channel weights.
+        for &ds in scale_steps {
+            let Some(scale @ 1..=63) = s.checked_add_signed(ds) else {
+                continue;
+            };
+            for &dm in min_steps {
+                let Some(min @ 0..=63) = m.checked_add_signed(dm) else {
+                    continue;
+                };
+                let d = candidate.scale * f32::from(scale);
+                let offset = candidate.min_scale * f32::from(min);
+                let mut loss = 0.;
+                let mut codes = [0; 32];
+                for j in 0..32 {
+                    codes[j] = code::<MAX>(values[j], f64::from(d), f64::from(offset));
+                    loss += residual(values[j], d * f32::from(codes[j]) - offset, w[j]);
+                    if loss >= error {
+                        break;
+                    }
+                }
+                if loss < error {
+                    error = loss;
+                    candidate.scales[i] = scale;
+                    candidate.mins[i] = min;
+                    candidate.codes[i * 32..(i + 1) * 32].copy_from_slice(&codes);
+                }
+            }
+        }
+    }
+}
+
+// A scale chosen for the largest fitted group puts it at the six-bit
+// limit. Leave four codes of headroom (the first search radius) in a
+// second grid so a saturated group can also move upwards. Center each
+// local search on the previous *physical* scale and offset.
+fn regrid<const MAX: u8>(grid: &mut Grid, chunk: &[f32; 256], weights: &[f32; 256]) {
+    if weights.iter().all(|&x| x == 0.) {
+        return;
+    }
+    const FACTOR: f32 = 63. / 59.;
+    let (Ok(scale), Ok(min_scale)) = (
+        stored_f16_scale(grid.scale * FACTOR),
+        stored_f16_scale(grid.min_scale * FACTOR),
+    ) else {
+        return;
+    };
+    if scale == 0. || (scale, min_scale) == (grid.scale, grid.min_scale) {
+        return;
+    }
+    let mut candidate = Grid {
+        scale,
+        min_scale,
+        scales: grid
+            .scales
+            .map(|s| (grid.scale * f32::from(s) / scale).round().clamp(1., 63.) as u8),
+        mins: if min_scale == 0. {
+            [0; 8]
+        } else {
+            grid.mins.map(|m| {
+                (grid.min_scale * f32::from(m) / min_scale)
+                    .round()
+                    .clamp(0., 63.) as u8
+            })
+        },
+        codes: grid.codes,
+    };
+    search_local::<MAX>(&mut candidate, chunk, weights, &STEPS[..5], &STEPS[..7]);
+    refine::<MAX>(&mut candidate, chunk, weights);
+    if stored_loss(&candidate, chunk, weights) < stored_loss(grid, chunk, weights) {
+        *grid = candidate;
+    }
 }
 
 /// Fit the two superblock scales against the actual integer grids. Keep
@@ -240,9 +301,16 @@ fn code<const MAX: u8>(value: f32, scale: f64, minimum: f64) -> u8 {
     if scale == 0.0 {
         0
     } else {
-        ((f64::from(value) + minimum) / scale)
-            .round()
-            .clamp(0., f64::from(MAX)) as u8
+        // The target range is unsigned. Below 0.5 even the greatest
+        // representable value smaller than 0.5 must stay at zero: adding
+        // 0.5 first would round that sum to 1. Above the boundary, adding
+        // 0.5 then truncating agrees with ties-away for this small grid.
+        let q = (f64::from(value) + minimum) / scale;
+        if q < 0.5 {
+            0
+        } else {
+            ((q + 0.5) as u8).min(MAX)
+        }
     }
 }
 
@@ -392,6 +460,72 @@ mod tests {
                 assert!(loss(&grid, &[value; 256], &weights) <= before);
             }
         }
+    }
+
+    #[test]
+    fn unsigned_codes_match_rounded_reference_at_all_half_steps() {
+        for i in -2..=33 {
+            let x = f64::from(i) + 0.5;
+            for q in [x.next_down(), x, x.next_up(), -1e100, 1e100] {
+                assert_eq!(code::<15>(0., 1., q), q.round().clamp(0., 15.) as u8);
+                assert_eq!(code::<31>(0., 1., q), q.round().clamp(0., 31.) as u8);
+            }
+        }
+        assert_eq!(code::<31>(1., 0., 1.), 0);
+    }
+
+    fn verify_regrid<const MAX: u8>() {
+        let mut seed = 2139u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed as i32 as f32) / 2147483648.
+        };
+        let mut improved = 0;
+        for row in 0..96 {
+            let x = std::array::from_fn(|_| random() * 0.02);
+            let w = std::array::from_fn(|i| {
+                if row % 3 == 0 && i < 32 {
+                    0.
+                } else {
+                    random().powi(4)
+                }
+            });
+            let mut grid = quantize_grid::<MAX>(&x, None).unwrap();
+            refine::<MAX>(&mut grid, &x, &w);
+            let before = loss(&grid, &x, &w);
+            regrid::<MAX>(&mut grid, &x, &w);
+            let after = loss(&grid, &x, &w);
+            assert!(after <= before);
+            improved += usize::from(after < before);
+            assert!(grid.scales.iter().chain(&grid.mins).all(|&s| s <= 63));
+            assert!(grid.codes.iter().all(|&q| q <= MAX));
+            for v in [grid.scale, grid.min_scale] {
+                assert!(v.is_finite() && v >= 0.);
+                assert_eq!(v, half::f16::from_f32(v).to_f32());
+            }
+        }
+        assert!(improved > 0);
+        let x = [0.25; 256];
+        let mut grid = quantize_grid::<MAX>(&x, None).unwrap();
+        for scale in [grid.scale, 65504.] {
+            grid.scale = scale;
+            let before = (grid.scale, grid.min_scale, grid.packed_scales(), grid.codes);
+            let w = if scale == 65504. {
+                [1.; 256]
+            } else {
+                [0.; 256]
+            };
+            regrid::<MAX>(&mut grid, &x, &w);
+            assert_eq!(
+                before,
+                (grid.scale, grid.min_scale, grid.packed_scales(), grid.codes)
+            );
+        }
+    }
+    #[test]
+    fn second_grid_keeps_first_fit_on_overflow_and_never_increases_loss() {
+        verify_regrid::<15>();
+        verify_regrid::<31>();
     }
 
     #[test]
