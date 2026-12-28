@@ -507,6 +507,8 @@ mod x86 {
         }
     }
 
+    // Broadcast each quartet of activations once for both halves of a
+    // sixteen-column panel. Keep the low and high nibbles in input order.
     // A Q4 code is at most 15 and a signed activation at most 127
     // in magnitude. Eight pair sums stay within 8*2*15*127=30480.
     // Widen once, before adding the two halves and subtracting the
@@ -525,44 +527,55 @@ mod x86 {
             let columns = dst.len() / M;
             let mask = _mm256_set1_epi8(15);
             for (group, weights) in panels.chunks_exact(blocks).enumerate() {
-                for lane in [0, 8] {
-                    let mut sums = [_mm256_setzero_ps(); M];
-                    for (k, w) in weights.iter().enumerate() {
-                        let input: [_; M] = std::array::from_fn(|r| &a[r * blocks + k]);
-                        let mut acc = [_mm256_setzero_si256(); M];
-                        for (g, codes) in w.groups.iter().enumerate() {
-                            // SAFETY: the 64-byte group holds both 32-byte halves.
-                            let packed =
-                                unsafe { _mm256_loadu_si256(codes.as_ptr().add(lane * 4).cast()) };
-                            let lo = _mm256_and_si256(packed, mask);
-                            let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(packed), mask);
-                            for (v, x) in acc.iter_mut().zip(input) {
-                                let words = x.bytes.as_chunks::<4>().0;
-                                let broadcast = |i: usize| {
-                                    _mm256_set1_epi32(i32::from_le_bytes(words[i].map(|v| v as u8)))
-                                };
-                                let low = _mm256_maddubs_epi16(lo, broadcast(g));
-                                let high = _mm256_maddubs_epi16(hi, broadcast(g + 4));
-                                *v = _mm256_add_epi16(*v, _mm256_add_epi16(low, high));
+                let mut sums = [[_mm256_setzero_ps(); 2]; M];
+                for (k, w) in weights.iter().enumerate() {
+                    let input: [_; M] = std::array::from_fn(|r| &a[r * blocks + k]);
+                    let mut acc = [[_mm256_setzero_si256(); 2]; M];
+                    for (g, codes) in w.groups.iter().enumerate() {
+                        // SAFETY: two independent sets of eight packed outputs.
+                        let packed: [_; 2] = std::array::from_fn(|j| unsafe {
+                            _mm256_loadu_si256(codes.as_ptr().add(j * 32).cast())
+                        });
+                        let lo = packed.map(|v| _mm256_and_si256(v, mask));
+                        let hi = packed.map(|v| _mm256_and_si256(_mm256_srli_epi16::<4>(v), mask));
+                        for (v, x) in acc.iter_mut().zip(input) {
+                            let words = x.bytes.as_chunks::<4>().0;
+                            let broadcast = |i: usize| {
+                                _mm256_set1_epi32(i32::from_le_bytes(words[i].map(|v| v as u8)))
+                            };
+                            let low_input = broadcast(g);
+                            let high_input = broadcast(g + 4);
+                            for j in 0..2 {
+                                let l = _mm256_maddubs_epi16(lo[j], low_input);
+                                let h = _mm256_maddubs_epi16(hi[j], high_input);
+                                v[j] = _mm256_add_epi16(v[j], _mm256_add_epi16(l, h));
                             }
                         }
-                        // SAFETY: each block has sixteen independent output scales.
-                        let scale = unsafe { _mm256_loadu_ps(w.scales.as_ptr().add(lane)) };
-                        for ((sum, v), x) in sums.iter_mut().zip(acc).zip(input) {
-                            let raw = _mm256_madd_epi16(v, _mm256_set1_epi16(1));
-                            let dot = _mm256_sub_epi32(raw, _mm256_set1_epi32(x.correction));
-                            let factors = _mm256_mul_ps(scale, _mm256_set1_ps(x.scale));
-                            *sum = _mm256_add_ps(
-                                *sum,
+                    }
+                    // SAFETY: the two half panels have eight scales each.
+                    let scale: [_; 2] = std::array::from_fn(|j| unsafe {
+                        _mm256_loadu_ps(w.scales.as_ptr().add(j * 8))
+                    });
+                    for ((sum, v), x) in sums.iter_mut().zip(acc).zip(input) {
+                        let correction = _mm256_set1_epi32(x.correction);
+                        let xs = _mm256_set1_ps(x.scale);
+                        for j in 0..2 {
+                            let raw = _mm256_madd_epi16(v[j], _mm256_set1_epi16(1));
+                            let dot = _mm256_sub_epi32(raw, correction);
+                            let factors = _mm256_mul_ps(scale[j], xs);
+                            sum[j] = _mm256_add_ps(
+                                sum[j],
                                 _mm256_mul_ps(_mm256_cvtepi32_ps(dot), factors),
                             );
                         }
                     }
-                    for (r, sum) in sums.into_iter().enumerate() {
-                        // SAFETY: apply checked that each row spans all output groups.
+                }
+                for (r, row) in sums.into_iter().enumerate() {
+                    for (j, sum) in row.into_iter().enumerate() {
+                        // SAFETY: apply checked all rows and columns.
                         unsafe {
                             _mm256_storeu_ps(
-                                dst.as_mut_ptr().add(r * columns + group * 16 + lane),
+                                dst.as_mut_ptr().add(r * columns + group * 16 + j * 8),
                                 sum,
                             )
                         };
@@ -793,6 +806,38 @@ mod tests {
         kernel.apply(&x, &a, &[panel], &mut out, 4);
         for (row, v) in out.as_chunks::<16>().0.iter().zip(values) {
             assert_eq!(*row, [v * 7. * 32.; 16]);
+        }
+    }
+
+    #[test]
+    fn avx2_q4_halves_keep_independent_scales_and_codes_across_blocks() {
+        let Some(kernel) = PanelKernel::q4_avx2() else {
+            return;
+        };
+        // In each half, alternate full positive and negative contributions.
+        // Use unequal scales so swapping halves in either block is observable.
+        let panels = [false, true].map(|flip| Q4Panel {
+            groups: [std::array::from_fn(|i| if (i < 32) ^ flip { 0xff } else { 0 }); 4],
+            scales: std::array::from_fn(|i| if i < 8 { 2. } else { -3. }),
+        });
+        let x: Vec<_> = [127., -127., -127., 127., 0., 0., 127., 127.]
+            .into_iter()
+            .flat_map(|v| [v; 32])
+            .collect();
+        let a: Vec<_> = x
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .map(|v| ActivationQ8::quantize(v).unwrap())
+            .collect();
+        for rows in 1..=4 {
+            let mut out = vec![f32::NAN; 16 * rows];
+            kernel.apply(&x[..64 * rows], &a[..2 * rows], &panels, &mut out, rows);
+            for (r, row) in out.as_chunks::<16>().0.iter().enumerate() {
+                let (a, b) = (x[64 * r], x[64 * r + 32]);
+                assert_eq!(&row[..8], &[32. * 2. * (7. * a - 8. * b); 8]);
+                assert_eq!(&row[8..], &[-32. * 3. * (-8. * a + 7. * b); 8]);
+            }
         }
     }
 

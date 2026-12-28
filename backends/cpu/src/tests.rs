@@ -2308,9 +2308,13 @@ mod output_panels {
                     threads,
                     workspace_reuse: true,
                 });
-                for backend in [Some(cpu), cpu.with_q8_activations().ok()]
-                    .into_iter()
-                    .flatten()
+                for backend in [
+                    Some(cpu),
+                    cpu.with_q8_activations().ok(),
+                    cpu.with_avx2_q8_activations().ok(),
+                ]
+                .into_iter()
+                .flatten()
                 {
                     if !backend.supports_q4_panels() {
                         continue;
@@ -2342,7 +2346,7 @@ mod output_panels {
                             samples.sort_by(f64::total_cmp)
                         }
                         let [a, b] = timings.map(|s| s[2]);
-                        eprintln!("probe {isa:?} vnni={} t={threads} m={m} old={a:.3} new={b:.3} ms speedup={:.3}",backend.q8_dot.is_some(),a/b);
+                        eprintln!("probe {isa:?} kernel={} t={threads} m={m} old={a:.3} new={b:.3} ms speedup={:.3}",backend.kernel_info(quantinfer_core::DType::Q4_0, true).name,a/b);
                     }
                 }
             }
