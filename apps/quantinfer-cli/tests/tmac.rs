@@ -5,7 +5,7 @@ use quantinfer_core::{Q4_0Block, QuantizedTensor4};
 use quantinfer_format::{GgufReader, GgufValue, GgufWriter};
 use quantinfer_runtime::{KvCache, LinearWeight, Qwen3Model};
 
-fn fixture_bytes() -> Vec<u8> {
+fn fixture(native: bool) -> Vec<u8> {
     let mut w = GgufWriter::new();
     w.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
     for (key, value) in [
@@ -23,9 +23,17 @@ fn fixture_bytes() -> Vec<u8> {
     let data: Vec<_> = (0..64 * 128)
         .map(|i| ((i % 57) as f32 - 23.) / 64.)
         .collect();
-    for name in ["token_embd.weight", "output.weight"] {
-        w.add_f32_tensor(name, vec![64, 128], &data).unwrap();
+    if native {
+        w.insert_metadata("qwen3.tie_word_embeddings", GgufValue::Bool(false));
     }
+    w.add_f32_tensor(
+        "token_embd.weight",
+        if native { vec![128, 64] } else { vec![64, 128] },
+        &data,
+    )
+    .unwrap();
+    w.add_f32_tensor("output.weight", vec![64, 128], &data)
+        .unwrap();
     for (name, n) in [
         ("output_norm", 64),
         ("blk.0.attn_norm", 64),
@@ -62,7 +70,7 @@ fn fixture_bytes() -> Vec<u8> {
 
 #[test]
 fn repeated_prefill_and_decode_match_per_call_preparation() {
-    let reader = GgufReader::open(fixture_bytes()).unwrap();
+    let reader = GgufReader::open(fixture(false)).unwrap();
     assert!(reader.uses_ggml_output_rows().unwrap());
     let mut model = Qwen3Model::from_gguf(TmacBackend::open().unwrap(), &reader).unwrap();
     drop(reader);
@@ -100,7 +108,7 @@ fn tmac_profile_counts_partial_prefill_and_every_profiled_kv_write() {
     let dir = tempfile::tempdir().unwrap();
     let model = dir.path().join("model.gguf");
     let profile = dir.path().join("profile.json");
-    std::fs::write(&model, fixture_bytes()).unwrap();
+    std::fs::write(&model, fixture(false)).unwrap();
     let result = std::process::Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
         .args(["generate", "--backend", "t-mac", "--input"])
         .arg(&model)
@@ -153,5 +161,34 @@ fn tmac_profile_counts_partial_prefill_and_every_profiled_kv_write() {
                 .sum::<u64>(),
             expected
         );
+    }
+}
+
+#[test]
+fn native_axis_uses_packed_cpu_without_claiming_lookup_projections() {
+    let reader = GgufReader::open(fixture(true)).unwrap();
+    assert!(!reader
+        .matrix_uses_output_rows("blk.0.attn_q.weight")
+        .unwrap());
+    let model = Qwen3Model::from_gguf(TmacBackend::open().unwrap(), &reader).unwrap();
+    assert!(matches!(
+        model.layers[0].q_proj,
+        LinearWeight::PackedQ4_0(_)
+    ));
+    let cpu = Qwen3Model::from_gguf(quantinfer::cpu::CpuScalar::new(), &reader).unwrap();
+    let mut a = KvCache::new(1, 64, 1, 32).unwrap();
+    let mut b = KvCache::new(1, 64, 1, 32).unwrap();
+    for ids in [&[2, 11, 8, 4, 3][..], &[17][..]] {
+        let before = quantinfer::tmac::Lut4Counts::current();
+        let got = model.forward(ids, &mut a).unwrap();
+        let delta = quantinfer::tmac::Lut4Counts::current().since(before);
+        assert_eq!(
+            delta,
+            quantinfer::tmac::Lut4Counts {
+                native_q4_cpu: 7,
+                ..Default::default()
+            }
+        );
+        assert_eq!(got, cpu.forward(ids, &mut b).unwrap());
     }
 }

@@ -14,6 +14,8 @@ use quantinfer_runtime::{CpuScalarProvider, KernelCapability, RuntimeProvider};
 /// elements, including tails, in the implementation that actually ran.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Lut4Counts {
+    /// Native-axis Q4_0 CPU projections, excluded from all LUT counters.
+    pub native_q4_cpu: u64,
     pub projections: u64,
     pub rows: u64,
     pub avx512x16: u64,
@@ -34,6 +36,7 @@ impl Lut4Counts {
 
     pub fn since(self, start: Self) -> Self {
         Self {
+            native_q4_cpu: self.native_q4_cpu.wrapping_sub(start.native_q4_cpu),
             projections: self.projections.wrapping_sub(start.projections),
             rows: self.rows.wrapping_sub(start.rows),
             avx512x16: self.avx512x16.wrapping_sub(start.avx512x16),
@@ -42,6 +45,12 @@ impl Lut4Counts {
             neon: self.neon.wrapping_sub(start.neon),
             scalar: self.scalar.wrapping_sub(start.scalar),
         }
+    }
+
+    pub(super) fn record_native_fallback() {
+        let mut c = COUNTS.get();
+        c.native_q4_cpu = c.native_q4_cpu.wrapping_add(1);
+        COUNTS.set(c);
     }
 
     fn record(isa: LutIsa, rows: usize, elements: usize, grouped: usize, wide: usize) {

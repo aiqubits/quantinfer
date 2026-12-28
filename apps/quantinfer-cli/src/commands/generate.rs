@@ -785,14 +785,18 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     #[cfg(feature = "tmac")]
     let tmac_execution = lut_prefill.map(|(prefill, before)| {
         let phase = |c: quantinfer::tmac::Lut4Counts| {
-            serde_json::json!({
+            let mut result = serde_json::json!({
                 "projections": c.projections,
                 "rows": c.rows,
                 "output_elements": {
                     "avx512x16": c.avx512x16, "avx2x8": c.avx2x8, "avx2x1": c.avx2x1,
                     "neon": c.neon, "scalar": c.scalar
                 }
-            })
+            });
+            if c.native_q4_cpu != 0 {
+                result["native_q4_cpu_calls"] = c.native_q4_cpu.into();
+            }
+            result
         };
         serde_json::json!({
             "prefill": phase(prefill),

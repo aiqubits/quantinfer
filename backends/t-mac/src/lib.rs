@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 
 use quantinfer_backend_cpu::CpuScalar;
 use quantinfer_core::{
-    DType, Device, QuantizationScheme, QuantizedTensor, QuantizedTensor4, QuantizedTensorQ4K,
-    QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
+    DType, Device, PackedQuantizedTensor4, QuantizationScheme, QuantizedTensor, QuantizedTensor4,
+    QuantizedTensorQ4K, QuantizedTensorQ5K, QuantizedTensorQ6K, Tensor,
 };
 use quantinfer_kernel::{GqaPrefill, KernelBackend, PagedGqa, Result};
 use quantinfer_runtime::{KernelCapability, Operation, RuntimeProvider};
@@ -146,6 +146,21 @@ impl<K: TmacKernel> KernelBackend for TmacBackend<K> {
         self.kernel
             .matmul_q4_0_output_rows(lhs, rhs)
             .unwrap_or_else(|| self.fallback.matmul_q4_0_output_rows(lhs, rhs))
+    }
+
+    fn supports_packed_q4_0(&self) -> bool {
+        self.kernel.native_lut4().is_some() && self.fallback.supports_packed_q4_0()
+    }
+
+    fn matmul_q4_0_packed(&self, lhs: &Tensor, rhs: &PackedQuantizedTensor4) -> Result<Tensor> {
+        if self.kernel.native_lut4().is_none() {
+            return self.kernel.matmul_q4_0(lhs, &rhs.unpack()?);
+        }
+        // Native blocks group output channels, so applying the input-axis
+        // bit planes here would change the weights.
+        let result = self.fallback.matmul_q4_0_packed(lhs, rhs)?;
+        Lut4Counts::record_native_fallback();
+        Ok(result)
     }
 
     fn supports_lut4(&self) -> bool {

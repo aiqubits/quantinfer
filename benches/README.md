@@ -805,6 +805,12 @@ and output elements by kernel. Every eligible output must use the host's
 16-column AVX-512F or 8-column AVX2 implementation. The CLI profiler writes
 the final emitted token to KV, so decode has 32 forward calls.
 
+Native-axis Q4_0 groups 32 output channels in a block. When the T-MAC
+backend selects the packed CPU fallback for this layout, the phase report
+includes `native_q4_cpu_calls` separately. LUT4 projection, row and output
+counts only cover actual input-axis lookup products. The Qwen3 streaming
+gate rejects a phase containing fallback calls.
+
 `paired/summary.json` includes all runs and both binary digests. Reject
 steal above 1% or a measured timing spread above 1.25. Require median
 load, prefill, TTFT, decode time and RSS ratios at most 1.10 and decode
