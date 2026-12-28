@@ -48,8 +48,8 @@ fn affine(
                 d[r],
                 _mm256_madd_epi16(sums[r], _mm256_set1_epi16(sc.into())),
             );
-            // SAFETY: each 64-byte row holds 16 shifts or 16 pairs of signed sums.
-            let shifts =
+            // SAFETY: each 64-byte row holds 16 factors or 16 pairs of signed sums.
+            let factors =
                 unsafe { _mm256_load_si256(a[r / 2].sums[8 + g].as_ptr().add(r % 2 * 8).cast()) };
             let pair =
                 unsafe { _mm256_load_si256(a[r / 2].sums[g].as_ptr().add(r % 2 * 8).cast()) };
@@ -57,7 +57,7 @@ fn affine(
                 mins[r],
                 _mm256_madd_epi16(pair, _mm256_set1_epi16(m.into())),
             );
-            sum[r] = _mm256_add_epi32(sum[r], _mm256_sllv_epi32(dots, shifts));
+            sum[r] = _mm256_add_epi32(sum[r], _mm256_mullo_epi32(dots, factors));
         }
     }
     std::array::from_fn(|r| {

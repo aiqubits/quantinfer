@@ -2341,7 +2341,12 @@ fn integer_dot_matches_independent_block_decode() {
                 for group in chunk.chunks_mut(32) {
                     let peak = group.iter().map(|v| v.abs()).fold(0., f32::max);
                     let mut step = scale;
-                    if kind < 2 {
+                    if kind == 0 {
+                        let factor = (1..=16)
+                            .find(|&n| peak <= scale * (127 * n) as f32 / 16.)
+                            .unwrap_or(16);
+                        step = scale * factor as f32 / 16.;
+                    } else if kind == 1 {
                         for _ in 0..3 {
                             if peak <= 127. * step * 0.5 {
                                 step *= 0.5;
@@ -3187,6 +3192,9 @@ fn integer_tile_probe() {
         let input: Vec<_> = (0..4 * k)
             .map(|i| ((i * 433 % 271) as f32 - 123.) / 17.)
             .collect();
+        let a4 =
+            quantinfer_backend_cpu_simd::AffineQ8K::quantize_q4(SimdIsa::Avx2, input.as_chunks().0)
+                .unwrap();
         let a = quantinfer_backend_cpu_simd::AffineQ8K::quantize_grouped(
             SimdIsa::Avx2,
             input.as_chunks().0,
@@ -3237,7 +3245,7 @@ fn integer_tile_probe() {
                 );
             }};
         }
-        measure!(q4, a, local_q4, local_q4_four);
+        measure!(q4, a4, local_q4, local_q4_four);
         measure!(q5, a, local_q5, local_q5_four);
         measure!(q6, q6_input, q6, q6_four);
         measure!(q8, b, q8, q8_four);
@@ -3601,7 +3609,7 @@ fn k_panel_probe() {
                         local_q4_four,
                         matmul_q4_k_output_rows,
                         AffineQ8K,
-                        quantize_grouped
+                        quantize_q4
                     );
                     measure!(
                         q5,

@@ -49,6 +49,42 @@ impl AffineQ8K {
     /// Select a local step from the block step and its first three binary
     /// subdivisions. A smaller group can use the finer grid without clipping.
     pub fn quantize_grouped(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        Self::grouped::<false>(isa, rows)
+    }
+
+    /// For Q4_K, allow all sixteen positive multiples of the base step.
+    /// A signed 16-input sum still fits in i16 (16 * 127 * 16 = 32512).
+    pub fn quantize_q4(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        Self::grouped::<true>(isa, rows)
+    }
+
+    fn grouped<const FINE: bool>(isa: crate::SimdIsa, rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        #[cfg(target_arch = "x86_64")]
+        if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
+            // SAFETY: all rows are complete blocks and AVX2 is available.
+            return unsafe { Self::encode_x86::<FINE>(rows) };
+        }
+        let _ = isa;
+        Self::encode::<FINE>(rows, |src, scale| {
+            src.map(|x| (x / scale).round().clamp(-127., 127.) as i8)
+        })
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn encode_x86<const FINE: bool>(rows: &[[f32; 256]]) -> Option<Vec<Self>> {
+        Self::encode::<FINE>(rows, |src, scale| {
+            crate::activation::encode_avx2(src, scale)
+        })
+    }
+
+    // Inline the group loop into the ISA-specific entry point so peak
+    // selection and scale rounding use the same instruction set as packing.
+    #[inline(always)]
+    fn encode<const FINE: bool>(
+        rows: &[[f32; 256]],
+        encode: impl Fn(&[f32; 32], f32) -> [i8; 32],
+    ) -> Option<Vec<Self>> {
         let mut out = Vec::with_capacity(rows.len());
         for row in rows {
             let groups = row.as_chunks::<32>().0;
@@ -60,7 +96,7 @@ impl AffineQ8K {
             if !peak.is_finite() {
                 return None;
             }
-            let base = (peak / 127.) * 0.125;
+            let base = (peak / 127.) * if FINE { 0.0625 } else { 0.125 };
             if base < f32::MIN_POSITIVE {
                 let (bytes, scale) = crate::activation::quantize(row)?;
                 out.push(Self::pack(bytes, scale));
@@ -70,7 +106,10 @@ impl AffineQ8K {
             let mut factors = [1i16; 16];
             for (g, (src, dst)) in groups.iter().zip(bytes.as_chunks_mut::<32>().0).enumerate() {
                 let max = f32::from_bits(peaks[g]);
-                let factor = if max <= peak * 0.125 {
+                let factor = if FINE {
+                    // Divide before multiplying to avoid overflow near f32::MAX.
+                    ((max / peak) * 16.).ceil().max(1.) as i16
+                } else if max <= peak * 0.125 {
                     1
                 } else if max <= peak * 0.25 {
                     2
@@ -80,7 +119,7 @@ impl AffineQ8K {
                     8
                 };
                 factors[2 * g..2 * g + 2].fill(factor);
-                *dst = crate::activation::encode_group(isa, src, base * f32::from(factor));
+                *dst = encode(src, base * f32::from(factor));
             }
             let mut block = Self::pack(bytes, base);
             for (s, f) in block.sums.iter_mut().zip(factors) {
@@ -315,9 +354,9 @@ mod x86 {
         out
     }
 
-    // Weight scales are at most 128 in magnitude and local factors at
-    // most eight. The product fits in i16. Even before subtracting the
-    // Q6 bias the worst possible sum is 256*63*127*128*8 < 2^31.
+    // Affine codes and scales are at most 31 and 63. With a maximum
+    // local factor of 16 the scaled sum is at most 256*31*127*63*16,
+    // which fits i32. Uniform Q6 has no local factors.
     #[target_feature(enable = "avx2")]
     fn local_scales<const N: usize>(a: &ActivationQ8K<N>, scales: __m256i) -> __m256i {
         if N == 0 {
@@ -429,8 +468,7 @@ mod x86 {
         }
     }
 
-    // Grouped affine scales are already multiplied by each row’s factors. spans four 16-byte groups. Each group scale
-    // multiplies eight adjacent byte-pair sums.
+    // Each of four 16-byte groups has its own pre-scaled factor.
     #[target_feature(enable = "avx2,avx512f,avx512bw,avx512vnni")]
     fn accumulate<const M: usize, const N: usize>(
         totals: &mut [__m512i; M],
@@ -814,8 +852,8 @@ mod activation_tests {
                 for g in 0..8 {
                     let f = match case {
                         0 => 1,
-                        1 | 2 => 8,
-                        _ => 1 << (byte() % 4),
+                        1 | 2 => 16,
+                        _ => i16::from(byte() % 16) + 1,
                     };
                     for i in 2 * g..2 * g + 2 {
                         x.factors[i] = f;
@@ -920,6 +958,53 @@ mod activation_tests {
                 (f64::from(x) - value).powi(2)
             })
             .sum()
+    }
+
+    #[test]
+    fn q4_fine_steps_fit_nonbinary_groups_and_preserve_signed_limits() {
+        let x: [f32; 256] = std::array::from_fn(|i| {
+            let factor = [1, 3, 5, 6, 9, 11, 15, 16][i / 32] as f32;
+            if i % 32 < 16 {
+                127. * factor
+            } else {
+                -127. * factor
+            }
+        });
+        let mut samples = vec![x, [0.; 256], [f32::MAX; 256], [f32::MIN_POSITIVE; 256]];
+        let mut seed = 571u32;
+        for _ in 0..200 {
+            samples.push(std::array::from_fn(|i| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                seed as i32 as f32 * (1 + i / 32) as f32
+            }));
+        }
+        let expected = AffineQ8K::quantize_q4(SimdIsa::Neon, &samples).unwrap();
+        assert_eq!(expected[0].scale, 1.);
+        assert_eq!(
+            expected[0].factors,
+            [1, 1, 3, 3, 5, 5, 6, 6, 9, 9, 11, 11, 15, 15, 16, 16]
+        );
+        assert_eq!(&expected[0].sums[14..], &[32512, -32512]);
+        assert_eq!(reconstruction_error(&x, &expected[0]), 0.);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            for bad in [f32::NAN, f32::INFINITY, f32::from_bits(1)] {
+                assert!(AffineQ8K::quantize_q4(isa, &[x, [bad; 256]]).is_none());
+            }
+            let actual = AffineQ8K::quantize_q4(isa, &samples).unwrap();
+            let coarse = AffineQ8K::quantize_grouped(isa, &samples).unwrap();
+            let mut errors = [0.; 2];
+            for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(a.bytes, b.bytes);
+                assert_eq!(a.scale.to_bits(), b.scale.to_bits());
+                assert_eq!(a.factors, b.factors);
+                assert_eq!(a.sums, b.sums);
+                if i >= 4 {
+                    errors[0] += reconstruction_error(&samples[i], &coarse[i]);
+                    errors[1] += reconstruction_error(&samples[i], a);
+                }
+            }
+            assert!(errors[1] < errors[0]);
+        }
     }
 
     #[test]

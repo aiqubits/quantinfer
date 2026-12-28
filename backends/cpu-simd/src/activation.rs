@@ -68,19 +68,9 @@ fn avx2<const N: usize>(row: &[f32; N]) -> Option<([i8; N], f32)> {
     Some((output, scale))
 }
 
-pub(crate) fn encode_group(isa: crate::SimdIsa, src: &[f32; 32], scale: f32) -> [i8; 32] {
-    #[cfg(target_arch = "x86_64")]
-    if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
-        // SAFETY: AVX2 is available. The caller supplies a complete group.
-        return unsafe { encode_avx2(src, scale) };
-    }
-    let _ = isa;
-    src.map(|x| (x / scale).round().clamp(-127., 127.) as i8)
-}
-
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-fn encode_avx2(src: &[f32; 32], scale: f32) -> [i8; 32] {
+pub(crate) fn encode_avx2(src: &[f32; 32], scale: f32) -> [i8; 32] {
     use std::arch::x86_64::*;
     let mut bytes = [0; 32];
     let [a, b, c, d] = std::array::from_fn(|i| {

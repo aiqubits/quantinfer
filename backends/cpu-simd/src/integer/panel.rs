@@ -117,7 +117,7 @@ fn pack<const N: usize>(x: &[ActivationQ8K<N>], blocks: usize) -> Option<Vec<Pac
             } else {
                 for (g, &[lo, hi]) in a.sums.as_chunks::<2>().0.iter().enumerate() {
                     block.sums[g][r] = i32::from(lo as u16) | (i32::from(hi) << 16);
-                    block.sums[8 + g][r] = a.factors[2 * g].trailing_zeros() as i32;
+                    block.sums[8 + g][r] = i32::from(a.factors[2 * g]);
                 }
             }
             block.scales[r] = a.scale;
@@ -172,14 +172,14 @@ fn affine<const LOCAL: bool>(
         }
         for r in 0..2 {
             if LOCAL {
-                // SAFETY: pairs of signed 16-element sums and shifts each
+                // SAFETY: pairs of signed 16-element sums and factors each
                 // occupy one complete aligned vector per 32-element group.
                 let sums = unsafe { _mm512_load_si512(x[r].sums[g].as_ptr().cast()) };
-                let shifts = unsafe { _mm512_load_si512(x[r].sums[8 + g].as_ptr().cast()) };
+                let factors = unsafe { _mm512_load_si512(x[r].sums[8 + g].as_ptr().cast()) };
                 dots[r] = _mm512_add_epi32(
                     dots[r],
                     _mm512_mullo_epi32(
-                        _mm512_sllv_epi32(dot[r], shifts),
+                        _mm512_mullo_epi32(dot[r], factors),
                         _mm512_set1_epi32(sc.into()),
                     ),
                 );
