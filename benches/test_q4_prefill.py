@@ -4,9 +4,9 @@ import tempfile
 import unittest
 
 from q4_prefill import (DECODE_REFERENCE, GGML_LABEL, GGML_REFERENCE, GQA_REFERENCE,
-                        LABEL, LONG, verify)
+                        LABEL, LONG, ORDERED_REFERENCE, verify)
 from test_workload_matrix import CURRENT, REFERENCE, fixture, write
-from workload import digest
+from workload import digest, gqa_dispatch
 from workload_matrix import ROOT, read
 
 
@@ -64,13 +64,17 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'TTFT ratio'):
             verify(self.root, CURRENT, REFERENCE)
 
-    def test_strict_ggml_pair_requires_matching_panels_and_baseline(self):
+    def gguf_fixture(self, *, ordered=False):
         doc = read(self.path)
-        doc['code_commits']['reference'] = GGML_REFERENCE
+        doc['code_commits']['reference'] = ORDERED_REFERENCE if ordered else GGML_REFERENCE
         doc['partial_labels'] = GGML_LABEL
         entry = doc['artifacts'][0]
         entry['label'] = GGML_LABEL
         entry['configuration']['profile'] = 'gguf'
+        isa = 'Avx512' if ordered else 'Avx2'
+        for side in ('current', 'reference'):
+            path = self.root / f'{side}-state.json'
+            write(path, dict(read(path), isa=isa))
         for item in entry['cases']:
             case = item['case']
             old = self.root / case['name']
@@ -83,14 +87,53 @@ class PrefillTests(unittest.TestCase):
                     cpu['grouped_gqa_rows'] = 28 * 8
                 chunks = (len(case['tokens']) + 127) // 128
                 for phase, steps in [('prefill', chunks), ('decode', 8)]:
-                    cpu['ggml_q4_' + phase] = dict(isa='Avx2', output_channels=16,
+                    cpu['ggml_q4_' + phase] = dict(isa=isa, output_channels=16,
                                                    strict_calls=196 * steps, vnni_calls=0)
                 path = self.root / case['name'] / raw['report']
                 sample = read(path)
                 sample['metrics']['cpu_execution'] = cpu
+                if ordered:
+                    cpu.update(requested_isa=isa, effective_isa=isa,
+                               matmul_dispatch=[dict(dtype='Q4_0', layout='output_rows', isa=isa,
+                                                     kernel='q4_0_output_dot')])
+                    cpu.update(gqa_dispatch(isa, len(case['tokens']), 128, 8, case['threads']))
+                    sample['metrics']['shared_lm_head_bytes'] = 151936 * 1024 * 4
+                    cpu['tied_bf16_bytes'] = 151936 * 1024 * 2
+                    for phase, count in [('prefill', 1), ('decode', 8)]:
+                        cpu['tied_bf16_' + phase] = dict(kernel='tied_bf16_128', isa=isa, calls=count)
                 write(path, sample)
                 raw['sha256'] = digest(path)
         write(self.path, doc)
+        return doc, entry
+
+    def test_ordered_pair_verifies_both_sides_and_warmups(self):
+        with self.assertRaisesRegex(ValueError, 'pre-inline baseline'):
+            verify(self.root, CURRENT, GGML_REFERENCE, 'ordered')
+        doc, entry = self.gguf_fixture(ordered=True)
+        self.assertEqual(verify(self.root, CURRENT, ORDERED_REFERENCE, 'ordered')['ttft_ratio'], 0.85)
+        long = entry['cases'][-1]
+        for label, key, error in [
+            ('reference-warmup', 'gqa_prefill_wide', 'GQA dispatch'),
+            ('reference-warmup', 'grouped_gqa_rows', 'grouped F32'),
+            ('reference-1', 'grouped_gqa_rows', 'sample identity'),
+            ('current-warmup', 'tied_bf16_prefill', 'BF16 head'),
+        ]:
+            raw = next(r for r in long['raw'] if r['label'] == label)
+            path = self.root / long['case']['name'] / raw['report']
+            original = read(path)
+            cpu = raw['cpu_execution']
+            value = cpu.pop(key)
+            write(path, dict(original, metrics=dict(original['metrics'], cpu_execution=cpu)))
+            raw['sha256'] = digest(path)
+            write(self.path, doc)
+            with self.assertRaisesRegex(ValueError, error):
+                verify(self.root, CURRENT, ORDERED_REFERENCE, 'ordered')
+            cpu[key] = value
+            write(path, original)
+            raw['sha256'] = digest(path)
+
+    def test_strict_ggml_pair_requires_matching_panels_and_baseline(self):
+        doc, entry = self.gguf_fixture()
         with self.assertRaisesRegex(ValueError, 'pre-lookup baseline'):
             verify(self.root, CURRENT, REFERENCE, 'ggml')
         with self.assertRaisesRegex(ValueError, 'shard selection'):

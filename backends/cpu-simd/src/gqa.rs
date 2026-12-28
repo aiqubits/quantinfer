@@ -274,12 +274,16 @@ mod x86 {
     use super::*;
     use std::arch::x86_64::*;
 
+    // Generic GQA kernels can be instantiated by a downstream crate.
+    // Keep vector loads and stores in their inner loops across that boundary.
+    #[inline]
     #[target_feature(enable = "avx2")]
     pub(super) fn load(row: &[f32; LANES]) -> __m256 {
         // SAFETY: exactly eight initialized floats, no alignment required.
         unsafe { _mm256_loadu_ps(row.as_ptr()) }
     }
 
+    #[inline]
     #[target_feature(enable = "avx2")]
     pub(super) fn store(row: &mut [f32; LANES], data: __m256) {
         // SAFETY: the exclusive row has room for all eight floats.

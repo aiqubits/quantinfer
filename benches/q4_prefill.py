@@ -4,11 +4,14 @@ import json
 from pathlib import Path
 import re
 
-from llama_compare import verify_dispatch
+from llama_compare import verify_attention, verify_dispatch, verify_tied_head
 from workload import digest, execution_identity, sample_pair
 from workload_matrix import ROOT, check_case, check_selection, read, require
 
 MAX_TTFT_RATIO = 0.85
+ORDERED_REFERENCE = '9d102ac3647559efe64046bd2f42ccf98dd28b65'
+GGUF_MODES = ('ggml', 'ordered')
+MODES = ('q4', *GGUF_MODES, 'gqa', 'decode', 'gemv', 'head')
 HEAD_REFERENCE = 'c72526ac0942e4b6d9f1ab4872830ed4ad485c67'
 GEMV_REFERENCE = '5765666ac8f94bbd074995e09778b8ca312b4eec'
 DECODE_REFERENCE = 'a121420058a7597aea5c0227adb3ad761f3b6bd8'
@@ -20,7 +23,9 @@ GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
 
 
 def check_mode(mode, reference):
-    require(mode in ('q4', 'ggml', 'gqa', 'decode', 'gemv', 'head'), 'unknown prefill comparison')
+    require(mode in MODES, 'unknown prefill comparison')
+    if mode == 'ordered':
+        require(reference == ORDERED_REFERENCE, f'Ordered GQA requires the pre-inline baseline {ORDERED_REFERENCE}')
     if mode == 'ggml':
         require(reference == GGML_REFERENCE, f'GGML requires the pre-lookup baseline {GGML_REFERENCE}')
     if mode == 'head':
@@ -72,7 +77,7 @@ def check_dispatch(case, mode, decode_tokens=8):
     for row in case['raw']:
         cpu = row['cpu_execution']
         require(cpu['effective_isa'] in ('Avx2', 'Avx512'), 'expected x86 SIMD')
-        if mode == 'ggml':
+        if mode in GGUF_MODES:
             require(execution_identity(cpu) == execution_identity(first)
                     and cpu['matmul_dispatch'] == first['matmul_dispatch'],
                     'GGML comparison changed CPU or matrix dispatch')
@@ -80,8 +85,11 @@ def check_dispatch(case, mode, decode_tokens=8):
                     'unexpected native Q4 dispatch on GGUF')
             # GGML_REFERENCE predates grouped decode. Only the current
             # binary must report grouped rows in the eligible window.
-            verify_dispatch(cpu, 'q4_0', 'strict', len(case['case']['tokens']), decode_tokens,
-                            pre_grouped_reference=row['label'].startswith('reference-'))
+            n = len(case['case']['tokens'])
+            verify_dispatch(cpu, 'q4_0', 'strict', n, decode_tokens, require_avx512=mode == 'ordered',
+                            pre_grouped_reference=mode == 'ggml' and row['label'].startswith('reference-'))
+            if mode == 'ordered':
+                verify_attention(cpu, n, decode_tokens, case['case']['threads'], online=False)
             continue
         current = row['label'].startswith('current-')
         if current or mode in ('gqa', 'decode', 'gemv', 'head'):
@@ -178,7 +186,7 @@ def verify(directory, current, reference, mode='q4'):
     path = directory / 'summary.json'
     require(current != reference and all(re.fullmatch('[0-9a-f]{40}', sha)
                                          for sha in (current, reference)), 'invalid commit pair')
-    label = GGML_LABEL if mode == 'ggml' else LABEL
+    label = GGML_LABEL if mode in GGUF_MODES else LABEL
     report = check_selection(path, 'q4-prefill', [label], current, reference)
     require(len(report['host']['affinity']) == 2, 'expected two physical cores')
     summary = read(path)
@@ -186,6 +194,11 @@ def verify(directory, current, reference, mode='q4'):
     entry = summary['artifacts'][0]
     for case in entry['cases']:
         check_dispatch(case, mode)
+        if mode == 'ordered':
+            # check_selection already authenticated every sample, including warmups.
+            for raw in case['raw']:
+                profile = read(directory / case['case']['name'] / raw['report'])
+                verify_tied_head(profile['metrics'], 8)
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))
     ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == label + '-2048-t2')
@@ -211,7 +224,7 @@ def verify(directory, current, reference, mode='q4'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory', type=Path)
-    parser.add_argument('--mode', choices=('q4', 'ggml', 'gqa', 'decode', 'gemv', 'head'), default='q4')
+    parser.add_argument('--mode', choices=MODES, default='q4')
     parser.add_argument('--current', required=True)
     parser.add_argument('--reference', required=True)
     parser.add_argument('--steady-clis', nargs=2, type=Path)

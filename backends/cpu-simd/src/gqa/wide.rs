@@ -74,11 +74,15 @@ mod x86 {
     use super::*;
     use std::arch::x86_64::*;
 
+    // Generic GQA kernels can be instantiated by a downstream crate.
+    // Keep vector loads and stores in their inner loops across that boundary.
+    #[inline]
     #[target_feature(enable = "avx512f")]
     pub(super) fn load(x: &[f32; WIDTH]) -> __m512 {
         // SAFETY: a whole vector is readable, without an alignment requirement.
         unsafe { _mm512_loadu_ps(x.as_ptr()) }
     }
+    #[inline]
     #[target_feature(enable = "avx512f")]
     pub(super) fn store(y: &mut [f32; WIDTH], v: __m512) {
         // SAFETY: a whole vector is exclusively writable.

@@ -511,26 +511,39 @@ fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {
     eprintln!("comparing {:?} to {:?}", first.config(), second.config());
     let mut kv = cache(2048, KvStorage::F32);
     let query = tensor(128, 16, 67);
-    for start in [0, 1920] {
+    // Exercise the downstream crate's actual instantiations on both
+    // sides of the 512 (AVX2) and 1024 (AVX-512) grouping thresholds.
+    for start in [0, 128, 384, 896, 1920] {
         let mut times = [[0.; 5]; 2];
+        let mut ratios = [0.; 5];
         let [a, b] = &mut times;
         let expected = run(&query, &mut kv, start, &first);
         equal_bits(&expected, &run(&query, &mut kv, start, &second));
         for (i, (x, y)) in a.iter_mut().zip(b).enumerate() {
             let pair = [x, y];
             for j in [i % 2, 1 - i % 2] {
+                let cpu = [&first, &second][j];
+                let before = (CpuScalar::gqa_prefill_rows(), CpuScalar::gqa_wide_rows());
                 let begin = std::time::Instant::now();
-                let result = run(&query, &mut kv, start, [&first, &second][j]);
+                let result = run(&query, &mut kv, start, cpu);
                 *pair[j] = begin.elapsed().as_secs_f64() * 1000.;
+                let wide = cpu.config().isa.effective() == CpuIsa::Avx512;
+                assert_eq!(CpuScalar::gqa_prefill_rows() - before.0, 128);
+                assert_eq!(
+                    CpuScalar::gqa_wide_rows() - before.1,
+                    if wide { 128 } else { 0 }
+                );
                 equal_bits(&expected, &result);
             }
+            ratios[i] = *pair[1] / *pair[0];
         }
         for t in &mut times {
             t.sort_by(f64::total_cmp)
         }
+        ratios.sort_by(f64::total_cmp);
         eprintln!(
-            "GQA start={start} rows=128 first={:.4} second={:.4} ms",
-            times[0][2], times[1][2]
+            "GQA start={start} rows=128 first={:.4} second={:.4} ms paired_ratio={:.4}",
+            times[0][2], times[1][2], ratios[2]
         );
     }
 }

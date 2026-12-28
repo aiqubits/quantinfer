@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare native or GGML Q4 prefill, GQA prefill or single-token GQA / GEMV / tied head'
+        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, GQA prefill or single-token GQA / GEMV / tied head'
         type: choice
-        options: [q4, ggml, gqa, decode, gemv, head]
+        options: [q4, ggml, ordered, gqa, decode, gemv, head]
         default: q4
         required: true
       baseline:
@@ -24,6 +24,16 @@ jobs:
     env:
       PAIR_MODE: ${{ inputs.mode }}
     steps:
+      - name: Check ordered GQA requirements before building
+        if: inputs.mode == 'ordered'
+        run: |
+          set -euo pipefail
+          for flag in avx2 avx512f; do
+            grep -qw "$flag" /proc/cpuinfo || {
+              echo "::error::Missing $flag on the selected runner. Ordered AVX-512 remains unmeasured."
+              exit 1
+            }
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -72,7 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           label=q4_0-single-none
-          if [[ "$PAIR_MODE" == ggml ]]; then label=q4_0-gguf-none; fi
+          if [[ "$PAIR_MODE" == ggml || "$PAIR_MODE" == ordered ]]; then label=q4_0-gguf-none; fi
           taskset -c "$CORES" python3 benches/qwen3-workload.py --source qwen3 --output paired \
             --only "$label" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
