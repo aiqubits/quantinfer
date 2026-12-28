@@ -60,6 +60,10 @@ on:
         type: choice
         options: [short, long, dual, dual-long]
         default: short
+      require_avx512:
+        description: Require AVX-512 on both sides of the strict Q4_0 CLI comparison
+        type: boolean
+        default: false
       require_amx:
         description: Require native AMX in a calibrated Q4_0 CLI comparison with accept and vnni_quality_run
         type: boolean
@@ -94,8 +98,20 @@ jobs:
       SERVICE: ${{ inputs.service_only || false }}
       QUANTINFER_QWEN3_AVX2_ONLY: ${{ inputs.avx2_only || false }}
       REQUIRE_AMX: ${{ inputs.require_amx || false }}
+      REQUIRE_AVX512: ${{ inputs.require_avx512 || false }}
       SERVICE_PROFILE: ${{ inputs.service_profile }}
     steps:
+      - name: Check strict AVX-512 Q4_0 requirements before building
+        if: inputs.require_avx512
+        run: |
+          set -euo pipefail
+          [[ "$DTYPE" == q4_0 && "$SERVICE" == false && -z "$QUALITY_RUN" && "$REQUIRE_AMX" == false ]]
+          for flag in avx2 avx512f; do
+            grep -qw "$flag" /proc/cpuinfo || {
+              echo "::error::Missing $flag on the selected runner. Strict AVX-512 remains unmeasured."
+              exit 1
+            }
+          done
       - name: Check AVX2 reference build requirements
         if: inputs.avx2_only
         run: |
@@ -291,6 +307,7 @@ jobs:
           fi
           if [[ "$QUANTINFER_QWEN3_AVX2_ONLY" == true ]]; then options+=(--avx2-only); fi
           if [[ "$REQUIRE_AMX" == true ]]; then options+=(--require-amx); fi
+          if [[ "$REQUIRE_AVX512" == true ]]; then options+=(--require-avx512); fi
           if [[ "$ACCEPT" == true ]]; then options+=(--accept); fi
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           python3 benches/llama_compare.py "${options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \

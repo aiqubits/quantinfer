@@ -96,7 +96,13 @@ def verify_avx2_reference(info):
         raise ValueError(f'expected an AVX2 llama.cpp CPU build, got {info!r}')
 
 
+def verify_avx512_reference(info):
+    if not re.search(r'\bAVX512\s*=\s*1\b', info):
+        raise ValueError(f'expected an AVX-512 llama.cpp CPU build, got {info!r}')
+
+
 def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=False,
+                    require_avx512=False,
                     require_amx=False, pre_grouped_reference=False):
     avx2_q4 = mode == 'q8_avx2'
     dynamic = mode == 'q8_vnni' or avx2_q4
@@ -111,6 +117,11 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
             or (integer and dtype not in INTEGER_DTYPES) or min(prompt_length, output_count) <= 0):
         raise ValueError('invalid CPU comparison mode or workload')
     isa = cpu.get('effective_isa')
+    if require_avx512:
+        expected = dict(dtype='Q4_0', layout='output_rows', isa='Avx512', kernel='q4_0_output_dot')
+        kernels = [e for e in cpu.get('matmul_dispatch', []) if e.get('dtype') != 'F32']
+        if dtype != 'q4_0' or mode != 'strict' or isa != 'Avx512' or kernels != [expected]:
+            raise ValueError('strict AVX-512 Q4_0 projection dispatch required')
     grouped = (grouped_gqa_rows(prompt_length, output_count, cpu.get('effective_threads', 1))
                if not pre_grouped_reference and isa in ('Avx2', 'Avx512') else 0)
     if cpu.get('grouped_gqa_rows', 0) != grouped:
@@ -294,7 +305,8 @@ def measure(args, name, prompt, threads, count, label, *, trace=False):
             if args.avx2_only:
                 require_avx2_backend(row['cpu_execution'])
             verify_dispatch(row['cpu_execution'], args.dtype, args.activation_mode,
-                            len(prompt), count, online=args.online_attention, require_amx=args.require_amx)
+                            len(prompt), count, online=args.online_attention, require_amx=args.require_amx,
+                            require_avx512=args.require_avx512)
             if (row['cpu_execution']['effective_threads'] != threads or row['kv_cache_dtype'] != 'f32'
                     or row['prefill_chunk_size'] != min(128, len(prompt)) or report['cli_sha256'] != args.cli_hash
                     or report['artifact_sha256'] != args.hash):
@@ -389,6 +401,8 @@ def main():
     quality.add_argument('--vnni-quality', type=Path, help='paired calibrated Q4_0 quality evidence')
     parser.add_argument('--avx2-only', action='store_true',
                         help='require AVX2 quality, CPU dispatch and an AVX2 llama.cpp build')
+    parser.add_argument('--require-avx512', action='store_true',
+                        help='require AVX-512 on both sides of a strict Q4_0 comparison')
     parser.add_argument('--require-amx', action='store_true',
                         help='require native AMX for every aligned Q4_0 prefill chunk')
     parser.add_argument('--accept', action='store_true', help='five measured pairs, enforce speed gates')
@@ -397,6 +411,9 @@ def main():
     if (args.dtype in COMPACT_MODES.values() or args.compact_prefill) and (
             not args.fused_quality or COMPACT_MODES.get(args.compact_prefill) != args.dtype):
         parser.error('compact comparison requires matching --dtype, --compact-prefill and --fused-quality')
+    if args.require_avx512 and (args.dtype != 'q4_0' or args.avx2_only or args.require_amx
+                                or args.integer_quality or args.vnni_quality or args.fused_quality):
+        parser.error('--require-avx512 requires strict Q4_0 without activation or FMA options')
     if args.require_amx and (not args.vnni_quality or args.dtype != 'q4_0'):
         parser.error('--require-amx requires --dtype q4_0 and --vnni-quality')
     if args.avx2_only and (not (args.integer_quality or args.fused_quality)
@@ -424,6 +441,10 @@ def main():
             report['activation'] = verify(args.vnni_quality or args.integer_quality,
                                           report['source_commit'], args.hash, args.dtype)
         report['activation']['quality_run'] = os.environ.get('QUALITY_RUN')
+    if args.require_avx512:
+        info = subprocess.check_output([args.llama, '--cpu-features'], text=True, timeout=30).strip()
+        verify_avx512_reference(info)
+        report.update(require_avx512=True, llama_cpu_features=info)
     if args.avx2_only:
         quality_dir = args.integer_quality or args.fused_quality
         for name in ('control.json', 'task-quality.json'):

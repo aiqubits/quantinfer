@@ -168,6 +168,23 @@ class VnniEvidenceTests(unittest.TestCase):
                                            vnni_calls=count if mode == 'q8_vnni' else 0)
         return cpu
 
+    def test_require_avx512_checks_the_reference_and_both_projection_phases(self):
+        from llama_compare import verify_avx512_reference, verify_dispatch
+        verify_avx512_reference('CPU : AVX2 = 1 | AVX512 = 1 | AVX512_VNNI = 1 |')
+        for features in ('AVX512_VNNI = 1', 'AVX512 = 0', 'AVX2 = 1', 'NO_AVX512 = 1'):
+            with self.assertRaises(ValueError):
+                verify_avx512_reference(features)
+        cpu = self.panels('Avx512', 'strict', 196, 1568)
+        kernel = dict(dtype='Q4_0', layout='output_rows', isa='Avx512', kernel='q4_0_output_dot')
+        cpu['matmul_dispatch'] = [kernel]
+        verify_dispatch(cpu, 'q4_0', 'strict', 26, 8, require_avx512=True)
+        for bad in (dict(effective_isa='Avx2'), dict(matmul_dispatch=[]),
+                    dict(matmul_dispatch=[dict(kernel, isa='Avx2')]),
+                    dict(ggml_q4_prefill=dict(cpu['ggml_q4_prefill'], isa='Avx2')),
+                    dict(ggml_q4_decode=dict(cpu['ggml_q4_decode'], strict_calls=0))):
+            with self.assertRaises(ValueError):
+                verify_dispatch({**cpu, **bad}, 'q4_0', 'strict', 26, 8, require_avx512=True)
+
     def test_avx2_q4_requires_exclusive_kernel_and_panels(self):
         from llama_compare import verify_dispatch
         for isa in ('Avx2', 'Avx512'):

@@ -536,6 +536,13 @@ The comparison artifact records per-process timings, IDs, the first different
 generated token, hashes, spread and CPU steal. Inspect the differing suffixes
 before comparing decode throughput. Native QIF has a different block layout.
 Use `-f accept=true` for five pairs with enforced speed and token gates.
+For strict Q4_0 on AVX-512, add `-f require_avx512=true` to this manual
+CLI run, or pass `--require-avx512` to the local comparison. The workflow
+checks the host before downloading the model. The driver records the
+pinned reference's compiled CPU features and checks the Q4_0 kernel and
+both phases of every QuantInfer report, including warmups. A missing
+feature or dispatch mismatch leaves this configuration unmeasured.
+
 Check `acceptance_scope` before interpreting `accepted`. Q4_0 gates full
 requests. Other formats retain their decode throughput, output and stability
 gates. For all formats `full_request_accepted` also requires prefill, TTFT and
