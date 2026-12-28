@@ -648,6 +648,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     } else {
         None
     };
+    #[cfg(feature = "tmac")]
+    let lut_start =
+        (profile && backend == Backend::Tmac).then(quantinfer::tmac::Lut4Counts::current);
     let prefill_started = Instant::now();
     let mut logits = model
         .prefill_last(
@@ -657,6 +660,11 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         )
         .map_err(|error| format!("Qwen3 prefill failed: {error}"))?;
     let prefill_elapsed = prefill_started.elapsed();
+    #[cfg(feature = "tmac")]
+    let lut_prefill = lut_start.map(|start| {
+        let after = quantinfer::tmac::Lut4Counts::current();
+        (after.since(start), after)
+    });
     let bf16_calls = quantinfer::cpu::CpuScalar::bf16_prefill_calls().wrapping_sub(before_bf16);
     if native_bf16 && bf16_calls != expected_bf16 {
         return Err(format!(
@@ -774,6 +782,25 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
             .map_err(|error| format!("Qwen3 decode failed: {error}"))?;
     }
     let decode_elapsed = decode_started.elapsed();
+    #[cfg(feature = "tmac")]
+    let tmac_execution = lut_prefill.map(|(prefill, before)| {
+        let phase = |c: quantinfer::tmac::Lut4Counts| {
+            serde_json::json!({
+                "projections": c.projections,
+                "rows": c.rows,
+                "output_elements": {
+                    "avx512x16": c.avx512x16, "avx2x8": c.avx2x8, "avx2x1": c.avx2x1,
+                    "neon": c.neon, "scalar": c.scalar
+                }
+            })
+        };
+        serde_json::json!({
+            "prefill": phase(prefill),
+            "decode": phase(quantinfer::tmac::Lut4Counts::current().since(before))
+        })
+    });
+    #[cfg(not(feature = "tmac"))]
+    let tmac_execution: Option<serde_json::Value> = None;
     if let (Some(trace), Some(cpu)) = (&mut operator_trace, &mut cpu_execution) {
         cpu["operator_timings"] = serde_json::json!({"prefill":prefill_ops,"decode":trace.take()});
     }
@@ -936,6 +963,9 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if let Some(execution) = &cpu_execution {
             println!("cpu_execution={execution}");
         }
+        if let Some(execution) = &tmac_execution {
+            println!("tmac_execution={execution}");
+        }
         println!("kv_cache_capacity_bytes={}", cache.capacity_bytes());
         println!("kv_cache_allocated_bytes={}", cache.allocated_bytes());
         println!(
@@ -960,6 +990,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
                 serde_json::json!({
                     "model_load_ms": model_load_ms,
                     "cpu_execution": cpu_execution,
+                    "tmac_execution": tmac_execution,
                     "resident_weight_estimate_bytes": resident_weight_estimate_bytes,
                     "shared_lm_head_bytes": shared_lm_head_bytes,
                     "resident_rss_kib_after_load": resident_rss_kib_after_load,

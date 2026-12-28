@@ -110,7 +110,7 @@ impl Selector {
         tables: &[[f32; 16]],
         rhs: &super::Lut4Weights,
         out: &mut [f32],
-    ) -> usize {
+    ) -> (usize, usize) {
         #[cfg(target_arch = "x86_64")]
         if self.isa == LutIsa::Avx2 && out.len() >= 8 && std::arch::is_x86_feature_detected!("avx2")
         {
@@ -137,10 +137,10 @@ impl Selector {
                     );
                 }
             }
-            return complete;
+            return (complete, done);
         }
         let _ = (self, tables, rhs, out);
-        0
+        (0, 0)
     }
 }
 

@@ -2,6 +2,11 @@ name: T-MAC LUT4 Conformance
 
 on:
   workflow_dispatch:
+    inputs:
+      paired_model:
+        description: Compare streaming LUT4 with the pre-streaming CLI on a single x86 core
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -18,6 +23,7 @@ permissions:
 
 jobs:
   native:
+    if: ${{ !inputs.paired_model }}
     strategy:
       fail-fast: false
       matrix:
@@ -48,3 +54,56 @@ jobs:
         with:
           name: tmac-${{ runner.arch }}
           path: tmac.log
+
+  paired-model:
+    if: github.event_name == 'workflow_dispatch' && inputs.paired_model
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      TMAC_REFERENCE: 38961892fa0b12aa75ebc8fa31248e6c9320f72f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TMAC_REFERENCE }}
+          path: reference
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: 1.99.1
+      - name: Build both pinned CLIs with the same features
+        run: |
+          set -euo pipefail
+          test "$(git -C reference rev-parse HEAD)" = "$TMAC_REFERENCE"
+          cargo build --release --locked -p quantinfer-cli -p quantinfer-convert \
+            --features quantinfer-cli/tmac,quantinfer-cli/cpu-simd
+          cargo build --manifest-path reference/Cargo.toml --target-dir "$RUNNER_TEMP/reference-target" \
+            --release --locked -p quantinfer-cli --features tmac,cpu-simd
+          python3 -m unittest discover -s benches -p 'test_tmac_pair.py'
+      - name: Fetch and verify pinned Qwen3-0.6B source
+        shell: bash
+        run: |
+          set -euo pipefail
+          manifest=model-zoo/manifests/qwen3-0.6b.json
+          source_url=$(jq -r '.source_repository + "/resolve/" + .source_revision' "$manifest")
+          mkdir qwen3
+          jq -r '(.artifacts[], .weights) | "\(.sha256)  qwen3/\(.path)"' "$manifest" > qwen3-source.sha256
+          while read -r _ path; do
+            curl --fail --location --retry 3 --output "$path" "$source_url/${path#qwen3/}"
+          done < qwen3-source.sha256
+          sha256sum --check qwen3-source.sha256
+          target/release/quantinfer-convert --config qwen3/config.json --weights qwen3/model.safetensors \
+            --tokenizer qwen3/tokenizer.json --tokenizer-config qwen3/tokenizer_config.json \
+            --gguf-layout ggml --output-format gguf --quantize q4_0 --tokenizer-pre qwen2 --output model.gguf
+      - name: Check exact tokens, actual LUT4 execution, memory and five alternating pairs
+        run: |
+          python3 benches/tmac_pair.py --model model.gguf --output paired \
+            --reference "$RUNNER_TEMP/reference-target/release/quantinfer-cli" --current target/release/quantinfer-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: tmac-gguf-paired
+          path: |
+            paired/*.json
+            paired/*.log
+            qwen3-source.sha256

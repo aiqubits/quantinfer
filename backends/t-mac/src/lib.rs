@@ -6,7 +6,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod lut;
-pub use lut::{Lut4Weights, LutIsa, NativeLut4Kernel};
+pub use lut::{Lut4Counts, Lut4Weights, LutIsa, NativeLut4Kernel};
 
 use std::collections::BTreeSet;
 

@@ -10,6 +10,56 @@ pub use quantinfer_kernel::Lut4Weights;
 use quantinfer_kernel::{KernelBackend, KernelError, Result};
 use quantinfer_runtime::{CpuScalarProvider, KernelCapability, RuntimeProvider};
 
+/// Successful native LUT4 projections on the calling thread. Count output
+/// elements, including tails, in the implementation that actually ran.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Lut4Counts {
+    pub projections: u64,
+    pub rows: u64,
+    pub avx512x16: u64,
+    pub avx2x8: u64,
+    pub avx2x1: u64,
+    pub neon: u64,
+    pub scalar: u64,
+}
+
+thread_local! {
+    static COUNTS: std::cell::Cell<Lut4Counts> = std::cell::Cell::default();
+}
+
+impl Lut4Counts {
+    pub fn current() -> Self {
+        COUNTS.get()
+    }
+
+    pub fn since(self, start: Self) -> Self {
+        Self {
+            projections: self.projections.wrapping_sub(start.projections),
+            rows: self.rows.wrapping_sub(start.rows),
+            avx512x16: self.avx512x16.wrapping_sub(start.avx512x16),
+            avx2x8: self.avx2x8.wrapping_sub(start.avx2x8),
+            avx2x1: self.avx2x1.wrapping_sub(start.avx2x1),
+            neon: self.neon.wrapping_sub(start.neon),
+            scalar: self.scalar.wrapping_sub(start.scalar),
+        }
+    }
+
+    fn record(isa: LutIsa, rows: usize, elements: usize, grouped: usize, wide: usize) {
+        let mut counts = Self::current();
+        counts.projections = counts.projections.wrapping_add(1);
+        counts.rows = counts.rows.wrapping_add(rows as u64);
+        counts.avx512x16 = counts.avx512x16.wrapping_add(wide as u64);
+        counts.avx2x8 = counts.avx2x8.wrapping_add((grouped - wide) as u64);
+        let single = match isa {
+            LutIsa::Avx2 => &mut counts.avx2x1,
+            LutIsa::Neon => &mut counts.neon,
+            LutIsa::Scalar => &mut counts.scalar,
+        };
+        *single = single.wrapping_add((elements - grouped) as u64);
+        COUNTS.set(counts);
+    }
+}
+
 pub struct NativeLut4Kernel {
     selector: Selector,
     cpu: CpuScalar,
@@ -86,6 +136,7 @@ impl NativeLut4Kernel {
             .try_reserve_exact(k / 4)
             .map_err(|_| KernelError::InvalidInput("cannot allocate LUT4 tables".into()))?;
         tables.resize(k / 4, [0.0f32; 16]);
+        let (mut grouped, mut wide) = (0, 0);
         for row in 0..*m {
             for (table, x) in tables
                 .iter_mut()
@@ -103,11 +154,13 @@ impl NativeLut4Kernel {
                 }
             }
             let out = &mut output[row * n..(row + 1) * n];
-            let done = if GROUPED {
+            let (done, paired) = if GROUPED {
                 self.selector.project_groups(&tables, rhs, out)
             } else {
-                0
+                (0, 0)
             };
+            grouped += done;
+            wide += paired;
             for (column, dst) in out.iter_mut().enumerate().skip(done) {
                 let (planes, scales, width) = rhs.column(column);
                 let mut sum = 0.0;
@@ -125,7 +178,9 @@ impl NativeLut4Kernel {
                 return Err(KernelError::InvalidInput("LUT4 matmul overflow".into()));
             }
         }
-        Ok(Tensor::from_f32(vec![*m, n], output)?)
+        let result = Tensor::from_f32(vec![*m, n], output)?;
+        Lut4Counts::record(self.isa(), *m, count, grouped, wide);
+        Ok(result)
     }
 }
 

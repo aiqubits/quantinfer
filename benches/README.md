@@ -789,3 +789,23 @@ of at least eight rows. An unsupported ISA fails the preflight.
 ```sh
 gh workflow run qwen3-task-quality.yml --ref main -f compact_prefill=bf16_dot
 ```
+
+### T-MAC Q4_0 streaming regression
+
+On `main`, dispatch `gh workflow run tmac.yml --ref main -f paired_model=true`.
+The manual job builds both the candidate and pre-streaming commit
+`38961892fa0b12aa75ebc8fa31248e6c9320f72f` with `cpu-simd,tmac`. It converts
+the pinned Qwen3-0.6B source to one GGML Q4_0 file without calibration. Both
+CLIs run on one pinned x86 core, with 128-row prefill chunks, F32 KV, and
+32 greedy output tokens. At each of 26, 256 and 2048 input tokens, the
+warmup pair and five alternating pairs must agree on tokens and on KV,
+workspace and shared head sizes. The current CLI's
+`metrics.tmac_execution` reports actual prefill and decode projections, rows
+and output elements by kernel. Every eligible output must use the host's
+16-column AVX-512F or 8-column AVX2 implementation. The CLI profiler writes
+the final emitted token to KV, so decode has 32 forward calls.
+
+`paired/summary.json` includes all runs and both binary digests. Reject
+steal above 1% or a measured timing spread above 1.25. Require median
+load, prefill, TTFT, decode time and RSS ratios at most 1.10 and decode
+throughput at least 0.95. This gate covers internal regressions only.

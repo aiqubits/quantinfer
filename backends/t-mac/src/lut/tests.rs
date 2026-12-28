@@ -154,3 +154,35 @@ fn lut_sixteen_probe() {
         eprintln!("LUT16 rows={m} ratio={:.4}", ratios[5]);
     }
 }
+
+#[test]
+fn execution_counts_separate_wide_groups_from_eight_and_single_column_tails() {
+    for kernel in [NativeLut4Kernel::new(), NativeLut4Kernel::scalar()] {
+        let (x, w) = fixture(3, 64, 27);
+        let before = Lut4Counts::current();
+        kernel.matmul_prepared(&x, &w).unwrap();
+        let counts = Lut4Counts::current().since(before);
+        assert_eq!((counts.projections, counts.rows), (1, 3));
+        assert_eq!(
+            counts.avx512x16 + counts.avx2x8 + counts.avx2x1 + counts.neon + counts.scalar,
+            81
+        );
+        match kernel.isa() {
+            LutIsa::Scalar => assert_eq!(counts.scalar, 81),
+            LutIsa::Neon => assert_eq!(counts.neon, 81),
+            LutIsa::Avx2 => {
+                assert_eq!(counts.avx2x1, 9);
+                assert_eq!(
+                    counts.avx512x16,
+                    if kernel.prepared_width() == 16 { 48 } else { 0 }
+                );
+                assert_eq!(counts.avx2x8, 72 - counts.avx512x16);
+            }
+        }
+        let before = Lut4Counts::current();
+        assert!(kernel
+            .matmul_prepared(&Tensor::from_f32(vec![1, 32], vec![0.; 32]).unwrap(), &w)
+            .is_err());
+        assert_eq!(before, Lut4Counts::current());
+    }
+}

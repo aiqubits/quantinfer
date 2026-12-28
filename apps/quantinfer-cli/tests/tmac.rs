@@ -5,7 +5,7 @@ use quantinfer_core::{Q4_0Block, QuantizedTensor4};
 use quantinfer_format::{GgufReader, GgufValue, GgufWriter};
 use quantinfer_runtime::{KvCache, LinearWeight, Qwen3Model};
 
-fn fixture() -> GgufReader {
+fn fixture_bytes() -> Vec<u8> {
     let mut w = GgufWriter::new();
     w.insert_metadata("general.architecture", GgufValue::String("qwen3".into()));
     for (key, value) in [
@@ -57,12 +57,12 @@ fn fixture() -> GgufReader {
         .unwrap();
         w.add_q4_0_tensor(format!("blk.0.{name}.weight"), &weight);
     }
-    GgufReader::open(w.finish().unwrap()).unwrap()
+    w.finish().unwrap()
 }
 
 #[test]
 fn repeated_prefill_and_decode_match_per_call_preparation() {
-    let reader = fixture();
+    let reader = GgufReader::open(fixture_bytes()).unwrap();
     assert!(reader.uses_ggml_output_rows().unwrap());
     let mut model = Qwen3Model::from_gguf(TmacBackend::open().unwrap(), &reader).unwrap();
     drop(reader);
@@ -93,4 +93,65 @@ fn repeated_prefill_and_decode_match_per_call_preparation() {
     }
     assert_eq!(bytes, (2 * 64 * 64 + 2 * 64 * 32 + 3 * 64 * 128) / 32 * 20);
     assert_eq!(expected, run(&model));
+}
+
+#[test]
+fn tmac_profile_counts_partial_prefill_and_every_profiled_kv_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = dir.path().join("model.gguf");
+    let profile = dir.path().join("profile.json");
+    std::fs::write(&model, fixture_bytes()).unwrap();
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_quantinfer-cli"))
+        .args(["generate", "--backend", "t-mac", "--input"])
+        .arg(&model)
+        .args([
+            "--tokens",
+            "2,11,8,4,3",
+            "--temperature",
+            "0",
+            "--prefill-chunk-size",
+            "3",
+            "--max-new-tokens",
+            "4",
+            "--ignore-eos",
+            "--profile-report",
+        ])
+        .arg(&profile)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(profile).unwrap()).unwrap();
+    assert!(report["metrics"]["cpu_execution"].is_null());
+    let lut = &report["metrics"]["tmac_execution"];
+    for (phase, calls, tokens) in [("prefill", 14, 5u64), ("decode", 28, 4)] {
+        assert_eq!(lut[phase]["projections"], calls);
+        assert_eq!(lut[phase]["rows"], tokens * 7);
+        let outputs = &lut[phase]["output_elements"];
+        let expected = tokens * (64 + 32 + 32 + 64 + 128 + 128 + 64);
+        let key = match quantinfer::tmac::NativeLut4Kernel::new().prepared_width() {
+            16 => "avx512x16",
+            8 => "avx2x8",
+            _ if quantinfer::tmac::NativeLut4Kernel::new().isa()
+                == quantinfer::tmac::LutIsa::Neon =>
+            {
+                "neon"
+            }
+            _ => "scalar",
+        };
+        assert_eq!(outputs[key], expected);
+        assert_eq!(
+            outputs
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|x| x.as_u64().unwrap())
+                .sum::<u64>(),
+            expected
+        );
+    }
 }
