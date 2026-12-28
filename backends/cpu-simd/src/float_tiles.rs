@@ -33,9 +33,14 @@ impl<T> FloatTile<T> {
             unsafe { (self.0)(lhs, rhs, out, inner, columns) };
             return;
         }
-        // Only complete groups enter the wide loop. A partial final
-        // job uses the original register tiles and never pads a query.
-        let full = m / self.2 * self.2;
+        // A five-to-seven-row tail would stream the entire weight matrix
+        // twice more. Process it alongside the full tiles in each K block.
+        // Keep the original thresholds for complete groups and small jobs.
+        let full = if m >= self.2 && m % 8 > 4 {
+            m
+        } else {
+            m / self.2 * self.2
+        };
         if full > 0 {
             // SAFETY: full <= m, so these are complete input and output rows.
             unsafe {
@@ -228,11 +233,12 @@ pub(crate) mod x86 {
                     y: &mut [f32],
                     k: usize,
                     n: usize,
+                    depth: std::ops::Range<usize>,
                 ) {
                     // A single tile includes decode and the vocabulary head.
                     // Retain a constant trip count in those hot paths.
                     let groups = if MULTI { x.len() / k / M } else { 1 };
-                    for base in (0..k).step_by(64) {
+                    for base in depth.step_by(64) {
                         let stop = (base + 64).min(k);
                         for group in 0..groups {
                             let x = &x[group * M * k..];
@@ -273,22 +279,43 @@ pub(crate) mod x86 {
                         }
                     }
                 }
-                // Compile separate entry points for single tiles and larger
-                // blocks. AVX-512 has room for sixteen accumulators.
-                if BLOCK {
+                let count = x.len() / k;
+                let height = if $lanes == 16 { 8 } else { 4 };
+                let full = if BLOCK { count / height * height } else { 0 };
+                // Exact blocks (including long prefill) retain their inner
+                // K loop. AVX2 uses four rows per register tile.
+                if full == count {
                     if $lanes == 16 {
-                        rows::<8, true>(x, w, y, k, n);
+                        rows::<8, true>(x, w, y, k, n, 0..k);
                     } else {
-                        rows::<4, true>(x, w, y, k, n);
+                        rows::<4, true>(x, w, y, k, n, 0..k);
                     }
                     return;
                 }
-                match x.len() / k {
-                    4 => rows::<4, false>(x, w, y, k, n),
-                    3 => rows::<3, false>(x, w, y, k, n),
-                    2 => rows::<2, false>(x, w, y, k, n),
-                    1 => rows::<1, false>(x, w, y, k, n),
-                    _ => unreachable!(),
+                let step = if BLOCK { 64 } else { k };
+                for start in (0..k).step_by(step) {
+                    let depth = start..(start + step).min(k);
+                    if BLOCK {
+                        if $lanes == 16 {
+                            rows::<8, true>(x, w, y, k, n, depth.clone());
+                        } else {
+                            rows::<4, true>(x, w, y, k, n, depth.clone());
+                        }
+                    }
+                    // Touch only the remaining rows. For the non-block
+                    // entry point this is the entire job of up to four rows.
+                    let x = &x[full * k..];
+                    let y = &mut y[full * n..];
+                    match count - full {
+                        1 => rows::<1, false>(x, w, y, k, n, depth),
+                        2 => rows::<2, false>(x, w, y, k, n, depth),
+                        3 => rows::<3, false>(x, w, y, k, n, depth),
+                        4 => rows::<4, false>(x, w, y, k, n, depth),
+                        5 if $lanes == 16 => rows::<5, false>(x, w, y, k, n, depth),
+                        6 if $lanes == 16 => rows::<6, false>(x, w, y, k, n, depth),
+                        7 if $lanes == 16 => rows::<7, false>(x, w, y, k, n, depth),
+                        _ => unreachable!(),
+                    }
                 }
             }
         };
@@ -449,4 +476,44 @@ pub(crate) mod x86 {
         _mm512_fmadd_ps,
         _mm512_storeu_ps
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_register_tiles_keep_partial_sums_across_depth_blocks() {
+        let (k, n) = (135, 64);
+        let w: Vec<_> = (0..k * n)
+            .map(|i| (i * 13 % 97) as f32 / 59. - 0.7)
+            .collect();
+        let x: Vec<_> = (0..32 * k)
+            .map(|i| (i * 71 % 137) as f32 / 71. - 1.)
+            .collect();
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            let Some(kernel) = FloatTile::continuing(isa) else {
+                continue;
+            };
+            for m in [13, 14, 15, 21, 22, 23, 29, 30, 31] {
+                let mut actual: Vec<_> = (0..m * n).map(|i| (i % 13) as f32 / 11.).collect();
+                let mut expected = actual.clone();
+                for (input, output) in x.chunks_exact(k).zip(expected.chunks_exact_mut(n)) {
+                    for (v, weights) in input.iter().zip(w.chunks_exact(n)) {
+                        for (out, weight) in output.iter_mut().zip(weights) {
+                            *out += v * weight;
+                        }
+                    }
+                }
+                kernel.apply(&x[..m * k], &w, &mut actual, k, n);
+                assert!(
+                    actual
+                        .iter()
+                        .zip(&expected)
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{isa:?} rows={m}"
+                );
+            }
+        }
+    }
 }

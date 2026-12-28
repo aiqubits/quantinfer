@@ -2807,6 +2807,8 @@ fn floating_tiles_preserve_k_order_row_tails_and_partial_cache_blocks() {
             (16, 64, 64),
             (24, 127, 96),
             (26, 128, 64),
+            (28, 129, 64),
+            (30, 65, 64),
             (32, 129, 64),
             (33, 129, 64),
             (48, 65, 32),
@@ -3709,7 +3711,7 @@ fn fused_float_prefill_preserves_k_order_with_one_rounding_and_skips_decode() {
             if dtype != DType::F32 && !strict.supports_compact_float(dtype, &[k, n]) {
                 continue;
             }
-            for rows in [1, 7, 8, 13, 26, 32, 65] {
+            for rows in [1, 7, 8, 13, 26, 28, 30, 32, 65] {
                 let x = (0..rows * k).map(|i| data(i * 3 + 11)).collect::<Vec<_>>();
                 let input = Tensor::from_f32(vec![rows, k], x.clone()).unwrap();
                 let run = |cpu: CpuScalar| {
@@ -3955,7 +3957,7 @@ fn native_bf16_dispatch_rounds_activations_keeps_f32_sums_and_excludes_decode() 
         let bits = (0..k * n)
             .map(|i| bf16::from_f32(sample(i)).to_bits())
             .collect::<Vec<_>>();
-        for m in [1, 7, 8, 9, 10, 11, 26, 32, 65] {
+        for m in [1, 7, 8, 9, 10, 11, 26, 28, 30, 32, 65] {
             let x = (0..m * k).map(|i| sample(3 * i + 59)).collect::<Vec<_>>();
             let input = Tensor::from_f32(vec![m, k], x.clone()).unwrap();
             let compute = |cpu: CpuScalar, dtype| {
