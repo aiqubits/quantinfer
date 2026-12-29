@@ -59,7 +59,7 @@ fn default_rounding(csr: u32) -> bool {
 #[target_feature(enable = "avx512f")]
 pub(super) fn exponentiate(values: &mut [f32]) {
     // Even the first shared key supplies two vectors (16 scores).
-    // Leave the triangular suffix to the caller's ordered scalar loop.
+    // The caller packs the causal tail in whole eight-lane groups.
     if values.len() < 16 || !available() {
         for v in values {
             *v = v.exp();

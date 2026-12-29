@@ -388,42 +388,58 @@ mod x86 {
     #[target_feature(enable = "avx2")]
     pub(super) fn normalize(scores: &mut [[f32; LANES]]) {
         // One tile holds two heads for each of four causal positions.
-        // Keep every visible lane's exp and denominator in key order.
+        // Keep every visible lane's denominator in key order.
         debug_assert!(scores.len() >= ROWS);
-        let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
+        // Across the last ROWS - 1 keys, exactly half the lanes are visible.
+        const TAIL_SCORES: usize = (ROWS - 1) * LANES / 2;
+        let common = scores.len() - (ROWS - 1);
+        let (visible, tail) = scores.split_at_mut(common);
         let mut peaks = _mm256_set1_ps(f32::NEG_INFINITY);
         for row in visible.iter() {
-            // MAXPS returns its second operand on NaN, so each lane
-            // keeps its non-NaN running maximum like f32::max.
+            // Keep the running maximum on NaN, as in f32::max.
             peaks = _mm256_max_ps(load(row), peaks);
         }
-        let mut maximum = [0.; LANES];
-        store(&mut maximum, peaks);
-        for (i, row) in tail.iter().enumerate() {
-            for j in (i + 1) * 2..LANES {
-                maximum[j] = maximum[j].max(row[j]);
-            }
+        peaks = _mm256_max_ps(_mm256_blend_ps::<0xfc>(peaks, load(&tail[0])), peaks);
+        peaks = _mm256_max_ps(_mm256_blend_ps::<0xf0>(peaks, load(&tail[1])), peaks);
+        peaks = _mm256_max_ps(_mm256_blend_ps::<0xc0>(peaks, load(&tail[2])), peaks);
+        for row in visible {
+            store(row, _mm256_sub_ps(load(row), peaks));
         }
-        let peak = load(&maximum);
-        for row in visible.iter_mut() {
-            store(row, _mm256_sub_ps(load(row), peak));
-        }
-        exponentiate(visible.as_flattened_mut());
+        // Pack the last key's two scores into the first key's two
+        // inactive lanes. The middle key contributes four more scores.
+        let swap = _mm256_setr_epi32(6, 7, 2, 3, 4, 5, 0, 1);
+        let pair = _mm256_blend_ps::<3>(
+            load(&tail[0]),
+            _mm256_permutevar8x32_ps(load(&tail[2]), swap),
+        );
+        let max_pair = _mm256_blend_ps::<3>(peaks, _mm256_permutevar8x32_ps(peaks, swap));
+        store(&mut tail[0], _mm256_sub_ps(pair, max_pair));
+        let mid = _mm_sub_ps(
+            _mm256_extractf128_ps::<1>(load(&tail[1])),
+            _mm256_extractf128_ps::<1>(peaks),
+        );
+        store(&mut tail[1], _mm256_zextps128_ps256(mid));
+        exponentiate(&mut scores.as_flattened_mut()[..common * LANES + TAIL_SCORES]);
+        let (visible, tail) = scores.split_at_mut(common);
         let mut totals = _mm256_setzero_ps();
         for row in visible {
             totals = _mm256_add_ps(totals, load(row));
         }
-        let mut denominator = [0.; LANES];
-        store(&mut denominator, totals);
-        for (i, row) in tail.iter_mut().enumerate() {
-            for j in (i + 1) * 2..LANES {
-                row[j] = (row[j] - maximum[j]).exp();
-                denominator[j] += row[j];
-            }
-        }
-        let denom = load(&denominator);
-        for score in scores {
-            store(score, _mm256_div_ps(load(score), denom));
+        // Restore key order and poison the unused slots. A future
+        // key must never participate in either reduction.
+        let masked = _mm256_set1_ps(f32::NAN);
+        let pair = load(&tail[0]);
+        let a = _mm256_blend_ps::<0xfc>(masked, pair);
+        let b = _mm256_permute2f128_ps::<0x20>(masked, load(&tail[1]));
+        let c = _mm256_blend_ps::<0xc0>(masked, _mm256_permutevar8x32_ps(pair, swap));
+        store(&mut tail[0], a);
+        store(&mut tail[1], b);
+        store(&mut tail[2], c);
+        totals = _mm256_blend_ps::<0xfc>(totals, _mm256_add_ps(totals, a));
+        totals = _mm256_blend_ps::<0xf0>(totals, _mm256_add_ps(totals, b));
+        totals = _mm256_blend_ps::<0xc0>(totals, _mm256_add_ps(totals, c));
+        for row in scores {
+            store(row, _mm256_div_ps(load(row), totals));
         }
     }
 
@@ -467,12 +483,15 @@ mod tests {
         normalize: impl Fn(&mut [[f32; WIDTH]]),
     ) {
         let rows = WIDTH / 2;
-        for n in [rows, rows + 1, 26, 31, 128, 2048, 4099] {
+        for n in (rows..=rows * 3).chain([26, 31, 128, 2048, 4099]) {
             let mut scores = vec![[f32::NAN; WIDTH]; n];
             for lane in 0..WIDTH {
                 let count = n - (rows - 1) + lane / 2;
                 for (i, row) in scores[..count].iter_mut().enumerate() {
                     row[lane] = match i % 11 {
+                        // Make the last visible key the maximum in each
+                        // lane, including both halves of every packed pair.
+                        _ if n <= rows * 3 => (i * (lane + 1)) as f32 / 17.,
                         0 => -0.,
                         1 => 0.,
                         2 => -106.,
@@ -480,6 +499,9 @@ mod tests {
                         4 => -90.,
                         _ => ((i * 13 + lane) % 89) as f32 / 21. - 2.,
                     };
+                }
+                for (i, row) in scores[count..].iter_mut().enumerate() {
+                    row[lane] = [f32::NAN, f32::INFINITY, f32::MAX][(i + lane) % 3];
                 }
             }
             let original = scores.clone();

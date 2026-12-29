@@ -260,40 +260,59 @@ mod x86 {
 
     #[target_feature(enable = "avx512f")]
     pub(super) fn normalize(scores: &mut [[f32; WIDTH]]) {
-        let (visible, tail) = scores.split_at_mut(scores.len() - (ROWS - 1));
+        // Each key in the tail excludes one more pair of query heads.
+        let active = |i: usize| u16::MAX << (2 * (i + 1));
+        // Across the last ROWS - 1 keys, exactly half the lanes are visible.
+        const TAIL_SCORES: usize = (ROWS - 1) * WIDTH / 2;
+        let common = scores.len() - (ROWS - 1);
+        let (visible, tail) = scores.split_at_mut(common);
         let mut peaks = _mm512_set1_ps(f32::NEG_INFINITY);
         for row in visible.iter() {
-            // MAXPS returns its second operand on NaN, so each lane
-            // keeps its non-NaN running maximum like f32::max.
+            // Keep the running maximum on NaN, as in f32::max.
             peaks = _mm512_max_ps(load(row), peaks);
         }
-        let mut maximum = [0.; WIDTH];
-        store(&mut maximum, peaks);
         for (i, row) in tail.iter().enumerate() {
-            for j in (i + 1) * 2..WIDTH {
-                maximum[j] = maximum[j].max(row[j]);
-            }
+            peaks = _mm512_mask_max_ps(peaks, active(i), load(row), peaks);
         }
-        let peak = load(&maximum);
-        for row in visible.iter_mut() {
-            store(row, _mm512_sub_ps(load(row), peak));
+        for row in visible {
+            store(row, _mm512_sub_ps(load(row), peaks));
         }
-        exponentiate(visible.as_flattened_mut());
+        // Each row loses two lanes to the causal mask. Pack the last
+        // three rows into the unused lanes of the first three rows.
+        let center = (ROWS - 1) / 2;
+        for i in 0..center {
+            let j = 2 * center - i;
+            let a = _mm512_maskz_sub_ps(active(i), load(&tail[i]), peaks);
+            let b = _mm512_maskz_sub_ps(active(j), load(&tail[j]), peaks);
+            store(&mut tail[i], _mm512_mask_compress_ps(a, active(j), b));
+        }
+        let mid = _mm512_maskz_sub_ps(active(center), load(&tail[center]), peaks);
+        store(
+            &mut tail[center],
+            _mm512_maskz_compress_ps(active(center), mid),
+        );
+        exponentiate(&mut scores.as_flattened_mut()[..common * WIDTH + TAIL_SCORES]);
+        let (visible, tail) = scores.split_at_mut(common);
         let mut totals = _mm512_setzero_ps();
         for row in visible {
             totals = _mm512_add_ps(totals, load(row));
         }
-        let mut denominator = [0.; WIDTH];
-        store(&mut denominator, totals);
-        for (i, row) in tail.iter_mut().enumerate() {
-            for j in (i + 1) * 2..WIDTH {
-                row[j] = (row[j] - maximum[j]).exp();
-                denominator[j] += row[j];
-            }
+        // Restore key order and poison the unused slots. A future
+        // key must never participate in either reduction.
+        let masked = _mm512_set1_ps(f32::NAN);
+        for i in 0..center {
+            let j = 2 * center - i;
+            let pair = load(&tail[i]);
+            store(&mut tail[j], _mm512_mask_expand_ps(masked, active(j), pair));
+            store(&mut tail[i], _mm512_mask_mov_ps(masked, active(i), pair));
         }
-        let denom = load(&denominator);
-        for score in scores {
-            store(score, _mm512_div_ps(load(score), denom));
+        let mid = _mm512_mask_expand_ps(masked, active(center), load(&tail[center]));
+        store(&mut tail[center], mid);
+        for (i, row) in tail.iter().enumerate() {
+            totals = _mm512_mask_add_ps(totals, active(i), totals, load(row));
+        }
+        for row in scores {
+            store(row, _mm512_div_ps(load(row), totals));
         }
     }
 
