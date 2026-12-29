@@ -76,6 +76,36 @@ class PrefillTests(unittest.TestCase):
         self.assertAlmostEqual(failed['ttft_ratio'], 0.8501)
         self.assertEqual(len(failed['cases']), 5)
 
+    def test_failed_short_timing_preserves_other_shapes_and_requires_exact_replay(self):
+        doc = read(self.path)
+        short = doc['artifacts'][0]['cases'][1]
+        path = self.root / short['case']['name']
+        raw = next(r for r in short['raw'] if r['label'] == 'reference-2')
+        sample = read(path / raw['report'])
+        sample['metrics']['ttft_ms'] *= 2
+        write(path / raw['report'], sample)
+        raw['sha256'] = digest(path / raw['report'])
+        doc['status'] = short['status'] = 'failed'
+        write(self.path, doc)
+        cli = subprocess.run([sys.executable, Path(__file__).with_name('q4_prefill.py'), self.root,
+                              '--current', CURRENT, '--reference', REFERENCE],
+                             text=True, capture_output=True, check=False)
+        self.assertNotEqual(cli.returncode, 0)
+        result = json.loads(cli.stdout)
+        self.assertFalse(result['passed'])
+        self.assertFalse(result['source_passed'])
+        self.assertIn('unstable ttft_ms', result['cases'][1]['error'])
+        self.assertEqual(result['cases'][-1]['ratios']['ttft_ms'], 0.85)
+        for side in ('current', 'reference'):
+            name = f'{side}-state.json'
+            self.assertEqual(result['probe_sha256'][name], digest(self.root / name))
+        path = self.root / 'current-state.json'
+        changed = read(path)
+        changed['cases'][-1]['kv'][-1][0] = '0' * 64
+        write(path, changed)
+        with self.assertRaisesRegex(ValueError, 'Q4 model state differs'):
+            verify(self.root, CURRENT, REFERENCE)
+
     def gguf_fixture(self, *, ordered=False, narrow=False):
         doc = read(self.path)
         doc['code_commits']['reference'] = ORDERED_REFERENCE if ordered else GGML_REFERENCE

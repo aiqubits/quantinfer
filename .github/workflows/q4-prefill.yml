@@ -88,6 +88,7 @@ jobs:
           cores=$(PYTHONPATH=benches python3 -c 'from workload import physical_cpus; print(",".join(map(str, physical_cpus()[:2])))')
           echo "CORES=$cores" >> "$GITHUB_ENV"
       - name: Measure 26, 256 and 2048 tokens with fixed affinity
+        id: measure
         shell: bash
         run: |
           set -euo pipefail
@@ -101,10 +102,19 @@ jobs:
             --only "$label" "${extra[@]}" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
             --reference-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli" --reference-commit "$BASE" | tee paired.log
+      # A spread or regression failure is reported after sampling every shape.
+      # Preserve the failed step and still collect independent state evidence.
       - name: Replay all logits and KV on the same Q4 artifact and enforce the selected gate
+        if: >-
+          !cancelled() && (steps.measure.outcome == 'success' ||
+          (steps.measure.outcome == 'failure' && hashFiles('paired/summary.json') != ''))
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "${{ steps.measure.outcome }}" == failure ]]; then
+            # host_after is only written after the model inventory is checked.
+            jq -e '.host_after != null' paired/summary.json >/dev/null
+          fi
           sha256sum --check build.sha256
           # Replay the measured bytes directly. The converter embeds the output stem in QIF.
           taskset -c "$CORES" "$RUNNER_TEMP/ref/target/release/examples/q4_prefill_state" \
@@ -112,7 +122,8 @@ jobs:
           taskset -c "$CORES" target/release/examples/q4_prefill_state \
             paired/temporary-model paired/summary.json paired/current-state.json
           extra=()
-          if [[ "$PAIR_MODE" == decode || "$PAIR_MODE" == gemv || "$PAIR_MODE" == head ]]; then
+          if [[ "${{ steps.measure.outcome }}" == success &&
+                ("$PAIR_MODE" == decode || "$PAIR_MODE" == gemv || "$PAIR_MODE" == head) ]]; then
             extra=(--steady-clis target/release/quantinfer-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli")
           fi
           taskset -c "$CORES" python3 benches/q4_prefill.py paired --mode "$PAIR_MODE" --reference "$BASE" --current "$GITHUB_SHA" "${extra[@]}" | tee q4-result.json

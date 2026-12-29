@@ -6,7 +6,7 @@ import re
 
 from llama_compare import verify_attention, verify_dispatch, verify_tied_head
 from workload import digest, execution_identity, sample_pair
-from workload_matrix import ROOT, check_case, check_selection, read, require
+from workload_matrix import MatrixFailure, ROOT, check_case, read, replay_selection, require
 
 MAX_TTFT_RATIO = 0.85
 ORDERED_REFERENCE = '9d102ac3647559efe64046bd2f42ccf98dd28b65'
@@ -44,7 +44,7 @@ def check_mode(mode, reference):
 
 
 def check_build(directory, summary):
-    """Bind every timed CLI to the same build, including warmups checked by check_selection."""
+    """Bind every timed CLI to the same build, including warmups checked by replay_selection."""
     manifest = directory.parent / 'build.sha256'
     require(manifest.is_file(), 'missing build.sha256 next to the paired directory')
     builds = {}
@@ -230,19 +230,22 @@ def verify(directory, current, reference, mode='q4'):
     require(current != reference and all(re.fullmatch('[0-9a-f]{40}', sha)
                                          for sha in (current, reference)), 'invalid commit pair')
     label = GGML_LABEL if mode in GGUF_MODES else LABEL
-    report = check_selection(path, 'q4-prefill', [label], current, reference)
+    report = replay_selection(path, 'q4-prefill', [label], current, reference)
     require(len(report['host']['affinity']) == 2, 'expected two physical cores')
     summary = read(path)
     forced = mode == 'ordered-exp-avx2'
     require(summary.get('avx2_only', False) is forced, 'AVX2 selection differs from pair mode')
     check_build(directory, summary)
     entry = summary['artifacts'][0]
+    probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     if mode in EXP_MODES:
         report['exp_scan_sha256'] = check_exp_scan(directory, report['host'], entry)
-    for case in entry['cases']:
+    for case, row in zip(entry['cases'], report['cases'], strict=True):
+        # Only follow paths authenticated by replay_selection, including warmups.
+        if 'error' in row:
+            continue
         check_dispatch(case, mode)
         if mode in ORDERED_MODES:
-            # check_selection already authenticated every sample, including warmups.
             for raw in case['raw']:
                 folder = directory / case['case']['name']
                 command = read(folder / raw['process_report']).get('command', [])
@@ -253,8 +256,11 @@ def verify(directory, current, reference, mode='q4'):
                     require('--cpu-isa' not in command, 'automatic pair forced a CPU ISA')
                 profile = read(folder / raw['report'])
                 verify_tied_head(profile['metrics'], 8)
-    probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))
+    if not report['passed']:
+        # A stable long run never waives a failure on any other shape.
+        raise MatrixFailure([{**report, 'mode': mode, 'base': reference, 'candidate': current,
+                              'probe_sha256': {p.name: digest(p) for p in probes}}])
     ratio = next(row['ratios']['ttft_ms'] for row in report['cases'] if row['name'] == label + '-2048-t2')
     if mode in ('decode', 'gemv', 'head'):
         long = next(c for c in entry['cases'] if c['case']['name'] == LONG)
@@ -291,6 +297,9 @@ if __name__ == '__main__':
         steady_pair(args.directory, *args.steady_clis)
     try:
         result = verify(args.directory, args.current, args.reference, args.mode)
+    except MatrixFailure as failure:
+        print(json.dumps(failure.shards[0], indent=2, allow_nan=False))
+        raise SystemExit(str(failure)) from failure
     except TtftGateFailure as failure:
         print(json.dumps(failure.report, indent=2, allow_nan=False))
         raise SystemExit(str(failure)) from failure
