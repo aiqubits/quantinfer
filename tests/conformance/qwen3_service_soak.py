@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import platform
 import signal
-import statistics
 import subprocess
 import tempfile
 import threading
@@ -20,13 +19,12 @@ import urllib.request
 
 import numa_imc
 import numa_service
+from numa_service import CASE_NAMES, PAGE_SIZES, check_dispatch, rss_window, validate_soak
 from http_smoke import request, server
 from qwen3_http_chat import metrics
 
 
 EOS_OVERRIDE = 151935
-CASE_NAMES = ("english", "chinese_history", "thinking")
-PAGE_SIZES = (0, 16, 32, 64)
 
 
 def digest(path):
@@ -106,80 +104,6 @@ def page_options(tokens):
     return ("--kv-page-tokens", str(tokens)) if tokens else ()
 
 
-def check_dispatch(state, page_tokens, *, require_paged_rows=True):
-    # The default dense and paged controls must both retain ordered attention.
-    online = state.get("quantinfer_online_gqa_rows_total")
-    if type(online) is not int or online != 0:
-        raise ValueError("missing or unexpected online attention coverage in ordered service")
-    rows = state.get("quantinfer_paged_gqa_rows_total")
-    if (type(rows) is not int or rows < 0 or (not page_tokens and rows)
-            or (page_tokens and require_paged_rows and not rows)):
-        raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")
-
-
-def validate_soak(report):
-    """Check all rounds before any prefix is selected for paired timings."""
-    rounds = report["rounds"]
-    page = report["kv_page_tokens"]
-    if type(page) is not int or page not in PAGE_SIZES:
-        raise ValueError("unknown service page size")
-    numa_service.delivered_tokens(report)
-    if rounds < 10:
-        raise ValueError("incomplete service soak")
-    samples, streams = report["samples"], report["complete_streams"]
-    if len(samples) != rounds or len(streams) != 2 * rounds:
-        raise ValueError("incomplete service streams or rounds")
-    if report["all_reservations_drained"] is not True or report["rss_gate_passed"] is not True:
-        raise ValueError("service reservations or RSS check failed")
-
-    def positive(x):
-        return type(x) in (int, float) and math.isfinite(x) and x > 0
-
-    previous = 0
-    for i, sample in enumerate(samples):
-        state = sample["metrics"]
-        completed = 4 * (i + 1)
-        if (sample["round"] != i + 1 or state["quantinfer_requests_total"] != completed
-                or state["quantinfer_requests_finished_total"] != completed
-                or state["quantinfer_requests_rejected_total"] != 0):
-            raise ValueError("inconsistent round or request counts")
-        # Counters are cumulative. A nonzero paged count is required at
-        # the end of both the timed prefix and the complete measurement.
-        check_dispatch(state, page, require_paged_rows=(i + 1 == rounds))
-        rows = state["quantinfer_paged_gqa_rows_total"]
-        if rows < previous:
-            raise ValueError("invalid paged attention counter")
-        previous = rows
-        seconds = sample["elapsed_seconds"]
-        if not positive(seconds):
-            raise ValueError("invalid service round timing")
-        for index, stream in enumerate(streams[2 * i:2 * i + 2], 1):
-            if stream["case"] != CASE_NAMES[(i + index) % len(CASE_NAMES)]:
-                raise ValueError("unexpected service stream order")
-            first, next_token, duration = (stream[k] for k in ("ttft_ms", "tpot_ms", "duration_ms"))
-            if (not all(map(positive, (first, next_token, duration)))
-                    or first + 7 * next_token > duration + 1e-6 or duration > seconds * 1000 + 1e-6):
-                raise ValueError("invalid service stream timing")
-    # The full run includes the time spent draining after each round.
-    if (not positive(report["seconds"])
-            or math.fsum(row["elapsed_seconds"] for row in samples) > report["seconds"] + 1e-6):
-        raise ValueError("rounds exceed the service measurement window")
-    # Recompute the same five-round medians used during collection.
-    warm, final, limit = rss_window(samples)
-    if (final > limit or (report["warm_rss_kib"], report["final_rss_kib"],
-                          report["maximum_final_rss_kib"]) != (warm, final, limit)):
-        raise ValueError("inconsistent service RSS evidence")
-
-
-def rss_window(samples):
-    rss = [sample["memory"]["VmRSS"] for sample in samples]
-    if any(type(value) is not int or value <= 0 for value in rss):
-        raise ValueError("invalid service RSS sample")
-    warm, final = statistics.median(rss[:5]), statistics.median(rss[-5:])
-    # Fixed before execution: allow 10% plus 32 MiB after five warm-up rounds.
-    return warm, final, warm * 1.10 + 32 * 1024
-
-
 def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters=None, client=None):
     rows, seen, completed = [], set(), 0
     streams = []
@@ -255,10 +179,7 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
         finally:
             (samples / "soak-server.log").write_text(log.read_text())
     warm, final, limit = rss_window(rows)
-    latency = {}
-    for key in ("ttft_ms", "duration_ms", "tpot_ms"):
-        values = sorted(sample[key] for sample in streams)
-        latency[key] = {f"p{p}": values[math.ceil(len(values) * p / 100) - 1] for p in (50, 95, 99)}
+    latency = numa_service.client_latency(streams)
     report = {
         **({"numa": evidence} if placement else {}),
         "kv_page_tokens": page_tokens, "complete_streams": streams, "client_latency": latency,

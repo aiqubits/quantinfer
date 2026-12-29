@@ -1052,6 +1052,12 @@ These measurements describe scaling on the selected host. They do not
 establish performance relative to another server. A run without the
 scaling option keeps the existing `numa_diagnostic` report.
 
+Replay checks every isolated and concurrent service round before comparing
+the common stream prefix. Keep the raw rounds, dispatch and completion
+counters, RSS samples and all stream timings along with the reported P50,
+P95 and P99 values. A matching throughput ratio alone cannot establish
+that the run met the service checks.
+
 For a recorded five-pair run with IMC counters, replay the measurements
 from the repository root at the revision that produced the report.
 

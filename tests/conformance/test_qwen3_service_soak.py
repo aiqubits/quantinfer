@@ -1,11 +1,12 @@
 """Offline checks for paired dense and paged service acceptance."""
 import unittest
 
+from numa_service import client_latency
 from qwen3_service_soak import compare_paged, page_options, replica_plan
 
 
 def sample(page, rounds=10, seconds=1., latency=100.):
-    return {
+    report = {
         "rounds": rounds, "kv_page_tokens": page, "seconds": rounds * seconds,
         "requests": rounds * 4, "disconnects": rounds, "concurrency": 4,
         "warm_rss_kib": 1024, "final_rss_kib": 1024,
@@ -22,6 +23,8 @@ def sample(page, rounds=10, seconds=1., latency=100.):
                               "ttft_ms": latency, "tpot_ms": latency, "duration_ms": 950.}
                              for i in range(rounds) for j in (1, 2)],
     }
+    report["client_latency"] = client_latency(report["complete_streams"])
+    return report
 
 
 class ServicePair(unittest.TestCase):
@@ -49,6 +52,7 @@ class ServicePair(unittest.TestCase):
             slow = sample(16)
             for row in slow["complete_streams"][-2:]:
                 row[key] = 115.01
+            slow["client_latency"] = client_latency(slow["complete_streams"])
             self.assertFalse(compare_paged(sample(0), slow)["passed"])
 
     def test_missing_or_wrong_dispatch_fails(self):
@@ -71,9 +75,11 @@ class ServicePair(unittest.TestCase):
             extra["samples"][-1]["elapsed_seconds"] = 15
             for stream in extra["complete_streams"][-2:]:
                 stream.update(ttft_ms=3000, duration_ms=4000)
+            extra["client_latency"] = client_latency(extra["complete_streams"])
             self.assertEqual(set(compare_paged(*pair)["ratios"].values()), {1.})
             for mutation, change in enumerate((
                 lambda a: a["samples"].pop(),
+                lambda a: a["client_latency"]["duration_ms"].update(p99=10),
                 lambda a: a["complete_streams"].pop(),
                 lambda a: a["complete_streams"][-1].update(case="wrong"),
                 lambda a: a["complete_streams"][-1].update(ttft_ms=float("nan")),
@@ -313,13 +319,14 @@ class NumaScalingTests(unittest.TestCase):
 
     @staticmethod
     def sample(node, scale=1):
-        return dict(numa=dict(node=node, allowed_cpus=[node], client_cpu=2 + node,
+        report = sample(32, seconds=scale)
+        for stream in report["complete_streams"]:
+            stream.update(ttft_ms=scale * 5, tpot_ms=scale * 6, duration_ms=scale * 50)
+        report["client_latency"] = client_latency(report["complete_streams"])
+        report["numa"] = dict(node=node, allowed_cpus=[node], client_cpu=2 + node,
                               **NumaScalingTests.placement(node, [node], []),
-                              service_threads=1, start_monotonic=0, end_monotonic=10 * scale),
-                    kv_page_tokens=32, concurrency=4, seconds=10 * scale, rounds=10, requests=40, disconnects=10,
-                    complete_streams=[dict(case=str(i % 3), ttft_ms=scale * 5,
-                                           tpot_ms=scale * 6, duration_ms=scale * 7)
-                                      for i in range(20)])
+                              service_threads=1, start_monotonic=0, end_monotonic=10 * scale)
+        return report
 
     def test_worker_activity_uses_linux_stat_fields_and_stable_task_ids(self):
         from pathlib import Path
@@ -584,6 +591,24 @@ class NumaScalingTests(unittest.TestCase):
                     start += 20
         raw = json.dumps(result, allow_nan=False)
         verify_scaling(json.loads(raw), 3)
+        # These changes leave every paired throughput and latency ratio
+        # intact. Both phases must still pass the original service gates.
+        for phase in ("isolated", "concurrent"):
+            for index, mutate in enumerate((
+                lambda r: r["samples"].pop(),
+                lambda r: r["samples"][-1]["metrics"].update(quantinfer_online_gqa_rows_total=7),
+                lambda r: r.update(final_rss_kib=456),
+                lambda r: r["samples"][-1]["metrics"].update(quantinfer_requests_rejected_total=9),
+                lambda r: r["complete_streams"][-1].update(duration_ms=1.),
+                lambda r: r["samples"][-1].update(elapsed_seconds=60),
+                lambda r: r.update(all_reservations_drained=False),
+                lambda r: r["client_latency"]["ttft_ms"].update(p99=7),
+            )):
+                with self.subTest(phase=phase, mutation=index), self.assertRaises(ValueError):
+                    bad = json.loads(raw)
+                    rows = bad["samples"][2][phase]
+                    mutate(rows.get("replicas", rows)["1"])
+                    verify_scaling(bad, 3)
         # Preserve every duration and ratio, but violate timing isolation
         # within a phase, between phases or across two adjacent pairs.
         for pair, node, start in [(0, "0", 9), (0, "0", 11), (2, "1", 79)]:
