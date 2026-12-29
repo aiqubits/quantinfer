@@ -303,6 +303,10 @@ mod x86 {
         output: &mut [[f32; Q]],
         scores: &mut [[f32; LANES]],
     ) {
+        let prefix = batched::compact_prefix(queries, keys, values, start, output);
+        let queries = &queries[prefix..];
+        let output = &mut output[prefix..];
+        let start = start + prefix;
         let tiles = queries.as_chunks::<ROWS>().0;
         let outputs = output.as_chunks_mut::<ROWS>().0;
         let span = if head_first::<T>(start + queries.len()) {

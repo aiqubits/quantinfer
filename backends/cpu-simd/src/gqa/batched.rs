@@ -30,6 +30,36 @@ pub(super) fn prefill<T: KvElement, const STRIDE: usize>(
     }
 }
 
+// A compact cache has one eight-lane score span. Borrow the final output
+// tiles to share each group of six decoded keys across two query tiles.
+// The caller overwrites every borrowed row using its original score span.
+#[target_feature(enable = "avx2")]
+pub(super) fn compact_prefix<T: KvElement, const STRIDE: usize>(
+    queries: &[[f32; Q]],
+    keys: &[[T; STRIDE]],
+    values: &[[T; STRIDE]],
+    start: usize,
+    output: &mut [[f32; Q]],
+) -> usize {
+    let end = start + queries.len();
+    if !(32..=128).contains(&queries.len())
+        || !(256..=2048).contains(&end)
+        || !(T::f16_rows(keys.as_flattened()).is_some() || (STRIDE == 32 && end >= 1024))
+    {
+        return 0;
+    }
+    // A suffix of r rows must fit 2 * LANES * (end - r) floats.
+    // At most 16 rows are needed through 2048 keys, leaving at least
+    // four complete tiles even for a 32-row input.
+    let reserve = end.div_ceil(Q / (2 * LANES) + 1).next_multiple_of(ROWS);
+    let prefix = queries.len() - reserve;
+    let (dst, unused) = output.split_at_mut(prefix);
+    let buf = unused.as_flattened_mut().as_chunks_mut::<LANES>().0;
+    debug_assert!(buf.len() >= 2 * (start + prefix));
+    run::<T, STRIDE, false, PAIRED_KEYS>(&queries[..prefix], keys, values, start, dst, buf);
+    prefix
+}
+
 #[target_feature(enable = "avx2")]
 #[inline(never)]
 fn run<T: KvElement, const STRIDE: usize, const SHORT: bool, const STEP: usize>(
@@ -361,6 +391,98 @@ mod tests {
     }
 
     #[test]
+    fn compact_single_span_reuses_only_complete_output_rows() {
+        use super::KvElement;
+        use half::f16;
+        use quantinfer_core::Q8_0Block;
+
+        if !std::is_x86_feature_detected!("avx2") {
+            return;
+        }
+
+        fn check<T: KvElement>(end: usize, rows: usize, keys: &[T], values: &[T]) {
+            let start = end - rows;
+            let query = data((rows + 3) * Q, 73);
+            let mut expected = vec![0.; rows * Q];
+            let span = (end + 3) * LANES;
+            let mut scratch = vec![f32::NAN; span + 1];
+            for (i, dst) in expected
+                .as_chunks_mut::<{ ROWS * Q }>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let offset = i * ROWS;
+                // A single tile cannot borrow any output.
+                assert_eq!(
+                    gqa_with_buffer(
+                        &query[offset * Q..(offset + ROWS) * Q],
+                        keys,
+                        values,
+                        start + offset,
+                        dst,
+                        &mut scratch[..span],
+                    ),
+                    Some(ROWS),
+                );
+            }
+            scratch.fill(f32::NAN);
+            let mut actual = vec![f32::NAN; query.len()];
+            actual[rows * Q..].fill(17.);
+            assert_eq!(
+                gqa_with_buffer(
+                    &query,
+                    keys,
+                    values,
+                    start,
+                    &mut actual,
+                    &mut scratch[..span]
+                ),
+                Some(rows),
+            );
+            assert!(scratch[span].is_nan());
+            assert!(actual[rows * Q..].iter().all(|&x| x == 17.));
+            assert!(
+                expected
+                    .iter()
+                    .zip(actual)
+                    .all(|(a, b)| a.is_finite() && a.to_bits() == b.to_bits()),
+                "end={end} rows={rows}"
+            );
+        }
+
+        let data = data(2052 * KV, 147);
+        let mut halves: Vec<_> = data.iter().copied().map(f16::from_f32).collect();
+        let keys = halves.clone();
+        halves.reverse();
+        for (end, rows) in [
+            (255, 32),
+            (256, 32),
+            (516, 36),
+            (517, 36),
+            (1025, 64),
+            (2048, 32),
+            (2049, 32),
+        ] {
+            check(end, rows, &keys, &halves);
+        }
+        let mut blocks: Vec<_> = data
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .map(|block| Q8_0Block {
+                scale: 1. / 64.,
+                values: block.map(|x| (x * 64.) as i8),
+            })
+            .collect();
+        let keys = blocks.clone();
+        blocks.reverse();
+        for (end, rows) in [(1023, 32), (1024, 32), (1033, 32), (2048, 64)] {
+            check(end, rows, &keys, &blocks);
+        }
+    }
+
+    #[test]
     fn compact_tiles_preserve_mask_and_ignore_old_output() {
         use super::KvElement;
         use half::f16;
@@ -404,6 +526,7 @@ mod tests {
             (29, 36),
             (92, 36),
             (93, 36),
+            (997, 36),
         ] {
             let end = start + rows;
             let data = data(end * KV, 147);

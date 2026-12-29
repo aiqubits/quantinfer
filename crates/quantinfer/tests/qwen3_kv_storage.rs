@@ -157,13 +157,38 @@ fn qwen3_compact_kv_storage_quality_chunking_and_allocation() {
     assert_eq!(reader.tensors().len(), 311);
     assert!(reader.tensors().iter().all(|t| t.dtype == GgmlType::F32));
     let backend = resolve_backend(&reader, None).unwrap();
-    let model = CpuModel::from_gguf(&reader, None, None).unwrap();
+    let backend = match env::var("QUANTINFER_QWEN3_KV_ISA")
+        .as_deref()
+        .unwrap_or("auto")
+    {
+        "auto" => backend,
+        requested @ ("avx2" | "avx512") => {
+            use quantinfer::cpu::{CpuIsa, CpuRuntimeConfig, CpuScalar};
+            let isa = if requested == "avx2" {
+                CpuIsa::Avx2
+            } else {
+                CpuIsa::Avx512
+            };
+            assert!(matches!(
+                backend.config().isa.effective(),
+                CpuIsa::Avx2 | CpuIsa::Avx512
+            ));
+            assert_eq!(isa.effective(), isa, "requested KV ISA unavailable");
+            CpuScalar::with_config(CpuRuntimeConfig {
+                isa,
+                ..backend.config()
+            })
+        }
+        other => panic!("unknown KV ISA {other}"),
+    };
+    let model = CpuModel::with_backend(backend, &reader, None).unwrap();
     drop(reader);
     let mut report = json!({"source_commit":env::var("GITHUB_SHA").ok(),"passed":false,"protocol":protocol,
         "artifact_sha256":sha256_reader(&mut fs::File::open(path).unwrap()).unwrap(),
         "reference_sha256":sha256_reader(&mut fs::File::open(reference_path).unwrap()).unwrap(),
         "test_executable_sha256":sha256_reader(&mut fs::File::open(env::current_exe().unwrap()).unwrap()).unwrap(),
         "test_source_sha256":sha256_hex(include_bytes!("qwen3_kv_storage.rs")),
+        "effective_isa":format!("{:?}",backend.config().isa.effective()),
         "requested_isa":format!("{:?}",backend.config().isa),"effective_threads":backend.effective_threads(),
         "f32_output_row_isa":format!("{:?}",backend.kernel_info(quantinfer::core::DType::F32,true).isa),"records":[]});
     fs::write(&output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();

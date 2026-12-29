@@ -9,7 +9,7 @@ import re
 import subprocess
 import traceback
 
-from kv_storage import compare
+from kv_storage import check_isa, compare
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = ROOT / 'tests/fixtures/qwen3-kv/protocol.json'
@@ -29,6 +29,7 @@ def require(condition, message):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--storage', choices=('f16', 'q8_0'), default='f16')
+    parser.add_argument('--cpu-isa', choices=('auto', 'avx2', 'avx512'), default='auto')
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--model', type=Path, required=True)
     parser.add_argument('--reference', type=Path, required=True)
@@ -44,6 +45,7 @@ def main():
     args.output.mkdir(parents=True)
     args.cli, args.model = args.cli.resolve(), args.model.resolve()
     candidate = args.storage
+    cpu_isa = None if args.cpu_isa == 'auto' else args.cpu_isa
     protocol_path = PROTOCOL if candidate == 'f16' else PROTOCOL.with_name('q8_0.json')
     protocol = json.loads(protocol_path.read_text())
     require(protocol['kv_storage'] == ['f32', candidate], 'storage and protocol disagree')
@@ -58,7 +60,7 @@ def main():
               'comparison_sha256': digest(Path(__file__).with_name('kv_storage.py')),
               'cli_sha256': digest(args.cli), 'artifact_sha256': digest(args.model),
               'reference_sha256': digest(args.reference), 'platform': platform.platform(),
-              'cpu_affinity': affinity, 'paired_eos_override': EOS_OVERRIDE,
+              'cpu_affinity': affinity, 'cpu_isa': args.cpu_isa, 'paired_eos_override': EOS_OVERRIDE,
               'cache_state': 'one recorded process warmup per storage; no exclusive-host/frequency guarantee',
               'raw_samples': [], 'measured': {'f32': [], candidate: []}}
     cpuinfo = Path('/proc/cpuinfo')
@@ -74,6 +76,8 @@ def main():
                    '--prefill-chunk-size', str(protocol['prefill_chunk_tokens']),
                    '--threads', str(protocol['paired_measurements']['threads']),
                    '--kv-cache-dtype', dtype, '--profile-report', str(profile)]
+        if cpu_isa:
+            command.extend(['--cpu-isa', cpu_isa])
         result = subprocess.run(command, capture_output=True, text=True, timeout=600,
                                 preexec_fn=lambda: os.sched_setaffinity(0, affinity))
         (args.output / f'{label}.log').write_text(result.stdout + result.stderr)
@@ -84,6 +88,7 @@ def main():
         sample = {'label': label, 'storage': dtype, 'tokens': generated[0],
                   'metrics': json.loads(profile.read_text())['metrics']}
         report['raw_samples'].append(sample)
+        check_isa(sample['metrics']['cpu_execution'], cpu_isa)
         return sample
 
     try:
@@ -103,7 +108,7 @@ def main():
                 if pair:
                     report['measured'][dtype].append(sample)
                 print(f'kv_sample_complete={label}', flush=True)
-        report['comparison'] = compare(report['measured'], protocol)
+        report['comparison'] = compare(report['measured'], protocol, cpu_isa=cpu_isa)
         require(digest(args.cli) == report['cli_sha256'] and digest(args.model) == report['artifact_sha256'], 'binary/model changed during measurement')
         report['passed'] = report['comparison']['passed']
         require(report['passed'], str(report['comparison']['failures']))

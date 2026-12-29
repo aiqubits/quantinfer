@@ -9,7 +9,7 @@ on:
         options: [standard, extended]
         default: standard
       avx2_only:
-        description: Use AVX2 for quality and optional paired integer or FMA CPU comparisons
+        description: Use AVX2 for quality including Q8_0 KV and optional integer or FMA CPU comparisons
         type: boolean
         default: false
       compact_prefill:
@@ -121,7 +121,7 @@ jobs:
           inputs.compare_service || (inputs.compact_prefill == 'bf16_dot' && inputs.avx2_only)) ||
           inputs.require_amx && (!inputs.compare_cpu || !inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.avx2_only && (inputs.compare_service ||
-          inputs.vnni_imatrix || inputs.vnni_only || inputs.kv_q8) ||
+          inputs.vnni_imatrix || inputs.vnni_only) ||
           inputs.fused_prefill && (github.ref != 'refs/heads/main' || inputs.integer_only != 'none' ||
           inputs.kv_q8 || inputs.vnni_only || inputs.vnni_imatrix || inputs.compare_service) ||
           inputs.service_profile && inputs.service_profile != 'short' && !inputs.compare_service ||

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from kv_storage import compare
+from kv_storage import check_isa, compare
 
 
 class KvStorageGateTests(unittest.TestCase):
@@ -21,6 +21,40 @@ class KvStorageGateTests(unittest.TestCase):
 
     def test_complete_bounded_sample_passes(self):
         self.assertTrue(compare(self.rows, self.protocol)['passed'])
+
+    def test_pinned_avx2_pair_requires_matching_kernels_and_bounded_scratch(self):
+        for kind, samples in self.rows.items():
+            for row in samples:
+                metrics = row['metrics']
+                cpu = metrics['cpu_execution']
+                cpu.update(requested_isa='Avx2', effective_isa='Avx2',
+                           tied_bf16_prefill=dict(isa='Avx2'), tied_bf16_decode=dict(isa='Avx2'),
+                           gqa_prefill=dict(isa='Avx2', kernel='gqa_4x2', query_rows=2048 * 28),
+                           gqa_decode=dict(isa='Avx2', kernel='gqa_1x2', calls=112, query_rows=112))
+                cpu['matmul_dispatch'].append(dict(isa='Avx2', dtype='F32', layout='row_major'))
+                if kind == 'f32':
+                    cpu['grouped_gqa_rows'] = 112
+                metrics['prefill_workspace_allocated_bytes'] = 2048 * 8 * 4
+        self.assertTrue(compare(self.rows, self.protocol, cpu_isa='avx2')['passed'])
+        with self.assertRaises(ValueError):
+            compare(self.rows, self.protocol, cpu_isa='avx512')
+        self.rows['f16'][2]['metrics']['prefill_workspace_allocated_bytes'] += 1
+        with self.assertRaisesRegex(ValueError, 'workspace'):
+            compare(self.rows, self.protocol, cpu_isa='avx2')
+
+    def test_pin_rejects_unexpected_dispatch_even_in_an_individual_warmup(self):
+        cpu = dict(requested_isa='Avx512', effective_isa='Avx512',
+                   matmul_dispatch=[dict(isa='Avx512', dtype='F32', layout='row_major')],
+                   tied_bf16_prefill=dict(isa='Avx512'), tied_bf16_decode=dict(isa='Avx512'),
+                   gqa_prefill=dict(isa='Avx2'), gqa_decode=dict(isa='Avx512'))
+        check_isa(cpu, 'avx512')
+        for field, value in (('requested_isa', 'Avx2'), ('effective_isa', 'Scalar'),
+                             ('matmul_dispatch', [dict(isa='Avx2')]),
+                             ('tied_bf16_decode', dict(isa='Avx2')),
+                             ('gqa_prefill_wide', dict(isa='Avx2')), ('gqa_prefill', None),
+                             ('gqa_decode', None)):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check_isa(dict(cpu, **{field: value}), 'avx512')
 
     def test_only_expected_attention_coverage_may_differ(self):
         for kind, group in self.rows.items():

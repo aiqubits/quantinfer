@@ -9,6 +9,11 @@ on:
         type: choice
         options: [f16, q8_0]
         default: f16
+      cpu_isa:
+        description: 'CPU dispatch for quality and both timed processes'
+        type: choice
+        options: [auto, avx2, avx512]
+        default: auto
   schedule:
     - cron: '30 8 * * 5'
   pull_request:
@@ -49,7 +54,21 @@ jobs:
     timeout-minutes: 120
     env:
       QUANTINFER_QWEN3_KV_STORAGE: ${{ inputs.storage || 'f16' }}
+      QUANTINFER_QWEN3_KV_ISA: ${{ inputs.cpu_isa || 'auto' }}
     steps:
+      - name: Check the requested CPU ISA before preparing the model
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$QUANTINFER_QWEN3_KV_ISA" in
+            auto) exit 0 ;;
+            avx2) flags=(avx2) ;;
+            avx512) flags=(avx2 avx512f) ;;
+            *) exit 1 ;;
+          esac
+          for flag in "${flags[@]}"; do
+            grep -qw "$flag" /proc/cpuinfo || { echo "::error::Missing $flag on this runner. KV remains unmeasured."; exit 1; }
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
@@ -96,11 +115,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 benches/qwen3-kv.py --cli target/release/quantinfer-cli --model model.qif \
+            --cpu-isa "$QUANTINFER_QWEN3_KV_ISA" \
             --reference sequence-reference.json --storage "$QUANTINFER_QWEN3_KV_STORAGE" --output kv-paired | tee kv-paired.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: qwen3-${{ inputs.storage || 'f16' }}-kv-acceptance
+          name: qwen3-${{ inputs.storage || 'f16' }}-kv-acceptance${{ inputs.cpu_isa && inputs.cpu_isa != 'auto' && format('-{0}', inputs.cpu_isa) || '' }}
           path: |
             source.sha256
             sequence-reference.json

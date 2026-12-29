@@ -365,6 +365,29 @@ class QualityPair(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'activation candidate report is missing'):
                 main([first, Path(work) / 'missing.json'])
 
+    def test_pinned_avx2_kv_verifies_control_and_candidate(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+                'os.environ', QUANTINFER_QWEN3_AVX2_ONLY='true', QUANTINFER_QWEN3_ONLINE_ATTENTION='false'):
+            paths = [Path(temp) / name for name in ('control.json', 'task-quality.json')]
+            for path, variant, storage in zip(paths, ('q4_ggml', 'q4_q8_kv'), ('f32', 'q8_0')):
+                row = q4_report(variant, chunks=1)
+                row.update(kv_storage=storage, requested_isa='Avx2', effective_isa='Avx2',
+                           intermediate_chunk=chunk_record(variant, 'Avx2'))
+                row['protocol']['gates'] = dict(maximum_raw_accuracy_lost_questions=2,
+                                                maximum_token_normalized_accuracy_lost_questions=2)
+                row['actual']['perplexity'] = 50
+                path.write_text(json.dumps(row))
+            args = ['--kv-q8', *paths]
+            main(args)
+            for path in paths:
+                original = path.read_text()
+                for key in ('requested_isa', 'effective_isa'):
+                    path.write_text(json.dumps({**json.loads(original), key: 'Avx512'}))
+                    with self.assertRaisesRegex(ValueError, 'requested AVX2'):
+                        main(args)
+                path.write_text(original)
+
     def test_q8_kv_is_separate_from_activation_quality(self):
         control = dict(self.control, kv_storage='f32', actual=dict(self.control['actual'], perplexity=50),
                        protocol={**self.control['protocol'], 'gates': {'maximum_raw_accuracy_lost_questions': 2,
