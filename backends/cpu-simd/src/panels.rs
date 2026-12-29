@@ -99,22 +99,22 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
     /// Callers without a known depth can use the conservative tile_rows.
     pub fn tile_rows_for_depth(&self, rows: usize, threads: usize, inner: usize) -> usize {
         if self.quantized {
-            // Q4 VNNI can finish 26 rows as 8 + 8 + 8 + 2. Its small
-            // kernels cover only one to four rows, so keep four-row
-            // chunks for remainders of five to seven. With two workers
-            // keep finer scheduling until there are three full tiles.
-            let short_tail = GROUPS == 4
+            // AVX-512 Q4 has kernels for every tail after a full eight-row
+            // tile. Keep fine-grained work for two workers below three
+            // full tiles. Q8 panels still only support 1..=4 and 8.
+            let allow_tail = GROUPS == 4
                 && matches!(inner, 1024 | 2048 | 3072)
-                && (threads == 1 || (threads == 2 && rows >= 24))
-                && rows % 8 <= 4;
-            return if self.lanes == 16
-                && rows / 8 >= threads
-                && (rows.is_multiple_of(8) || short_tail)
-            {
-                8
-            } else {
-                4
-            };
+                && (threads == 1 || (threads == 2 && rows >= 24));
+            if self.lanes != 16 || rows / 8 < threads || (!rows.is_multiple_of(8) && !allow_tail) {
+                return 4;
+            }
+            if threads == 2 && rows % 8 >= 5 {
+                // Spread a long final tile over both workers. For 39 rows
+                // six tiles of up to seven rows replace five of up to eight.
+                let per_worker = rows.div_ceil(2);
+                return per_worker.div_ceil(per_worker.div_ceil(8));
+            }
+            return 8;
         }
         // The AVX2 input reorder amortizes at eight rows. AVX-512
         // shares the unpacked weights directly across up to eight rows.
@@ -166,8 +166,9 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         assert!(
             ((1..=4).contains(&rows)
                 || (!self.quantized && self.lanes == 8 && (5..=32).contains(&rows))
-                || (!self.quantized && self.lanes == 16 && (5..=8).contains(&rows))
-                || (rows == 8 && self.quantized && self.lanes == 16))
+                || (self.lanes == 16
+                    && (5..=8).contains(&rows)
+                    && (!self.quantized || GROUPS == 4 || rows == 8)))
                 && !dst.is_empty()
                 && dst.len().is_multiple_of(16 * rows)
         );
@@ -804,8 +805,8 @@ mod x86 {
                                     let word = unsafe { $load(g.as_ptr().add(lane * 4).cast()) };
                                     ($and(word, mask), $and($shr::<4>(word), mask))
                                 });
-                                if M == 8 {
-                                    // Interleave eight independent integer chains. Reuse each
+                                if M >= 5 {
+                                    // Interleave independent integer chains. Reuse each
                                     // unpacked nibble vector across all rows before the next
                                     // pair. Float accumulation still follows block order.
                                     let mut acc = [$seti(0); M];
@@ -870,6 +871,9 @@ mod x86 {
                     2 => tile::<2>(a, panels, dst),
                     3 => tile::<3>(a, panels, dst),
                     4 => tile::<4>(a, panels, dst),
+                    5 if $width == 16 => tile::<5>(a, panels, dst),
+                    6 if $width == 16 => tile::<6>(a, panels, dst),
+                    7 if $width == 16 => tile::<7>(a, panels, dst),
                     8 if $width == 16 => tile::<8>(a, panels, dst),
                     _ => unreachable!(),
                 }
@@ -996,7 +1000,7 @@ mod tests {
                 scales: std::array::from_fn(|i| ((p * 16 + i) as f32 - 45.) / 53.),
             })
             .collect();
-        let x: Vec<_> = (0..12 * 32)
+        let x: Vec<_> = (0..24 * 32)
             .map(|i| match i / 32 {
                 0 => -127.,
                 1 => 127.,
@@ -1018,7 +1022,8 @@ mod tests {
             let Some(kernel) = kernel else {
                 continue;
             };
-            for rows in 1..=4 {
+            let max_rows = if kernel.lanes == 16 { 8 } else { 4 };
+            for rows in 1..=max_rows {
                 let mut out = vec![f32::NAN; rows * 32];
                 kernel.apply(&x[..rows * 96], &input[..rows * 3], &panels, &mut out, rows);
                 for (i, value) in out.iter().enumerate() {
@@ -1115,19 +1120,21 @@ mod tests {
             for threads in [1, 2] {
                 for rows in 1..=128 {
                     let tile = wide.tile_rows_for_depth(rows, threads, depth);
-                    if tile == 8 {
-                        assert!(rows >= 8 * threads);
-                        assert!(rows % 8 <= 4);
-                    } else {
-                        assert_eq!(tile, 4);
-                    }
+                    let full = rows.is_multiple_of(8) && rows >= 8 * threads;
+                    let has_tail_kernel = if threads == 1 { rows >= 8 } else { rows >= 24 };
+                    let expected = match (threads, rows) {
+                        (2, 37..=39 | 53..=55 | 69..=70) => 7,
+                        _ if full || has_tail_kernel => 8,
+                        _ => 4,
+                    };
+                    assert_eq!(tile, expected, "{rows} rows, {threads} workers");
                     assert_eq!(narrow.tile_rows_for_depth(rows, threads, depth), 4);
                     assert_eq!(
                         q8.tile_rows_for_depth(rows, threads, depth),
                         q8.tile_rows(rows, threads)
                     );
                 }
-                for rows in 25..=28 {
+                for rows in 25..=31 {
                     assert_eq!(wide.tile_rows_for_depth(rows, threads, depth), 8);
                     assert_eq!(wide.tile_rows(rows, threads), 4);
                     assert_eq!(wide.tile_rows_for_depth(rows, 3, depth), 4);
@@ -1140,7 +1147,9 @@ mod tests {
             assert_eq!(wide.tile_rows_for_depth(24, 2, depth), 8);
         }
         for depth in [992, 1056, 2016, 2080, 3040, 3104, 4096] {
-            assert_eq!(wide.tile_rows_for_depth(26, 1, depth), 4);
+            for rows in 25..=31 {
+                assert_eq!(wide.tile_rows_for_depth(rows, 1, depth), 4);
+            }
         }
     }
 
