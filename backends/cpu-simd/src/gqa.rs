@@ -34,6 +34,7 @@ pub trait KvElement: Sized + Sync {
     fn q8_panel(_input: &[Self]) -> Option<&[[quantinfer_core::Q8_0Block; 32]; 8]> {
         None
     }
+    /// Return a head borrowed from the input or decoded into scratch.
     fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128];
     fn panel<'a>(
         input: &'a [Self],
@@ -41,7 +42,9 @@ pub trait KvElement: Sized + Sync {
         scratch: &'a mut [f32; 1024],
     ) -> (&'a [f32], usize, usize) {
         for (i, out) in scratch.as_chunks_mut::<DIM>().0.iter_mut().enumerate() {
-            Self::head(&input[i * Self::ROW..(i + 1) * Self::ROW], offset, out);
+            // A borrowed head need not write to scratch. For an in-place
+            // decoder the source and destination are already the same array.
+            *out = *Self::head(&input[i * Self::ROW..(i + 1) * Self::ROW], offset, out);
         }
         (scratch, DIM, 0)
     }
@@ -502,6 +505,40 @@ mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_panel_accepts_both_borrowed_and_decoded_heads() {
+        struct Row([f32; KV], bool);
+        impl KvElement for Row {
+            const ROW: usize = 1;
+            fn head<'a>(
+                input: &'a [Self],
+                offset: usize,
+                scratch: &'a mut [f32; DIM],
+            ) -> &'a [f32; DIM] {
+                let Row(row, borrowed) = &input[0];
+                let head = row[offset..offset + DIM].try_into().unwrap();
+                if *borrowed {
+                    head
+                } else {
+                    *scratch = *head;
+                    scratch
+                }
+            }
+        }
+
+        let rows: Vec<_> = (0..8)
+            .map(|r| Row(std::array::from_fn(|d| (r * KV + d) as f32), r % 2 == 0))
+            .collect();
+        let mut scratch = [f32::NAN; 8 * DIM];
+        for offset in [0, 3 * DIM, 7 * DIM] {
+            let (panel, stride, base) = Row::panel(&rows, offset, &mut scratch);
+            for (i, row) in rows.iter().enumerate() {
+                let start = base + i * stride;
+                assert_eq!(panel[start..start + DIM], row.0[offset..offset + DIM]);
+            }
+        }
+    }
 
     #[cfg(target_arch = "x86_64")]
     pub(super) fn check_causal_softmax<const WIDTH: usize>(

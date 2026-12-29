@@ -797,8 +797,17 @@ maxima per lane across the common prefix. They finish the exponential
 and ordered denominator sum in blocks of 16 visible keys, followed by
 the residual and the packed causal tail. Only the maximum search is
 regrouped. The denominator and weighted value reductions retain their
-original order. In-place SwiGLU uses the
-same exponential for at least 2,048 elements, accepting both signs in
+original order.
+
+For single-token decode on Linux x86-64 with glibc, AVX-512 uses
+the same exponential for a pair of query heads with 32 through 128
+visible keys. The kernel normalizes the full prefix once per head, even
+when KV data crosses page boundaries. It keeps key order for the sum
+and divides by the denominator. Longer four-pair tiles retain scalar
+normalization.
+
+In-place SwiGLU uses the same exponential for at least 2,048 elements,
+accepting both signs in
 [-80, 80]. It retains division before multiplication and a scalar tail.
 
 Use `bash benches/check_ordered_exp.sh` to run the applicable release

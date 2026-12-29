@@ -108,7 +108,7 @@ impl GqaDecode {
         unsafe {
             x86::dots(q, k, head * D, &mut scores);
         }
-        Self::normalize(&mut scores);
+        self.normalize_pair(&mut scores);
         // SAFETY: the constructor also checks AVX512F when selected. The
         // slices above cover two complete outputs and every visible value.
         #[cfg(target_arch = "x86_64")]
@@ -215,6 +215,20 @@ impl GqaDecode {
         }
     }
 
+    fn normalize_pair(self, scores: &mut [&mut [f32]; 2]) {
+        // A complete score span is available for both continuous and
+        // paged KV. Longer contexts and four-pair tiles keep the scalar path.
+        #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
+        if self.isa == SimdIsa::Avx512 && (32..=128).contains(&scores[0].len()) {
+            for row in scores {
+                // SAFETY: the constructor checked AVX-512F for this ISA.
+                unsafe { x86::normalize_short(row) };
+            }
+            return;
+        }
+        Self::normalize(scores);
+    }
+
     fn normalize(scores: &mut [&mut [f32]; 2]) {
         for row in scores {
             let max = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
@@ -268,7 +282,7 @@ impl GqaDecode {
             }
         }
         assert_eq!(pos, n);
-        Self::normalize(&mut [a, b]);
+        self.normalize_pair(&mut [a, b]);
         pos = 0;
         for page in values {
             let count = (page.len() / KV).min(n - pos);
@@ -298,6 +312,59 @@ impl GqaDecode {
 pub(crate) mod x86 {
     use super::{half_rows, D, KV};
     use std::arch::x86_64::*;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn normalize_short(row: &mut [f32]) {
+        let (blocks, tail) = row.as_chunks_mut::<16>();
+        let (groups, rest) = blocks.as_chunks::<4>();
+        // Keep the running maximum as the second operand to ignore NaNs
+        // like f32::max. Ties between signed zeros have identical expf.
+        let mut peaks = [_mm512_set1_ps(f32::NEG_INFINITY); 4];
+        for group in groups {
+            for (peak, chunk) in peaks.iter_mut().zip(group) {
+                // SAFETY: each chunk contains sixteen scores.
+                let v = unsafe { _mm512_loadu_ps(chunk.as_ptr()) };
+                *peak = _mm512_max_ps(v, *peak);
+            }
+        }
+        let [a, b, c, d] = peaks;
+        let mut peak = _mm512_max_ps(_mm512_max_ps(a, b), _mm512_max_ps(c, d));
+        for chunk in rest {
+            // SAFETY: the residual vectors are also complete.
+            peak = _mm512_max_ps(unsafe { _mm512_loadu_ps(chunk.as_ptr()) }, peak);
+        }
+        let max = tail
+            .iter()
+            .copied()
+            .fold(_mm512_reduce_max_ps(peak), f32::max);
+        let m = _mm512_set1_ps(max);
+        for chunk in blocks {
+            // SAFETY: each input and output is one exclusive vector.
+            unsafe {
+                let v = _mm512_loadu_ps(chunk.as_ptr());
+                _mm512_storeu_ps(chunk.as_mut_ptr(), _mm512_sub_ps(v, m));
+            }
+        }
+        for v in tail {
+            *v -= max;
+        }
+        crate::ordered_exp::exponentiate(row);
+        // Preserve the original key order and the final division.
+        let denominator = row.iter().copied().sum::<f32>();
+        let d = _mm512_set1_ps(denominator);
+        let (chunks, tail) = row.as_chunks_mut::<16>();
+        for chunk in chunks {
+            // SAFETY: each input and output is one exclusive vector.
+            unsafe {
+                let v = _mm512_loadu_ps(chunk.as_ptr());
+                _mm512_storeu_ps(chunk.as_mut_ptr(), _mm512_div_ps(v, d));
+            }
+        }
+        for v in tail {
+            *v /= denominator;
+        }
+    }
 
     /// Load sixteen rows of a 16x16 tile and write its columns to `t`.
     #[inline]
@@ -762,6 +829,38 @@ mod tests {
         assert_eq!(a.len(), b.len());
         for (i, (a, b)) in a.iter().zip(b).enumerate() {
             assert_eq!(a.to_bits(), b.to_bits(), "element {i}");
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn short_decode_normalization_matches_ordered_scalar_across_tails() {
+        let Some(kernel) = GqaDecode::for_isa(SimdIsa::Avx512) else {
+            return;
+        };
+        for n in 31..=129 {
+            for peak in [0, n / 2, n - 1] {
+                let mut a = data(n, n as u32);
+                a[peak] = 3.;
+                let mut b = vec![-0.; n];
+                for (i, value) in b.iter_mut().enumerate().skip(1) {
+                    *value = [
+                        0.,
+                        -0.,
+                        -f32::from_bits(1),
+                        -80.,
+                        -81.,
+                        -105.,
+                        f32::NEG_INFINITY,
+                    ][i % 7];
+                }
+                b[peak] = 0.;
+                let (mut left, mut right) = (a.clone(), b.clone());
+                GqaDecode::normalize(&mut [&mut left, &mut right]);
+                kernel.normalize_pair(&mut [&mut a, &mut b]);
+                equal_bits(&a, &left);
+                equal_bits(&b, &right);
+            }
         }
     }
 
