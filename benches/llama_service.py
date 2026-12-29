@@ -201,13 +201,15 @@ def stream(name, port, prompt, ready, suppressed):
     client = http.client.HTTPConnection("127.0.0.1", port, timeout=660 if len(prompt) > 512 else 240)
     try:
         ready.wait(timeout=30)
-        started = time.perf_counter()
+        started = time.perf_counter_ns()
         client.request("POST", url, body, {"Content-Type": "application/json"})
+        sent = time.perf_counter_ns()
         response = client.getresponse()
         if response.status != 200 or response.headers.get_content_type() != "text/event-stream":
             raise ValueError(f"{name} failed to stream: {response.status} {response.read(512)!r}")
-        lines = (((time.perf_counter() - started) * 1000, line) for line in response)
-        return consume(name, lines, len(prompt), suppressed)
+        lines = (((time.perf_counter_ns() - started) / 1e6, line) for line in response)
+        sample = consume(name, lines, len(prompt), suppressed)
+        return dict(sample, start_ns=started, sent_ns=sent, end_ns=time.perf_counter_ns())
     finally:
         client.close()
 
@@ -268,12 +270,13 @@ def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, on
     initial = counters(port) if name == "quantinfer" else None
     streams = []
     before = cpu_counters(cpus)
-    start = time.perf_counter()
+    start = time.perf_counter_ns()
     for _ in range(REQUESTS // concurrency):
         ready = threading.Barrier(concurrency)
         tasks = [pool.submit(stream, name, port, prompt, ready, suppressed) for _ in range(concurrency)]
         streams.extend(task.result() for task in tasks)
-    seconds = time.perf_counter() - start
+    end = time.perf_counter_ns()
+    seconds = (end - start) / 1e9
     after = cpu_counters(cpus)
     steal = steal_fraction(before, after, cpus)
     # All 128-token chunks contain complete eight-row tiles. The tail
@@ -281,7 +284,8 @@ def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, on
     rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
     metrics = (check_counts(initial, counters(port), concurrency, mode, prompt_length=len(prompt), online_rows=rows)
                if initial is not None else None)
-    return dict(seconds=seconds, streams=streams, steal_fraction=steal, workers_before=workers, metrics=metrics,
+    return dict(start_ns=start, end_ns=end, seconds=seconds, streams=streams,
+                steal_fraction=steal, workers_before=workers, metrics=metrics,
                 cpu_before=before, cpu_after=after,
                 workers_after=check_affinity(process, cpus, name == "quantinfer" and len(cpus) > 1))
 
@@ -329,6 +333,36 @@ def assess(samples):
     return dict(summary=summary, quantinfer_over_llama=ratios, failures=failures, passed=not failures)
 
 
+def check_windows(samples, concurrency, previous_end):
+    """Replay client windows on one monotonic clock, including the warm-up."""
+    for pair in range(PAIRS + 1):
+        for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
+            batch = samples[name][pair]
+            start, end = batch.get("start_ns"), batch.get("end_ns")
+            if (type(start) is not int or type(end) is not int or not previous_end <= start < end
+                    or batch["seconds"] != (end - start) / 1e9):
+                raise ValueError("invalid or out-of-order service batch window")
+            previous_end = end
+            last_finish = start
+            for sample in batch["streams"]:
+                begin, sent, finish = (sample.get(k) for k in ("start_ns", "sent_ns", "end_ns"))
+                times = sample["arrival_ms"]
+                if (any(type(v) is not int for v in (begin, sent, finish))
+                        or not start <= begin <= sent < finish <= end
+                        or (sent - begin) / 1e6 > times[0] or times[-1] > (finish - begin) / 1e6):
+                    raise ValueError("invalid service stream window")
+                if concurrency == 1 and begin < last_finish:
+                    raise ValueError("overlapping serial service streams")
+                last_finish = finish
+            if concurrency == REQUESTS:
+                # All requests must have been sent before any stream delivered
+                # its last token. A lingering HTTP connection is insufficient.
+                latest = max(s["sent_ns"] for s in batch["streams"])
+                if any((latest - s["start_ns"]) / 1e6 >= s["arrival_ms"][-1] for s in batch["streams"]):
+                    raise ValueError("concurrent service streams did not overlap")
+    return previous_end
+
+
 def finalize(report):
     """Recompute the HTTP gate from every raw stream, including dispatch on warm-ups."""
     report["accepted"] = False
@@ -347,6 +381,7 @@ def finalize(report):
     mode = report["activation"]["mode"]
     online = report["activation"].get("online_attention", False)
     suppressed = report["suppress_token_ids"]
+    previous_end = 0
     for case, (prompt, concurrency) in zip(cases, matrix):
         rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
         samples = case["samples"]
@@ -374,6 +409,7 @@ def finalize(report):
                             or times[0] != sample["ttft_ms"]
                             or (times[-1] - times[0]) / (COUNT - 1) != sample["tpot_ms"]):
                         raise ValueError("invalid service stream evidence or latency")
+        previous_end = check_windows(samples, concurrency, previous_end)
     report["accepted"] = all(case["gate"]["passed"] for case in cases)
 
 

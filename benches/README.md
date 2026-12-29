@@ -757,7 +757,12 @@ PYTHON
 
 Replay checks the selected profile's prompts, stream counts, arrivals,
 completion and operator counters (including warm-up), and recomputes the
-latency, throughput and noise gates. It cannot independently verify host
+latency, throughput and noise gates. The client records each batch and stream
+on one monotonic clock in nanoseconds. Replaying those windows verifies
+alternating server order, measured batch duration and serial request
+separation. For four streams, all request bodies must have been sent
+before the first stream receives its last token. Server counters separately
+check QuantInfer batching. Replay cannot independently verify host
 affinity, binary identity or paired quality from the stream file alone.
 
 ### Ordered x86 softmax and SwiGLU

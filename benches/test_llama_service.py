@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from llama_service import (LLAMA, COUNT, NAMES, PAIRS, REQUESTS, assess, check_affinity, check_counts,
-                           command, consume, finalize, payload, placement, service_table, workload)
+                           command, consume, finalize, payload, placement, service_table, stream, workload)
 
 
 def stream_lines(name):
@@ -65,6 +65,16 @@ def report_for(profile):
                             paged_gqa_rows_total=0,
                             q4_strict_calls_total=forwards * 196 - (prefill - 1) * REQUESTS * 5,
                             q4_vnni_calls_total=0, q4_avx2_calls_total=0)
+            clock = (len(report["cases"]) + 1) * 10**15
+            for pair in range(PAIRS + 1):
+                for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
+                    batch = paired[name][pair]
+                    span = batch["seconds"] * 10**9
+                    batch.update(start_ns=clock, end_ns=clock + span)
+                    for j, s in enumerate(batch["streams"]):
+                        start = clock + (j * span // REQUESTS if concurrency == 1 else j)
+                        s.update(start_ns=start, sent_ns=start + 1000, end_ns=start + span // REQUESTS)
+                    clock += span
             report["cases"].append(dict(prompt=prompt[:], concurrency=concurrency,
                                         samples=paired, gate=assess(paired)))
     return report
@@ -85,6 +95,48 @@ class ServiceReplay(unittest.TestCase):
             finalize(report)
             self.assertFalse(report["accepted"])
             self.assertIn("llama steal", service_table(report))
+
+    def test_replay_requires_serial_and_concurrent_windows_on_the_same_clock(self):
+        for problem in ("serial", "late", "clock", "elapsed", "missing", "end", "sent", "invalid"):
+            report = report_for("short")
+            serial = report["cases"][0]["samples"]["llama"][0]
+            concurrent = report["cases"][1]["samples"]["quantinfer"][2]
+            first, last = concurrent["streams"][0], concurrent["streams"][-1]
+            if problem == "serial":
+                serial["streams"][1]["start_ns"] -= 1
+            elif problem == "late":
+                start = first["start_ns"] + int(first["arrival_ms"][-1] * 1e6)
+                last.update(start_ns=start, sent_ns=start, end_ns=start + 200_000_000)
+            elif problem == "clock":
+                concurrent["start_ns"] -= 1
+                concurrent["end_ns"] -= 1
+            elif problem == "elapsed":
+                serial["end_ns"] += 1
+            elif problem == "missing":
+                del last["sent_ns"]
+            elif problem == "end":
+                last["end_ns"] = last["start_ns"] + 120_000_000
+            elif problem == "sent":
+                last["sent_ns"] = last["start_ns"] + 101_000_000
+            else:
+                last["end_ns"] = float(last["end_ns"])
+            with self.subTest(problem=problem), self.assertRaises(ValueError):
+                finalize(report)
+            self.assertFalse(report["accepted"])
+
+    def test_stream_binds_first_and_last_arrivals_to_request_clock(self):
+        for name in NAMES:
+            lines = list(chunks(stream_lines(name)))
+            response = Mock(status=200)
+            response.headers.get_content_type.return_value = "text/event-stream"
+            response.__iter__ = Mock(return_value=iter(line for _, line in lines))
+            ticks = [0, 500, *(int(ms * 1e6) for ms, _ in lines), 40_000_000]
+            with (patch("llama_service.http.client.HTTPConnection") as client,
+                  patch("llama_service.time.perf_counter_ns", side_effect=ticks)):
+                client.return_value.getresponse.return_value = response
+                row = stream(name, 8080, [0] * 26, Mock(), [17])
+            self.assertEqual((row["start_ns"], row["sent_ns"], row["end_ns"]), (0, 500, 40_000_000))
+            self.assertEqual((row["ttft_ms"], row["arrival_ms"][-1]), (20, 34))
 
     def test_rejects_partial_matrix_changed_batch_or_edited_latency(self):
         for damage in ("profile", "missing", "duplicate", "prompt", "placement", "gate", "online",
