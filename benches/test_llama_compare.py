@@ -84,8 +84,9 @@ class ComparisonTests(unittest.TestCase):
         for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
             cpu = {'effective_isa': 'Avx512', 'effective_threads': 1,
                    'paired_k_rows_prefill': 128 * 191, key + '_prefill': 128 * 191 + 196, key + '_decode': 8 * 196}
-            verify_dispatch(cpu, dtype, 'strict', 129, 8)
             narrow = dict(cpu, effective_isa='Avx2', paired_k_rows_prefill=0, avx2_affine_rows_prefill=128 * 191)
+            cpu.update(quad_affine_gemv_prefill=196, quad_affine_gemv_decode=196 * 8)
+            verify_dispatch(cpu, dtype, 'strict', 129, 8)
             if dtype == 'q4_k':
                 narrow.update(paired_q4_k_gemv_prefill=196, paired_q4_k_gemv_decode=196 * 8)
             verify_dispatch(narrow, dtype, 'strict', 129, 8)
@@ -98,6 +99,29 @@ class ComparisonTests(unittest.TestCase):
                     verify_dispatch({**cpu, **change}, dtype, 'strict', 129, 8)
             with self.assertRaises(ValueError):
                 verify_dispatch(cpu, 'q6_k', 'strict', 129, 8)
+
+    def test_wide_affine_checks_each_projection_in_both_phases(self):
+        from llama_compare import verify_dispatch
+        for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
+            for threads in (1, 2):
+                cpu = dict(effective_isa='Avx512', effective_threads=threads,
+                           paired_k_rows_prefill=256 * 191, quad_affine_gemv_prefill=5,
+                           quad_affine_gemv_decode=8 * 196, prefill_k_panel_row_groups=threads - 1,
+                           decode_k_panel_row_groups=8 * 56 * (threads - 1))
+                cpu[key + '_prefill'] = 256 * 191 + 5
+                cpu[key + '_decode'] = 8 * 196
+                verify_dispatch(cpu, dtype, 'strict', 256, 8)
+                for field in ('quad_affine_gemv_prefill', 'quad_affine_gemv_decode'):
+                    for wrong in (None, True, float(cpu[field]), cpu[field] - 1):
+                        broken = dict(cpu)
+                        if wrong is None:
+                            del broken[field]
+                        else:
+                            broken[field] = wrong
+                        with self.assertRaisesRegex(ValueError, '64-column'):
+                            verify_dispatch(broken, dtype, 'strict', 256, 8)
+                    with self.assertRaisesRegex(ValueError, '64-column'):
+                        verify_dispatch({'effective_isa': 'Scalar', field: 1}, dtype, 'strict', 256, 8)
 
     def test_long_context_extends_all_existing_gates(self):
         from llama_compare import FIXTURE, workloads
@@ -573,6 +597,8 @@ class VnniEvidenceTests(unittest.TestCase):
             cpu.update(prefill_k_panel_row_groups=56, decode_k_panel_row_groups=8 * 56)
             cpu[key + '_prefill'] = 128 * 191 + 196
             cpu[key + '_decode'] = 8 * 196
+            if dtype != 'q6_k':
+                cpu.update(quad_affine_gemv_prefill=196, quad_affine_gemv_decode=8 * 196)
             verify_dispatch(cpu, dtype, 'strict', 129, 8, require_avx512=True)
             for change in (dict(effective_isa='Avx2'), dict(ordered_k_tile_rows_prefill=1),
                            dict(paired_k_rows_prefill=129 * 196), dict(paired_k_rows_decode=1),

@@ -1120,13 +1120,20 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                 let expected = &reference.as_f32().unwrap()[(prompt.len() - 1) * 4..];
                 assert!(expected.iter().any(|x| *x != 0.0));
                 let paired = dtype == DType::Q4_K && isa == CpuIsa::Avx2;
+                let quad = matches!(dtype, DType::Q4_K | DType::Q5_K) && isa == CpuIsa::Avx512;
+                let before_quad = CpuScalar::quad_affine_gemv_calls();
                 let before = CpuScalar::paired_q4_k_gemv_calls();
                 let a = model.forward_last(&[2], &mut full).unwrap();
                 assert_eq!(
                     CpuScalar::paired_q4_k_gemv_calls() - before,
                     if paired { 7 } else { 0 }
                 );
+                assert_eq!(
+                    CpuScalar::quad_affine_gemv_calls() - before_quad,
+                    if quad { 7 } else { 0 }
+                );
                 for chunk in [9, 11, 16, 19] {
+                    let before_quad = CpuScalar::quad_affine_gemv_calls();
                     let before = CpuScalar::paired_q4_k_gemv_calls();
                     let mut last = model.new_cache(32).unwrap();
                     let before_queries = CpuScalar::gqa_decode_rows();
@@ -1136,14 +1143,15 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                         1,
                         "{dtype:?} {isa:?} {threads} {chunk}"
                     );
-                    let calls = if !paired {
-                        0
-                    } else if prompt.len() % chunk == 1 {
-                        7
-                    } else {
-                        5
-                    };
-                    assert_eq!(CpuScalar::paired_q4_k_gemv_calls() - before, calls);
+                    let calls = if prompt.len() % chunk == 1 { 7 } else { 5 };
+                    assert_eq!(
+                        CpuScalar::paired_q4_k_gemv_calls() - before,
+                        if paired { calls } else { 0 }
+                    );
+                    assert_eq!(
+                        CpuScalar::quad_affine_gemv_calls() - before_quad,
+                        if quad { calls } else { 0 }
+                    );
                     assert!(
                         expected
                             .iter()

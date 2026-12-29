@@ -626,10 +626,11 @@ Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
 On both ISAs Q4_K, Q5_K and Q6_K must use resident panels throughout.
 The generic tiled row counters must remain zero. Each intermediate chunk
 executes 191 full projections, including only K and V in the last layer.
-In the final chunk 192 projections process all rows and O, gate, up and
-down process just the requested last row. A 26-token prompt therefore
-has 4996 projected rows. A 129-token prompt has 24644 across two chunks
-(128 × 191 + 196). Each decode token uses all 196 panels.
+On one or two workers the ordered path also processes 191 projections
+across the final chunk and evaluates Q, O, gate, up and down in the last
+layer only for its last row. A 26-token prompt therefore has 4971 projected
+rows. A 129-token prompt has 24644 across two chunks (128 × 191 + 196).
+Each decode token uses all 196 projections.
 Full-sequence evaluation and calibration retain every row. Q6_K stores four
 six-bit codes in three bytes. On AVX-512 all three strict K formats pair
 adjacent 16-column panels for workers handling 8–128 rows and widths
@@ -642,10 +643,17 @@ Q5_K decode one 16 KiB panel into the ordered 6×16 kernel for 8–128
 rows per worker. Q5_K retains the token kernel for exactly 16 rows.
 `avx2_affine_rows_prefill` counts only completed 6×16 projections by
 row, so a 33-token Q5_K chunk on two workers contributes 17 rows per
-projection. These counts exclude single-token decode. For strict Q4_K
-on AVX-512F, the single-row kernel reads two coordinates in each 32-byte
-load, selects the group's low or high nibbles, then feeds the two rows
-to separate multiplications and additions in depth order. Strict Q5_K
+projection. These counts exclude single-token decode.
+
+Strict AVX-512F Q4_K and Q5_K share a single activation across four
+16-column panels for the five Qwen3 projection shapes on one or two
+workers. Each column retains its own ordered sum. Q4_K uses a 16-entry
+permutation to decode each nibble. Q5_K also reads the fifth bit from
+the high plane. The profiler counts completed projections in
+`quad_affine_gemv_prefill` and `quad_affine_gemv_decode`. Ordered
+prefill requires five in the last chunk, or 196 if it has just one
+row. Decode requires 196 per token. Other shapes keep the 16-column
+kernel and other formats must report zero hits. Strict Q5_K
 on AVX2 reads two coordinates at a time from both bit planes and extracts
 each group's high bit with a fixed shift. While consuming a block it
 prefetches the next block's parameters and fifth-bit plane within the
@@ -653,7 +661,7 @@ same 16 output columns. Integer activations use separate kernels.
 
 On two CPU workers, strict K panels share a pool submission across QKV
 and another across gate/up for single input rows. Both workers may take
-16-column tiles within a matrix. This preserves input order and the
+independent output tiles within a matrix. This preserves input order and the
 per-projection counters. The Qwen3 comparison checks
 `decode_k_panel_row_groups` for 56 groups per generated token and
 `prefill_k_panel_row_groups` for one gate/up group when the final chunk

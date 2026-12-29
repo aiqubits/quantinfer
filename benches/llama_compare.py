@@ -277,11 +277,15 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
         # Q4_K on AVX2 shares a single activation across two output panels.
         # Count completed projections, including one final query when
         # the ordered path uses a single GEMV for the final Q.
-        paired_gemv = 0
-        if mode == 'strict' and dtype == 'q4_k' and isa == 'Avx2':
-            paired_gemv = single_rows * 196 + (steps - skipped - single_rows) * (5 if ordered_rows else 4)
+        k_gemv = single_rows * 196 + (steps - skipped - single_rows) * (5 if ordered_rows else 4)
+        paired_gemv = k_gemv if mode == 'strict' and dtype == 'q4_k' and isa == 'Avx2' else 0
         if cpu.get(f'paired_q4_k_gemv_{phase}', 0) != paired_gemv:
             raise ValueError(f'unexpected paired Q4_K GEMV coverage in {phase}')
+        quad = (mode == 'strict' and dtype in ('q4_k', 'q5_k') and isa == 'Avx512'
+                and cpu.get('effective_threads') in (1, 2))
+        actual = cpu.get(f'quad_affine_gemv_{phase}', 0)
+        if type(actual) is not int or actual != (k_gemv if quad else 0):
+            raise ValueError(f'unexpected 64-column affine GEMV coverage in {phase}')
         if cpu.get(f'{phase}_fused_float_calls', 0) != expected_fused:
             raise ValueError(f'unexpected FMA projection coverage in {phase}')
         if dtype == 'f32':

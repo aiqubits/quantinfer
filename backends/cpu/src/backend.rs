@@ -437,7 +437,27 @@ impl KernelBackend for CpuScalar {
                 Ok::<_, KernelError>(output)
             }};
         }
+        macro_rules! quad {
+            ($weights:ident, $h:literal, $counter:ident) => {{
+                let output = project!(
+                    $weights,
+                    self.strict_affine_kernel::<$h>(),
+                    $counter,
+                    row_quad
+                )?;
+                if let Some(rows) = &output {
+                    Self::record_quad_affine_gemv(rows.len());
+                }
+                Ok(output)
+            }};
+        }
         match weights {
+            KPanelGroup::Q4(w) if w.iter().all(|p| self.quad_affine_decode(p.shape().dims())) => {
+                quad!(w, 0, Q4_K_PANEL_ROWS)
+            }
+            KPanelGroup::Q5(w) if w.iter().all(|p| self.quad_affine_decode(p.shape().dims())) => {
+                quad!(w, 32, Q5_PANEL_ROWS)
+            }
             KPanelGroup::Q4(w) if w.iter().all(|p| self.pair_q4_k_decode(p.shape().dims())) => {
                 let output = project!(
                     w,

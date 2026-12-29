@@ -11,6 +11,7 @@ pub struct StrictAffineK<const H: usize> {
     row: unsafe fn(&[[f32; 256]], &[AffineKPanel<H>], &mut [f32; 16]),
     batch: KBatch<AffineKPanel<H>, (usize, usize)>,
     pair_decode: bool,
+    quad_decode: bool,
 }
 
 pub type StrictQ5K = StrictAffineK<32>;
@@ -25,6 +26,7 @@ impl<const H: usize> StrictAffineK<H> {
                         row: x86::row,
                         batch: x86::dispatch,
                         pair_decode: false,
+                        quad_decode: true,
                     })
                 }
                 SimdIsa::Avx2
@@ -36,6 +38,7 @@ impl<const H: usize> StrictAffineK<H> {
                         row: x86::row256,
                         batch: x86::batch256,
                         pair_decode: H == 0,
+                        quad_decode: false,
                     })
                 }
                 _ => {}
@@ -65,6 +68,24 @@ impl<const H: usize> StrictAffineK<H> {
         // Q4_K can select this path. Both panel lengths are checked above.
         unsafe {
             x86::row_pair256(x, panels, out)
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = out;
+    }
+
+    /// Whether this instance can share one activation across 64 outputs.
+    pub fn supports_row_quad(self) -> bool {
+        self.quad_decode
+    }
+
+    /// Project four consecutive panels, each covering the full input.
+    pub fn row_quad(self, x: &[[f32; 256]], panels: &[AffineKPanel<H>], out: &mut [f32; 64]) {
+        assert!(self.quad_decode);
+        assert_eq!(x.len().checked_mul(4), Some(panels.len()));
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: only an AVX-512F instance with H = 0 or 32 enables this.
+        unsafe {
+            x86::row_quad(x, panels, out)
         }
         #[cfg(not(target_arch = "x86_64"))]
         let _ = out;
@@ -342,6 +363,80 @@ pub(crate) mod x86 {
             }
             for (dst, s) in out.as_chunks_mut::<8>().0.iter_mut().zip(sum) {
                 _mm256_storeu_ps(dst.as_mut_ptr(), s);
+            }
+        }
+    }
+
+    /// Four independent 16-column reductions share each activation.
+    /// Q4_K uses the low four index bits of VPERMPS, while Q5_K also
+    /// needs the selected bit from its separate high plane.
+    #[target_feature(enable = "avx512f")]
+    pub(super) fn row_quad<const H: usize>(
+        x: &[[f32; 256]],
+        panels: &[AffineKPanel<H>],
+        out: &mut [f32; 64],
+    ) {
+        let mut sums = [_mm512_setzero_ps(); 4];
+        let table = _mm512_setr_ps(
+            0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15.,
+        );
+        // SAFETY: row_quad's public entry checks four complete stripes.
+        // All parameter and code loads fit one unaligned 16-output field.
+        unsafe {
+            for (k, input) in x.iter().enumerate() {
+                let blocks: [_; 4] = std::array::from_fn(|i| &panels[i * x.len() + k]);
+                let d =
+                    blocks.map(|b| _mm512_cvtph_ps(_mm256_loadu_si256(b.scale.as_ptr().cast())));
+                let m = blocks.map(|b| _mm512_cvtph_ps(_mm256_loadu_si256(b.min.as_ptr().cast())));
+                let params = |g: usize| {
+                    blocks.map(|b| {
+                        _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(_mm_loadu_si128(
+                            b.params[g].as_ptr().cast(),
+                        )))
+                    })
+                };
+                for g in 0..8 {
+                    let scales = params(g);
+                    let mins = params(g + 8);
+                    let scale: [_; 4] = std::array::from_fn(|i| _mm512_mul_ps(d[i], scales[i]));
+                    let offset: [_; 4] = std::array::from_fn(|i| _mm512_mul_ps(m[i], mins[i]));
+                    for j in 0..32 {
+                        let a = _mm512_set1_ps(input[g * 32 + j]);
+                        for i in 0..4 {
+                            let block = blocks[i];
+                            let raw = _mm_loadu_si128(block.low[g / 2 * 32 + j].as_ptr().cast());
+                            let q = if H == 0 {
+                                let indices = _mm512_cvtepu8_epi32(raw);
+                                let bits = if g % 2 == 0 {
+                                    indices
+                                } else {
+                                    _mm512_srli_epi32::<4>(indices)
+                                };
+                                _mm512_permutexvar_ps(bits, table)
+                            } else {
+                                let high = _mm_loadu_si128(block.high[j].as_ptr().cast());
+                                let bits = if g % 2 == 0 {
+                                    raw
+                                } else {
+                                    _mm_srli_epi16::<4>(raw)
+                                };
+                                let mask = _mm_set1_epi8((1u8 << g) as i8);
+                                let bit = _mm_cmpeq_epi8(_mm_and_si128(high, mask), mask);
+                                let codes = _mm_or_si128(
+                                    _mm_and_si128(bits, _mm_set1_epi8(15)),
+                                    _mm_and_si128(bit, _mm_set1_epi8(16)),
+                                );
+                                _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(codes))
+                            };
+                            // Only dequantization has an exact product.
+                            let w = _mm512_fmsub_ps(scale[i], q, offset[i]);
+                            sums[i] = _mm512_add_ps(sums[i], _mm512_mul_ps(a, w));
+                        }
+                    }
+                }
+            }
+            for (dst, v) in out.as_chunks_mut::<16>().0.iter_mut().zip(sums) {
+                _mm512_storeu_ps(dst.as_mut_ptr(), v);
             }
         }
     }
@@ -690,6 +785,73 @@ pub(crate) mod x86 {
 mod tests {
     use super::*;
 
+    fn decode_fixture<const H: usize>(count: usize) -> ([[f32; 256]; 12], Vec<AffineKPanel<H>>) {
+        let scales = [
+            0, 0x8000, 1, 0x8001, 0x03ff, 0x0400, 0x7bff, 0xfbff, 0x3555, 0xb555, 0x7aff, 0xfaaf,
+            0x0101, 0x8203, 0x4f37, 0xc397,
+        ];
+        let mut state = 123_u32;
+        let mut byte = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as u8
+        };
+        let panels: Vec<AffineKPanel<H>> = (0..count)
+            .map(|i| AffineKPanel {
+                scale: std::array::from_fn(|j| scales[(j + i) % 16]),
+                min: std::array::from_fn(|j| scales[(15 - j + 3 * i) % 16]),
+                params: std::array::from_fn(|_| std::array::from_fn(|_| byte() & 63)),
+                low: std::array::from_fn(|_| std::array::from_fn(|_| byte())),
+                high: std::array::from_fn(|_| std::array::from_fn(|_| byte())),
+            })
+            .collect();
+        let x: [[f32; 256]; 12] =
+            std::array::from_fn(|_| std::array::from_fn(|_| (byte() as f32 - 125.) / 87.));
+        (x, panels)
+    }
+
+    #[test]
+    fn wide_decode_matches_four_independent_panels() {
+        fn check<const H: usize>() {
+            let Some(kernel) = StrictAffineK::<H>::for_isa(SimdIsa::Avx512) else {
+                return;
+            };
+            assert!(kernel.supports_row_quad());
+            if let Some(narrow) = StrictAffineK::<H>::for_isa(SimdIsa::Avx2) {
+                assert!(!narrow.supports_row_quad());
+            }
+            let (x, panels) = decode_fixture::<H>(48);
+            for n in [0, 1, 3, 4, 8, 12] {
+                let mut actual = [f32::NAN; 66];
+                kernel.row_quad(
+                    &x[..n],
+                    &panels[..4 * n],
+                    (&mut actual[1..65]).try_into().unwrap(),
+                );
+                assert!(actual[0].is_nan() && actual[65].is_nan());
+                for i in 0..4 {
+                    let mut expected = [0.; 16];
+                    kernel.row(&x[..n], &panels[i * n..][..n], &mut expected);
+                    for (j, value) in expected.into_iter().enumerate() {
+                        assert!(value.is_finite());
+                        assert_eq!(
+                            actual[1 + i * 16 + j].to_bits(),
+                            value.to_bits(),
+                            "H={H} n={n} i={i} j={j}"
+                        );
+                    }
+                }
+            }
+            for size in [47, 49] {
+                let bad = vec![panels[0].clone(); size];
+                assert!(
+                    std::panic::catch_unwind(|| kernel.row_quad(&x, &bad, &mut [0.; 64])).is_err()
+                );
+            }
+        }
+        check::<0>();
+        check::<32>();
+    }
+
     #[test]
     fn avx2_q4_decode_pairs_match_independent_panels_in_depth_order() {
         let Some(kernel) = StrictAffineK::<0>::for_isa(SimdIsa::Avx2) else {
@@ -702,26 +864,7 @@ mod tests {
         if let Some(wide) = StrictAffineK::<0>::for_isa(SimdIsa::Avx512) {
             assert!(!wide.pairs_decode_columns());
         }
-        let scales = [
-            0, 0x8000, 1, 0x8001, 0x03ff, 0x0400, 0x7bff, 0xfbff, 0x3555, 0xb555, 0x7aff, 0xfaaf,
-            0x0101, 0x8203, 0x4f37, 0xc397,
-        ];
-        let mut state = 123_u32;
-        let mut byte = || {
-            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-            (state >> 24) as u8
-        };
-        let panels: Vec<AffineKPanel<0>> = (0..24)
-            .map(|i| AffineKPanel {
-                scale: std::array::from_fn(|j| scales[(j + i) % 16]),
-                min: std::array::from_fn(|j| scales[(15 - j + 3 * i) % 16]),
-                params: std::array::from_fn(|_| std::array::from_fn(|_| byte() & 63)),
-                low: std::array::from_fn(|_| std::array::from_fn(|_| byte())),
-                high: [],
-            })
-            .collect();
-        let x: [[f32; 256]; 12] =
-            std::array::from_fn(|_| std::array::from_fn(|_| (byte() as f32 - 125.) / 87.));
+        let (x, panels) = decode_fixture::<0>(24);
         for n in [1, 3, 4, 8, 12] {
             let mut expected = [0.; 32];
             for (dst, w) in expected

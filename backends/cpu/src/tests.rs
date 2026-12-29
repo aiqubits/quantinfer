@@ -2163,7 +2163,7 @@ mod output_panels {
         }
     }
     #[test]
-    fn strict_q4_k_single_and_grouped_projection_pairs_preserve_order() {
+    fn strict_q4_k_single_and_grouped_projections_preserve_order() {
         use quantinfer_core::{Q4KOutputPanels, Shape};
         use quantinfer_kernel::KPanelGroup;
         let mut state = 29u32;
@@ -2178,17 +2178,27 @@ mod output_panels {
                 block
             })
             .collect();
-        for threads in [1, 2] {
+        for (isa, threads) in [
+            (CpuIsa::Avx2, 1),
+            (CpuIsa::Avx2, 2),
+            (CpuIsa::Avx512, 1),
+            (CpuIsa::Avx512, 2),
+        ] {
+            let calls = if isa == CpuIsa::Avx512 {
+                CpuScalar::quad_affine_gemv_calls
+            } else {
+                CpuScalar::paired_q4_k_gemv_calls
+            };
             let cpu = CpuScalar::with_config(CpuRuntimeConfig {
                 threads,
-                isa: CpuIsa::Avx2,
+                isa,
                 ..Default::default()
             });
             let Some(kernel) = cpu.strict_affine_kernel::<0>() else {
-                return;
+                continue;
             };
-            if !kernel.pairs_decode_columns() {
-                return;
+            if isa.effective() != isa {
+                continue;
             }
             for (k, widths) in [
                 (1024, &[2048, 1024, 1024][..]),
@@ -2220,12 +2230,9 @@ mod output_panels {
                     {
                         kernel.row(blocks, p, dst);
                     }
-                    let before = CpuScalar::paired_q4_k_gemv_calls();
+                    let before = calls();
                     let got = cpu.matmul_q4_k_panels(&x, &w).unwrap();
-                    assert_eq!(
-                        CpuScalar::paired_q4_k_gemv_calls() - before,
-                        u64::from(k != 256 && n != 1040)
-                    );
+                    assert_eq!(calls() - before, u64::from(k != 256 && n != 1040));
                     assert!(got
                         .as_f32()
                         .unwrap()
@@ -2236,19 +2243,19 @@ mod output_panels {
                     expected.push(values);
                 }
                 let refs = weights.iter().collect::<Vec<_>>();
-                let before = CpuScalar::paired_q4_k_gemv_calls();
+                let before = calls();
                 let got = cpu
                     .try_k_panel_row_group(&x, KPanelGroup::Q4(&refs))
                     .unwrap();
                 if threads == 1 || widths.len() == 1 {
                     assert!(got.is_none());
-                    assert_eq!(CpuScalar::paired_q4_k_gemv_calls(), before);
+                    assert_eq!(calls(), before);
                     continue;
                 }
                 let got = got.unwrap();
                 let paired = k != 256 && !widths.contains(&1040);
                 assert_eq!(
-                    CpuScalar::paired_q4_k_gemv_calls() - before,
+                    calls() - before,
                     if paired { widths.len() as u64 } else { 0 }
                 );
                 assert_eq!(got.len(), expected.len());

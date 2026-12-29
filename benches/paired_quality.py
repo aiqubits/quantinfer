@@ -72,9 +72,12 @@ def check_intermediate_chunk(row):
         raise ValueError('missing strict intermediate chunk or invalid execution')
     single = workers <= 2
     paired = variant == 'q4_k_ggml' and isa == 'Avx2' and single
+    quad = variant in ('q4_k_ggml', 'q5_k_ggml') and isa == 'Avx512' and single
     expected = dict(prompt_tokens=136, chunk_tokens=128, vocabulary=151936,
                     selected_queries=int(single), paired_q4_k_gemv_prefill=5 if paired else 0,
-                    paired_q4_k_gemv_decode=196 if paired else 0)
+                    paired_q4_k_gemv_decode=196 if paired else 0,
+                    quad_affine_gemv_prefill=5 if quad else 0,
+                    quad_affine_gemv_decode=196 if quad else 0)
     if counts_rows:
         # The first 128 rows skip final Q/O/MLP. On the last eight rows
         # the larger pool keeps all Q rows but uses just one O/MLP row.

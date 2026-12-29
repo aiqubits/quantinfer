@@ -42,6 +42,7 @@ fn quantized_block_dot<T: Copy>(
 
 thread_local! {
     // Count completed tiles on the submitting thread, outside the Rayon hot loop.
+    static QUAD_AFFINE_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAIRED_Q4_K_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AVX2_AFFINE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAIRED_K_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1160,6 +1161,16 @@ impl CpuScalar {
         })
     }
 
+    /// Successful 64-column AVX-512 Q4_K or Q5_K projections on this thread.
+    pub fn quad_affine_gemv_calls() -> u64 {
+        QUAD_AFFINE_GEMV.get()
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn record_quad_affine_gemv(count: usize) {
+        QUAD_AFFINE_GEMV.set(QUAD_AFFINE_GEMV.get().wrapping_add(count as u64));
+    }
+
     /// Successful 32-column AVX2 Q4_K single-row projections on this thread.
     pub fn paired_q4_k_gemv_calls() -> u64 {
         PAIRED_Q4_K_GEMV.get()
@@ -1838,10 +1849,21 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
-    pub(crate) fn pair_q4_k_decode(&self, dims: &[usize]) -> bool {
+    fn grouped_affine_decode(&self, dims: &[usize]) -> bool {
         self.effective_threads() <= 2
             && matches!(dims, [1024, 1024 | 2048 | 3072] | [2048 | 3072, 1024])
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn pair_q4_k_decode(&self, dims: &[usize]) -> bool {
+        self.grouped_affine_decode(dims)
             && self.float_isa() == Some(quantinfer_backend_cpu_simd::SimdIsa::Avx2)
+    }
+
+    #[cfg(feature = "simd")]
+    pub(crate) fn quad_affine_decode(&self, dims: &[usize]) -> bool {
+        self.grouped_affine_decode(dims)
+            && self.float_isa() == Some(quantinfer_backend_cpu_simd::SimdIsa::Avx512)
     }
 
     #[cfg(feature = "simd")]
@@ -1855,10 +1877,18 @@ impl CpuScalar {
                 "affine K panels require strict AVX-512F or AVX2 with FMA and F16C".into(),
             )
         })?;
-        if matches!(lhs.shape().dims(), [1, k] if *k == rhs.shape().dims()[0])
-            && kernel.pairs_decode_columns()
-            && self.pair_q4_k_decode(rhs.shape().dims())
-        {
+        let dims = rhs.shape().dims();
+        let single = matches!(lhs.shape().dims(), [1, k] if *k == dims[0]);
+        if single && kernel.supports_row_quad() && self.grouped_affine_decode(dims) {
+            let x = self.f32_values(lhs, "lhs")?;
+            let output = self.ordered_k_decode(x, dims[1], |start, blocks, sums| {
+                let first = start / 16;
+                kernel.row_quad(blocks, &rhs.panels()[first..first + 4 * blocks.len()], sums);
+            })?;
+            Self::record_quad_affine_gemv(1);
+            return Ok(output);
+        }
+        if single && kernel.pairs_decode_columns() && self.grouped_affine_decode(dims) {
             let x = self.f32_values(lhs, "lhs")?;
             let output =
                 self.ordered_k_decode(x, rhs.shape().dims()[1], |start, blocks, sums| {

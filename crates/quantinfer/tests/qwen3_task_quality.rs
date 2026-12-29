@@ -81,6 +81,11 @@ fn check_intermediate_chunk(
     let paired = dtype == DType::Q4_K
         && backend.config().isa.effective() == quantinfer::cpu::CpuIsa::Avx2
         && backend.effective_threads() <= 2;
+    let quad = matches!(dtype, DType::Q4_K | DType::Q5_K)
+        && backend.config().isa.effective() == quantinfer::cpu::CpuIsa::Avx512
+        && backend.effective_threads() <= 2;
+    let quads = CpuScalar::quad_affine_gemv_calls;
+    let initial_quads = quads();
     let pairs = CpuScalar::paired_q4_k_gemv_calls;
     let initial_pairs = pairs();
     let start = counter();
@@ -89,12 +94,16 @@ fn check_intermediate_chunk(
     let middle = counter();
     let queries = CpuScalar::gqa_decode_rows();
     assert_eq!(pairs(), initial_pairs);
+    assert_eq!(quads(), initial_quads);
     let actual = model.prefill_last(&prompt, &mut selected, 128).unwrap();
     let complete = middle.wrapping_sub(start);
     let optimized = counter().wrapping_sub(middle);
     let selected_queries = CpuScalar::gqa_decode_rows().wrapping_sub(queries);
     let single_query = backend.effective_threads() <= 2;
     assert_eq!(selected_queries, u64::from(single_query));
+    let after_quads = quads();
+    let prefill_quads = after_quads.wrapping_sub(initial_quads);
+    assert_eq!(prefill_quads, if quad { 5 } else { 0 });
     let after_prefill = pairs();
     let prefill_pairs = after_prefill.wrapping_sub(initial_pairs);
     assert_eq!(prefill_pairs, if paired { 5 } else { 0 });
@@ -114,13 +123,18 @@ fn check_intermediate_chunk(
     let expected = model.forward(&next[8..9], &mut full).unwrap();
     let decode_pairs = pairs().wrapping_sub(after_prefill);
     assert_eq!(decode_pairs, if paired { 196 } else { 0 });
+    let decode_quads = quads().wrapping_sub(after_quads);
+    assert_eq!(decode_quads, if quad { 196 } else { 0 });
+    let before_quad_selected = quads();
     let before_selected = pairs();
     let actual = model.forward_last(&next[8..9], &mut selected).unwrap();
     assert_eq!(pairs().wrapping_sub(before_selected), decode_pairs);
+    assert_eq!(quads().wrapping_sub(before_quad_selected), decode_quads);
     let continuation = identical_f32(expected.as_f32().unwrap(), actual.as_f32().unwrap());
     let decode_kv = check_matching_cache(&full, &selected, 137);
     json!({"prompt_tokens":136,"chunk_tokens":128,"vocabulary":width,"selected_queries":selected_queries,
            "counter": if counts_rows {"panel_rows"} else {"panel_calls"},
+           "quad_affine_gemv_prefill":prefill_quads, "quad_affine_gemv_decode":decode_quads,
            "paired_q4_k_gemv_prefill":prefill_pairs, "paired_q4_k_gemv_decode":decode_pairs,
            "full":complete,"optimized":optimized,"logits_sha256":logits,
            "continuation_sha256":continuation,"prefill_kv":prefill_kv,"decode_kv":decode_kv})
