@@ -300,12 +300,9 @@ impl Qwen3LayerWeights {
                     ) == (16, 8, 128)
                     && backend.supports_last_query_prefill(self.o_proj.dtype())
                     && self.same_panel_type(&[&self.q_proj, &self.k_proj, &self.v_proj])
-                    && requests.iter().all(|request| {
-                        matches!(
-                            request.cache.layers[trace.layer].keys,
-                            crate::cache::KvValues::F32(_)
-                        )
-                    }) =>
+                    // Paged F32 uses the same ordered attention per query as
+                    // dense F32. Compact storage may need query balancing.
+                    && requests.iter().all(|request| request.cache.storage() == KvStorage::F32) =>
             {
                 let normalized = self.append_final_kv(
                     backend,

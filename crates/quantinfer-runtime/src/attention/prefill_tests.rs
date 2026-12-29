@@ -689,6 +689,13 @@ fn paged_attention_shares_one_softmax_and_hides_uncommitted_rows() {
         (8, 7, 2),
         (16, 16, 1),
         (16, 29, 7),
+        // A fresh prompt, a partially shared page, and both sides of
+        // the two-worker switch from visible lengths to head pairs.
+        (16, 0, 26),
+        (32, 8, 55),
+        (16, 30, 31),
+        (16, 31, 31),
+        (32, 0, 128),
         (32, 510, 5),
         (128, 512, 1),
         (16, 4096, 1),

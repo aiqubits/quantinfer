@@ -1041,7 +1041,9 @@ fn check_ragged_queries(model: &quantinfer::cpu::CpuModel, prompt: &[usize], dty
             assert_eq!(a.to_bits(), b.to_bits(), "element {index}");
         }
     }
-    for compact in [false, true] {
+    // Keep a one-row decode and a full dense prompt in the same batch
+    // as a request starting inside a shared, partially filled page.
+    for (compact, paged) in [(false, false), (false, true), (true, false)] {
         if compact && dtype != DType::Q4_0 {
             continue;
         }
@@ -1052,6 +1054,8 @@ fn check_ragged_queries(model: &quantinfer::cpu::CpuModel, prompt: &[usize], dty
                 let mut cache = model.new_cache(32).unwrap();
                 if compact && i == 1 {
                     cache.set_storage(KvStorage::F16).unwrap();
+                } else if paged && i == 1 {
+                    cache.set_page_tokens(4).unwrap();
                 }
                 if prefix > 0 {
                     model.forward(&prompt[..prefix], &mut cache).unwrap();
@@ -1067,12 +1071,14 @@ fn check_ragged_queries(model: &quantinfer::cpu::CpuModel, prompt: &[usize], dty
             .map(|(tokens, cache)| DecodeBatchItem { tokens, cache })
             .collect();
         let before = CpuScalar::gqa_decode_rows();
+        let before_paged = CpuScalar::gqa_paged_rows();
         let selected = model.forward_batch(&mut batch);
         assert_eq!(selected.len(), chunks.len());
         assert_eq!(
             CpuScalar::gqa_decode_rows() - before,
-            if compact { 1 } else { 3 }
+            if compact { 1 } else { 3 - u64::from(paged) }
         );
+        assert_eq!(CpuScalar::gqa_paged_rows() - before_paged, u64::from(paged));
         for (i, result) in selected.into_iter().enumerate() {
             let reference = model.forward(chunks[i], &mut controls[i]).unwrap();
             equal_bits(
@@ -1200,7 +1206,7 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                         let last = model.forward_last(&prompt, &mut cache).unwrap();
                         assert_eq!(CpuScalar::gqa_decode_rows(), before.0);
                         if storage == KvStorage::F32 {
-                            assert_eq!(CpuScalar::gqa_paged_rows() - before.1, prompt.len() as u64);
+                            assert_eq!(CpuScalar::gqa_paged_rows() - before.1, 1);
                         }
                         assert_eq!(
                             last.as_f32().unwrap(),

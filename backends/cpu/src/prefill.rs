@@ -335,9 +335,15 @@ impl CpuScalar {
             }
         };
         if parallel {
-            // Split whole head pairs. Both jobs share the visible KV and
-            // keep separate scoring buffers, even for single-token decode.
-            let split = rows * 4;
+            // A fresh prompt split in half by row count leaves about
+            // three quarters of the visible keys to the second job.
+            // Balance by visible length while the prompt dominates. With
+            // a long prefix or a decode tail, keep equal head-pair counts.
+            let split = if rows >= 16 && start < rows {
+                split_rows(start, rows, 1) * 8
+            } else {
+                rows * 4
+            };
             let (first, last) = output.split_at_mut(split * 256);
             let (a, b) = scores.split_at_mut(stride);
             Self::pool_for(2)?
