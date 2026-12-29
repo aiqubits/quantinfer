@@ -365,9 +365,8 @@ fn long_context_dispatch_4k_to_32k() {
                 assert_eq!(done, rows);
                 assert!(output.iter().all(|&x| x == 0.));
                 let lanes = match (rows, isa) {
-                    (128, CpuIsa::Avx512) => 16 * (32768 / end).min(4),
+                    (32 | 128, CpuIsa::Avx512) => 16 * (32768 / end).min(4),
                     (128, _) => 8 * (65536 / end).min(8),
-                    (32, CpuIsa::Avx512) => 16,
                     _ => 8,
                 };
                 assert_eq!(scores.len(), end * lanes);
@@ -477,28 +476,42 @@ fn ordered_wide_batch_threshold_and_split_match_single_tile_bits() {
     if CpuIsa::Avx512.effective() != CpuIsa::Avx512 || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
         return;
     }
-    let q = tensor(128, 16, 101);
-    for end in [1023, 1024, 1123] {
+    for (end, rows) in [
+        (128, 32),
+        (129, 40),
+        (256, 64),
+        (511, 96),
+        (896, 128),
+        (1023, 128),
+        (1024, 128),
+        (1123, 128),
+    ] {
+        let q = tensor(rows, 16, 101);
         let expected = run(
             &q,
             &mut cache(end, KvStorage::F32),
-            end - 128,
+            end - rows,
             &backend(CpuIsa::Avx2, true),
         );
         for threads in [1, 2] {
             let mut kv = cache(end, KvStorage::F32);
             let before = CpuScalar::gqa_wide_rows();
-            let actual = run(
-                &q,
-                &mut kv,
-                end - 128,
-                &backend(CpuIsa::Avx512, true).with_threads(threads),
-            );
-            assert_eq!(CpuScalar::gqa_wide_rows().wrapping_sub(before), 128);
+            let cpu = backend(CpuIsa::Avx512, true).with_threads(threads);
+            let actual = run(&q, &mut kv, end - rows, &cpu);
+            assert_eq!(CpuScalar::gqa_wide_rows().wrapping_sub(before), rows as u64);
             equal_bits(&expected, &actual);
-            let lanes = if end >= 1024 { 64 } else { 16 };
-            assert!((end * lanes * 4..=end * lanes * threads * 4)
-                .contains(&kv.workspace_allocated_bytes()));
+            let bytes = kv.workspace_allocated_bytes();
+            let lanes = (2 * rows).min(64 * threads);
+            assert!(bytes <= end * lanes * 4);
+            if cpu.effective_threads() == 1 {
+                assert_eq!(bytes, end * 64 * 4);
+            } else if rows == 32 && end == 128 {
+                // Each worker handles 16 queries. Only the first 112
+                // keys are visible to the earlier partition.
+                assert_eq!(bytes, (112 + 128) * 32 * 4);
+            } else {
+                assert!(bytes >= (end - rows + 8) * 64 * 4);
+            }
         }
     }
 }
@@ -538,7 +551,9 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
                 CpuScalar::gqa_wide_rows() - before,
                 if wide { n as u64 } else { 0 }
             );
-            let lanes = if storage == KvStorage::F32 && n >= 64 && start + n >= 512 {
+            let lanes = if storage == KvStorage::F32 && wide {
+                (2 * n).min(128)
+            } else if storage == KvStorage::F32 && n >= 64 && start + n >= 512 {
                 128
             } else if wide {
                 32
@@ -714,7 +729,19 @@ fn native_decode_releases_dense_prefill_scratch_without_reallocating() {
             let query = tensor(128, 16, 424);
             let out = run(&query, &mut kv, 128, &cpu);
             let scratch = kv.workspace_allocated_bytes();
-            assert!(scratch > 0 && scratch <= 256 * 16 * 2 * 4);
+            // The causal midpoint is 202.39, rounded to a complete
+            // four- or eight-row tile in the first partition.
+            let (lanes, first_end) = match (isa, storage) {
+                (CpuIsa::Avx512, KvStorage::F32) => (64, 200),
+                (CpuIsa::Avx512, _) => (16, 200),
+                _ => (8, 204),
+            };
+            let extra = if cpu.effective_threads() == 2 {
+                first_end
+            } else {
+                0
+            };
+            assert_eq!(scratch, (256 + extra) * lanes * size_of::<f32>());
             // Same shape is reused across transformer layers, then the
             // transition to native single-token attention drops the buffer.
             equal_bits(&out, &run(&query, &mut kv, 128, &cpu));

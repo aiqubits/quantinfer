@@ -14,11 +14,16 @@ fn split_rows(start: usize, complete: usize, tile: usize) -> usize {
     (midpoint.round() as usize * tile).clamp(tile, complete - tile)
 }
 
-// Both widths share F32 panels across up to 32 queries. Retain one
-// tile when fewer than two complete spans fit the grouping budget.
-fn score_lanes<T: KvElement>(rows: usize, end: usize, width: usize, threshold: usize) -> usize {
+// Keep up to 32 queries per KV panel. The wide kernel reuses each
+// key broadcast across two tiles even at the first 128-token prefix.
+fn score_lanes<T: KvElement>(rows: usize, end: usize, wide: bool) -> usize {
     const SCORE_ELEMENTS: usize = 2 * 1024 * 1024 / size_of::<f32>();
-    if T::BATCH_PREFILL && rows >= 64 && end >= threshold {
+    let (width, batch) = if wide {
+        (16, rows >= 32 && end >= 128)
+    } else {
+        (8, rows >= 64 && end >= 512)
+    };
+    if T::BATCH_PREFILL && batch {
         width * (SCORE_ELEMENTS / end / width).clamp(1, 64 / width)
     } else {
         width
@@ -105,8 +110,8 @@ impl CpuScalar {
         if !wide && rows >= 16 && end <= 32 {
             return short_narrow(input, output).ok_or_else(invalid);
         }
-        let (tile, width, threshold) = if wide { (8, 16, 1024) } else { (4, 8, 512) };
-        let lanes = score_lanes::<T>(rows, end, width, threshold);
+        let (tile, width) = if wide { (8, 16) } else { (4, 8) };
+        let lanes = score_lanes::<T>(rows, end, wide);
         let run = if wide {
             gqa_wide::<T>
         } else {
@@ -141,9 +146,14 @@ impl CpuScalar {
         let complete = rows / tile * tile;
         let start = input.start_position;
         let split = split_rows(start, complete, tile);
-        let first_len = (start + split).checked_mul(lanes).ok_or_else(invalid)?;
+        // Each eight-row tile uses one 16-lane score span. A worker
+        // assigned fewer than four tiles cannot use the extra spans.
+        let worker_lanes = |n: usize| if wide { lanes.min(2 * n) } else { lanes };
+        let first_len = (start + split)
+            .checked_mul(worker_lanes(split))
+            .ok_or_else(invalid)?;
         let count = end
-            .checked_mul(lanes)
+            .checked_mul(worker_lanes(complete - split))
             .and_then(|n| n.checked_add(first_len))
             .ok_or_else(invalid)?;
         reserve_scores(scores, count)?;
@@ -437,9 +447,11 @@ fn gqa_prefill_suffix_respects_stack_bounds_causality_and_phase_counters() {
 #[test]
 fn ordered_score_groups_taper_at_two_mib_per_worker() {
     for (end, narrow, wide) in [
-        (511, 8, 16),
-        (512, 64, 16),
-        (1023, 64, 16),
+        (127, 8, 16),
+        (128, 8, 64),
+        (511, 8, 64),
+        (512, 64, 64),
+        (1023, 64, 64),
         (1024, 64, 64),
         (8192, 64, 64),
         (8193, 56, 48),
@@ -448,11 +460,17 @@ fn ordered_score_groups_taper_at_two_mib_per_worker() {
         (32768, 16, 16),
         (32769, 8, 16),
     ] {
-        assert_eq!(score_lanes::<f32>(128, end, 8, 512), narrow);
-        assert_eq!(score_lanes::<f32>(128, end, 16, 1024), wide);
-        assert_eq!(score_lanes::<f32>(63, end, 8, 512), 8);
+        assert_eq!(score_lanes::<f32>(128, end, false), narrow);
+        assert_eq!(score_lanes::<f32>(128, end, true), wide);
+        assert_eq!(score_lanes::<f32>(32, end, true), wide);
+        assert_eq!(score_lanes::<f32>(24, end, true), 16);
         assert_eq!(
-            score_lanes::<quantinfer_core::Q8_0Block>(128, end, 8, 512),
+            score_lanes::<quantinfer_core::Q8_0Block>(128, end, true),
+            16
+        );
+        assert_eq!(score_lanes::<f32>(63, end, false), 8);
+        assert_eq!(
+            score_lanes::<quantinfer_core::Q8_0Block>(128, end, false),
             8
         );
     }

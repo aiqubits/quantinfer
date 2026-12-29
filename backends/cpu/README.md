@@ -82,6 +82,12 @@ and include an independent head because explicit equality is verified at load.
 `peak_rss_kib` includes loading buffers and can remain unchanged even when
 resident projection storage decreases.
 
+Ordered AVX-512 F32 attention for 16 query heads, 8 KV heads and head
+width 128 shares KV across up to four eight-row tiles. This applies to
+aligned chunks of 32 to 128 rows once 128 positions are visible. Each
+worker retains at most one score span per assigned tile. Grouping tapers
+at 2 MiB per worker. A single span can exceed that size beyond 32K tokens.
+
 Native dense decode releases the prefill score buffer when it stops using it.
 `prefill_workspace_allocated_bytes` records retained workspace at the end of
 prefill, and `workspace_allocated_bytes` records it after generation. Neither

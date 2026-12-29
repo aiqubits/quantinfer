@@ -193,11 +193,13 @@ impl MemoryPlan {
         } else {
             0
         };
-        // Ordered F32 prefill can retain 64 lanes per worker across
-        // four wide tiles or eight narrow tiles. Above 8192 tokens the number of
-        // tiles decreases. The retained allocation can survive into decode.
-        let batched = if gqa && !compact && prefill_tokens >= 64 && maximum_context_length >= 512 {
-            maximum_context_length.min(8192) * 128
+        // A wide F32 tile needs two lanes per query. The two disjoint
+        // workers share at most 128 lanes and 4 MiB of grouped scores.
+        // Allow for a shorter, aligned final chunk and for scores retained
+        // from earlier chunks even after the per-worker tile count tapers.
+        let batched = if gqa && !compact && prefill_tokens >= 32 && maximum_context_length >= 128 {
+            let lanes = 16 * (prefill_tokens / 8).min(8);
+            maximum_context_length.saturating_mul(lanes).min(8192 * 128)
         } else {
             0
         };
@@ -528,7 +530,10 @@ mod tests {
             (128, 31, 16),
             (128, 32, 32),
             (128, 33, 32),
+            (512, 40, 32),
             (512, 63, 32),
+            (8192, 32, 48),
+            (16384, 32, 48),
             (511, 64, 32),
             (512, 64, 32),
             (2048, 128, 32),
@@ -547,7 +552,10 @@ mod tests {
             let compute = rows * (2048 * 8 + 128) * 4;
             let decode = if context > 4096 { 16 } else { 0 };
             let retained = match (context, rows) {
-                (512, 64) | (2048, 128) | (8192, 128) => 128,
+                (128, 32 | 33) | (8192 | 16384, 32) => 64,
+                (512, 40) => 80,
+                (512, 63) => 112,
+                (511 | 512, 64) | (2048 | 8192, 128) => 128,
                 (16384, 128) => 64,
                 _ => lanes - decode,
             };
