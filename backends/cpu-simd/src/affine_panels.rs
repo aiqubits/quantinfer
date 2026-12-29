@@ -380,6 +380,9 @@ pub(crate) mod x86 {
         let table = _mm512_setr_ps(
             0., 1., 2., 3., 4., 5., 6., 7., 8., 9., 10., 11., 12., 13., 14., 15.,
         );
+        let upper = _mm512_setr_ps(
+            16., 17., 18., 19., 20., 21., 22., 23., 24., 25., 26., 27., 28., 29., 30., 31.,
+        );
         // SAFETY: row_quad's public entry checks four complete stripes.
         // All parameter and code loads fit one unaligned 16-output field.
         unsafe {
@@ -415,18 +418,27 @@ pub(crate) mod x86 {
                                 _mm512_permutexvar_ps(bits, table)
                             } else {
                                 let high = _mm_loadu_si128(block.high[j].as_ptr().cast());
-                                let bits = if g % 2 == 0 {
+                                let low = if g % 2 == 0 {
                                     raw
                                 } else {
                                     _mm_srli_epi16::<4>(raw)
                                 };
-                                let mask = _mm_set1_epi8((1u8 << g) as i8);
-                                let bit = _mm_cmpeq_epi8(_mm_and_si128(high, mask), mask);
-                                let codes = _mm_or_si128(
-                                    _mm_and_si128(bits, _mm_set1_epi8(15)),
-                                    _mm_and_si128(bit, _mm_set1_epi8(16)),
+                                // Rotate bit g of each widened high byte to bit 4.
+                                // VPROLVD uses the low five count bits, so groups
+                                // 5..7 rotate right by one to three positions.
+                                let fifth = _mm512_rolv_epi32(
+                                    _mm512_cvtepu8_epi32(high),
+                                    _mm512_set1_epi32(4 - g as i32),
                                 );
-                                _mm512_cvtepi32_ps(_mm512_cvtepu8_epi32(codes))
+                                // 0xca selects fifth where the mask is set and
+                                // low elsewhere. Only bits 0..4 index the tables,
+                                // so adjacent nibble bits cannot affect the lookup.
+                                let index = _mm512_ternarylogic_epi32::<0xca>(
+                                    _mm512_set1_epi32(16),
+                                    fifth,
+                                    _mm512_cvtepu8_epi32(low),
+                                );
+                                _mm512_permutex2var_ps(table, index, upper)
                             };
                             // Only dequantization has an exact product.
                             let w = _mm512_fmsub_ps(scale[i], q, offset[i]);
@@ -807,6 +819,49 @@ mod tests {
         let x: [[f32; 256]; 12] =
             std::array::from_fn(|_| std::array::from_fn(|_| (byte() as f32 - 125.) / 87.));
         (x, panels)
+    }
+
+    #[test]
+    fn wide_q5_decode_selects_every_high_bit_and_low_nibble() {
+        let Some(kernel) = StrictQ5K::for_isa(SimdIsa::Avx512) else {
+            return;
+        };
+        // Unit scale, no offset. One nonzero activation exposes the raw
+        // code. Vary both entire bytes, including the 11 unrelated bits.
+        let mut panels = vec![
+            AffineKPanel::<32> {
+                scale: [0x3c00; 16],
+                min: [0; 16],
+                params: [[1; 16]; 16],
+                low: [[0; 16]; 128],
+                high: [[0; 16]; 32],
+            };
+            4
+        ];
+        let mut out = [0.; 64];
+        for g in 0..8 {
+            let mut input = [[0.; 256]];
+            let j = (g * 9) % 32;
+            input[0][32 * g + j] = 1.;
+            for base in (0..65536usize).step_by(64) {
+                let mut expected = [0.; 64];
+                for (i, code) in expected.iter_mut().enumerate() {
+                    let raw = (base + i) as u8;
+                    let high = ((base + i) >> 8) as u8;
+                    let panel = &mut panels[i / 16];
+                    panel.low[g / 2 * 32 + j][i % 16] = raw;
+                    panel.high[j][i % 16] = high;
+                    let nibble = (raw >> (4 * (g % 2))) & 15;
+                    *code = f32::from(nibble | (((high >> g) & 1) << 4));
+                }
+                kernel.row_quad(&input, &panels, &mut out);
+                assert_eq!(
+                    out.map(f32::to_bits),
+                    expected.map(f32::to_bits),
+                    "group {g} base {base}"
+                );
+            }
+        }
     }
 
     #[test]

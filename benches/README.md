@@ -673,8 +673,10 @@ logical rows per projection to `avx2_affine_rows_prefill`.
 Strict AVX-512F Q4_K and Q5_K share a single activation across four
 16-column panels for the five Qwen3 projection shapes on one or two
 workers. Each column retains its own ordered sum. Q4_K uses a 16-entry
-permutation to decode each nibble. Q5_K also reads the fifth bit from
-the high plane. The profiler counts completed projections in
+permutation to decode each nibble. Q5_K rotates the selected high-plane bit
+into position four, combines it with the nibble, and looks up a coefficient
+in two 16-entry vectors. This needs only AVX-512F and leaves the packed layout
+unchanged. The profiler counts completed projections in
 `quad_affine_gemv_prefill` and `quad_affine_gemv_decode`. Ordered
 prefill requires five in the last chunk, or 196 if it has just one
 row. Decode requires 196 per token. Other shapes keep the 16-column

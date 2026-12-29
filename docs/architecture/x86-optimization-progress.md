@@ -4,7 +4,7 @@
 
 ## 验收状态索引
 
-当前仍未完成全量验收。最近的同文件整机回放中，[显式 F16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52401756695) 在 Xeon 6975P-C 上六组完整请求通过。[严格 Q4_0 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52443345530) 在 Xeon 6975P-C 六组全请求通过，[校准 Q4_0、VNNI 与在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52422083479) 在 Xeon 6973P-C 八组通过，最长 8192 输入。[严格 Q4_0 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52426899253) 六组解码速度通过，六组首字超限，2048 输入短解码波动超限，[严格 Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52401751277) 还存在短输入解码差距。[BF16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52414112571) 在 EPYC 9V45 上质量和六组解码通过，首字未达标。[新分块](https://github.com/aiqubits/quantinfer/actions/runs/52420766163) 在 Xeon 8573C 上六组完整请求通过。[4f04114 严格增量](https://github.com/aiqubits/quantinfer/actions/runs/52441716819) 相对 2e2af4f，2048 双线程首字降低 10.98%，仍未达到 15%。[严格 HTTP](https://github.com/aiqubits/quantinfer/actions/runs/52426909649) 四组 P95 首字超限，多 NUMA 实机和同版最终回归仍需验收。
+当前仍未完成全量验收。最近的同文件整机回放中，[显式 F16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52401756695) 在 Xeon 6975P-C 上六组完整请求通过。[严格 Q4_0 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52443345530) 在 Xeon 6975P-C 六组全请求通过，[校准 Q4_0、VNNI 与在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52422083479) 在 Xeon 6973P-C 八组通过，最长 8192 输入。[严格 Q4_0 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52426899253) 六组解码速度通过，六组首字超限，2048 输入短解码波动超限，[严格 Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52401751277) 还存在短输入解码差距。[BF16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52414112571) 在 EPYC 9V45 上质量和六组解码通过，首字未达标。[新分块](https://github.com/aiqubits/quantinfer/actions/runs/52420766163) 在 Xeon 8573C 上六组完整请求通过。[5fa8a21 严格增量](https://github.com/aiqubits/quantinfer/actions/runs/52445497014) 相对 2e2af4f，2048 双线程首字降低 11.23%，仍未达到 15%。[严格 HTTP](https://github.com/aiqubits/quantinfer/actions/runs/52426909649) 四组 P95 首字超限，多 NUMA 实机和同版最终回归仍需验收。
 
 下表列出决定整体结论的项目。[分阶段进度](#分阶段进度)按轮次记录实现和复验。不同提交、主机和组合的通过项不能拼成一次全量验收。
 
@@ -3224,6 +3224,20 @@ AVX2 严格 Q4_0 用同一份输入重排区处理左右输出时，每段计算
 | [Q5_K AVX‑512 9V74](https://github.com/aiqubits/quantinfer/actions/runs/52443352885) | 2.483 / 0.822 | 2.269 / 1.010 | 3.333 / 0.924 | 3.207 / 1.050 | 2.216 / 1.384 | 2.220 / 1.424 |
 
 严格 Q4_0 在该主机六组完整请求通过。严格 Q5_K 在该主机六组首字超限，两组单线程解码不足。不同主机或指令集的结果不能合并。
+
+### 严格 Q5_K 的 AVX‑512F 四面板解码
+
+* [b2be0a0 的 EPYC 9V74 逐算子记录](https://github.com/aiqubits/quantinfer/actions/runs/52443352885) 中，双线程 26、256、2048 输入生成 8 个 token，投影分别占解码算子计时的 73.64%、62.90%、41.70%，占预填充的 93.46%、94.44%、77.73%。只优化单行内核不能解决长输入的首字差距。
+* 对照 abe32ac，仍对每次激活广播计算四组 16 列。将高位平面的第 g 位旋转到每个 32 位索引的第 4 位，用三元逻辑替换该位。查两组 16 项表时只读取低 5 位。系数仍为 0～31 的精确 F32，解量化、激活乘法、按深度加法的顺序都不变。未要求 AVX‑512BW 或 AVX‑512VL，保留原布局及回退路径。
+* 使用单个非零输入和单位比例，遍历高低两个字节的全部 65536 种组合及 8 个位位置，核对 524288 个输出位型。另以原有单面板内核覆盖 0、1、3、4、8、12 个输入块和不同倍率。
+* Xeon 8370C，合成 Qwen3 各层尺寸的 196 个投影，使用 107520 个独立面板。五种解包初筛后，将两版实际四面板实现及另一个候选放进同一进程轮换，三组绑核每组各 21 轮。单、双线程各 63 组均逐位一致，选定版本进程 CPU 时间比为 0.9103、0.8900，墙钟比为 0.9094、0.9130。先把低字节扩成 32 位再移位的候选墙钟比为 0.9376、0.9239。本轮 290 项 Rust 测试、155 项基准脚本测试、41 项一致性脚本测试及 Clippy、无 SIMD 和 wasm32 编译检查通过。整机和 EPYC 另验。
+
+### 5fa8a21 长输入增量与 KV 专项
+
+* [严格配对](https://github.com/aiqubits/quantinfer/actions/runs/52445497014) 在 Xeon 6975P-C、glibc 2.43 上以 2e2af4f 为基准。双线程 2048 的三次首字为 14.147、14.154、14.180 秒和 12.559、12.590、12.565 秒，中位比 0.887711，改善 11.23%，仍未达到 15%。解码速率比 1.012453，峰值 RSS 比 1.000197。26、256 各单/双线程首字比为 0.981346、0.971326、0.954899、0.954637。五组工作区和 KV 分配比均为 1，三个长度各 9 次全词表 logits 和 28 层 KV 均一致。
+* [内存计划](https://github.com/aiqubits/quantinfer/actions/runs/52445520201) 的 F32 AVX‑512 单线程 12 条记录全部在预算内，最大峰值 477561056 字节，最大 logits 绝对误差 7.92e-5。[F16 KV](https://github.com/aiqubits/quantinfer/actions/runs/52445501894) 在 EPYC 9V45 上四组质量、EOS 和三对计时通过，相对 F32 首字比 1.228445，解码速率比 1.133278，峰值 RSS 比 0.910238。F16 节省了容量，首字有代价。
+* b2be0a0 在 Xeon 8573C 的 [Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52443348980) 和 [Q6_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52443356413) 分别复算 78 份同文件原始记录。六组解码均通过，生成 token 一致。按 26 单双线程、256 单双线程、2048 双线程生成 8 和 128 的顺序，Q4_K 首字比为 1.335、1.380、1.538、1.596、1.336、1.345。Q6_K 为 1.043、1.084、1.493、1.552、1.322、1.324，只有前两组完整请求通过。
+* [b2be0a0 公开扩展质量](https://github.com/aiqubits/quantinfer/actions/runs/52443376384) 复核参考和逐 token 分数，严格 Q4_0 的困惑度比 1.127081，PIQA 原始与归一化正确数为 174 和 183，与 4f04114 相同。[6577ef2 负载矩阵](https://github.com/aiqubits/quantinfer/actions/runs/52440167394) 在全部分片到齐后复算，19 项仅无压缩 Q4_0 包的基准计时波动超限，整组未通过。
 
 ## 分阶段进度
 
