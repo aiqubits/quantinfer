@@ -512,6 +512,49 @@ mod tests {
     }
 
     #[test]
+    fn compact_preflight_checks_every_lane_before_reserving_or_mutating_either_side() {
+        use super::KvStorage;
+        for storage in [KvStorage::F16, KvStorage::Q8_0] {
+            let mut cache = KvCache::new(1, 3, 1, 64).unwrap();
+            cache.set_storage(storage).unwrap();
+            let mut good = [1.; 64];
+            let peak = if storage == KvStorage::F16 {
+                65_520.0_f32.next_down()
+            } else {
+                f32::MAX
+            };
+            good[0] = peak;
+            good[63] = -peak;
+            let shape = [1, 1, 64];
+            cache.append_rows(0, shape, &good, &good).unwrap();
+            let before = cache.keys(0).unwrap();
+            let allocated = cache.allocated_bytes();
+            for invalid in [
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NAN,
+                f32::from_bits(0xff80_0001),
+                65_520.0,
+                -65_520.0,
+            ] {
+                if storage == KvStorage::Q8_0 && invalid.is_finite() {
+                    continue;
+                }
+                for lane in 0..64 {
+                    let mut bad = good;
+                    bad[lane] = invalid;
+                    assert!(cache.append_rows(0, shape, &bad, &good).is_err());
+                    assert!(cache.append_rows(0, shape, &good, &bad).is_err());
+                }
+            }
+            assert_eq!(cache.sequence_length(0).unwrap(), 1);
+            assert_eq!(cache.allocated_bytes(), allocated);
+            assert_eq!(cache.keys(0).unwrap(), before);
+            assert_eq!(cache.values(0).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn f16_slice_conversion_preserves_subnormals_ties_and_signed_zero() {
         let mut cache = KvCache::new(1, 1, 1, 8).unwrap();
         cache.set_storage(super::KvStorage::F16).unwrap();

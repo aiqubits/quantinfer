@@ -70,6 +70,13 @@ fn reserve<T>(values: &mut Vec<T>, required: usize, maximum: usize) -> Result<()
     Ok(())
 }
 
+// Positive F32 encodings sort by magnitude, with infinities and all NaN
+// payloads above the finite range. An integer reduction lets the compiler
+// vectorize validation without converting each F16 element twice.
+fn max_magnitude_bits(values: &[f32]) -> u32 {
+    values.iter().map(|v| v.abs().to_bits()).max().unwrap_or(0)
+}
+
 impl KvValues {
     pub fn new(storage: KvStorage) -> Self {
         match storage {
@@ -108,17 +115,17 @@ impl KvValues {
 
     pub fn validate_append(&self, values: &[f32]) -> Result<()> {
         if matches!(self, Self::Q8_0(_))
-            && (!values.len().is_multiple_of(BLOCK) || values.iter().any(|v| !v.is_finite()))
+            && (!values.len().is_multiple_of(BLOCK)
+                || max_magnitude_bits(values) >= f32::INFINITY.to_bits())
         {
             return Err(RuntimeError::InvalidInput(
                 "Q8_0 KV requires complete finite blocks".into(),
             ));
         }
-        if matches!(self, Self::F16(_))
-            && values
-                .iter()
-                .any(|&v| !v.is_finite() || !f16::from_f32(v).is_finite())
-        {
+        // Round-to-nearest-even overflows at the midpoint between the
+        // largest finite half (65504) and the next power of two (65536).
+        const HALF_OVERFLOW: u32 = 65_520.0_f32.to_bits();
+        if matches!(self, Self::F16(_)) && max_magnitude_bits(values) >= HALF_OVERFLOW {
             return Err(RuntimeError::InvalidInput(
                 "KV value is not representable as finite F16".into(),
             ));
