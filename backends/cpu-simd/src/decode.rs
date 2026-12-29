@@ -758,7 +758,7 @@ pub(crate) mod x86 {
             ) {
                 let mut sums = [[$zero(); D / $lanes]; 2];
                 if resume {
-                    for (src, dst) in out.chunks_exact($lanes).zip(sums.iter_mut().flatten()) {
+                    for (src, dst) in out.chunks_exact($lanes).zip(sums.as_flattened_mut()) {
                         // SAFETY: each initialized output chunk holds one vector.
                         *dst = unsafe { $load(src.as_ptr()) };
                     }
@@ -780,7 +780,13 @@ pub(crate) mod x86 {
                         }
                     }
                 }
-                for (dst, x) in out.chunks_exact_mut($lanes).zip(sums.into_iter().flatten()) {
+                // Keep the two contiguous heads borrowed. Consuming the
+                // nested arrays via flatten can copy full vectors to the
+                // stack on every page and 32-token decode tile.
+                for (dst, x) in out
+                    .chunks_exact_mut($lanes)
+                    .zip(sums.as_flattened().iter().copied())
+                {
                     // SAFETY: each destination contains one full vector.
                     unsafe { $store(dst.as_mut_ptr(), x) };
                 }
@@ -915,6 +921,58 @@ mod tests {
         check(&keys, &queries);
         check(&half, &queries);
         check(&quantized, &queries);
+    }
+
+    #[test]
+    fn q8_value_heads_follow_key_order_across_block_and_vector_boundaries() {
+        use quantinfer_core::Q8_0Block;
+        let v: Vec<_> = (0..257 * 32)
+            .map(|i| Q8_0Block {
+                scale: match i % 19 {
+                    0 => f32::from_bits(1),
+                    1 => 0.,
+                    _ => (1 + i % 13) as f32 / 173.,
+                },
+                values: std::array::from_fn(|j| (i * 53 + j * 29) as i8),
+            })
+            .collect();
+        let mut a = data(257, 787);
+        let mut b = data(257, 123);
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            if GqaDecode::for_isa(isa).is_none() {
+                continue;
+            }
+            for n in [1, 7, 8, 26, 31, 32, 33, 127, 257] {
+                let rows = &v[..n * 32];
+                for head in 0..8 {
+                    let mut expected = [0.; 2 * D];
+                    for (i, row) in rows.as_chunks::<32>().0.iter().enumerate() {
+                        for j in 0..D {
+                            let block = &row[head * 4 + j / 32];
+                            let x = f32::from(block.values[j % 32]) * block.scale;
+                            expected[j] += a[i] * x;
+                            expected[D + j] += b[i] * x;
+                        }
+                    }
+                    let mut got = [f32::NAN; 2 * D];
+                    let scores = [&mut a[..n], &mut b[..n]];
+                    // SAFETY: the constructor checked the selected ISA. The
+                    // scores span exactly n complete rows for the head pair.
+                    unsafe {
+                        match isa {
+                            SimdIsa::Avx2 => {
+                                x86::values256(rows, head * D, scores, &mut got, false)
+                            }
+                            SimdIsa::Avx512 => {
+                                x86::values512(rows, head * D, scores, &mut got, false)
+                            }
+                            _ => unreachable!(),
+                        }
+                    }
+                    equal_bits(&got, &expected);
+                }
+            }
+        }
     }
 
     #[test]
