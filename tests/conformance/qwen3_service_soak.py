@@ -164,8 +164,6 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
                     assert state["quantinfer_requests_rejected_total"] == 0, state
                     rows.append({"round": len(rows) + 1, "elapsed_seconds": elapsed, "memory": memory(process), "metrics": state})
                     print(f"soak_round={len(rows)} requests={completed} rss_kib={rows[-1]['memory']['VmRSS']}", flush=True)
-            assert state["quantinfer_batched_forward_steps_total"] > 0, state
-            check_dispatch(state, page_tokens)
             end = time.monotonic()
             active_seconds = end - start
             if counters:
@@ -208,7 +206,7 @@ def compare_paged(dense, paged):
     for report in (dense, paged):
         streams = report["complete_streams"][:2 * count]
         samples = report["samples"][:count]
-        check_dispatch(samples[-1]["metrics"], report["kv_page_tokens"])
+        numa_service.check_soak_prefix(report, count)
         durations = [s["elapsed_seconds"] for s in samples]
         times = {key: sorted(s[key] for s in streams) for key in ("ttft_ms", "tpot_ms")}
         # Three complete 8-token requests and one disconnected after token 1.

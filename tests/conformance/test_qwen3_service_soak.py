@@ -16,6 +16,9 @@ def sample(page, rounds=10, seconds=1., latency=100.):
                      "metrics": {"quantinfer_requests_total": 4 * (i + 1),
                                  "quantinfer_requests_finished_total": 4 * (i + 1),
                                  "quantinfer_requests_rejected_total": 0,
+                                 "quantinfer_generated_tokens_total": 26 * (i + 1),
+                                 "quantinfer_batched_forward_steps_total": 8 * (i + 1),
+                                 "quantinfer_batched_sequences_total": 26 * (i + 1),
                                  "quantinfer_paged_gqa_rows_total": (i + 1) * 28 if page else 0,
                                  "quantinfer_online_gqa_rows_total": 0}}
                     for i in range(rounds)],
@@ -54,6 +57,45 @@ class ServicePair(unittest.TestCase):
                 row[key] = 115.01
             slow["client_latency"] = client_latency(slow["complete_streams"])
             self.assertFalse(compare_paged(sample(0), slow)["passed"])
+
+    def test_round_work_counts_disconnect_races_and_rejects_invalid_deltas(self):
+        from numa_service import round_work
+        previous = (26, 8, 26)
+
+        def state(tokens, steps, sequences):
+            return dict(quantinfer_generated_tokens_total=tokens,
+                        quantinfer_batched_forward_steps_total=steps,
+                        quantinfer_batched_sequences_total=sequences)
+
+        for delta in ((25, 0, 0), (25, 8, 16), (32, 8, 32)):
+            end = tuple(a + b for a, b in zip(previous, delta))
+            self.assertEqual(round_work(state(*end), previous), end)
+        for delta in ((24, 8, 24), (33, 8, 32), (26, -1, 0), (26, 0, -1),
+                      (26, 1, 1), (26, 1, 5), (26, 8, 27), (26, 0, 4)):
+            with self.subTest(delta=delta), self.assertRaises(ValueError):
+                round_work(state(*(a + b for a, b in zip(previous, delta))), previous)
+        for key in state(*previous):
+            for value in (True, None, 26.0):
+                counters = state(52, 16, 52)
+                counters[key] = value
+                with self.assertRaisesRegex(ValueError, "counter"):
+                    round_work(counters, previous)
+
+    def test_unpaired_batching_cannot_qualify_a_serial_prefix(self):
+        from numa_service import validate_soak
+        for side in (0, 1):
+            pair = [sample(0, 11 if side == 0 else 10), sample(16, 11 if side else 10)]
+            rows = pair[side]["samples"]
+            for row in rows:
+                row["metrics"].update(quantinfer_batched_forward_steps_total=0,
+                                      quantinfer_batched_sequences_total=0)
+            with self.assertRaisesRegex(ValueError, "no batched"):
+                validate_soak(pair[side])
+            rows[-1]["metrics"].update(quantinfer_batched_forward_steps_total=8,
+                                       quantinfer_batched_sequences_total=26)
+            validate_soak(pair[side])
+            with self.assertRaisesRegex(ValueError, "no batched"):
+                compare_paged(*pair)
 
     def test_missing_or_wrong_dispatch_fails(self):
         for a, b in [(0, 0), (16, 32)]:
@@ -594,6 +636,35 @@ class NumaScalingTests(unittest.TestCase):
         self.assertEqual(summary["per_node"][0]["ttft_ms_p95"], 2)
         self.assertEqual(summary["per_node"][1]["tpot_ms_p99"], 3)
 
+    def test_scaling_rejects_batching_or_paging_only_after_paired_streams(self):
+        from numa_service import pair_metrics, replica_window, verify_scaling
+        solo = {node: self.sample(node) for node in (0, 1)}
+        both = {node: self.sample(node) for node in (0, 1)}
+        for node, report in solo.items():
+            report["numa"].update(start_monotonic=10 * node, end_monotonic=10 * (node + 1))
+        both[0].update(sample(32, rounds=11))
+        for report in both.values():
+            report["numa"].update(start_monotonic=20, end_monotonic=20 + report["seconds"])
+        concurrent = dict(replicas=both, **replica_window(both))
+        pair = dict(order=["isolated", "concurrent"], isolated=solo, concurrent=concurrent,
+                    **pair_metrics(solo, concurrent))
+        run = dict(samples=[pair], median_ratios=pair["ratios"])
+        verify_scaling(run, 1)
+        for missing in ("batched", "paged"):
+            both[0].update(sample(32, rounds=11))
+            rows = both[0]["samples"]
+            for row in rows[:-1]:
+                if missing == "batched":
+                    row["metrics"].update(quantinfer_batched_forward_steps_total=0,
+                                          quantinfer_batched_sequences_total=0)
+                else:
+                    row["metrics"]["quantinfer_paged_gqa_rows_total"] = 0
+            if missing == "batched":
+                rows[-1]["metrics"].update(quantinfer_batched_forward_steps_total=8,
+                                           quantinfer_batched_sequences_total=26)
+            with self.assertRaisesRegex(ValueError, missing):
+                verify_scaling(run, 1)
+
     def test_scaling_replays_all_pairs_after_json_round_trip(self):
         import json
         import tempfile
@@ -651,6 +722,8 @@ class NumaScalingTests(unittest.TestCase):
                 lambda r: r["samples"].pop(),
                 lambda r: r["samples"][-1]["metrics"].update(quantinfer_online_gqa_rows_total=7),
                 lambda r: r.update(final_rss_kib=456),
+                lambda r: r["samples"][3]["metrics"].update(quantinfer_batched_sequences_total=70),
+                lambda r: r["samples"][0]["metrics"].pop("quantinfer_generated_tokens_total"),
                 lambda r: r["samples"][-1]["metrics"].update(quantinfer_requests_rejected_total=9),
                 lambda r: r["complete_streams"][-1].update(duration_ms=1.),
                 lambda r: r["samples"][-1].update(elapsed_seconds=60),

@@ -229,6 +229,30 @@ def check_dispatch(state, page_tokens, *, require_paged_rows=True):
         raise ValueError(f"unexpected paged attention coverage {rows} for page size {page_tokens}")
 
 
+def check_soak_prefix(report, count):
+    """The measured prefix itself must contain batched inference."""
+    state = report["samples"][count - 1]["metrics"]
+    check_dispatch(state, report["kv_page_tokens"])
+    if not state.get("quantinfer_batched_forward_steps_total"):
+        raise ValueError("no batched forward steps in service measurement")
+
+
+def round_work(state, previous):
+    """Reconcile cumulative server counters after all four requests drained."""
+    current = tuple(state.get(f"quantinfer_{key}_total") for key in
+                    ("generated_tokens", "batched_forward_steps", "batched_sequences"))
+    if any(type(value) is not int for value in current):
+        raise ValueError("missing or invalid service work counter")
+    generated, batches, sequences = (value - old for value, old in zip(current, previous))
+    # The disconnected client reads one token. The server may generate
+    # up to its full allowance of eight before observing the disconnect.
+    if not TOKENS_PER_ROUND <= generated <= 4 * 8:
+        raise ValueError("impossible generated token count for service round")
+    if not 0 <= 2 * batches <= sequences <= min(4 * batches, generated):
+        raise ValueError("inconsistent service batch participation")
+    return current
+
+
 def validate_soak(report):
     """Check all rounds before any prefix is selected for paired timings."""
     rounds = report["rounds"]
@@ -248,6 +272,7 @@ def validate_soak(report):
         return type(x) in (int, float) and math.isfinite(x) and x > 0
 
     previous = 0
+    work = (0, 0, 0)
     for i, sample in enumerate(samples):
         state = sample["metrics"]
         completed = 4 * (i + 1)
@@ -255,9 +280,8 @@ def validate_soak(report):
                 or state["quantinfer_requests_finished_total"] != completed
                 or state["quantinfer_requests_rejected_total"] != 0):
             raise ValueError("inconsistent round or request counts")
-        # Counters are cumulative. A nonzero paged count is required at
-        # the end of both the timed prefix and the complete measurement.
-        check_dispatch(state, page, require_paged_rows=(i + 1 == rounds))
+        work = round_work(state, work)
+        check_dispatch(state, page, require_paged_rows=False)
         rows = state["quantinfer_paged_gqa_rows_total"]
         if rows < previous:
             raise ValueError("invalid paged attention counter")
@@ -272,6 +296,7 @@ def validate_soak(report):
             if (not all(map(positive, (first, next_token, duration)))
                     or first + 7 * next_token > duration + 1e-6 or duration > seconds * 1000 + 1e-6):
                 raise ValueError("invalid service stream timing")
+    check_soak_prefix(report, rounds)
     # The full run includes the time spent draining after each round.
     if (not positive(report["seconds"])
             or math.fsum(row["elapsed_seconds"] for row in samples) > report["seconds"] + 1e-6):
@@ -759,6 +784,12 @@ def verify_scaling(report, pairs, *, require_imc=False, require_topology=False):
         for key, value in pair_metrics(isolated, sample["concurrent"]).items():
             if sample.get(key) != value:
                 raise ValueError(f"inconsistent NUMA {key}")
+
+        for node, solo in isolated.items():
+            both = sample["concurrent"]["replicas"][node]
+            count = min(solo["rounds"], both["rounds"])
+            for row in (solo, both):
+                check_soak_prefix(row, count)
 
         # All replicas share a monotonic clock on this host. JSON object
         # order need not match the order in which solo replicas were run.
