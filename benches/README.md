@@ -980,6 +980,11 @@ system-wide events. Discovery uses the original allowed CPUs on each
 node, so the kernel's representative can be outside the selected service
 workers. It uses the kernel's event encodings, verifies the
 64-byte CAS units and preflights all read/write counters before the soak.
+Discovery and replay reject duplicate PMU types under different names
+and channels with identical read and write encodings. Paired replay
+requires the same channel names, types and event encodings on every
+socket. Representative CPUs can differ by socket. Each bandwidth
+measurement must retain its socket-wide, all-process scope.
 It does not change host permissions. Missing counters, multiplexing or a
 measurement interval differing from the timed replica by over 1% fail the
 requested measurement. Each `numa_diagnostic.replicas.<node>.numa.imc`

@@ -425,8 +425,9 @@ class NumaScalingTests(unittest.TestCase):
         for run, scale in [(solo, 1), (replicas, 2)]:
             for node, row in run.items():
                 row["numa"]["imc"] = dict(
-                    bytes_per_cas=64, gb_per_second=dict(read=scale, write=3 / scale),
-                    events=[dict(socket=node, cpu=node, pmu="imc", type=4, config=i,
+                    scope="physical socket, all processes", bytes_per_cas=64,
+                    gb_per_second=dict(read=scale, write=3 / scale),
+                    events=[dict(socket=node, cpu=node, pmu="uncore_imc_0", type=20, config=i + 1,
                                  direction=direction, enabled_ns=10_000_000_000,
                                  running_ns=10_000_000_000,
                                  cas=156_250_000 * scale if i == 0 else 468_750_000 // scale)
@@ -436,6 +437,20 @@ class NumaScalingTests(unittest.TestCase):
         rates = scaling_ratios(solo, concurrent)["per_node"][1]
         self.assertEqual(rates["imc_read_gb_per_second"], 2)
         self.assertEqual(rates["imc_write_gb_per_second"], .5)
+        record["scope"] = "process"
+        with self.assertRaisesRegex(ValueError, "invalid NUMA bandwidth"):
+            scaling_ratios(solo, concurrent)
+        record["scope"] = "physical socket, all processes"
+        # A mismatched pair of complete inventories would otherwise pass
+        # replay if both phases omitted the same channel on one socket.
+        for run in (solo, replicas):
+            for event in run[1]["numa"]["imc"]["events"]:
+                event["pmu"] = "uncore_imc_1"
+        with self.assertRaisesRegex(ValueError, "inventory across replicas"):
+            scaling_ratios(solo, concurrent)
+        for run in (solo, replicas):
+            for event in run[1]["numa"]["imc"]["events"]:
+                event["pmu"] = "uncore_imc_0"
         record["gb_per_second"]["read"] *= 2
         with self.assertRaisesRegex(ValueError, "counter deltas"):
             scaling_ratios(solo, concurrent)
@@ -708,6 +723,31 @@ class ImcTests(unittest.TestCase):
             discover(self.plan, self.sys)
         with self.assertRaisesRegex(ValueError, "no Intel"):
             discover(self.plan, self.sys / "missing")
+
+    def test_imc_discovery_rejects_aliases_before_opening_counters(self):
+        from numa_imc import discover
+        (self.pmu / "type").write_text("20")
+        with self.assertRaisesRegex(ValueError, "share a PMU type"):
+            discover(self.plan, self.sys)
+        (self.pmu / "type").write_text("21")
+        read = (self.pmu / "events/cas_count_read").read_text()
+        (self.pmu / "events/cas_count_write").write_text(read)
+        with self.assertRaisesRegex(ValueError, "identical IMC"):
+            discover(self.plan, self.sys)
+
+    def test_imc_replay_rejects_aliased_or_invalid_counter_identities(self):
+        from numa_imc import discover, event_rates
+        events = [dict(e, enabled_ns=10**9, running_ns=10**9, cas=10**6)
+                  for e in discover(self.plan, self.sys)[7]]
+        aliases = [dict(event, pmu="uncore_imc_2") for event in events[:2]]
+        with self.assertRaisesRegex(ValueError, "share a PMU type"):
+            event_rates(events + aliases, 1)
+        for change in (dict(cpu=True), dict(socket=-1), dict(type=2**32), dict(config=2**64),
+                       dict(config=0), dict(config=events[1]["config"]), dict(pmu=None)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                event_rates([dict(events[0], **change), *events[1:]], 1)
+        with self.assertRaises(ValueError):
+            event_rates(events, True)
 
     def test_imc_replay_rejects_partial_duplicate_and_multiplexed_channels(self):
         from numa_imc import discover, event_rates

@@ -379,12 +379,14 @@ def imc_rates(numa, seconds):
     # Include the actual socket, representative and event encoding. Counts
     # and elapsed times are deliberately excluded from the identity.
     keys = ("socket", "cpu", "pmu", "type", "direction", "config")
-    events = sorted(tuple(event[k] for k in keys) for event in measurement["events"])
-    if not events or measurement["bytes_per_cas"] != 64:
+    if (not isinstance(measurement, dict) or not isinstance(measurement.get("events"), list)
+            or measurement.get("scope") != "physical socket, all processes"
+            or measurement.get("bytes_per_cas") != 64):
         raise ValueError("missing or invalid NUMA bandwidth events")
     from numa_imc import event_rates
     rates = event_rates(measurement["events"], seconds)
-    if rates != measurement["gb_per_second"]:
+    events = sorted(tuple(event[k] for k in keys) for event in measurement["events"])
+    if rates != measurement.get("gb_per_second"):
         raise ValueError("stored IMC rates disagree with counter deltas")
     return events, rates
 
@@ -409,6 +411,7 @@ def scaling_ratios(isolated, concurrent):
 
     per_node = {}
     sockets = set()
+    inventory = None
     occupied = set()
     for node, solo in isolated.items():
         both = replicas[node]
@@ -445,6 +448,13 @@ def scaling_ratios(isolated, concurrent):
             if socket in sockets:
                 raise ValueError("IMC events on different replicas must cover distinct sockets")
             sockets.add(socket)
+            # Discovery uses the same sysfs PMUs on every socket. A dropped
+            # channel on both sides of a pair must not silently lower rates.
+            channels = sorted(event[2:] for event in first)
+            if inventory is None:
+                inventory = channels
+            elif inventory != channels:
+                raise ValueError("inconsistent IMC channel inventory across replicas")
             for direction in ("read", "write"):
                 metrics[f"imc_{direction}_gb_per_second"] = ratio(
                     measured[direction], baseline[direction])

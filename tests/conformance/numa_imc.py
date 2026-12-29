@@ -41,6 +41,43 @@ def _event(pmu, direction):
     return config
 
 
+def _validate_inventory(events):
+    """Each physical socket has one read/write pair per distinct Linux PMU."""
+    channels, types = {}, {}
+    socket_id = None
+    for event in events:
+        if not isinstance(event, dict):
+            raise ValueError("invalid IMC event")
+        pmu = event.get("pmu")
+        if not isinstance(pmu, str) or not re.fullmatch(r"uncore_imc_[0-9]+", pmu):
+            raise ValueError("invalid IMC channel")
+        for key, limit in (("socket", 2**31), ("cpu", 2**31), ("type", 2**32), ("config", 2**64)):
+            n = event.get(key)
+            if type(n) is not int or not 0 <= n < limit:
+                raise ValueError(f"invalid IMC {key}")
+        if not event["config"]:
+            raise ValueError("missing IMC event encoding")
+        if socket_id is None:
+            socket_id = event["socket"]
+        if event["socket"] != socket_id:
+            raise ValueError("expected one socket per IMC inventory")
+        # perf_event_open selects the PMU by type, not by sysfs directory.
+        kind, cpu = event["type"], event["cpu"]
+        if types.setdefault(kind, pmu) != pmu:
+            raise ValueError("IMC channels share a PMU type")
+        identity, directions = channels.setdefault(pmu, ((kind, cpu), {}))
+        if identity != (kind, cpu):
+            raise ValueError("mismatched IMC channel representatives")
+        direction = event.get("direction")
+        if direction not in ("read", "write") or direction in directions:
+            raise ValueError("unexpected or duplicate IMC event")
+        if event["config"] in directions.values():
+            raise ValueError("identical IMC read and write encodings")
+        directions[direction] = event["config"]
+    if not channels or any(len(directions) != 2 for _, directions in channels.values()):
+        raise ValueError("expected read/write events for every IMC channel")
+
+
 def discover(plan, root=Path("/sys")):
     """Resolve PMU representatives by physical socket, never by node numbering."""
     pmus = sorted(p for p in (root / "bus/event_source/devices").glob("uncore_imc_*")
@@ -69,6 +106,8 @@ def discover(plan, root=Path("/sys")):
             for direction in ("read", "write"):
                 events[node].append(dict(socket=socket, cpu=candidates[0], pmu=pmu.name, type=kind,
                                          direction=direction, config=_event(pmu, direction)))
+    for inventory in events.values():
+        _validate_inventory(inventory)
     return events
 
 
@@ -105,9 +144,9 @@ def snapshot(counters):
 def event_rates(rows, seconds):
     """Recompute decimal GB/s from CAS deltas and non-multiplexed PMU windows."""
     rates = {"read": [], "write": []}
-    channels = {}
-    sockets = set()
-    if not math.isfinite(seconds) or seconds <= 0:
+    rows = list(rows)
+    _validate_inventory(rows)
+    if type(seconds) not in (float, int) or not math.isfinite(seconds) or seconds <= 0:
         raise ValueError("invalid IMC measurement interval")
     for row in rows:
         count, enabled, running = (row.get(k) for k in ("cas", "enabled_ns", "running_ns"))
@@ -116,18 +155,7 @@ def event_rates(rows, seconds):
             raise ValueError("IMC counter reset, unavailable or multiplexed")
         if abs(enabled / 1e9 / seconds - 1) > .01:
             raise ValueError("IMC interval differs from the service measurement")
-        sockets.add(row["socket"])
-        identity = (row["type"], row["cpu"])
-        directions = channels.setdefault(row["pmu"], {})
-        direction = row["direction"]
-        if direction not in rates or direction in directions:
-            raise ValueError("unexpected or duplicate IMC event")
-        if directions and identity not in directions.values():
-            raise ValueError("mismatched IMC channel representatives")
-        directions[direction] = identity
-        rates[direction].append(count * 64 / enabled)  # bytes/ns = decimal GB/s
-    if len(sockets) != 1 or any(directions.keys() != rates.keys() for directions in channels.values()):
-        raise ValueError("expected one socket and read/write events for every IMC channel")
+        rates[row["direction"]].append(count * 64 / enabled)  # bytes/ns = decimal GB/s
     totals = {direction: math.fsum(values) for direction, values in rates.items()}
     if not all(totals.values()):
         raise ValueError("missing read or write traffic")
