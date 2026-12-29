@@ -85,14 +85,18 @@ pub(crate) fn paired_k<P>(
         return false;
     }
     let blocks = k / DEPTH;
-    let mut lo = [[0.; 16]; DEPTH];
-    let mut hi = [[0.; 16]; DEPTH];
+    // Keep each temporary vector on a single cache line. File-backed
+    // weights and the output still have no extra alignment requirements.
+    #[repr(align(64))]
+    struct Stripe([[f32; 16]; DEPTH]);
+    let mut lo = Stripe([[0.; 16]; DEPTH]);
+    let mut hi = Stripe([[0.; 16]; DEPTH]);
     for (index, group) in weights.chunks_exact(2 * blocks).enumerate() {
         let (left, right) = group.split_at(blocks);
         for (d, (a, b)) in left.iter().zip(right).enumerate() {
-            unpack(a, &mut lo);
-            unpack(b, &mut hi);
-            update::<false>(x, y, (&lo, &hi), k, n, 32 * index, DEPTH * d);
+            unpack(a, &mut lo.0);
+            unpack(b, &mut hi.0);
+            update::<false>(x, y, (&lo.0, &hi.0), k, n, 32 * index, DEPTH * d);
         }
     }
     true
