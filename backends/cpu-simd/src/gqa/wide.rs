@@ -248,6 +248,7 @@ mod x86 {
         let active = |i: usize| u16::MAX << (2 * (i + 1));
         // Across the last ROWS - 1 keys, exactly half the lanes are visible.
         const TAIL_SCORES: usize = (ROWS - 1) * WIDTH / 2;
+        let track_minimum = crate::gqa::divide::in_range(scores.len());
         let common = scores.len() - (ROWS - 1);
         let (visible, tail) = scores.split_at_mut(common);
         // Four independent chains hide MAXPS latency. The second operand
@@ -272,6 +273,7 @@ mod x86 {
         // order across blocks and pack only the final causal triangle.
         const BLOCK: usize = 16;
         let (blocks, rest) = visible.as_chunks_mut::<BLOCK>();
+        let mut minimum = _mm512_set1_ps(1.);
         let mut totals = _mm512_setzero_ps();
         for block in blocks {
             for row in block.iter_mut() {
@@ -279,6 +281,9 @@ mod x86 {
             }
             exponentiate(block.as_flattened_mut());
             for row in block {
+                if track_minimum {
+                    minimum = _mm512_min_ps(minimum, load(row));
+                }
                 totals = _mm512_add_ps(totals, load(row));
             }
         }
@@ -303,6 +308,9 @@ mod x86 {
         exponentiate(&mut scores.as_flattened_mut()[first * WIDTH..common * WIDTH + TAIL_SCORES]);
         let (visible, tail) = scores.split_at_mut(common);
         for row in &visible[first..] {
+            if track_minimum {
+                minimum = _mm512_min_ps(minimum, load(row));
+            }
             totals = _mm512_add_ps(totals, load(row));
         }
         // Restore key order and poison the unused slots. A future
@@ -319,9 +327,7 @@ mod x86 {
         for (i, row) in tail.iter().enumerate() {
             totals = _mm512_mask_add_ps(totals, active(i), totals, load(row));
         }
-        for row in scores {
-            store(row, _mm512_div_ps(load(row), totals));
-        }
+        crate::gqa::divide::wide(scores, common, totals, minimum);
     }
 
     #[target_feature(enable = "avx512f")]

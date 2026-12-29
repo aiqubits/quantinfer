@@ -4,6 +4,8 @@
 #[cfg(target_arch = "x86_64")]
 mod batched;
 mod dense;
+#[cfg(target_arch = "x86_64")]
+mod divide;
 pub use dense::DenseAttention;
 
 mod online;
@@ -400,6 +402,7 @@ mod x86 {
         debug_assert!(scores.len() >= ROWS);
         // Across the last ROWS - 1 keys, exactly half the lanes are visible.
         const TAIL_SCORES: usize = (ROWS - 1) * LANES / 2;
+        let track_minimum = crate::gqa::divide::in_range(scores.len());
         let common = scores.len() - (ROWS - 1);
         let (visible, tail) = scores.split_at_mut(common);
         // Four independent chains hide MAXPS latency. The second operand
@@ -424,6 +427,7 @@ mod x86 {
         // order across blocks and pack only the final causal triangle.
         const BLOCK: usize = 16;
         let (blocks, rest) = visible.as_chunks_mut::<BLOCK>();
+        let mut minimum = _mm256_set1_ps(1.);
         let mut totals = _mm256_setzero_ps();
         for block in blocks {
             for row in block.iter_mut() {
@@ -431,6 +435,9 @@ mod x86 {
             }
             exponentiate(block.as_flattened_mut());
             for row in block {
+                if track_minimum {
+                    minimum = _mm256_min_ps(minimum, load(row));
+                }
                 totals = _mm256_add_ps(totals, load(row));
             }
         }
@@ -455,6 +462,9 @@ mod x86 {
         exponentiate(&mut scores.as_flattened_mut()[first * LANES..common * LANES + TAIL_SCORES]);
         let (visible, tail) = scores.split_at_mut(common);
         for row in &visible[first..] {
+            if track_minimum {
+                minimum = _mm256_min_ps(minimum, load(row));
+            }
             totals = _mm256_add_ps(totals, load(row));
         }
         // Restore key order and poison the unused slots. A future
@@ -470,9 +480,7 @@ mod x86 {
         totals = _mm256_blend_ps::<0xfc>(totals, _mm256_add_ps(totals, a));
         totals = _mm256_blend_ps::<0xf0>(totals, _mm256_add_ps(totals, b));
         totals = _mm256_blend_ps::<0xc0>(totals, _mm256_add_ps(totals, c));
-        for row in scores {
-            store(row, _mm256_div_ps(load(row), totals));
-        }
+        crate::gqa::divide::narrow(scores, common, totals, minimum);
     }
 
     #[target_feature(enable = "avx2")]
@@ -551,7 +559,7 @@ mod tests {
         let rows = WIDTH / 2;
         // Cover every possible residual after a complete 16-key block,
         // including an empty residual followed by the packed triangle.
-        for n in (rows..=rows + 48).chain([128, 2048, 4099]) {
+        for n in (rows..=rows + 48).chain([63, 64, 65, 128, 2048, 4099, 8192, 8193]) {
             let mut scores = vec![[f32::NAN; WIDTH]; n];
             for lane in 0..WIDTH {
                 let count = n - (rows - 1) + lane / 2;
@@ -559,6 +567,9 @@ mod tests {
                     row[lane] = match i % 11 {
                         // Make the last visible key the maximum in each
                         // lane, including both halves of every packed pair.
+                        _ if matches!(n, 63..=65 | 128 | 8192 | 8193) => {
+                            ((i * 71 + lane * 13) % 101) as f32 / 7.
+                        }
                         _ if n <= rows * 3 => (i * (lane + 1)) as f32 / 17.,
                         // Force tied maxima of both signs in different
                         // comparison chains, including across blocks.

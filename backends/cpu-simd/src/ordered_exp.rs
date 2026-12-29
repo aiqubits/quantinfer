@@ -27,19 +27,7 @@ fn available() -> bool {
     }) {
         return false;
     }
-    let mut csr = 0u32;
-    // SAFETY: STMXCSR stores the current thread's 32-bit SIMD control
-    // word in a writable u32. It does not change the floating-point state.
-    unsafe {
-        std::arch::asm!("stmxcsr [{ptr}]", ptr = in(reg) &mut csr, options(nostack, preserves_flags));
-    }
-    default_rounding(csr)
-}
-
-fn default_rounding(csr: u32) -> bool {
-    // Require round-to-nearest, masked exceptions, and no DAZ or FTZ.
-    // Ignore sticky flags raised by preceding arithmetic.
-    csr & 0xffc0 == 0x1f80
+    crate::fp_env::default_mode()
 }
 
 #[target_feature(enable = "avx512f")]
@@ -270,16 +258,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_checked_libm_and_rounding_modes_are_eligible() {
+    fn only_checked_libm_versions_are_eligible() {
         for v in ["2.31", "2.39", "2.42", "2.43", "2.44"] {
             assert!(supported_version(v));
         }
         for v in ["2.3", "2.30", "2.45", "3.31", "2.41-custom", ""] {
             assert!(!supported_version(v));
-        }
-        assert!(default_rounding(0x1fbf));
-        for bit in 6..16 {
-            assert!(!default_rounding(0x1f80 ^ (1 << bit)));
         }
     }
 

@@ -15,6 +15,8 @@ mod ordered_exp;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))]
 pub use ordered_exp::{swiglu_in_place, swiglu_in_place_for};
 
+#[cfg(target_arch = "x86_64")]
+mod fp_env;
 mod gqa;
 pub use gqa::{
     gqa_online, gqa_online_avx2, gqa_prefill_16x8x128, gqa_wide, gqa_with_buffer, gqa_with_scores,
