@@ -4431,7 +4431,9 @@ fn check_bf16_workers(use_fma: bool) {
     let bits: Vec<_> = (0..k * n)
         .map(|i| half::bf16::from_f32((i * 397 % 3499) as f32 / 897. - 1.99).to_bits())
         .collect();
-    for m in [13, 15, 16, 25, 26, 27, 32, 33] {
+    // At 63 rows only the single worker gets a full 32-row block.
+    // At 64 both workers do, and 65 adds an independent one-row tail.
+    for m in [13, 15, 16, 25, 26, 27, 32, 33, 63, 64, 65] {
         let lhs = Tensor::from_f32(
             vec![m, k],
             (0..m * k)

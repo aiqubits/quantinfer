@@ -2,6 +2,8 @@
 //! register owns independent output columns. Inner products never reassociate.
 #[cfg(target_arch = "x86_64")]
 mod bf16;
+#[cfg(target_arch = "x86_64")]
+mod bf16_fma;
 
 use super::SimdIsa;
 use quantinfer_core::DType;
@@ -243,11 +245,9 @@ impl FloatTile<u16> {
         #[cfg(target_arch = "x86_64")]
         if FloatTile::full_fma(isa).is_some() {
             return match (isa, dtype) {
-                (SimdIsa::Avx512, DType::BF16) => Some(Self(
-                    x86::fma_bf16_512::<false>,
-                    x86::fma_bf16_512::<true>,
-                    8,
-                )),
+                (SimdIsa::Avx512, DType::BF16) => {
+                    Some(Self(x86::fma_bf16_512::<false>, bf16_fma::blocked, 8))
+                }
                 (SimdIsa::Avx512, DType::F16) => {
                     Some(Self(x86::fma_f16_512::<false>, x86::fma_f16_512::<true>, 8))
                 }
@@ -727,6 +727,53 @@ mod tests {
                         assert_eq!(value.to_bits(), expected.to_bits());
                         assert_eq!(full[row * n + col].to_bits(), expected.to_bits());
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bf16_fma_block_preserves_column_order_across_depth_boundaries() {
+        let Some(tile) = FloatTile::compact_fma(SimdIsa::Avx512, quantinfer_core::DType::BF16)
+        else {
+            return;
+        };
+        for (m, k, n) in [
+            (32, 63, 64),
+            (32, 64, 64),
+            (32, 65, 128),
+            (32, 127, 96),
+            (32, 128, 192),
+            (32, 129, 64),
+            (31, 129, 128),
+        ] {
+            let x: Vec<_> = (0..m * k)
+                .map(|i| ((i * 47 % 317) as f32 - 158.) / 39.)
+                .collect();
+            let w: Vec<_> = (0..=k * n)
+                .map(|i| {
+                    let bits = [
+                        0x8000, 0x0000, 0x0081, 0x3f81, 0xc015, 0x4a0f, 0xca0f, 0x377f,
+                    ];
+                    bits[(i * 3 + (i / n) * 5 + i / 8) % bits.len()]
+                })
+                .collect();
+            // Offset both buffers so neither kernel can assume aligned loads.
+            let w = &w[1..];
+            let mut output = vec![f32::NAN; m * n + 2];
+            tile.apply(&x, w, &mut output[1..=m * n], k, n);
+            assert!(output[0].is_nan() && output[m * n + 1].is_nan());
+            for (r, row) in output[1..=m * n].chunks_exact(n).enumerate() {
+                for (col, &value) in row.iter().enumerate() {
+                    let expected = (0..k).fold(0f32, |sum, d| {
+                        let weight = f32::from_bits(u32::from(w[d * n + col]) << 16);
+                        x[r * k + d].mul_add(weight, sum)
+                    });
+                    assert_eq!(
+                        value.to_bits(),
+                        expected.to_bits(),
+                        "m={m} k={k} n={n} r={r} col={col}"
+                    );
                 }
             }
         }
