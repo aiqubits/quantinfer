@@ -91,8 +91,10 @@ fn dispatch(
 
 #[cfg(target_arch = "x86_64")]
 mod x86 {
+    use super::super::wide::pack_queries;
     use super::*;
     use std::arch::x86_64::*;
+    #[cfg(test)]
     #[target_feature(enable = "avx512f")]
     #[inline]
     pub(super) fn load(row: &[f32; LANES]) -> __m512 {
@@ -206,11 +208,7 @@ mod x86 {
         #[target_feature(enable = "avx512f")]
         #[inline]
         fn load_query(&mut self, queries: &[[f32; Q]; ROWS], offset: usize) {
-            for (d, col) in self.q.iter_mut().enumerate() {
-                *col = load(&std::array::from_fn(|i| {
-                    queries[i / 2][offset * 2 + i % 2 * DIM + d]
-                }));
-            }
+            pack_queries(queries, offset, &mut self.q);
         }
 
         // Process exactly the visible prefix of a shared block. k is the

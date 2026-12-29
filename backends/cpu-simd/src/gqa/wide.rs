@@ -70,6 +70,47 @@ pub fn gqa_wide<T: KvElement>(
     Some(0)
 }
 
+// Each output vector interleaves two heads of eight queries.
+// Transpose sixteen contiguous coordinates per pass without gathers.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+pub(super) fn pack_queries(
+    query: &[[f32; Q]; ROWS],
+    offset: usize,
+    dst: &mut [std::arch::x86_64::__m512; DIM],
+) {
+    use std::arch::x86_64::*;
+    for (block, t) in dst.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate() {
+        // First transpose each 4x4 quarter within a 128-bit lane.
+        for r in (0..WIDTH).step_by(4) {
+            let [a, b, c, d] = std::array::from_fn(|i| {
+                let lane = r + i;
+                let start = offset * 2 + (lane % 2) * DIM;
+                x86::load(&query[lane / 2][start..].as_chunks::<WIDTH>().0[block])
+            });
+            let ab0 = _mm512_unpacklo_ps(a, b);
+            let ab1 = _mm512_unpackhi_ps(a, b);
+            let cd0 = _mm512_unpacklo_ps(c, d);
+            let cd1 = _mm512_unpackhi_ps(c, d);
+            t[r] = _mm512_shuffle_ps::<0x44>(ab0, cd0);
+            t[r + 1] = _mm512_shuffle_ps::<0xee>(ab0, cd0);
+            t[r + 2] = _mm512_shuffle_ps::<0x44>(ab1, cd1);
+            t[r + 3] = _mm512_shuffle_ps::<0xee>(ab1, cd1);
+        }
+        // Join matching quarters from all four groups of heads.
+        for j in 0..4 {
+            let a = _mm512_shuffle_f32x4::<0x88>(t[j], t[j + 4]);
+            let b = _mm512_shuffle_f32x4::<0xdd>(t[j], t[j + 4]);
+            let c = _mm512_shuffle_f32x4::<0x88>(t[j + 8], t[j + 12]);
+            let d = _mm512_shuffle_f32x4::<0xdd>(t[j + 8], t[j + 12]);
+            t[j] = _mm512_shuffle_f32x4::<0x88>(a, c);
+            t[j + 4] = _mm512_shuffle_f32x4::<0x88>(b, d);
+            t[j + 8] = _mm512_shuffle_f32x4::<0xdd>(a, c);
+            t[j + 12] = _mm512_shuffle_f32x4::<0xdd>(b, d);
+        }
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     use super::super::head_first;
@@ -136,11 +177,7 @@ mod x86 {
                 for (index, (query, out)) in queries.iter().zip(outputs.iter_mut()).enumerate() {
                     let end = start + (batch * span + index + 1) * ROWS;
                     let mut q = [_mm512_setzero_ps(); DIM];
-                    for (d, col) in q.iter_mut().enumerate() {
-                        *col = load(&std::array::from_fn(|i| {
-                            query[i / 2][offset * 2 + i % 2 * DIM + d]
-                        }));
-                    }
+                    pack_queries(query, offset, &mut q);
                     let scores = &mut scores[..end];
                     // Interleave eight independent key reductions on compact
                     // tiles, retaining dimension order in every lane.
@@ -306,6 +343,34 @@ mod tests {
             .map(|i| ((i * 73 % 257) as f32 - 120.) / 71.)
             .collect()
     }
+    #[test]
+    fn wide_query_columns_preserve_both_heads_and_all_coordinate_bits() {
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        let mut data: Vec<_> = (0..ROWS * Q).map(|i| f32::from_bits(i as u32)).collect();
+        data[DIM - 1] = -0.0;
+        data[DIM] = f32::from_bits(0x7fc0_4321);
+        data[ROWS * Q - 1] = f32::NEG_INFINITY;
+        let query = &data.as_chunks::<Q>().0.as_chunks::<ROWS>().0[0];
+        // SAFETY: AVX-512F is available and the arrays hold whole tiles.
+        unsafe {
+            let mut columns = [x86::load(&[0.; WIDTH]); DIM];
+            for head in 0..KV / DIM {
+                pack_queries(query, head * DIM, &mut columns);
+                for (d, &column) in columns.iter().enumerate() {
+                    let mut packed = [0.; WIDTH];
+                    x86::store(&mut packed, column);
+                    for (lane, value) in packed.iter().enumerate() {
+                        let row = &query[lane / 2];
+                        let index = (2 * head + lane % 2) * DIM + d;
+                        assert_eq!(value.to_bits(), row[index].to_bits());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn softmax_keeps_order_with_extreme_scores_and_poisoned_triangles() {
         if !std::arch::is_x86_feature_detected!("avx512f") {

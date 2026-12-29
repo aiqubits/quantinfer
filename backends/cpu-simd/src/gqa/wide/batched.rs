@@ -1,6 +1,7 @@
 //! Reuse one head across up to four eight-row tiles. The public
 //! entry validates the causal extent and all complete output rows.
 use super::{
+    pack_queries,
     x86::{dot, load, normalize, store},
     KvElement, DIM, KV, Q, ROWS, WIDTH,
 };
@@ -34,11 +35,7 @@ pub(super) fn run<T: KvElement>(
             let begin = start + batch * groups * ROWS;
             let end = begin + qs.len() * ROWS;
             for (query, tr) in qs.iter().zip(&mut transposed) {
-                for (d, col) in tr.iter_mut().enumerate() {
-                    *col = load(&std::array::from_fn(|lane| {
-                        query[lane / 2][offset * 2 + (lane % 2) * DIM + d]
-                    }));
-                }
+                pack_queries(query, offset, tr);
             }
             let buf = &mut buf[..end * qs.len()];
             // All tiles can see keys through the first query position.
