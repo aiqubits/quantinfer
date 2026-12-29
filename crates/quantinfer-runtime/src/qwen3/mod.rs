@@ -546,6 +546,17 @@ impl<B: KernelBackend> Qwen3Model<B> {
                 "prefill exceeds model context capacity".into(),
             ));
         }
+        // At sixteen or more full chunks, geometric growth can move each
+        // K/V allocation at least four times. Include the small decode tail
+        // only when it adds at most 1/32 of the prompt. Keep partial caches,
+        // invalid tokens and larger context budgets on the lazy path.
+        if start == 0
+            && token_ids.len() / chunk_size >= 16
+            && cache.max_sequence_length - token_ids.len() <= token_ids.len() / 32
+            && token_ids.iter().all(|&id| id < self.config.vocab_size)
+        {
+            cache.reserve_dense_prefill();
+        }
         let mut chunks = token_ids.chunks(chunk_size).peekable();
         while let Some(tokens) = chunks.next() {
             if chunks.peek().is_none() {

@@ -166,6 +166,20 @@ impl KvCache {
         Ok(sequence_length)
     }
 
+    /// Best-effort reservation for an empty dense F32 cache. On memory
+    /// pressure, leave the remaining vectors to normal checked growth.
+    pub(crate) fn reserve_dense_prefill(&mut self) {
+        // Construction checked the product for all layers and both K and V.
+        let limit = self.max_sequence_length * self.num_key_value_heads * self.head_dim;
+        for layer in &mut self.layers {
+            for buffer in [&mut layer.keys, &mut layer.values] {
+                if !matches!(buffer, KvValues::F32(_)) || buffer.reserve(limit, limit).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
     pub fn append(&mut self, layer: usize, key: &Tensor, value: &Tensor) -> Result<()> {
         match key.shape().dims() {
             &[tokens, heads, dim] if value.shape() == key.shape() => {
@@ -327,6 +341,26 @@ impl KvCache {
 mod tests {
     use super::KvCache;
     use quantinfer_core::Tensor;
+
+    #[test]
+    fn dense_prefill_reservation_leaves_compact_and_paged_caches_lazy() {
+        use super::KvStorage;
+        for storage in [KvStorage::F16, KvStorage::Q8_0, KvStorage::F32] {
+            let mut cache = KvCache::new(2, 66, 1, 32).unwrap();
+            if storage == KvStorage::F32 {
+                cache.set_page_tokens(16).unwrap();
+            } else {
+                cache.set_storage(storage).unwrap();
+            }
+            cache.reserve_dense_prefill();
+            assert_eq!(cache.memory_bytes(), 0);
+            assert_eq!(cache.allocated_bytes(), 0);
+            cache
+                .append_rows(0, [1, 1, 32], &[0.; 32], &[1.; 32])
+                .unwrap();
+            assert!(cache.allocated_bytes() < cache.capacity_bytes());
+        }
+    }
 
     #[test]
     fn borrowed_kv_requires_complete_matching_rows_before_mutating_the_cache() {

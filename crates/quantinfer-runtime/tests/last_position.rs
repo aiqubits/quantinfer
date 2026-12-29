@@ -149,6 +149,46 @@ fn last_position_projects_one_row_and_preserves_prefill_decode_and_kv() {
 }
 
 #[test]
+fn near_capacity_chunked_prefill_keeps_room_for_dense_continuation() {
+    let (mut model, _) = model();
+    model.config.max_position_embeddings = 128;
+    let prompt: Vec<_> = (0..64).map(|i| i % VOCAB).collect();
+    let mut expected = KvCache::new(2, 66, 1, 4).unwrap();
+    let logits = model.forward_last(&prompt, &mut expected).unwrap();
+
+    let mut cache = KvCache::new(2, 66, 1, 4).unwrap();
+    let actual = model.prefill_last(&prompt, &mut cache, 4).unwrap();
+    assert_eq!(actual, logits);
+    same_cache(&cache, &expected);
+    let reserved = cache.allocated_bytes();
+    assert_eq!(reserved, cache.capacity_bytes());
+    assert_eq!(cache.memory_bytes() * 66, reserved * 64);
+    for id in [3, 8] {
+        assert_eq!(
+            model.forward_last(&[id], &mut cache).unwrap(),
+            model.forward_last(&[id], &mut expected).unwrap()
+        );
+        same_cache(&cache, &expected);
+        assert_eq!(cache.allocated_bytes(), reserved);
+    }
+    cache.clear();
+    assert_eq!(model.prefill_last(&prompt, &mut cache, 4).unwrap(), logits);
+    assert_eq!(cache.allocated_bytes(), reserved);
+
+    for (context, chunk) in [(67, 4), (128, 4), (66, 8)] {
+        let mut lazy = KvCache::new(2, context, 1, 4).unwrap();
+        assert_eq!(
+            model.prefill_last(&prompt, &mut lazy, chunk).unwrap(),
+            logits
+        );
+        assert_eq!(lazy.allocated_bytes(), lazy.memory_bytes());
+    }
+    let mut invalid = KvCache::new(2, 66, 1, 4).unwrap();
+    assert!(model.prefill_last(&[VOCAB; 64], &mut invalid, 4).is_err());
+    assert_eq!(invalid.allocated_bytes(), 0);
+}
+
+#[test]
 fn causal_chunks_preserve_logits_kv_and_continuation_at_nonzero_positions() {
     let (model, rows) = model();
     let prompt = [1, 7, 3, 9, 2, 8, 4];
