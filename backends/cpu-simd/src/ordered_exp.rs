@@ -126,13 +126,23 @@ fn swiglu(gate: &mut [f32], up: &[f32]) {
     }
 }
 
+// Check the original f32 bits independently of the conversion to f64.
+// Clearing the sign orders magnitudes as unsigned integers. Both infinities
+// and every NaN sort above 80. Only the low eight lanes hold input values.
+#[inline]
+#[target_feature(enable = "avx512f")]
+fn polynomial_lanes(chunk: __m256) -> u8 {
+    let bits = _mm512_zextsi256_si512(_mm256_castps_si256(chunk));
+    let magnitude = _mm512_and_epi32(bits, _mm512_set1_epi32(i32::MAX));
+    _mm512_cmple_epu32_mask(magnitude, _mm512_set1_epi32(80f32.to_bits() as i32)) as u8
+}
+
 #[inline]
 #[target_feature(enable = "avx512f")]
 fn apply(chunk: __m256) -> __m256 {
     let input = _mm512_cvtps_pd(chunk);
     let b = _mm512_set1_pd;
-    let valid = _mm512_cmp_pd_mask::<_CMP_GE_OQ>(input, b(-80.))
-        & _mm512_cmp_pd_mask::<_CMP_LE_OQ>(input, b(80.));
+    let valid = polynomial_lanes(chunk);
     let x = _mm512_maskz_mov_pd(valid, input);
     // With round-to-nearest, adding 1.5 * 2^52 leaves the signed
     // reduction index in the low bits. Shift it into the exponent
@@ -217,6 +227,38 @@ mod tests {
                 "x={x:?} bits={:x}",
                 x.to_bits()
             );
+        }
+    }
+
+    #[test]
+    fn polynomial_domain_matches_both_signs_in_every_lane() {
+        if !is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        let mut inputs = [
+            0.0,
+            f32::from_bits(1),
+            80f32.next_down(),
+            80.0,
+            80f32.next_up(),
+            f32::INFINITY,
+            f32::from_bits(0x7f80_0001),
+            f32::NAN,
+        ];
+        for _ in 0..8 {
+            for sign in [0, 1 << 31] {
+                let values = inputs.map(|x| f32::from_bits(x.to_bits() | sign));
+                let mut expected = 0u8;
+                for (i, &x) in values.iter().enumerate() {
+                    if (-80.0..=80.0).contains(&x) {
+                        expected |= 1 << i;
+                    }
+                }
+                // SAFETY: detected AVX-512F and values holds eight floats.
+                let lanes = unsafe { polynomial_lanes(_mm256_loadu_ps(values.as_ptr())) };
+                assert_eq!(lanes, expected);
+            }
+            inputs.rotate_left(1);
         }
     }
 
