@@ -228,6 +228,54 @@ class ComparisonTests(unittest.TestCase):
                               samples=samples, summary=summary, gate=assess(summary, length, dtype)))
         return dict(max_prompt=max_prompt, mode=mode, measured_pairs=pairs, dtype=dtype, cases=cases)
 
+    def test_stability_diagnostics_use_timed_pairs_and_recomputed_requests(self):
+        from llama_compare import assess, comparison_table, finalize
+        for mode in ('diagnostic', 'accept'):
+            report = self.matrix(mode=mode)
+            case = report['cases'][0]
+            rows = case['samples']['quantinfer']
+            rows[0]['ttft_ms'] = 1000.  # warmup
+            rows[1]['prefill_ms'] = 125.  # exactly at the limit
+            rows[2]['profile_decode_tokens_per_sec'] = 60.
+            rows[3]['ttft_ms'] = 90.
+            case['summary'] = summarize(case['samples'], 0., report['measured_pairs'])
+            case['gate'] = assess(case['summary'], 26, report['dtype'])
+            finalize(report)
+            self.assertFalse(report['accepted'])
+            table = comparison_table(report)
+            self.assertIn('quantinfer profile_decode_tokens_per_sec max/min 2.0000 '
+                          '(pair 1 = 120.0000, pair 2 = 60.0000)', table)
+            self.assertIn('quantinfer request_ms max/min 1.4607 '
+                          '(pair 2 = 216.6667, pair 3 = 148.3333)', table)
+            self.assertNotIn('prefill_ms max/min', table)
+            self.assertNotIn('ttft_ms max/min', table)
+            self.assertNotIn('llama request_ms', table)
+
+    def test_nonfinite_derived_request_time_is_rejected(self):
+        samples = self.matrix()['cases'][0]['samples']
+        for row in samples['llama'][1:]:
+            row['profile_decode_tokens_per_sec'] = 1e-308
+        with self.assertRaisesRegex(ValueError, 'nonfinite derived request'):
+            summarize(samples, 0., 5)
+
+    def test_stability_diagnostics_distinguish_cpu_steal_from_timing_spread(self):
+        from llama_compare import assess, comparison_table, finalize
+        report = self.matrix()
+        case = report['cases'][0]
+        for steal in (1, 2):
+            case['cpu_after']['cpu0'] = [100 - steal] + [0]*6 + [steal]
+            case['summary'] = summarize(case['samples'], steal / 100, 5)
+            case['gate'] = assess(case['summary'], 26, report['dtype'])
+            finalize(report)
+            table = comparison_table(report)
+            if steal == 1:
+                self.assertNotIn('Measurement stability', table)
+                self.assertTrue(report['accepted'])
+            else:
+                self.assertFalse(report['accepted'])
+                self.assertIn('CPU steal 2.0000% (limit 1%)', table)
+                self.assertNotIn('request_ms max/min', table)
+
     def test_decode_acceptance_does_not_certify_slow_prefill(self):
         from llama_compare import comparison_table, finalize
         for dtype in ('q6_k', 'q8_0', 'f32', 'q4_0'):

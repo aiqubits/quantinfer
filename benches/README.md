@@ -595,6 +595,12 @@ stolen ticks across those CPUs. Missing, stagnant or decreasing counters
 invalidate the sample. The two guest fields overlap user time and are
 excluded. The original 1% limit still applies.
 
+For unstable cases the summary lists CPU steal above the limit and every
+runtime and metric whose maximum exceeds 1.25 times its minimum. Pair 1 is
+the first measured pair after warmup, regardless of process order. The
+request time uses TTFT and decode rate from the same sample. The extreme
+pair numbers can therefore differ across metrics.
+
 The CLI driver checks the input IDs, requested threads and context, generated IDs,
 decode duration and rate for both runtimes. Each QuantInfer profile must
 also match the CLI and whole-GGUF hashes, dispatch counts and contiguous

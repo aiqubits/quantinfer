@@ -15,6 +15,8 @@ from workload import (cpu_counters, digest, generated_tokens, gqa_dispatch, grou
 
 FIXTURE = runpy.run_path(str(Path(__file__).with_name("qwen3-workload.py")))
 METRICS = ('prefill_ms', 'ttft_ms', 'profile_decode_tokens_per_sec')
+MAX_STEAL = .01
+MAX_SPREAD = 1.25
 LLAMA = '0ec4027a2a0183de87c007069adddc06e665f7de'
 
 
@@ -532,26 +534,36 @@ def measure(args, run, name, prompt, threads, count, label, *, trace=False):
     return read_sample(dest, run, prompt, threads, count, reference=name == 'llama', trace=trace)
 
 
+def measured_timings(rows):
+    """Yield each gate's measured series in pair order, excluding the warmup."""
+    measured = rows[1:]
+    for metric in METRICS:
+        yield metric, [r[metric] for r in measured]
+    # TTFT includes token 1. Combine within samples to preserve correlation.
+    requests = [r['ttft_ms'] + 1000 * (len(r['tokens']) - 1) /
+                r['profile_decode_tokens_per_sec'] for r in measured]
+    if not all(math.isfinite(v) for v in requests):
+        raise ValueError('nonfinite derived request time')
+    yield 'request_ms', requests
+
+
+def timing_spread(values):
+    return max(values) / min(values)
+
+
 def summarize(samples, steal, pairs=3):
     if set(samples) != {'llama', 'quantinfer'} or pairs not in (3, 5):
         raise ValueError('expected two runtimes and three or five pairs')
-    result = {'steal_fraction': steal, 'stable': 0 <= steal <= .01}
+    result = {'steal_fraction': steal, 'stable': 0 <= steal <= MAX_STEAL}
     for key, rows in samples.items():
         if (len(rows) != pairs + 1 or len(rows[0]['tokens']) < 2
                 or any(r['tokens'] != rows[0]['tokens'] for r in rows)
                 or any(not math.isfinite(r[k]) or r[k] <= 0 for r in rows for k in METRICS)):
             raise ValueError(f'{key} has missing runs or nondeterministic greedy tokens')
         result[key] = {}
-        # TTFT already includes token 1. Combine within each sample before
-        # taking the median, preserving correlations between the two phases.
-        for metric in (*METRICS, 'request_ms'):
-            if metric == 'request_ms':
-                values = [r['ttft_ms'] + 1000 * (len(r['tokens']) - 1) /
-                          r['profile_decode_tokens_per_sec'] for r in rows[1:]]
-            else:
-                values = [r[metric] for r in rows[1:]]
+        for metric, values in measured_timings(rows):
             result[key][metric] = statistics.median(values)
-            result['stable'] &= max(values)/min(values) <= 1.25
+            result['stable'] &= timing_spread(values) <= MAX_SPREAD
     a, b = (samples[k][0]['tokens'] for k in ('llama', 'quantinfer'))
     if len(a) != len(b):
         raise ValueError('output lengths differ')
@@ -652,6 +664,21 @@ def finalize(report, directory=None):
         not c['gate']['latency_over_limit'] for c in cases)
 
 
+def stability_details(case):
+    """Identify failing pairs without changing the stored summary or gates."""
+    steal = case['summary']['steal_fraction']
+    if not 0 <= steal <= MAX_STEAL:
+        yield f'CPU steal {steal:.4%} (limit {MAX_STEAL:.0%})'
+    for runtime, rows in case['samples'].items():
+        for metric, values in measured_timings(rows):
+            spread = timing_spread(values)
+            if spread > MAX_SPREAD:
+                lo, hi = min(values), max(values)
+                yield (f'{runtime} {metric} max/min {spread:.4f} '
+                       f'(pair {values.index(hi) + 1} = {hi:.4f}, '
+                       f'pair {values.index(lo) + 1} = {lo:.4f})')
+
+
 def comparison_table(report):
     # Show latency even when the historical workflow gate covers decode only.
     scope = report['acceptance_scope']
@@ -673,6 +700,14 @@ def comparison_table(report):
                      f"| {ratios['prefill_ms']:.3f} | {ratios['ttft_ms']:.3f} "
                      f"| {ratios['profile_decode_tokens_per_sec']:.3f} ({gate['minimum_decode_ratio']:.2f}) "
                      f"| {ratios['request_ms']:.3f} | {', '.join(issues) or '—'} |")
+    unstable = [case for case in report['cases'] if not case['summary']['stable']]
+    if unstable:
+        lines += ['', '### Measurement stability', '',
+                  f'Max/min must be ≤ {MAX_SPREAD}. Pair numbers start at 1 after warmup.', '']
+        for case in unstable:
+            for detail in stability_details(case):
+                lines.append(f"- Input {len(case['prompt'])}, threads {case['threads']}, "
+                             f"output {case['count']} — {detail}")
     if report.get('trace'):
         lines += ['', '### QuantInfer operator time',
                   '', 'Shares of summed operator time in a separate trace. Decode includes the '
