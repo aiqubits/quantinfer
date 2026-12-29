@@ -4,7 +4,7 @@
 
 ## 验收状态索引
 
-当前仍未完成全量验收。最近的同文件整机回放中，[显式 F16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52401756695) 在 Xeon 6975P-C 上六组完整请求通过。[严格 Q4_0 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52426904361) 在 Xeon 6975P-C 六组全请求通过，[校准 Q4_0、VNNI 与在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52422083479) 在 Xeon 6973P-C 八组通过，最长 8192 输入。[严格 Q4_0 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52426899253) 六组解码速度通过，六组首字超限，2048 输入短解码波动超限，[严格 Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52401751277) 还存在短输入解码差距。[BF16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52414112571) 在 EPYC 9V45 上质量和六组解码通过，首字未达标。[新分块](https://github.com/aiqubits/quantinfer/actions/runs/52420766163) 在 Xeon 8573C 上六组完整请求通过。[3c96d88 严格增量](https://github.com/aiqubits/quantinfer/actions/runs/52429210978) 相对 2e2af4f，2048 双线程首字降低 9.81%，仍未达到 15%。[严格 HTTP](https://github.com/aiqubits/quantinfer/actions/runs/52426909649) 四组 P95 首字超限，多 NUMA 实机和同版最终回归仍需验收。
+当前仍未完成全量验收。最近的同文件整机回放中，[显式 F16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52401756695) 在 Xeon 6975P-C 上六组完整请求通过。[严格 Q4_0 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52426904361) 在 Xeon 6975P-C 六组全请求通过，[校准 Q4_0、VNNI 与在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52422083479) 在 Xeon 6973P-C 八组通过，最长 8192 输入。[严格 Q4_0 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52426899253) 六组解码速度通过，六组首字超限，2048 输入短解码波动超限，[严格 Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52401751277) 还存在短输入解码差距。[BF16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52414112571) 在 EPYC 9V45 上质量和六组解码通过，首字未达标。[新分块](https://github.com/aiqubits/quantinfer/actions/runs/52420766163) 在 Xeon 8573C 上六组完整请求通过。[4f04114 严格增量](https://github.com/aiqubits/quantinfer/actions/runs/52441716819) 相对 2e2af4f，2048 双线程首字降低 10.98%，仍未达到 15%。[严格 HTTP](https://github.com/aiqubits/quantinfer/actions/runs/52426909649) 四组 P95 首字超限，多 NUMA 实机和同版最终回归仍需验收。
 
 下表列出决定整体结论的项目。[分阶段进度](#分阶段进度)按轮次记录实现和复验。不同提交、主机和组合的通过项不能拼成一次全量验收。
 
@@ -3148,6 +3148,42 @@ cargo test --release --locked -p quantinfer-backend-cpu-simd --lib ordered_exp::
 | [34f26e6 Q4_K AVX‑512 6975P-C](https://github.com/aiqubits/quantinfer/actions/runs/52433990581) | 1.736 / 1.191 | 2.044 / 1.127 | 2.118 / 1.263 | 2.207 / 1.147 | 1.576 / 2.070 | 1.568 / 2.199 |
 | [aeeec03 Q4_K AVX‑512 9V74](https://github.com/aiqubits/quantinfer/actions/runs/52438692816) | 1.721 / 0.955 | 1.663 / 1.142 | 2.057 / 1.070 | 2.051 / 1.177 | 1.648 / 1.618 | 1.653 / 1.630 |
 | [aeeec03 Q5_K AVX‑512 9V45](https://github.com/aiqubits/quantinfer/actions/runs/52438701440) | 1.006 / 0.986 | 1.002 / 1.275 | 1.655 / 1.127 | 1.715 / 1.287 | 1.341 / 1.846 | 1.313 / 1.954 |
+
+### 双线程分列投影在输出内交错
+
+严格 Q4_0、严格 Q4_K/Q5_K/Q6_K、F32 面板及浮点分列投影把左右两半直接写进同一个结果。合并后按半行置换的逆序逐环移动，最多保存一条 2048 元素的半行和一个 64 位访问掩码。超出 1～32 行、偶数宽 2～4096 的输入退回原有分行路径。两端半行不动，两个工作线程结束后才重新排列。内核运算和分列条件保持原样。
+
+* 224 种形状逐位核对，覆盖负零、NaN 载荷和无穷，另查非法尺寸和两侧计数冲突。相对 4f04114，32 行时不再额外申请 64 KiB（Q4_0，1024 列）、192 KiB（K，3072 列）或 256 KiB（浮点，4096 列）右半输出，改用至多 8 KiB 栈空间。
+* 独立进程测试 `cargo test --release -p quantinfer --features cpu-simd --test cpu_projection_memory -- --nocapture` 在 Xeon 8370C 实测 AVX2 双线程 24 次。预热后统计调用者和两个工作线程申请的 Rust 堆字节。Q4_0 的 32×2048→1024 输出 131072，峰值上界 393216，包含两份各 128 KiB 的输入重排。Q4_K 的 32×1024→3072 输出 393216、峰值 393248，F32 的 32×1024→4096 输出 524288、峰值 524320。堆字节不能换算为 RSS 降幅。
+* 仅计分配、复制两半和合并的线程 CPU 时间，5～32 行 × 512/1024/2048/3072/4096 列 × 3 核分别交替 41 对，共 17220 对逐位一致。140 组中 139 组中位数下降，各组比值中位数 0.768。8×512 为 1.039，当前没有该分列调用。32 行后四种宽度为 0.855、0.821、0.635、0.707。整机计时另验。
+* 真实 5ab343f758ea 权重，AVX2 和 AVX‑512 双线程各 8 个长度，逐项核对 8 个生成 token、9 轮全词表 logits、28 层 KV 和分配记录，与原实现完全一致。289 项 Rust 测试、155 项基准脚本测试和 39 项一致性脚本测试通过，另查 Clippy、无 SIMD 和 wasm32 SIMD 包编译。
+
+### aeeec03 严格 K 系列与 6577ef2 严格 Q4_0 的其余对照
+
+按前表相同顺序复算每个任务 78 份原始记录，生成 token 均一致。aeeec03 的两种指令集、三种 K 格式共 36 组中，32 组解码通过，5 组完整请求通过。6577ef2 在 9V74 上六组首字仍超限，26 单线程解码也未达标。
+
+| 版本与机器 | 26×1 | 26×2 | 256×1 | 256×2 | 2048×2 / 8 | 2048×2 / 128 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [aeeec03 Q4_K AVX2 7763](https://github.com/aiqubits/quantinfer/actions/runs/52438697235) | 1.093 / 0.719 | 1.125 / 0.774 | 1.207 / 0.826 | 1.249 / 0.866 | 1.132 / 1.472 | 1.169 / 1.508 |
+| [aeeec03 Q5_K AVX2 8573C](https://github.com/aiqubits/quantinfer/actions/runs/52438705713) | 1.133 / 1.086 | 1.169 / 1.021 | 1.497 / 1.113 | 1.560 / 1.080 | 1.329 / 1.786 | 1.329 / 1.889 |
+| [aeeec03 Q6_K AVX‑512 8573C](https://github.com/aiqubits/quantinfer/actions/runs/52438709900) | 1.095 / 1.292 | 1.149 / 1.190 | 1.795 / 1.312 | 1.822 / 1.261 | 1.425 / 1.963 | 1.432 / 2.066 |
+| [aeeec03 Q6_K AVX2 6975P-C](https://github.com/aiqubits/quantinfer/actions/runs/52438713951) | 0.977 / 1.233 | 1.049 / 1.230 | 1.438 / 1.289 | 1.485 / 1.243 | 1.283 / 2.175 | 1.294 / 2.305 |
+| [6577ef2 Q4_0 AVX2 9V74](https://github.com/aiqubits/quantinfer/actions/runs/52440143316) | 1.309 / 0.939 | 1.290 / 1.130 | 1.490 / 1.058 | 1.499 / 1.172 | 1.312 / 1.619 | 1.316 / 1.708 |
+
+在本机 196 次投影的 AVX2 Q4_K 探针中，预取参数、首 32 字节或全部 128 字节，单线程 CPU 时间比分别为 1.162、1.192、1.173，双线程为 1.089、1.113、1.115。查表转半精度、字节扩展、构造浮点尾数三种解包的单线程时间比为 1.310、1.093、1.157，双线程为 1.270、1.089、1.139。128 行严格 K 分列只有 15 组中的 5 组变快，最慢比值 1.227。AVX2 指数范围改用整数检查的六种方案也多耗时 2.2%～12.6%。均未采用。
+
+### 6577ef2 和 4f04114 的整机配对与质量复核
+
+两次独立的 Xeon 8573C、glibc 2.43 作业各自对比 2e2af4f。重放原始记录，26、256、2048 输入各 9 轮全词表 logits 和 28 层 KV 一致。下表为 2048 双线程的候选与基准比值，工作区与 KV 分配比均为 1。26、256 单双线程四组首字比均低于 0.98。两次均未达到 0.85 的增量要求，不能跨作业相减推断内核收益。
+
+| 实现 | 首字耗时 | 解码速率 | 峰值 RSS |
+| --- | ---: | ---: | ---: |
+| [6577ef2](https://github.com/aiqubits/quantinfer/actions/runs/52440151234) | 0.898302 | 1.013907 | 1.000123 |
+| [4f04114](https://github.com/aiqubits/quantinfer/actions/runs/52441716819) | 0.890193 | 1.004253 | 1.000161 |
+
+* [6577ef2 扩展质量](https://github.com/aiqubits/quantinfer/actions/runs/52440163279) 的严格 GGML Q4_0 路径逐 token 重算 8192 项困惑度及 256 道 PIQA。困惑度比 1.127081，原始和归一化各答对 174、183 道，单线程 AVX‑512 通过。[负载矩阵](https://github.com/aiqubits/quantinfer/actions/runs/52440167394) 未通过，无压缩包 26 双线程的基准预填充和首字波动比分别为 1.3051、1.3050。
+* [6577ef2](https://github.com/aiqubits/quantinfer/actions/runs/52440155472) 和 [4f04114](https://github.com/aiqubits/quantinfer/actions/runs/52441721600) 的 F32 单线程 AVX‑512 内存专项各 12 条记录均在计划内，最大 logits 绝对误差分别为 8.49e-5、7.92e-5。
+* [6577ef2](https://github.com/aiqubits/quantinfer/actions/runs/52440159313) 和 [4f04114](https://github.com/aiqubits/quantinfer/actions/runs/52441735143) 的四并发稠密服务分别运行 303.67、300.06 秒，处理 284、528 次请求，含 71、132 次断连，最终 RSS 699104、674076 KiB。预留全部释放，重载和 RSS 检查通过。HTTP 首字性能仍需单独验收。
 
 ## 分阶段进度
 

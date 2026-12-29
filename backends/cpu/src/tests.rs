@@ -2163,6 +2163,53 @@ mod output_panels {
         }
     }
     #[test]
+    fn column_interleave_covers_every_permutation_and_preserves_payload_bits() {
+        for m in 1..=32 {
+            for n in [2, 6, 512, 1024, 2048, 3072, 4096] {
+                let value = |i: usize| match i % 71 {
+                    0 => -0.0,
+                    1 => f32::from_bits(0x7fc0_0000 | i as u32),
+                    2 => f32::NEG_INFINITY,
+                    _ => i as f32,
+                };
+                let (data, count) = CpuScalar::column_halves(m, n, |right, slice| {
+                    assert_eq!(slice.len(), m * (n / 2));
+                    for (r, row) in slice.chunks_exact_mut(n / 2).enumerate() {
+                        for (c, x) in row.iter_mut().enumerate() {
+                            *x = value(r * n + usize::from(right) * (n / 2) + c);
+                        }
+                    }
+                    m
+                })
+                .unwrap()
+                .unwrap();
+                assert_eq!((count, data.len()), (m, m * n));
+                assert!(
+                    data.iter()
+                        .enumerate()
+                        .all(|(i, x)| x.to_bits() == value(i).to_bits()),
+                    "{m} {n}"
+                );
+            }
+        }
+        for (m, n) in [
+            (0, 1024),
+            (33, 1024),
+            (1, 0),
+            (8, 3),
+            (32, 4098),
+            (usize::MAX, usize::MAX),
+        ] {
+            assert!(
+                CpuScalar::column_halves(m, n, |_, _| -> usize { panic!("invalid shape") })
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(CpuScalar::column_halves(8, 1024, |right, _| right).is_err());
+    }
+
+    #[test]
     fn strict_q4_short_groups_and_column_halves_match_single_worker_bits() {
         let k = fixture(1, 1024, 1024).2;
         let q = fixture(1, 1024, 2048).2;

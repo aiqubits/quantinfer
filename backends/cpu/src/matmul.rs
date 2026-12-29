@@ -521,8 +521,7 @@ impl CpuScalar {
             && weights.len() == 1
             && weights[0].shape().dims()[1] == 1024
         {
-            // O and down each have 1024 columns. Reuse the bounded half
-            // buffer (at most 64 KiB) and fall back on allocation failure.
+            // O and down each have 1024 columns. Each worker writes 512.
             let tile = kernel.tile_rows_for_depth(rows, 1, inner);
             let panels = weights[0].panels();
             let halves = panels.split_at(panels.len() / 2);
@@ -1494,7 +1493,7 @@ impl CpuScalar {
             kernel.apply(x, &weights[start..start + half], out, k, n / 2, fused);
         };
         // Each short worker reads half the weights. For large batches
-        // split complete rows to avoid retaining another output buffer.
+        // split complete rows to avoid interleaving the result.
         let single = self.effective_threads() == 1;
         let by_column = if !single && (8..=32).contains(&rows) {
             Self::project_column_halves(rows, n, split)?
@@ -1638,41 +1637,59 @@ impl CpuScalar {
         )
     }
 
+    #[cfg(feature = "simd")]
+    // The joined output holds all left half-rows followed by all right
+    // half-rows. Destination 2*r takes source r and 2*r+1 takes rows+r.
+    // Follow the inverse permutation one cycle at a time, saving only its
+    // first half-row before the first overwrite. The two ends stay fixed.
+    #[inline(never)]
+    fn interleave_columns(result: &mut [f32], rows: usize, width: usize) {
+        assert!((1..=32).contains(&rows) && (1..=2048).contains(&width));
+        assert_eq!(result.len(), rows * width * 2);
+        let mut scratch = [0.; 2048];
+        let saved = &mut scratch[..width];
+        let mut seen = 0u64;
+        for first in 1..2 * rows - 1 {
+            if seen & (1 << first) != 0 {
+                continue;
+            }
+            saved.copy_from_slice(&result[first * width..(first + 1) * width]);
+            let mut dst = first;
+            loop {
+                seen |= 1 << dst;
+                let src = dst / 2 + (dst % 2) * rows;
+                if src == first {
+                    result[dst * width..(dst + 1) * width].copy_from_slice(saved);
+                    break;
+                }
+                result.copy_within(src * width..(src + 1) * width, dst * width);
+                dst = src;
+            }
+        }
+    }
+
     // Both halves cover the same input rows. Report row coverage only once.
     #[cfg(feature = "simd")]
-    fn column_halves<R: Send + Eq>(
+    pub(super) fn column_halves<R: Send + Eq>(
         rows: usize,
         columns: usize,
         project: impl Fn(bool, &mut [f32]) -> R + Sync,
     ) -> Result<Option<(Vec<f32>, R)>> {
-        debug_assert!(columns.is_multiple_of(2));
-        let width = columns / 2;
-        let half = rows * width;
-        // Keep only the right half in temporary storage (at most 256 KiB).
-        let mut right = Vec::new();
-        if right.try_reserve_exact(half).is_err() {
+        // At most 64 half-rows in the visited mask and 2048 floats in scratch.
+        if !(1..=32).contains(&rows) || !(2..=4096).contains(&columns) || !columns.is_multiple_of(2)
+        {
             return Ok(None);
         }
-        right.resize(half, 0.);
         let mut result = vec![0.; rows * columns];
-        let (left_rows, right_rows) = Self::pool_for(2)?.install(|| {
-            rayon::join(
-                || project(false, &mut result[..half]),
-                || project(true, &mut right),
-            )
-        });
+        let (left, right) = result.split_at_mut(rows * (columns / 2));
+        let (left_rows, right_rows) = Self::pool_for(2)?
+            .install(|| rayon::join(|| project(false, left), || project(true, right)));
         if left_rows != right_rows {
             return Err(KernelError::InvalidInput(
                 "inconsistent column tile coverage".into(),
             ));
         }
-        // Expand backwards so each source row is read before it is overwritten.
-        for row in (0..rows).rev() {
-            let start = row * width;
-            let dst = row * columns;
-            result.copy_within(start..start + width, dst);
-            result[dst + width..dst + columns].copy_from_slice(&right[start..start + width]);
-        }
+        Self::interleave_columns(&mut result, rows, columns / 2);
         Ok(Some((result, left_rows)))
     }
 
@@ -2091,7 +2108,7 @@ impl CpuScalar {
         // Row partitioning can drop one or both workers below the 8-row
         // kernel threshold. For short Qwen3 chunks share x and halve the
         // panel stream instead. The balanced 8+8 and 12+12 cases did not
-        // consistently benefit. The temporary half fits in 192 KiB.
+        // consistently benefit.
         let split = if threads == 2
             && matches!(rows, 8..=15 | 17..=23 | 25..=32)
             && Self::qwen3_k_shape(shape.dims())

@@ -632,7 +632,8 @@ For two-thread strict Q4_0, the last chunk uses a full input tile per
 worker at 8–16 or 24–32 rows on AVX2 and 5–15 on AVX-512. The
 `ggml_q4_prefill` counters report 137 `short_by_weight` projections
 (Q/K/V, gate/up and final K/V) and 54 `short_by_column` projections
-(O and down). The column split adds at most 64 KiB for the right half.
+(O and down). Both workers write directly into the result and interleave
+the half-rows in place after joining, with 8 KiB of stack scratch.
 These are subsets of `strict_calls`. Single-token decode, full 128-row
 chunks, larger worker pools and integer projections keep their dispatch.
 
@@ -661,9 +662,9 @@ projection. These counts exclude single-token decode.
 
 On two threads, strict Q4_K, Q5_K and Q6_K split the five Qwen3 projection
 shapes by output columns for 8–15, 17–23 and 25–32 rows. Both workers process
-the entire input, and each finishes half of each row. The right half needs
-at most 192 KiB of temporary storage. Allocation failure keeps the row
-partition. `k_column_splits_prefill` counts completed projections, so a
+the entire input, and each finishes half of each row. The halves share
+the output allocation. Reordering uses 8 KiB of stack scratch and no
+second output buffer. `k_column_splits_prefill` counts completed projections, so a
 128+8 prompt contributes 191 splits on the last-position path. Neither
 the 128-row chunk nor single-token decode contributes a split. In a
 32-row Q5_K prompt both AVX2 workers process 32 rows, contributing 32
@@ -1103,7 +1104,7 @@ A single worker visits the entire projection directly. AVX2 prefetches four
 weight streams for single-worker decode. AVX-512 pairs two adjacent stripes
 in a 13×32 prefill tile with 256 depth steps per slice. Decode prefetches
 eight streams for widths divisible by 128 and four for other worker splits. With two workers, eight to 32 rows split the
-columns with up to 256 KiB of temporary storage. Larger prompts split
+columns with 8 KiB of stack scratch for interleaving. Larger prompts split
 rows. Single-token decode and short tails retain
 separate multiply and add operations. Add `-f avx2_only=true` to the
 fused workflow below to check all 196 resident projections per chunk
@@ -1243,8 +1244,8 @@ With two workers, 16–32 input rows, at least 1,024 input columns and
 1,024–4,096 output columns divisible by 64, each worker can compute half
 the output columns. This lets each worker reuse interleaved BF16 pairs
 across all the input rows. The weights keep their original layout. The
-temporary right half uses up to 256 KiB per active projection. If allocation
-fails, workers partition the rows. Both paths use the same BF16 pair order.
+two halves occupy disjoint regions of one output allocation. Interleaving
+uses 8 KiB of stack scratch. Both paths use the same BF16 pair order.
 
 The CLI rejects a missing instruction set or partial projection dispatch.
 With `--profile-report`, check `metrics.cpu_execution.prefill_bf16_dot_calls`
