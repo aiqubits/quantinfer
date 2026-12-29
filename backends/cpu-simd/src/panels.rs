@@ -535,41 +535,18 @@ mod x86 {
         dst: &mut [f32],
         rows: usize,
     ) {
-        // Keep the contiguous reorder below 192 KiB per worker.
-        // Split deeper projections instead of decoding each output
-        // panel once per four rows.
-        if rows > 16 && x.len() > rows * 1024 {
-            // Work on 1024 input channels at a time. A larger tile still
-            // needs only 128 KiB of reorder storage at 32 rows.
-            let mut scratch = Vec::new();
-            if scratch.try_reserve_exact(rows * 32).is_err() {
-                let inner = x.len() / rows;
-                let cols = dst.len() / rows;
-                // Fall back directly to the allocation-free kernel.
-                for (inputs, out) in x.chunks(4 * inner).zip(dst.chunks_mut(4 * cols)) {
-                    strict256(inputs, a, panels, out, inputs.len() / inner);
-                }
-                return;
-            }
-            scratch.resize(rows * 32, [0.; 32]);
-            strict256_sliced::<32>(
-                x.as_chunks::<32>().0,
-                panels,
-                dst,
-                rows,
-                x.len() / rows / 32,
-                &mut scratch,
-            );
-        } else if rows >= 8 && x.len() > rows * 3072 {
+        if rows >= 8 && x.len() > rows * 3072 {
             strict256_deep(x, panels, dst, rows);
+        } else if rows > 16 && x.len() > rows * 1024 {
+            strict256_rows::<true>(x, a, panels, dst, rows);
         } else {
-            strict256_rows(x, a, panels, dst, rows);
+            strict256_rows::<false>(x, a, panels, dst, rows);
         }
     }
 
     #[inline(never)]
     #[target_feature(enable = "avx2")]
-    fn strict256_rows(
+    fn strict256_rows<const SLICED: bool>(
         x: &[f32],
         a: &[ActivationQ8],
         panels: &[Q4Panel],
@@ -583,46 +560,36 @@ mod x86 {
         let cols = dst.len() / rows;
         let blocks = inner / 32;
         let values = x.as_chunks::<32>().0;
+        // Wide tiles use complete 32-block passes (checked by apply).
+        // Bound each worker to 128 KiB for wide tiles or 192 KiB otherwise.
+        let depth = if SLICED { 32 } else { blocks };
         let mut reordered = Vec::new();
-        if blocks > 96 || reordered.try_reserve_exact(values.len()).is_err() {
+        if blocks > 96 || reordered.try_reserve_exact(rows * depth).is_err() {
             for (inputs, out) in x.chunks(4 * inner).zip(dst.chunks_mut(4 * cols)) {
                 strict256(inputs, a, panels, out, inputs.len() / inner);
             }
             return;
         }
-        for k in 0..blocks {
-            for r in 0..rows {
-                let b = &values[r * blocks + k];
-                reordered.push(reorder_block(b));
+        // Fill the allocation directly, including the first wide pass.
+        // Clearing the length leaves the capacity available for the next pass.
+        let inputs = values.chunks_exact(blocks);
+        for start in (0..blocks).step_by(depth) {
+            reordered.clear();
+            for k in start..start + depth {
+                reordered.extend(inputs.clone().map(|row| reorder_block(&row[k])));
             }
+            strict256_blocks::<SLICED>(&reordered, panels, dst, rows, blocks, start);
         }
-        strict256_blocks::<false>(&reordered, panels, dst, rows, blocks, 0);
     }
 
     // Keep the 8 KiB stack allocation out of decode and common depths.
     #[target_feature(enable = "avx2")]
     #[inline(never)]
     fn strict256_deep(x: &[f32], panels: &[Q4Panel], dst: &mut [f32], rows: usize) {
-        strict256_sliced::<4>(
-            x.as_chunks::<32>().0,
-            panels,
-            dst,
-            rows,
-            x.len() / rows / 32,
-            &mut [[0.; 32]; 16 * 4],
-        );
-    }
-
-    #[target_feature(enable = "avx2")]
-    #[inline(never)]
-    fn strict256_sliced<const DEPTH: usize>(
-        values: &[[f32; 32]],
-        panels: &[Q4Panel],
-        dst: &mut [f32],
-        rows: usize,
-        blocks: usize,
-        scratch: &mut [[f32; 32]],
-    ) {
+        let values = x.as_chunks::<32>().0;
+        let blocks = values.len() / rows;
+        const DEPTH: usize = 4;
+        let mut scratch = [[0.; 32]; 16 * DEPTH];
         // Reload partial sums only after the first pass. Even a short
         // last pass resumes at the next block in the original order.
         for start in (0..blocks).step_by(DEPTH) {
