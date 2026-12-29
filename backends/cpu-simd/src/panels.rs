@@ -492,6 +492,41 @@ mod x86 {
         j.reverse_bits() >> (usize::BITS - 5)
     }
 
+    // Reverse each five-bit position without a gather. The two halves
+    // of a register stay independent throughout the transpose.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    pub(super) fn reorder_block(src: &[f32; 32]) -> [f32; 32] {
+        let [a, b, c, d] = src
+            .as_chunks::<8>()
+            .0
+            .first_chunk::<4>()
+            .unwrap()
+            .each_ref()
+            .map(|row| {
+                // SAFETY: each row contains eight initialized floats.
+                unsafe { _mm256_loadu_ps(row.as_ptr()) }
+            });
+        let ac_lo = _mm256_unpacklo_ps(a, c);
+        let bd_lo = _mm256_unpacklo_ps(b, d);
+        let ac_hi = _mm256_unpackhi_ps(a, c);
+        let bd_hi = _mm256_unpackhi_ps(b, d);
+        // Interleave the 0/8/16/24 quadrants, selecting offsets
+        // 0, 2, 1, 3 in the order consumed by the reduction tree.
+        let vectors = [
+            _mm256_shuffle_ps::<0x44>(ac_lo, bd_lo),
+            _mm256_shuffle_ps::<0x44>(ac_hi, bd_hi),
+            _mm256_shuffle_ps::<0xee>(ac_lo, bd_lo),
+            _mm256_shuffle_ps::<0xee>(ac_hi, bd_hi),
+        ];
+        let mut dst = [0.; 32];
+        for (part, v) in dst.as_chunks_mut::<8>().0.iter_mut().zip(vectors) {
+            // SAFETY: each part has space for one vector.
+            unsafe { _mm256_storeu_ps(part.as_mut_ptr(), v) }
+        }
+        dst
+    }
+
     #[target_feature(enable = "avx2")]
     pub(super) fn strict256_select(
         x: &[f32],
@@ -558,7 +593,7 @@ mod x86 {
         for k in 0..blocks {
             for r in 0..rows {
                 let b = &values[r * blocks + k];
-                reordered.push(std::array::from_fn::<_, 32, _>(|j| b[tree_index(j)]));
+                reordered.push(reorder_block(b));
             }
         }
         strict256_blocks::<false>(&reordered, panels, dst, rows, blocks, 0);
@@ -595,7 +630,7 @@ mod x86 {
             for k in 0..depth {
                 for r in 0..rows {
                     let block = &values[r * blocks + start + k];
-                    scratch[k * rows + r] = std::array::from_fn(|j| block[tree_index(j)]);
+                    scratch[k * rows + r] = reorder_block(block);
                 }
             }
             strict256_blocks::<true>(&scratch[..depth * rows], panels, dst, rows, blocks, start);
@@ -1241,6 +1276,34 @@ mod tests {
             for depth in [1024, 2048, 3072] {
                 assert_eq!(dynamic.tile_rows_for_depth(128, 2, depth), 4);
             }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn avx2_reorder_preserves_every_lane_and_float_bit() {
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            return;
+        }
+        let mut input = std::array::from_fn(|j| f32::from_bits(0x7fc0_0000 | j as u32));
+        input[..8].copy_from_slice(&[
+            0.,
+            -0.,
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+        ]);
+        for _ in 0..32 {
+            // SAFETY: AVX2 was detected on this host.
+            let got = unsafe { x86::reorder_block(&input) };
+            for (j, value) in got.iter().enumerate() {
+                let source = j.reverse_bits() >> (usize::BITS - 5);
+                assert_eq!(value.to_bits(), input[source].to_bits(), "lane {j}");
+            }
+            input.rotate_left(1);
         }
     }
 
