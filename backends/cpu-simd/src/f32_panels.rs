@@ -245,14 +245,16 @@ mod tests {
                 (2, kernel),
             ] {
                 for m in 1..=26 {
-                    let mut out = vec![f32::NAN; m * n];
-                    kernel.apply(&x[..m * k], &w, &mut out, k, n, fused);
+                    let mut guarded = vec![f32::NAN; m * n + 2];
+                    let out = &mut guarded[1..=m * n];
+                    kernel.apply(&x[..m * k], &w, out, k, n, fused);
                     assert!(
                         out.iter()
                             .zip(&expected)
                             .all(|(a, b)| a.to_bits() == b.to_bits()),
                         "m={m} fused={fused} workers={workers}"
                     );
+                    assert!(guarded[0].is_nan() && guarded[m * n + 1].is_nan());
                 }
             }
         }

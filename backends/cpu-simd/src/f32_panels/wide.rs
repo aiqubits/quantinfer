@@ -64,7 +64,7 @@ fn batch<const FUSED: bool>(x: &[f32], w: &[[f32; 16]], y: &mut [f32], k: usize,
             .enumerate()
         {
             let base = part * DEPTH;
-            update::<FUSED>(x, y, panels, k, n, col, base);
+            update::<FUSED, true>(x, y, panels, k, n, col, base);
         }
     }
 }
@@ -96,7 +96,7 @@ pub(crate) fn paired_k<P>(
         for (d, (a, b)) in left.iter().zip(right).enumerate() {
             unpack(a, &mut lo.0);
             unpack(b, &mut hi.0);
-            update::<false>(x, y, (&lo.0, &hi.0), k, n, 32 * index, DEPTH * d);
+            update::<false, false>(x, y, (&lo.0, &hi.0), k, n, 32 * index, DEPTH * d);
         }
     }
     true
@@ -104,7 +104,7 @@ pub(crate) fn paired_k<P>(
 
 #[target_feature(enable = "avx512f")]
 #[inline]
-fn update<const FUSED: bool>(
+fn update<const FUSED: bool, const RESIDENT_F32: bool>(
     x: &[f32],
     y: &mut [f32],
     panels: (&[[f32; 16]; DEPTH], &[[f32; 16]; DEPTH]),
@@ -130,7 +130,18 @@ fn update<const FUSED: bool>(
         take!(13);
     }
     // Handle the last 0..12 rows without padded work or stores.
-    if rows - r >= 8 {
+    // Small resident F32 projections can keep all 9..12 rows in
+    // registers, reading each depth slice once. Unpacked K panels
+    // and the tails of larger projections keep the existing schedule.
+    if RESIDENT_F32 && (9..=12).contains(&rows) {
+        match rows {
+            9 => take!(9),
+            10 => take!(10),
+            11 => take!(11),
+            12 => take!(12),
+            _ => unreachable!(),
+        }
+    } else if rows - r >= 8 {
         take!(8);
     }
     if rows - r >= 4 {

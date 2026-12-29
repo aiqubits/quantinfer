@@ -1157,9 +1157,12 @@ For one or two workers on AVX2 with FMA or AVX-512F, GGML F32 projections can re
 must be in 1024–4096, with depth divisible by 512 and output width by 128.
 A single worker visits the entire projection directly. AVX2 prefetches four
 weight streams for single-worker decode. AVX-512 pairs two adjacent stripes
-in a 13×32 prefill tile with 256 depth steps per slice. Decode prefetches
-eight streams for widths divisible by 128 and four for other worker splits. With two workers, eight to 32 rows split the
-columns with 8 KiB of stack scratch for interleaving. Larger prompts split
+in a 13×32 prefill tile with 256 depth steps per slice. For a projection
+of 9–12 rows, both ordered and fused F32 kernels keep all active rows in
+registers during one pass over each slice. Larger projections keep their
+original tail decomposition. Decode prefetches eight streams for widths
+divisible by 128 and four for other worker splits. With two workers,
+eight to 32 rows split the columns with 8 KiB of stack scratch for interleaving. Larger prompts split
 rows. Single-token decode and short tails retain
 separate multiply and add operations. Add `-f avx2_only=true` to the
 fused workflow below to check all 196 resident projections per chunk
