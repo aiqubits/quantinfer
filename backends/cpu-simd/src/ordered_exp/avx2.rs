@@ -7,7 +7,8 @@ pub(crate) fn supported() -> bool {
 
 #[inline(never)]
 pub(crate) fn exponentiate(values: &mut [f32]) {
-    if values.len() < 4096 || !supported() || !super::available() {
+    // One shared key in a four-query tile already supplies two vectors.
+    if values.len() < 8 || !supported() || !super::available() {
         for v in values {
             *v = v.exp();
         }

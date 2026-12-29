@@ -44,7 +44,9 @@ fn default_rounding(csr: u32) -> bool {
 
 #[target_feature(enable = "avx512f")]
 pub(super) fn exponentiate(values: &mut [f32]) {
-    if values.len() < 2048 || !available() {
+    // Even the first shared key supplies two vectors (16 scores).
+    // Leave the triangular suffix to the caller's ordered scalar loop.
+    if values.len() < 16 || !available() {
         for v in values {
             *v = v.exp();
         }
@@ -252,6 +254,38 @@ mod tests {
             check(&mut values[..length].to_vec(), SimdIsa::Avx2);
             if is_x86_feature_detected!("avx512f") {
                 check(&mut values[..length].to_vec(), SimdIsa::Avx512);
+            }
+        }
+    }
+
+    #[test]
+    fn short_score_spans_match_libm_at_both_dispatch_boundaries() {
+        let inputs = [
+            -0.,
+            -0.75,
+            -80.,
+            (-80f32).next_down(),
+            -105.,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            0.,
+        ];
+        for len in 0..=33 {
+            for offset in 0..inputs.len() {
+                let mut values = [123f32; 35];
+                let span = &mut values[1..1 + len];
+                for (i, x) in span.iter_mut().enumerate() {
+                    *x = inputs[(i + offset) % inputs.len()];
+                }
+                let mut narrow = values;
+                check(&mut narrow[1..1 + len], SimdIsa::Avx2);
+                assert_eq!(narrow[0], 123.);
+                assert_eq!(narrow[1 + len], 123.);
+                if is_x86_feature_detected!("avx512f") {
+                    check(&mut values[1..1 + len], SimdIsa::Avx512);
+                    assert_eq!(values[0], 123.);
+                    assert_eq!(values[1 + len], 123.);
+                }
             }
         }
     }
