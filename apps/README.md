@@ -43,7 +43,10 @@ HTTP 429 with a `Retry-After` header.
 The decode worker batches ready requests for the same loaded model, including
 new prompts and continuing decode steps. Each request keeps its own KV cache,
 position and deadline. `--max-batch-sequences` and `--max-batch-tokens` default
-to eight sequences and 512 input tokens. Larger prompts get an exclusive
-forward step. `quantinfer_batched_forward_steps_total` counts grouped steps.
+to eight sequences and 512 input tokens. A prompt that reaches the
+token budget runs in exclusive chunks. When another full chunk is at
+the front of the queue, the oldest stream already decoding gets one
+turn between them if batching is enabled. The deferred prompt stays at
+the front for the next poll. `quantinfer_batched_forward_steps_total` counts grouped steps.
 `quantinfer_batched_sequences_total` sums the number of sequences in
 those steps, including a sequence each time it participates in a batch.

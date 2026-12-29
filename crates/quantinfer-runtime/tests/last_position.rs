@@ -369,6 +369,70 @@ fn check_cache_only(model: &impl DecoderModel, rows: &ProjectionRows) {
 }
 
 #[test]
+fn interleaved_full_prompts_preserve_each_qwen_stream_and_bound_decode_gaps() {
+    let (model, _) = model();
+    let model = Arc::new(model);
+    let budget = std::num::NonZeroUsize::new(4).unwrap();
+    let mut scheduler = DecodeScheduler::new(4, 4 * cache().capacity_bytes()).unwrap();
+    let mut streams = Vec::new();
+    for seed in 0..4 {
+        let make = || {
+            DecodeSession::new(
+                model.clone(),
+                cache(),
+                (seed..seed + 8).collect(),
+                GenerationConfig {
+                    max_new_tokens: 8,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let mut reference = make();
+        let mut expected = Vec::new();
+        while let Some(token) = reference.step().unwrap() {
+            expected.push(token);
+        }
+        let id = scheduler.submit(make(), None).unwrap();
+        streams.push((id, expected, Vec::new(), None));
+        if seed == 0 {
+            // The other requests arrive while the first prompt is split.
+            assert!(scheduler.poll_chunked(budget, budget).is_empty());
+        }
+    }
+
+    let mut batched = false;
+    for poll in 0usize..40 {
+        let events = scheduler.poll_chunked(budget, budget);
+        batched |= events.len() > 1;
+        for event in events {
+            let DecodeEvent::Token {
+                request_id,
+                token_id,
+                ..
+            } = event
+            else {
+                panic!("unexpected stream event {event:?}");
+            };
+            let (_, _, actual, last) = streams.iter_mut().find(|s| s.0 == request_id).unwrap();
+            if let Some(previous) = last.replace(poll) {
+                assert!(poll - previous <= 2, "stream {request_id} stalled");
+            }
+            actual.push(token_id);
+        }
+        if scheduler.pending_requests() == 0 {
+            break;
+        }
+    }
+    assert!(batched);
+    assert_eq!(scheduler.pending_requests(), 0);
+    assert_eq!(scheduler.reserved_kv_bytes(), 0);
+    for (id, expected, actual, _) in streams {
+        assert_eq!(actual, expected, "stream {id}");
+    }
+}
+
+#[test]
 fn scheduled_prompt_chunks_skip_the_head_until_the_first_sample() {
     let (model, rows) = model();
     let model = Arc::new(model);

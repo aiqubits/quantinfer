@@ -6,7 +6,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from llama_service import (LLAMA, COUNT, NAMES, PAIRS, REQUESTS, assess, check_affinity, check_counts,
-                           command, consume, finalize, payload, placement, reference_features, service_table, stream, workload)
+                           command, consume, finalize, median_longest_gap, payload, placement, reference_features,
+                           service_table, stream, workload)
 
 
 def stream_lines(name):
@@ -508,6 +509,18 @@ class ServiceComparison(unittest.TestCase):
             del before["batched_sequences_total"]
             with self.assertRaises(ValueError):
                 check_counts(before, after, concurrency, "q8_vnni", prompt_length=length)
+
+    def test_longest_gap_excludes_warmup_ttft_and_cross_stream_intervals(self):
+        report = report_for("short")
+        batches = report["cases"][1]["samples"]["quantinfer"]
+        for batch, gap in zip(batches, (999, 2, 7, 3, 11, 8), strict=True):
+            for i, stream in enumerate(batch["streams"]):
+                times = [100 * (i + 1) + j for j in range(COUNT)]
+                if i == 1:
+                    times[-1] = times[-2] + gap
+                stream["arrival_ms"] = times
+        self.assertEqual(median_longest_gap(batches), 7)
+        self.assertIn("7.00 |", service_table(report))
 
     def test_enforces_p95_throughput_and_noise(self):
         rows = samples()

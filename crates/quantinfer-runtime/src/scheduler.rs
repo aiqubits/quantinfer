@@ -179,6 +179,32 @@ impl<M: DecoderModel> DecodeScheduler<M> {
 }
 
 impl<M: DecoderModel> DecodeScheduler<Arc<M>> {
+    // A full prompt chunk excludes every decode token from that poll. If
+    // the next prompt would do the same, give the oldest existing stream
+    // one turn first. No decode poll can itself grant another turn, so
+    // the displaced prompt remains next even under continuous decoding.
+    fn interleave_stream(&mut self, max_sequences: NonZeroUsize, max_tokens: NonZeroUsize) {
+        if max_sequences.get() == 1 || self.ready.len() < 2 {
+            return;
+        }
+        let next = &self.ready[0];
+        if next.timed_out()
+            || next.session.is_decoding()
+            || next.session.pending_tokens() < max_tokens.get()
+        {
+            return;
+        }
+        if let Some(index) = self
+            .ready
+            .iter()
+            .position(|r| r.session.is_decoding() && !r.timed_out())
+        {
+            // Preserve the relative order of all remaining requests.
+            let stream = self.ready.remove(index).expect("selected active stream");
+            self.ready.push_front(stream);
+        }
+    }
+
     /// Bounded service poll. An empty event list may mean prefill made
     /// progress. The caller must keep polling while requests are pending.
     pub fn poll_chunked(
@@ -186,10 +212,20 @@ impl<M: DecoderModel> DecodeScheduler<Arc<M>> {
         max_sequences: NonZeroUsize,
         max_tokens: NonZeroUsize,
     ) -> Vec<DecodeEvent> {
-        if let Some(mut request) = self
-            .ready
-            .pop_front_if(|r| !r.timed_out() && r.session.pending_tokens() > max_tokens.get())
-        {
+        if let Some(mut request) = self.ready.pop_front_if(|r| {
+            !r.timed_out()
+                && !r.session.is_decoding()
+                && r.session.pending_tokens() >= max_tokens.get()
+        }) {
+            if request.session.pending_tokens() == max_tokens.get() {
+                // The final chunk produces a token. Choose a waiting stream
+                // before requeueing this request so it cannot promote itself.
+                let event = request.step();
+                if matches!(event, DecodeEvent::Token { .. }) {
+                    self.interleave_stream(max_sequences, max_tokens);
+                }
+                return vec![self.finish_poll(request, event)];
+            }
             let result = request.session.prefill_chunk(max_tokens.get());
             let event = if request.timed_out() {
                 request.timeout_event()
@@ -199,6 +235,7 @@ impl<M: DecoderModel> DecodeScheduler<Arc<M>> {
                     error,
                 }
             } else {
+                self.interleave_stream(max_sequences, max_tokens);
                 self.ready.push_back(request);
                 return Vec::new();
             };
@@ -428,21 +465,82 @@ mod chunk_tests {
             )?)
         }
     }
+    fn session(m: &Arc<Causal>, prompt: usize, count: usize) -> DecodeSession<Arc<Causal>> {
+        DecodeSession::new(
+            m.clone(),
+            KvCache::new(1, 8, 1, 1).unwrap(),
+            vec![0; prompt],
+            GenerationConfig {
+                max_new_tokens: count,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn occupied_prompt_chunks_allow_one_decode_turn_without_starving_prompts() {
+        let model = Arc::new(Causal);
+        let mut scheduler = DecodeScheduler::new(4, 256).unwrap();
+        let width = NonZeroUsize::new(2).unwrap();
+        let a = scheduler.submit(session(&model, 2, 5), None).unwrap();
+        let b = scheduler.submit(session(&model, 4, 1), None).unwrap();
+        let c = scheduler.submit(session(&model, 4, 1), None).unwrap();
+        let d = scheduler.submit(session(&model, 4, 1), None).unwrap();
+        // Three non-final chunks and the first full final chunk all yield.
+        // Only A is decoding before B finishes. No prompt loses its turn.
+        for expected in [
+            Some(a),
+            None,
+            Some(a),
+            None,
+            Some(a),
+            None,
+            Some(a),
+            Some(b),
+            Some(a),
+            Some(c),
+            Some(d),
+        ] {
+            let events = scheduler.poll_chunked(width, width);
+            match expected {
+                Some(id) => assert!(matches!(events.as_slice(),
+                    [DecodeEvent::Token { request_id, .. }] if *request_id == id)),
+                None => assert!(events.is_empty()),
+            }
+        }
+        assert_eq!(scheduler.pending_requests(), 0);
+        assert_eq!(scheduler.reserved_kv_bytes(), 0);
+    }
+
+    #[test]
+    fn prompt_remainders_do_not_jump_the_queue_and_promoted_streams_can_cancel() {
+        let model = Arc::new(Causal);
+        let mut scheduler = DecodeScheduler::new(4, 256).unwrap();
+        let width = NonZeroUsize::new(2).unwrap();
+        let a = scheduler.submit(session(&model, 2, 4), None).unwrap();
+        let b = scheduler.submit(session(&model, 3, 1), None).unwrap();
+        let c = scheduler.submit(session(&model, 2, 1), None).unwrap();
+        let d = scheduler.submit(session(&model, 2, 1), None).unwrap();
+        assert!(matches!(scheduler.poll_chunked(width, width).as_slice(),
+            [DecodeEvent::Token { request_id, .. }] if *request_id == a));
+        assert!(scheduler.poll_chunked(width, width).is_empty());
+        assert_eq!(scheduler.ready.front().unwrap().id, a);
+        assert!(scheduler.cancel(a).is_some());
+        // B's remaining single prompt token is still prefill.
+        assert!(matches!(scheduler.poll_chunked(width, width).as_slice(),
+            [DecodeEvent::Token { request_id, .. }] if *request_id == c));
+        assert_eq!(scheduler.ready.front().unwrap().id, d);
+        assert!(scheduler.cancel(d).is_some());
+        assert!(matches!(scheduler.poll_chunked(width, width).as_slice(),
+            [DecodeEvent::Token { request_id, .. }] if *request_id == b));
+        assert_eq!(scheduler.reserved_kv_bytes(), 0);
+    }
+
     #[test]
     fn long_prefill_yields_to_short_requests_and_releases_on_cancel() {
         let m = Arc::new(Causal);
-        let session = |n| {
-            DecodeSession::new(
-                m.clone(),
-                KvCache::new(1, 8, 1, 1).unwrap(),
-                vec![0; n],
-                GenerationConfig {
-                    max_new_tokens: 1,
-                    ..Default::default()
-                },
-            )
-            .unwrap()
-        };
+        let session = |n| session(&m, n, 1);
         let mut scheduler = DecodeScheduler::new(2, 128).unwrap();
         let width = NonZeroUsize::new(2).unwrap();
         let long = scheduler.submit(session(5), None).unwrap();

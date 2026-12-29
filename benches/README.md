@@ -763,7 +763,11 @@ on one monotonic clock in nanoseconds. Replaying those windows verifies
 alternating server order, measured batch duration and serial request
 separation. For four streams, all request bodies must have been sent
 before the first stream receives its last token. Server counters separately
-check QuantInfer batching. Replay cannot independently verify host
+check QuantInfer batching. To expose stalls hidden by average TPOT, the service
+summary also takes the largest interval between consecutive tokens within any
+stream of each measured batch and reports the median across the five batches.
+This diagnostic excludes TTFT and does not change acceptance.
+Replay cannot independently verify host
 affinity, binary identity or paired quality from the stream file alone.
 
 The `dual` and `dual-long` profiles need two server cores and a separate

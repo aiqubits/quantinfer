@@ -157,6 +157,10 @@ impl<M: DecoderModel> DecodeSession<M> {
         &self.model
     }
 
+    pub(crate) fn is_decoding(&self) -> bool {
+        matches!(self.next_input, DecodeInput::Token(_))
+    }
+
     pub(crate) fn pending_tokens(&self) -> usize {
         self.next_input.tokens().map_or(0, <[usize]>::len)
     }

@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import socket
+import statistics
 import subprocess
 import threading
 import time
@@ -504,6 +505,15 @@ def finalize(report, *, require_isa=None):
     report["accepted"] = all(case["gate"]["passed"] for case in cases)
 
 
+def median_longest_gap(batches):
+    """Median of each measured batch's longest gap within any single stream, in ms."""
+    return statistics.median(
+        max(b - a for stream in batch["streams"]
+            for a, b in zip(stream["arrival_ms"], stream["arrival_ms"][1:]))
+        for batch in batches[1:]
+    )
+
+
 def service_table(report):
     width = f", {report['cpu_isa']}" if report.get("cpu_isa") else ""
     lines = [f"### HTTP service ({report['profile']}, {report['activation']['mode']}{width})",
@@ -516,6 +526,13 @@ def service_table(report):
         result = ", ".join(gate["failures"]) or "pass"
         lines.append(f"| {len(case['prompt'])} | {case['concurrency']} | {ratio['tokens_per_second']:.3f} "
                      f"| {ratio['ttft_ms_p95']:.3f} | {ratio['tpot_ms_p95']:.3f} | {result} |")
+    lines.extend(["", "Median longest gap between tokens in each measured batch, in ms (diagnostic only).",
+                  "", "| Input | Streams | llama.cpp | QuantInfer |", "| ---: | ---: | ---: | ---: |"])
+    for case in report["cases"]:
+        samples = case["samples"]
+        lines.append(f"| {len(case['prompt'])} | {case['concurrency']} "
+                     f"| {median_longest_gap(samples['llama']):.2f} "
+                     f"| {median_longest_gap(samples['quantinfer']):.2f} |")
     return "\n".join(lines) + "\n"
 
 
