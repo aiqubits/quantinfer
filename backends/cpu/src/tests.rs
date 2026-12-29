@@ -2163,6 +2163,85 @@ mod output_panels {
         }
     }
     #[test]
+    fn strict_q4_short_groups_and_column_halves_match_single_worker_bits() {
+        let k = fixture(1, 1024, 1024).2;
+        let q = fixture(1, 1024, 2048).2;
+        let gate = fixture(1, 1024, 3072).2;
+        let o = fixture(1, 2048, 1024).2;
+        let down = fixture(1, 3072, 1024).2;
+        let counts = CpuScalar::short_q4_panel_calls;
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let cpu = CpuScalar::with_config(CpuRuntimeConfig {
+                threads: 2,
+                isa,
+                ..Default::default()
+            });
+            if isa.effective() != isa || cpu.panel_kernel().is_none() {
+                continue;
+            }
+            let single = cpu.with_threads(1);
+            for (m, narrow, wide) in [
+                (4, false, false),
+                (5, false, true),
+                (8, true, true),
+                (15, true, true),
+                (16, true, false),
+                (17, false, false),
+                (23, false, false),
+                (24, true, false),
+                (26, true, false),
+                (32, true, false),
+                (33, false, false),
+            ] {
+                let active = if isa == CpuIsa::Avx2 { narrow } else { wide };
+                for (weights, expected) in [
+                    (&[&q, &k, &k][..], (3, 0)),
+                    (&[&k, &k], (2, 0)),
+                    (&[&gate, &gate], (2, 0)),
+                    (&[&o], (0, 1)),
+                    (&[&down], (0, 1)),
+                    (&[&q, &k], (0, 0)),
+                ] {
+                    let inner = weights[0].shape().dims()[0];
+                    let x = Tensor::from_f32(
+                        vec![m, inner],
+                        (0..m * inner)
+                            .map(|i| ((i * 53 % 131) as f32 - 65.) / 113.)
+                            .collect(),
+                    )
+                    .unwrap();
+                    let before = counts();
+                    let reference = single.matmul_q4_panel_group(&x, weights).unwrap();
+                    assert_eq!(before, counts());
+                    let actual = cpu.matmul_q4_panel_group(&x, weights).unwrap();
+                    let after = counts();
+                    assert_eq!(
+                        (after.0 - before.0, after.1 - before.1),
+                        if active { expected } else { (0, 0) },
+                        "{isa:?} {m}"
+                    );
+                    assert_eq!(reference.len(), actual.len());
+                    for (a, b) in reference.iter().zip(&actual) {
+                        assert_eq!(a.shape(), b.shape());
+                        assert!(a
+                            .as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(b.as_f32().unwrap())
+                            .all(|(x, y)| x.is_finite() && x.to_bits() == y.to_bits()));
+                    }
+                    if m == 8 {
+                        if let Ok(dynamic) = cpu.with_q8_activations() {
+                            dynamic.matmul_q4_panel_group(&x, weights).unwrap();
+                            assert_eq!(after, counts());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn strict_short_k_splits_count_logical_rows_and_preserve_bits() {
         use quantinfer_core::{Q5KOutputPanels, Shape};
         let mut seed = 4921_u32;

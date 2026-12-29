@@ -26,6 +26,8 @@ def chunk_record(variant, isa='Avx512', workers=1):
                 quad_affine_gemv_decode=196 if quad else 0,
                 k_column_splits_prefill=191 if k and workers == 2 else 0,
                 k_column_splits_decode=0,
+                q4_short_by_weight=137 if variant == 'q4_ggml' and workers == 2 else 0,
+                q4_short_by_column=54 if variant == 'q4_ggml' and workers == 2 else 0,
                 counter='panel_rows' if k else 'panel_calls', full=26656 if k else 392,
                 optimized=(25981 if workers <= 2 else 25988) if k else 387,
                 logits_sha256=next(ids), continuation_sha256=next(ids),
@@ -59,7 +61,8 @@ class QualityPair(unittest.TestCase):
                 for field in ('selected_queries', 'paired_q4_k_gemv_prefill',
                               'paired_q4_k_gemv_decode', 'quad_affine_gemv_prefill',
                               'quad_affine_gemv_decode', 'k_column_splits_prefill',
-                              'k_column_splits_decode', 'optimized', 'full'):
+                              'k_column_splits_decode', 'q4_short_by_weight', 'q4_short_by_column',
+                              'optimized', 'full'):
                     wrong = dict(report, **{field: report[field] + 1})
                     with self.assertRaises(ValueError):
                         check_intermediate_chunk(dict(row, intermediate_chunk=wrong))

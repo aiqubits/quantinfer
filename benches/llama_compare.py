@@ -351,6 +351,17 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
                     if f'ggml_q4_{phase}' in cpu:
                         raise ValueError('unexpected VNNI projections during AMX prefill')
                     continue
+            # For the last partial chunk, 27 layers schedule QKV and
+            # gate/up by weight and O/down by column. Only K/V remain
+            # multi-row on the final layer.
+            tail = prompt_length % 128
+            short = (ordered_rows and phase == 'prefill' and cpu.get('effective_threads') == 2
+                     and ((isa == 'Avx2' and (8 <= tail <= 16 or 24 <= tail <= 32))
+                          or (isa == 'Avx512' and 5 <= tail <= 15)))
+            for key, count in [('short_by_weight', 27 * 5 + 2), ('short_by_column', 27 * 2)]:
+                value = counters.get(key, 0)
+                if type(value) is not int or value != (count if short else 0):
+                    raise ValueError(f'unexpected short Q4_0 projection coverage: {phase} {key}')
             if (isa not in ('Avx2', 'Avx512') or counters.get('isa') != ('Avx2' if avx2_q4 else isa)
                     or counters.get('output_channels') != 16
                     or counters.get('vnni_calls') != (expected_calls if mode == 'q8_vnni' else 0)

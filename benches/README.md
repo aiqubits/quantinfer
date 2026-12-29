@@ -628,6 +628,14 @@ identify which instructions executed a particular reference projection.
 
 For strict Q4_0 on AVX2 use
 `gh workflow run llama-cpu.yml --ref main -f avx2_only=true -f accept=true`.
+For two-thread strict Q4_0, the last chunk uses a full input tile per
+worker at 8–16 or 24–32 rows on AVX2 and 5–15 on AVX-512. The
+`ggml_q4_prefill` counters report 137 `short_by_weight` projections
+(Q/K/V, gate/up and final K/V) and 54 `short_by_column` projections
+(O and down). The column split adds at most 64 KiB for the right half.
+These are subsets of `strict_calls`. Single-token decode, full 128-row
+chunks, larger worker pools and integer projections keep their dispatch.
+
 Add `-f dtype=q4_k`, `-f dtype=q5_k` or `-f dtype=q6_k` for strict K weights.
 On both ISAs Q4_K, Q5_K and Q6_K must use resident panels throughout.
 The generic tiled row counters must remain zero. Each intermediate chunk

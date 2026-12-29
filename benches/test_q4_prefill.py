@@ -103,6 +103,9 @@ class PrefillTests(unittest.TestCase):
                     cpu['ggml_q4_' + phase] = dict(isa=isa, output_channels=16,
                                                    strict_calls=196 * steps - (5 * cached if phase == 'prefill' else 0),
                                                    vnni_calls=0)
+                if (isa == 'Avx2' and case['threads'] == 2 and len(case['tokens']) == 26
+                        and raw['label'].startswith('current-')):
+                    cpu['ggml_q4_prefill'].update(short_by_weight=137, short_by_column=54)
                 path = self.root / case['name'] / raw['report']
                 sample = read(path)
                 sample['metrics']['cpu_execution'] = cpu

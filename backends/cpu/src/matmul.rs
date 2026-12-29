@@ -55,6 +55,7 @@ thread_local! {
     static FUSED_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AVX2_Q4_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static SHORT_Q4_PANELS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -318,6 +319,11 @@ impl CpuScalar {
         AVX2_Q4_PANELS.get()
     }
 
+    /// Short strict Q4_0 projections partitioned by weight and by output column.
+    pub fn short_q4_panel_calls() -> (u64, u64) {
+        SHORT_Q4_PANELS.get()
+    }
+
     /// Successful strict and VNNI output-panel calls on this submitting thread.
     pub fn ggml_panel_calls() -> (u64, u64) {
         GGML_PANELS.get()
@@ -488,7 +494,52 @@ impl CpuScalar {
         } = input;
         let blocks = inner / 32;
         let threads = self.effective_threads();
-        let tile = kernel.tile_rows_for_depth(rows, threads, inner);
+        // Give each worker a full input tile on short Qwen3 prompts. Q and
+        // K+V have equal widths, as do gate/up and the final K/V pair.
+        let short = G == 4
+            && !kernel.quantizes_input()
+            && parallel
+            && threads == 2
+            && match self.config.isa.effective() {
+                super::config::CpuIsa::Avx2 => matches!(rows, 8..=16 | 24..=32),
+                super::config::CpuIsa::Avx512 => (5..=15).contains(&rows),
+                _ => false,
+            };
+        let by_weight = short
+            && inner == 1024
+            && match weights {
+                [a, b] => matches!(a.shape().dims()[1], 1024 | 3072) && a.shape() == b.shape(),
+                [q, k, v] => {
+                    q.shape().dims()[1] == 2048
+                        && k.shape().dims()[1] == 1024
+                        && k.shape() == v.shape()
+                }
+                _ => false,
+            };
+        if short
+            && matches!(inner, 2048 | 3072)
+            && weights.len() == 1
+            && weights[0].shape().dims()[1] == 1024
+        {
+            // O and down each have 1024 columns. Reuse the bounded half
+            // buffer (at most 64 KiB) and fall back on allocation failure.
+            let tile = kernel.tile_rows_for_depth(rows, 1, inner);
+            let panels = weights[0].panels();
+            let halves = panels.split_at(panels.len() / 2);
+            let project = |right: bool, out: &mut [f32]| {
+                let w = if right { halves.1 } else { halves.0 };
+                for (x, y) in left.chunks(tile * inner).zip(out.chunks_mut(tile * 512)) {
+                    kernel.apply(x, &[], w, y, x.len() / inner);
+                }
+            };
+            if let Some((result, ())) = Self::column_halves(rows, 1024, project)? {
+                let output = Tensor::from_f32(vec![rows, 1024], result)?;
+                let (groups, splits) = SHORT_Q4_PANELS.get();
+                SHORT_Q4_PANELS.set((groups, splits.wrapping_add(1)));
+                return Ok(vec![output]);
+            }
+        }
+        let tile = kernel.tile_rows_for_depth(rows, if by_weight { 1 } else { threads }, inner);
         // The pool and quantized inputs are shared across all projections.
         // Group and output partitioning both run inside the bounded pool.
         let project = |&weight: &&quantinfer_core::OutputPanels<G>| -> Result<Tensor> {
@@ -531,7 +582,7 @@ impl CpuScalar {
                     };
                     kernel.apply(x, a, panels, dst, r);
                 };
-                if parallel && rows > tile {
+                if parallel && rows > tile && !by_weight {
                     result
                         .par_chunks_mut(tile * columns)
                         .enumerate()
@@ -556,6 +607,10 @@ impl CpuScalar {
         } else {
             weights.iter().map(project).collect::<Result<Vec<_>>>()?
         };
+        if by_weight {
+            let (groups, splits) = SHORT_Q4_PANELS.get();
+            SHORT_Q4_PANELS.set((groups.wrapping_add(outputs.len() as u64), splits));
+        }
         Ok(outputs)
     }
 

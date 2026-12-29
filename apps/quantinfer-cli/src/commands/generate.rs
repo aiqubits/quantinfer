@@ -1293,24 +1293,44 @@ fn check_memory_plan(
     .map_err(|error| format!("memory budget check failed: {error}"))
 }
 
-fn q4_panels() -> (u64, u64, u64) {
-    let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
-    (
-        strict,
-        vnni,
-        quantinfer::cpu::CpuScalar::avx2_q4_panel_calls(),
-    )
+struct Q4PanelCounts {
+    strict: u64,
+    vnni: u64,
+    avx2: u64,
+    by_weight: u64,
+    by_column: u64,
 }
 
-fn report_q4_panels(report: &mut serde_json::Value, key: &str, before: (u64, u64, u64)) {
-    let (strict, vnni, avx2) = q4_panels();
-    let strict = strict.wrapping_sub(before.0);
-    let vnni = vnni.wrapping_sub(before.1);
-    let avx2 = avx2.wrapping_sub(before.2);
+fn q4_panels() -> Q4PanelCounts {
+    use quantinfer::cpu::CpuScalar;
+    let (strict, vnni) = CpuScalar::ggml_panel_calls();
+    let (by_weight, by_column) = CpuScalar::short_q4_panel_calls();
+    Q4PanelCounts {
+        strict,
+        vnni,
+        avx2: CpuScalar::avx2_q4_panel_calls(),
+        by_weight,
+        by_column,
+    }
+}
+
+fn report_q4_panels(report: &mut serde_json::Value, key: &str, before: Q4PanelCounts) {
+    let after = q4_panels();
+    let strict = after.strict.wrapping_sub(before.strict);
+    let vnni = after.vnni.wrapping_sub(before.vnni);
+    let avx2 = after.avx2.wrapping_sub(before.avx2);
+    let by_weight = after.by_weight.wrapping_sub(before.by_weight);
+    let by_column = after.by_column.wrapping_sub(before.by_column);
     if strict != 0 || vnni != 0 || avx2 != 0 {
         report[key] = serde_json::json!({
             "output_channels":16,"strict_calls":strict,"vnni_calls":vnni,"isa":report["effective_isa"]
         });
+        if by_weight != 0 {
+            report[key]["short_by_weight"] = by_weight.into();
+        }
+        if by_column != 0 {
+            report[key]["short_by_column"] = by_column.into();
+        }
         if avx2 != 0 {
             report[key]["avx2_calls"] = avx2.into();
             report[key]["isa"] = "Avx2".into();

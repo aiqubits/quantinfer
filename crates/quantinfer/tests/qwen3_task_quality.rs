@@ -88,6 +88,9 @@ fn check_intermediate_chunk(
     let split = counts_rows && backend.effective_threads() == 2;
     let splits = CpuScalar::k_column_splits;
     let initial_splits = splits();
+    let short = CpuScalar::short_q4_panel_calls;
+    let short_prompt = dtype == DType::Q4_0 && backend.effective_threads() == 2;
+    let initial_short = short();
     let quads = CpuScalar::quad_affine_gemv_calls;
     let initial_quads = quads();
     let pairs = CpuScalar::paired_q4_k_gemv_calls;
@@ -97,6 +100,12 @@ fn check_intermediate_chunk(
     let expected = model.forward(&prompt[128..], &mut full).unwrap();
     let middle = counter();
     let middle_splits = splits();
+    let middle_short = short();
+    let coverage = |(a, b): (u64, u64), (c, d)| (a.wrapping_sub(c), b.wrapping_sub(d));
+    assert_eq!(
+        coverage(middle_short, initial_short),
+        if short_prompt { (140, 56) } else { (0, 0) }
+    );
     assert_eq!(
         middle_splits.wrapping_sub(initial_splits),
         if split { 196 } else { 0 }
@@ -117,6 +126,12 @@ fn check_intermediate_chunk(
     let prefill_pairs = after_prefill.wrapping_sub(initial_pairs);
     assert_eq!(prefill_pairs, if paired { 5 } else { 0 });
     let after_splits = splits();
+    let after_short = short();
+    let (by_weight, by_column) = coverage(after_short, middle_short);
+    assert_eq!(
+        (by_weight, by_column),
+        if short_prompt { (137, 54) } else { (0, 0) }
+    );
     let prefill_splits = after_splits.wrapping_sub(middle_splits);
     assert_eq!(prefill_splits, if split { 191 } else { 0 });
     let counts = if counts_rows {
@@ -137,6 +152,7 @@ fn check_intermediate_chunk(
     let decode_quads = quads().wrapping_sub(after_quads);
     assert_eq!(decode_quads, if quad { 196 } else { 0 });
     let decode_splits = splits().wrapping_sub(after_splits);
+    assert_eq!(short(), after_short);
     assert_eq!(decode_splits, 0);
     let before_quad_selected = quads();
     let before_selected = pairs();
@@ -144,10 +160,12 @@ fn check_intermediate_chunk(
     assert_eq!(pairs().wrapping_sub(before_selected), decode_pairs);
     assert_eq!(quads().wrapping_sub(before_quad_selected), decode_quads);
     assert_eq!(splits(), after_splits);
+    assert_eq!(short(), after_short);
     let continuation = identical_f32(expected.as_f32().unwrap(), actual.as_f32().unwrap());
     let decode_kv = check_matching_cache(&full, &selected, 137);
     json!({"prompt_tokens":136,"chunk_tokens":128,"vocabulary":width,"selected_queries":selected_queries,
            "counter": if counts_rows {"panel_rows"} else {"panel_calls"},
+           "q4_short_by_weight":by_weight, "q4_short_by_column":by_column,
            "k_column_splits_prefill":prefill_splits, "k_column_splits_decode":decode_splits,
            "quad_affine_gemv_prefill":prefill_quads, "quad_affine_gemv_decode":decode_quads,
            "paired_q4_k_gemv_prefill":prefill_pairs, "paired_q4_k_gemv_decode":decode_pairs,

@@ -369,6 +369,8 @@ class ComparisonTests(unittest.TestCase):
             cpu = VnniEvidenceTests.panels('Avx2', 'strict', 196 + (len(prompt)-1)//128 * 191, 196*count)
             cpu.update(requested_threads=threads, effective_threads=threads, tied_bf16_bytes=311164928,
                        tied_bf16_prefill=head, tied_bf16_decode=dict(head, calls=count))
+            if len(prompt) == 26 and threads == 2:
+                cpu['ggml_q4_prefill'].update(short_by_weight=137, short_by_column=54)
             cpu.update(gqa_dispatch('Avx2', len(prompt), 128, count, threads, kv_only=True))
             for name, samples in case['samples'].items():
                 for i, row in enumerate(samples):
@@ -517,6 +519,29 @@ class VnniEvidenceTests(unittest.TestCase):
                     dict(ggml_q4_decode=dict(cpu['ggml_q4_decode'], strict_calls=0))):
             with self.assertRaises(ValueError):
                 verify_dispatch({**cpu, **bad}, 'q4_0', 'strict', 26, 8, require_avx2=True)
+
+    def test_short_q4_projections_exclude_single_worker_decode_and_full_chunks(self):
+        from llama_compare import verify_dispatch
+        for isa, enabled in [('Avx512', {5, 7, 8, 15}), ('Avx2', {8, 15, 16, 24, 26, 32})]:
+            for tail in [0, 4, 5, 7, 8, 15, 16, 17, 23, 24, 26, 32, 33]:
+                for workers in [1, 2]:
+                    cpu = self.panels(isa, 'strict', 387 if tail else 196, 8 * 196)
+                    cpu['effective_threads'] = workers
+                    active = workers == 2 and tail in enabled
+                    if active:
+                        cpu['ggml_q4_prefill'].update(short_by_weight=137, short_by_column=54)
+                    verify_dispatch(cpu, 'q4_0', 'strict', 128 + tail, 8)
+                    for phase in ('ggml_q4_prefill', 'ggml_q4_decode'):
+                        for key in ('short_by_weight', 'short_by_column'):
+                            broken = dict(cpu[phase])
+                            for count in (False, broken.get(key, 0) + 1):
+                                broken[key] = count
+                                with self.assertRaisesRegex(ValueError, 'short Q4_0'):
+                                    verify_dispatch({**cpu, phase: broken}, 'q4_0', 'strict', 128 + tail, 8)
+                            if active and phase == 'ggml_q4_prefill':
+                                del broken[key]
+                                with self.assertRaisesRegex(ValueError, 'short Q4_0'):
+                                    verify_dispatch({**cpu, phase: broken}, 'q4_0', 'strict', 128 + tail, 8)
 
     def test_strict_cache_only_chunks_require_exact_coverage(self):
         from llama_compare import verify_dispatch, verify_attention

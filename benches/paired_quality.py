@@ -79,7 +79,9 @@ def check_intermediate_chunk(row):
                     quad_affine_gemv_prefill=5 if quad else 0,
                     quad_affine_gemv_decode=196 if quad else 0,
                     k_column_splits_prefill=191 if counts_rows and workers == 2 else 0,
-                    k_column_splits_decode=0)
+                    k_column_splits_decode=0,
+                    q4_short_by_weight=137 if variant == 'q4_ggml' and workers == 2 else 0,
+                    q4_short_by_column=54 if variant == 'q4_ggml' and workers == 2 else 0)
     if counts_rows:
         # The first 128 rows skip final Q/O/MLP. On the last eight rows
         # the larger pool keeps all Q rows but uses just one O/MLP row.
