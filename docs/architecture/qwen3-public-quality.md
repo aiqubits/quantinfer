@@ -66,6 +66,12 @@ WikiText 困惑度从 52.352 变为 61.516，比值 1.175，满足 1.25 上限�
 对照组为 `control.json`，动态 Q8 为 `task-quality.json`。比较前核对权重、
 可执行文件、参考数据、指令集和线程数完全一致。
 
+复用质量报告时，按 WikiText 每 128 个预测位置一次前向、每题的上下文分块以及
+两个选项中长度大于一的续写重新计算总前向次数。长度为一的选项直接由上下文预测。
+每次前向有 28 层共 196 个投影。仅严格 F32 KV 对照在每个中间上下文块少算
+末层的五个投影。VNNI、显式 AVX2 动态 Q8 和 Q8_0 KV 的候选均需覆盖全部投影。
+两侧分别核对严格、AVX2 和 VNNI 计数，质量测量期间 AMX 计数必须为零。
+
 ```sh
 gh workflow run qwen3-task-quality.yml --ref main -f vnni_only=true
 gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true

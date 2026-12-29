@@ -34,16 +34,64 @@ def chunk_record(variant, isa='Avx512', workers=1):
                 prefill_kv=state(), decode_kv=state())
 
 
+def q4_report(variant='q4_ggml', *, chunks=0, tokens=1024):
+    # One context, a one-token choice and one nonempty continuation.
+    count = (tokens // 128 + 2 + chunks) * 196
+    scores = dict(predicted_perplexity_tokens=tokens, questions=[dict(choice_lengths=[1, 2])])
+    strict = {'q4_ggml': count - 5 * chunks, 'q4_q8_kv': count}.get(variant, 0)
+    return dict(variant=variant, status='passed', quality_status='passed',
+                artifact_verification_complete=True, failures=[], source_commit='ref',
+                artifact_sha256='a', reference_sha256='b', test_executable_sha256='c',
+                effective_isa='Avx512', effective_threads=1, inventory={'w': 'q4'},
+                baseline=dict(scores, correct=22), perplexity_ratio=1.12,
+                protocol=dict(selection=dict(predicted_perplexity_tokens=tokens, piqa_samples=1,
+                                             perplexity_window_tokens=129, perplexity_stride=128)),
+                actual=dict(scores, correct=22, token_normalized_correct=23),
+                context_cache_chunks=chunks, strict_q4_panel_calls=strict,
+                avx2_q4_panel_calls=count if variant == 'q4_0_integer' else 0,
+                vnni_q4_panel_calls=count if variant == 'q4_vnni' else 0, amx_panels=0,
+                intermediate_chunk=chunk_record(variant))
+
+
 class QualityPair(unittest.TestCase):
     def setUp(self):
-        self.control = dict(variant='q4_ggml', status='passed', quality_status='passed',
-                            artifact_verification_complete=True, failures=[], source_commit='ref',
-                            artifact_sha256='a', reference_sha256='b', test_executable_sha256='c',
-                            effective_isa='Avx512', effective_threads=1, inventory={'w': 'q4'},
-                            baseline={'correct': 22}, protocol={'version': 1}, perplexity_ratio=1.12,
-                            actual={'correct': 22, 'token_normalized_correct': 23})
-        self.test = dict(self.control, variant='q4_vnni')
-        self.control['intermediate_chunk'] = chunk_record('q4_ggml')
+        self.control = q4_report()
+        self.test = q4_report('q4_vnni')
+
+    def test_q4_coverage_counts_each_context_and_nonempty_continuation(self):
+        for mode in ('q4_vnni', 'q4_0_integer', 'q4_q8_kv'):
+            kv = mode == 'q4_q8_kv'
+            control = dict(q4_report(chunks=2), kv_storage='f32')
+            candidate = dict(q4_report(mode, chunks=2), kv_storage='q8_0' if kv else 'f32')
+            for row in (control, candidate):
+                row['actual']['perplexity'] = 53
+                row['protocol']['gates'] = dict(maximum_raw_accuracy_lost_questions=2,
+                                                 maximum_token_normalized_accuracy_lost_questions=2)
+            compare(control, candidate, kv_q8=kv)
+            for field in ('strict_q4_panel_calls', 'vnni_q4_panel_calls', 'avx2_q4_panel_calls',
+                          'amx_panels', 'context_cache_chunks'):
+                for value in (None, False, candidate[field] + 1):
+                    with self.subTest(mode=mode, field=field, value=value), self.assertRaises(ValueError):
+                        compare(control, dict(candidate, **{field: value}), kv_q8=kv)
+            active = {'q4_vnni': 'vnni_q4_panel_calls', 'q4_0_integer': 'avx2_q4_panel_calls',
+                      'q4_q8_kv': 'strict_q4_panel_calls'}[mode]
+            # Counts that agree with each other but omit one PIQA forward.
+            with self.assertRaises(ValueError):
+                compare(dict(control, strict_q4_panel_calls=11*196 - 10),
+                        dict(candidate, **{active: 11*196}), kv_q8=kv)
+            for change in (dict(predicted_perplexity_tokens=896), dict(questions=[]),
+                           dict(questions=[dict(choice_lengths=[0, 2])]),
+                           dict(questions=[dict(choice_lengths=[1, 3])])):
+                with self.assertRaises(ValueError):
+                    compare(control, dict(candidate, actual={**candidate['actual'], **change}), kv_q8=kv)
+
+    def test_q4_pair_cannot_replace_the_frozen_scoring_windows(self):
+        for field, value in [('piqa_samples', 0), ('predicted_perplexity_tokens', 1023),
+                             ('perplexity_stride', 64), ('perplexity_window_tokens', 128)]:
+            selection = {**self.control['protocol']['selection'], field: value}
+            protocol = dict(selection=selection)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                compare(dict(self.control, protocol=protocol), dict(self.test, protocol=protocol))
 
     def test_strict_pair_requires_complete_disjoint_intermediate_state(self):
         import copy
@@ -80,17 +128,14 @@ class QualityPair(unittest.TestCase):
 
     def test_q4_avx2_needs_calibration_and_complete_disjoint_coverage(self):
         from llama_compare import verified_integer, verified_vnni
-        control = dict(self.control, context_cache_chunks=0, strict_q4_panel_calls=392, avx2_q4_panel_calls=0,
-                       vnni_q4_panel_calls=0, amx_panels=0,
-                       actual=dict(self.control['actual'], predicted_perplexity_tokens=256))
-        candidate = dict(control, variant='q4_0_integer', intermediate_chunk=None,
-                         strict_q4_panel_calls=0, avx2_q4_panel_calls=392)
+        control = q4_report(tokens=256)
+        candidate = q4_report('q4_0_integer', tokens=256)
         compare(control, candidate)
-        long_control = dict(control, context_cache_chunks=2, strict_q4_panel_calls=4*196 - 10)
-        long_candidate = dict(candidate, context_cache_chunks=2, avx2_q4_panel_calls=4*196)
+        long_control = q4_report(chunks=2, tokens=256)
+        long_candidate = q4_report('q4_0_integer', chunks=2, tokens=256)
         compare(long_control, long_candidate)
         for change in [dict(context_cache_chunks=1), dict(context_cache_chunks=True),
-                       dict(avx2_q4_panel_calls=4*196 - 10)]:
+                       dict(avx2_q4_panel_calls=6*196 - 10)]:
             with self.assertRaises(ValueError):
                 compare(long_control, {**long_candidate, **change})
         for field in ('strict_q4_panel_calls', 'avx2_q4_panel_calls', 'vnni_q4_panel_calls', 'amx_panels'):
@@ -322,7 +367,7 @@ class QualityPair(unittest.TestCase):
 
     def test_q8_kv_is_separate_from_activation_quality(self):
         control = dict(self.control, kv_storage='f32', actual=dict(self.control['actual'], perplexity=50),
-                       protocol={'gates': {'maximum_raw_accuracy_lost_questions': 2,
+                       protocol={**self.control['protocol'], 'gates': {'maximum_raw_accuracy_lost_questions': 2,
                                            'maximum_token_normalized_accuracy_lost_questions': 2}})
         candidate = dict(control, variant='q4_q8_kv', kv_storage='q8_0', intermediate_chunk=None,
                          actual=dict(control['actual'], perplexity=51))

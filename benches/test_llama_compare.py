@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 
 from llama_compare import LLAMA, METRICS, summarize
-from test_paired_quality import chunk_record
+from test_paired_quality import chunk_record, q4_report
 
 
 class ComparisonTests(unittest.TestCase):
@@ -882,14 +882,8 @@ class VnniEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
             for variant, name in [('q4_ggml', 'control.json'), ('q4_vnni', 'task-quality.json')]:
-                (root / name).write_text(json.dumps(dict(
-                    variant=variant, intermediate_chunk=chunk_record(variant),
-                    status='passed', quality_status='passed', failures=[],
-                    source_commit='abc', artifact_sha256='sha', artifact_verification_complete=True,
-                    reference_sha256='ref', test_executable_sha256='exe', inventory={'w': 'q4'},
-                    baseline={'correct': 22}, protocol={'version': 1}, effective_isa='Avx512',
-                    effective_threads=1, perplexity_ratio=1.14,
-                    actual={'correct': 23, 'token_normalized_correct': 22})))
+                report = dict(q4_report(variant), source_commit='abc', artifact_sha256='sha')
+                (root / name).write_text(json.dumps(report))
             with self.assertRaises(ValueError):
                 verified_vnni(root, 'abc', 'sha', 'q4_0')
             (root / 'imatrix.sha256').write_text('d' * 64 + '  imatrix.json\n')

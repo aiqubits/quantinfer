@@ -106,6 +106,57 @@ def check_intermediate_chunk(row):
         raise ValueError('missing or reused intermediate chunk state digest')
 
 
+def check_q4_coverage(control, candidate):
+    """Reconstruct scored_batches from the fixed windows and PIQA continuations."""
+    selection = control['protocol'].get('selection')
+    if (not isinstance(selection, dict) or selection.get('perplexity_window_tokens') != 129
+            or selection.get('perplexity_stride') != 128):
+        raise ValueError('invalid Q4_0 scoring windows')
+    tokens = selection.get('predicted_perplexity_tokens')
+    count = selection.get('piqa_samples')
+    chunks = control.get('context_cache_chunks')
+    if (control['effective_isa'] not in ('Avx2', 'Avx512')
+            or type(chunks) is not int or chunks < 0
+            or type(candidate.get('context_cache_chunks')) is not int
+            or candidate['context_cache_chunks'] != chunks):
+        raise ValueError('inconsistent Q4_0 ISA or cache-only chunks')
+    if (type(tokens) is not int or tokens <= 0 or tokens % 128
+            or type(count) is not int or count <= 0):
+        raise ValueError('invalid Q4_0 scoring protocol')
+
+    # One forward per 128 predictions, one final chunk per context plus
+    # its preceding cache-only chunks. The context already predicts the
+    # first token of both choices, so a one-token choice adds no forward.
+    batches = tokens // 128 + count + chunks
+    reference = control['baseline']
+    for scores in (reference, control['actual'], candidate['actual']):
+        questions = scores.get('questions')
+        if (type(scores.get('predicted_perplexity_tokens')) is not int
+                or scores['predicted_perplexity_tokens'] != tokens
+                or not isinstance(questions, list) or len(questions) != count):
+            raise ValueError('incomplete Q4_0 scored workload')
+        for i, question in enumerate(questions):
+            lengths = question.get('choice_lengths') if isinstance(question, dict) else None
+            if (not isinstance(lengths, list) or len(lengths) != 2
+                    or any(type(n) is not int or n < 1 for n in lengths)
+                    or lengths != reference['questions'][i]['choice_lengths']):
+                raise ValueError('inconsistent Q4_0 continuation lengths')
+    batches += sum(n > 1 for q in reference['questions'] for n in q['choice_lengths'])
+
+    # Only the strict F32 KV control skips final Q, O and MLP on
+    # intermediate context chunks. Quality must run without AMX.
+    full = batches * 196
+    for row in (control, candidate):
+        variant = row['variant']
+        strict = {'q4_ggml': full - 5 * chunks, 'q4_q8_kv': full}.get(variant, 0)
+        for field, expected in [('strict_q4_panel_calls', strict),
+                                ('avx2_q4_panel_calls', full if variant == 'q4_0_integer' else 0),
+                                ('vnni_q4_panel_calls', full if variant == 'q4_vnni' else 0),
+                                ('amx_panels', 0)]:
+            if type(row.get(field)) is not int or row[field] != expected:
+                raise ValueError(f'inconsistent {variant} coverage for {field}')
+
+
 def compare(control, candidate, *, kv_q8=False):
     pairs = {f'{dtype}_ggml': f'{dtype}_integer' for dtype in INTEGER_DTYPES}
     avx2_q4 = candidate['variant'] == 'q4_0_integer'
@@ -128,24 +179,8 @@ def compare(control, candidate, *, kv_q8=False):
     check_intermediate_chunk(candidate)
     if compact:
         check_compact_coverage(control, candidate)
-    if avx2_q4:
-        calls = control.get('strict_q4_panel_calls')
-        tokens = control['actual'].get('predicted_perplexity_tokens')
-        chunks = control.get('context_cache_chunks')
-        if (type(chunks) is not int or chunks < 0 or type(calls) is not int
-                or type(candidate.get('context_cache_chunks')) is not int
-                or candidate['context_cache_chunks'] != chunks):
-            raise ValueError('inconsistent Q4_0 cache-only chunks')
-        full_calls = calls + 5 * chunks
-        if (control['effective_isa'] not in ('Avx2', 'Avx512') or full_calls % 196
-                or type(tokens) is not int or tokens <= 0 or full_calls < 196 * (math.ceil(tokens / 128) + chunks)
-                or candidate['actual'].get('predicted_perplexity_tokens') != tokens):
-            raise ValueError('incomplete Q4_0 AVX2 quality control')
-        for row, strict, avx2 in ((control, calls, 0), (candidate, 0, full_calls)):
-            for field, expected in [('strict_q4_panel_calls', strict), ('avx2_q4_panel_calls', avx2),
-                                    ('vnni_q4_panel_calls', 0), ('amx_panels', 0)]:
-                if type(row.get(field)) is not int or row[field] != expected:
-                    raise ValueError(f'inconsistent Q4_0 AVX2 coverage for {field}')
+    if control['variant'] == 'q4_ggml':
+        check_q4_coverage(control, candidate)
     for row in (control, candidate):
         if not avx2_q4 and row.get('avx2_q4_panel_calls', 0) != 0:
             raise ValueError('unexpected Q4_0 AVX2 projections')
