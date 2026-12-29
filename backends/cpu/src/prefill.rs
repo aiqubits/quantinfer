@@ -30,12 +30,15 @@ fn score_lanes<T: KvElement>(rows: usize, end: usize, wide: bool) -> usize {
     }
 }
 
-// At most eight four-query tiles, each with eight lanes and at most
-// 32 visible positions. Keep these scores off the retained KV workspace.
+// At most eight four-query tiles, each with eight lanes. Size the stack
+// buffer for 32 or 64 visible positions, outside retained KV workspace.
 // The separate stack frame is only needed for this short, serial path.
 #[inline(never)]
-fn short_narrow<T: KvElement>(input: GqaPrefill<'_, T>, output: &mut [f32]) -> Option<usize> {
-    let mut scores = [0.; 8 * 8 * 32];
+fn short_narrow<T: KvElement, const CAP: usize>(
+    input: GqaPrefill<'_, T>,
+    output: &mut [f32],
+) -> Option<usize> {
+    let mut scores = [0.; CAP];
     gqa_with_buffer(
         input.queries,
         input.keys,
@@ -151,7 +154,7 @@ impl CpuScalar {
         let (rows, end) = validate_views(&input, output)?;
         let threads = self.effective_threads();
         if !wide && rows >= 16 && end <= 32 {
-            return short_narrow(input, output).ok_or_else(invalid);
+            return short_narrow::<_, 2048>(input, output).ok_or_else(invalid);
         }
         let (tile, width) = if wide { (8, 16) } else { (4, 8) };
         let lanes = score_lanes::<T>(rows, end, wide);
@@ -231,6 +234,20 @@ fn reserve_scores(scores: &mut Vec<f32>, count: usize) -> Result<()> {
 }
 
 impl CpuScalar {
+    fn single_page_tiles<const CAP: usize>(
+        &self,
+        input: GqaPrefill<'_>,
+        output: &mut [f32],
+    ) -> Result<usize> {
+        if self.config.isa.effective() == crate::CpuIsa::Avx512 {
+            let (wide, narrow) = Self::short_wide::<CAP>(input, output)?;
+            Ok(wide + narrow)
+        } else {
+            short_narrow::<_, CAP>(input, output)
+                .ok_or_else(|| KernelError::InvalidInput("invalid paged GQA tile".into()))
+        }
+    }
+
     pub(crate) fn paged_attention(
         &self,
         input: quantinfer_kernel::PagedGqa<'_>,
@@ -261,16 +278,47 @@ impl CpuScalar {
         if end > available {
             return Err(invalid());
         }
-        self.score_pairs(input.start_position, output, scores, |pair, _, dst, buf| {
-            kernel.paged_pair(
-                pair % 8,
-                &input.queries[pair * 256..(pair + 1) * 256],
-                input.keys,
-                input.values,
-                dst,
-                buf,
-            );
-        })
+        // All visible KV fits on one page. Borrow only its committed
+        // prefix, even if the page table already contains later tokens.
+        // Keep a single global softmax for every query spanning pages.
+        let done = if rows >= 16 && end <= 64 && end <= input.keys[0].len() / 1024 {
+            let prefix = GqaPrefill {
+                queries: input.queries,
+                keys: &input.keys[0][..end * 1024],
+                values: &input.values[0][..end * 1024],
+                query_heads: input.query_heads,
+                key_value_heads: input.key_value_heads,
+                head_dim: input.head_dim,
+                start_position: input.start_position,
+            };
+            if end <= 32 {
+                self.single_page_tiles::<2048>(prefix, output)?
+            } else {
+                self.single_page_tiles::<4096>(prefix, output)?
+            }
+        } else {
+            0
+        };
+        if done == rows {
+            scores.clear();
+            return Ok(());
+        }
+        let queries = &input.queries[done * 2048..];
+        self.score_pairs(
+            input.start_position + done,
+            &mut output[done * 2048..],
+            scores,
+            |pair, _, dst, buf| {
+                kernel.paged_pair(
+                    pair % 8,
+                    &queries[pair * 256..(pair + 1) * 256],
+                    input.keys,
+                    input.values,
+                    dst,
+                    buf,
+                );
+            },
+        )
     }
 
     // Tiled prefill already validated the shape, the contiguous KV prefix,

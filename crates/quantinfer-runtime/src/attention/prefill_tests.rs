@@ -689,6 +689,17 @@ fn paged_attention_shares_one_softmax_and_hides_uncommitted_rows() {
         (8, 7, 2),
         (16, 16, 1),
         (16, 29, 7),
+        // One visible page, all tail sizes, and the first page crossing.
+        (16, 0, 16),
+        (32, 8, 17),
+        (32, 4, 26),
+        (32, 0, 31),
+        (32, 8, 24),
+        (32, 9, 24),
+        (64, 0, 33),
+        (64, 0, 48),
+        (64, 32, 32),
+        (128, 1, 64),
         // A fresh prompt, a partially shared page, and both sides of
         // the two-worker switch from visible lengths to head pairs.
         (16, 0, 26),
@@ -727,6 +738,26 @@ fn paged_attention_shares_one_softmax_and_hides_uncommitted_rows() {
         }
         assert_eq!(kv.memory_bytes(), tokens * 2 * 1024 * 4);
         assert_eq!(fork.memory_bytes(), (tokens + 2) * 2 * 1024 * 4);
+    }
+}
+
+#[test]
+fn paged_full_tiles_leave_no_retained_scores() {
+    for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+        if isa.effective() != isa || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+            continue;
+        }
+        let cpu = backend(isa, true).with_threads(2);
+        for (start, rows, page) in [(0, 16, 16), (4, 28, 32), (8, 56, 64)] {
+            let mut kv = paged_cache(start + rows, page);
+            let before = CpuScalar::gqa_paged_rows();
+            let q = tensor(rows, 16, 183);
+            let actual = run(&q, &mut kv, start, &cpu);
+            assert_eq!(CpuScalar::gqa_paged_rows() - before, rows as u64);
+            assert_eq!(kv.workspace_allocated_bytes(), 0);
+            let mut dense = cache(start + rows, KvStorage::F32);
+            equal_bits(&run(&q, &mut dense, start, &CpuScalar::new()), &actual);
+        }
     }
 }
 
