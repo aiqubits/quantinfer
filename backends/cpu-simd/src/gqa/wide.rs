@@ -266,15 +266,40 @@ mod x86 {
         const TAIL_SCORES: usize = (ROWS - 1) * WIDTH / 2;
         let common = scores.len() - (ROWS - 1);
         let (visible, tail) = scores.split_at_mut(common);
-        let mut peaks = _mm512_set1_ps(f32::NEG_INFINITY);
-        for row in visible.iter() {
-            // Keep the running maximum on NaN, as in f32::max.
+        // Four independent chains hide MAXPS latency. The second operand
+        // keeps the running maximum on NaN. Either sign of a tied zero
+        // gives the same exponential. Only the maximum is regrouped.
+        let (groups, leftover) = visible.as_chunks::<4>();
+        let mut maxima = [_mm512_set1_ps(f32::NEG_INFINITY); 4];
+        for group in groups {
+            for (peak, row) in maxima.iter_mut().zip(group) {
+                *peak = _mm512_max_ps(load(row), *peak);
+            }
+        }
+        let [a, b, c, d] = maxima;
+        let mut peaks = _mm512_max_ps(_mm512_max_ps(a, b), _mm512_max_ps(c, d));
+        for row in leftover {
             peaks = _mm512_max_ps(load(row), peaks);
         }
         for (i, row) in tail.iter().enumerate() {
             peaks = _mm512_mask_max_ps(peaks, active(i), load(row), peaks);
         }
-        for row in visible {
+        // Finish each full block while it is hot. Keep the exact key
+        // order across blocks and pack only the final causal triangle.
+        const BLOCK: usize = 16;
+        let (blocks, rest) = visible.as_chunks_mut::<BLOCK>();
+        let mut totals = _mm512_setzero_ps();
+        for block in blocks {
+            for row in block.iter_mut() {
+                store(row, _mm512_sub_ps(load(row), peaks));
+            }
+            exponentiate(block.as_flattened_mut());
+            for row in block {
+                totals = _mm512_add_ps(totals, load(row));
+            }
+        }
+        let first = common - rest.len();
+        for row in rest {
             store(row, _mm512_sub_ps(load(row), peaks));
         }
         // Each row loses two lanes to the causal mask. Pack the last
@@ -291,10 +316,9 @@ mod x86 {
             &mut tail[center],
             _mm512_maskz_compress_ps(active(center), mid),
         );
-        exponentiate(&mut scores.as_flattened_mut()[..common * WIDTH + TAIL_SCORES]);
+        exponentiate(&mut scores.as_flattened_mut()[first * WIDTH..common * WIDTH + TAIL_SCORES]);
         let (visible, tail) = scores.split_at_mut(common);
-        let mut totals = _mm512_setzero_ps();
-        for row in visible {
+        for row in &visible[first..] {
             totals = _mm512_add_ps(totals, load(row));
         }
         // Restore key order and poison the unused slots. A future

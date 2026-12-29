@@ -394,15 +394,40 @@ mod x86 {
         const TAIL_SCORES: usize = (ROWS - 1) * LANES / 2;
         let common = scores.len() - (ROWS - 1);
         let (visible, tail) = scores.split_at_mut(common);
-        let mut peaks = _mm256_set1_ps(f32::NEG_INFINITY);
-        for row in visible.iter() {
-            // Keep the running maximum on NaN, as in f32::max.
+        // Four independent chains hide MAXPS latency. The second operand
+        // keeps the running maximum on NaN. Either sign of a tied zero
+        // gives the same exponential. Only the maximum is regrouped.
+        let (groups, leftover) = visible.as_chunks::<4>();
+        let mut maxima = [_mm256_set1_ps(f32::NEG_INFINITY); 4];
+        for group in groups {
+            for (peak, row) in maxima.iter_mut().zip(group) {
+                *peak = _mm256_max_ps(load(row), *peak);
+            }
+        }
+        let [a, b, c, d] = maxima;
+        let mut peaks = _mm256_max_ps(_mm256_max_ps(a, b), _mm256_max_ps(c, d));
+        for row in leftover {
             peaks = _mm256_max_ps(load(row), peaks);
         }
         peaks = _mm256_max_ps(_mm256_blend_ps::<0xfc>(peaks, load(&tail[0])), peaks);
         peaks = _mm256_max_ps(_mm256_blend_ps::<0xf0>(peaks, load(&tail[1])), peaks);
         peaks = _mm256_max_ps(_mm256_blend_ps::<0xc0>(peaks, load(&tail[2])), peaks);
-        for row in visible {
+        // Finish each full block while it is hot. Keep the exact key
+        // order across blocks and pack only the final causal triangle.
+        const BLOCK: usize = 16;
+        let (blocks, rest) = visible.as_chunks_mut::<BLOCK>();
+        let mut totals = _mm256_setzero_ps();
+        for block in blocks {
+            for row in block.iter_mut() {
+                store(row, _mm256_sub_ps(load(row), peaks));
+            }
+            exponentiate(block.as_flattened_mut());
+            for row in block {
+                totals = _mm256_add_ps(totals, load(row));
+            }
+        }
+        let first = common - rest.len();
+        for row in rest {
             store(row, _mm256_sub_ps(load(row), peaks));
         }
         // Pack the last key's two scores into the first key's two
@@ -419,10 +444,9 @@ mod x86 {
             _mm256_extractf128_ps::<1>(peaks),
         );
         store(&mut tail[1], _mm256_zextps128_ps256(mid));
-        exponentiate(&mut scores.as_flattened_mut()[..common * LANES + TAIL_SCORES]);
+        exponentiate(&mut scores.as_flattened_mut()[first * LANES..common * LANES + TAIL_SCORES]);
         let (visible, tail) = scores.split_at_mut(common);
-        let mut totals = _mm256_setzero_ps();
-        for row in visible {
+        for row in &visible[first..] {
             totals = _mm256_add_ps(totals, load(row));
         }
         // Restore key order and poison the unused slots. A future
@@ -483,7 +507,9 @@ mod tests {
         normalize: impl Fn(&mut [[f32; WIDTH]]),
     ) {
         let rows = WIDTH / 2;
-        for n in (rows..=rows * 3).chain([26, 31, 128, 2048, 4099]) {
+        // Cover every possible residual after a complete 16-key block,
+        // including an empty residual followed by the packed triangle.
+        for n in (rows..=rows + 48).chain([128, 2048, 4099]) {
             let mut scores = vec![[f32::NAN; WIDTH]; n];
             for lane in 0..WIDTH {
                 let count = n - (rows - 1) + lane / 2;
@@ -492,6 +518,15 @@ mod tests {
                         // Make the last visible key the maximum in each
                         // lane, including both halves of every packed pair.
                         _ if n <= rows * 3 => (i * (lane + 1)) as f32 / 17.,
+                        // Force tied maxima of both signs in different
+                        // comparison chains, including across blocks.
+                        _ if lane < 2 => {
+                            if (i + lane) % 2 == 0 {
+                                -0.
+                            } else {
+                                0.
+                            }
+                        }
                         0 => -0.,
                         1 => 0.,
                         2 => -106.,

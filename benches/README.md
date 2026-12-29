@@ -758,8 +758,12 @@ floating-point control mode, ordered GQA evaluates exponentials in
 binary64 vectors. A single shared key supplies two vectors on both
 AVX-512 and AVX2 with FMA. Only scores in [-80, 0] qualify.
 Values near an F32 rounding midpoint and all other
-scores use the host scalar exponential. The denominator and weighted
-value reductions retain their original order. In-place SwiGLU uses the
+scores use the host scalar exponential. Both kernels track four independent
+maxima per lane across the common prefix. They finish the exponential
+and ordered denominator sum in blocks of 16 visible keys, followed by
+the residual and the packed causal tail. Only the maximum search is
+regrouped. The denominator and weighted value reductions retain their
+original order. In-place SwiGLU uses the
 same exponential for at least 2,048 elements, accepting both signs in
 [-80, 80]. It retains division before multiplication and a scalar tail.
 
