@@ -98,6 +98,24 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
     /// Use the input depth to bound the per-worker activation reorder.
     /// Callers without a known depth can use the conservative tile_rows.
     pub fn tile_rows_for_depth(&self, rows: usize, threads: usize, inner: usize) -> usize {
+        if self.quantized {
+            // Q4 VNNI can finish 26 rows as 8 + 8 + 8 + 2. Its small
+            // kernels cover only one to four rows, so keep four-row
+            // chunks for remainders of five to seven. With two workers
+            // keep finer scheduling until there are three full tiles.
+            let short_tail = GROUPS == 4
+                && matches!(inner, 1024 | 2048 | 3072)
+                && (threads == 1 || (threads == 2 && rows >= 24))
+                && rows % 8 <= 4;
+            return if self.lanes == 16
+                && rows / 8 >= threads
+                && (rows.is_multiple_of(8) || short_tail)
+            {
+                8
+            } else {
+                4
+            };
+        }
         // The AVX2 input reorder amortizes at eight rows. AVX-512
         // shares the unpacked weights directly across up to eight rows.
         let (minimum, limit) = if self.lanes == 8 {
@@ -121,7 +139,7 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
         } else {
             (5, 8)
         };
-        if !self.quantized && rows / threads.max(1) >= minimum {
+        if rows / threads.max(1) >= minimum {
             // Keep each worker busy. Balance the last two tiles instead
             // of leaving a short row tail on a separate worker.
             let per_worker = rows.div_ceil(threads.max(1));
@@ -131,12 +149,6 @@ impl<const GROUPS: usize> PanelKernel<GROUPS> {
             } else {
                 tile
             }
-        } else if self.quantized
-            && self.lanes == 16
-            && rows.is_multiple_of(8)
-            && rows / 8 >= threads
-        {
-            8
         } else {
             4
         }
@@ -1082,6 +1094,53 @@ mod tests {
                 assert_eq!(&row[..8], &[32. * 2. * (7. * a - 8. * b); 8]);
                 assert_eq!(&row[8..], &[-32. * 3. * (-8. * a + 7. * b); 8]);
             }
+        }
+    }
+
+    #[test]
+    fn vnni_tail_selection_only_emits_supported_q4_shapes() {
+        // Exercise scheduling even on builders without native VNNI.
+        let wide = PanelKernel::<4> {
+            run: |_, _, _, _, _| unreachable!(),
+            quantized: true,
+            lanes: 16,
+        };
+        let narrow = PanelKernel { lanes: 8, ..wide };
+        let q8 = PanelKernel::<8> {
+            run: |_, _, _, _, _| unreachable!(),
+            quantized: true,
+            lanes: 16,
+        };
+        for depth in [1024, 2048, 3072] {
+            for threads in [1, 2] {
+                for rows in 1..=128 {
+                    let tile = wide.tile_rows_for_depth(rows, threads, depth);
+                    if tile == 8 {
+                        assert!(rows >= 8 * threads);
+                        assert!(rows % 8 <= 4);
+                    } else {
+                        assert_eq!(tile, 4);
+                    }
+                    assert_eq!(narrow.tile_rows_for_depth(rows, threads, depth), 4);
+                    assert_eq!(
+                        q8.tile_rows_for_depth(rows, threads, depth),
+                        q8.tile_rows(rows, threads)
+                    );
+                }
+                for rows in 25..=28 {
+                    assert_eq!(wide.tile_rows_for_depth(rows, threads, depth), 8);
+                    assert_eq!(wide.tile_rows(rows, threads), 4);
+                    assert_eq!(wide.tile_rows_for_depth(rows, 3, depth), 4);
+                }
+            }
+            assert_eq!(wide.tile_rows_for_depth(10, 1, depth), 8);
+            assert_eq!(wide.tile_rows_for_depth(10, 2, depth), 4);
+            assert_eq!(wide.tile_rows_for_depth(16, 2, depth), 8);
+            assert_eq!(wide.tile_rows_for_depth(18, 2, depth), 4);
+            assert_eq!(wide.tile_rows_for_depth(24, 2, depth), 8);
+        }
+        for depth in [992, 1056, 2016, 2080, 3040, 3104, 4096] {
+            assert_eq!(wide.tile_rows_for_depth(26, 1, depth), 4);
         }
     }
 
