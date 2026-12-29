@@ -913,7 +913,9 @@ impl KernelBackend for CpuScalar {
             })
             .ok_or_else(|| KernelError::Unsupported("compact projection ISA unavailable".into()))?;
         let x = self.f32_values(lhs, "lhs")?;
-        let split = if native {
+        let split = if dtype == quantinfer_core::DType::BF16
+            && self.float_prefill != FloatPrefill::Strict
+        {
             self.split_bf16_rows(x, bits, rows, inner, n)?
         } else {
             None

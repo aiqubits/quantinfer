@@ -41,10 +41,20 @@ preserving each output's arithmetic order. `Tensor::as_f32()` materializes a
 row-major compatibility view; mutation preserves independent values through
 copy-on-write. Other backends retain their existing loading path.
 
-Matmul tiles up to 256 output channels and four input rows. Large prefill
-partitions input rows; short prefill and single-token decode partition output
-channels. Independent outputs preserve their inner-dimension reduction order.
-Small operations run directly to avoid scheduling overhead.
+Matrix tile sizes depend on the weight format and ISA. Large prefill jobs can
+partition input rows. Short prefill and single-token decode can split output
+channels. Small operations run directly to avoid scheduling overhead.
+
+With `--fused-prefill` on AVX-512F, compact BF16 projections can use a
+13-row by 32-column tile for groups of 13 or 26 rows when each job spans
+at most 2048 output channels. Inputs stay in F32. Each output follows the
+same depth order with one FMA per step.
+For a 26-row projection with two workers, at least 1024 input channels and
+1024–4096 output channels divisible by 64, each worker can take half the
+columns. Joining the halves uses one temporary half-output buffer of at
+most 208 KiB. If that reservation fails the backend partitions rows.
+The default ordered path and native BF16 dot products keep their previous
+arithmetic and dispatch.
 
 Worker pools are created on demand, reused across calls, and capped by the
 CPUs available to the process. A process-wide LRU retains at most four thread

@@ -1522,6 +1522,28 @@ impl CpuScalar {
         {
             return Ok(None);
         }
+        if self.float_prefill == super::config::FloatPrefill::Fused {
+            // Give each worker two complete 13-row register tiles, with
+            // disjoint weights. Other sizes keep the existing row split.
+            if rows != 26 {
+                return Ok(None);
+            }
+            let Some(project) = self.float_isa().and_then(|isa| {
+                quantinfer_backend_cpu_simd::FloatTile::bf16_fma_halves(
+                    isa, lhs, rhs, inner, columns,
+                )
+            }) else {
+                return Ok(None);
+            };
+            let result = Self::project_column_halves(rows, columns, project)?;
+            if result.is_some() {
+                FUSED_PROJECTIONS.set(FUSED_PROJECTIONS.get().wrapping_add(1));
+            }
+            return Ok(result);
+        }
+        if self.float_prefill != super::config::FloatPrefill::Bf16 {
+            return Ok(None);
+        }
         let Some(project) = self.float_isa().and_then(|isa| {
             quantinfer_backend_cpu_simd::FloatTile::bf16_halves(isa, lhs, rhs, inner, columns)
         }) else {

@@ -184,6 +184,26 @@ impl FloatTile<u16> {
         Self::checked_halves(Self::bf16_kernel::<2>(isa)?, lhs, rhs, inner, columns)
     }
 
+    /// Split a resident BF16 matrix while keeping F32 activations and
+    /// one FMA per depth element. No native BF16 dot product is used.
+    pub fn bf16_fma_halves<'a>(
+        isa: SimdIsa,
+        lhs: &'a [f32],
+        rhs: &'a [u16],
+        inner: usize,
+        columns: usize,
+    ) -> Option<impl Fn(bool, &mut [f32]) + Sync + 'a> {
+        #[cfg(target_arch = "x86_64")]
+        let run = (isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f"))
+            .then_some(x86::fma_bf16_half::<true> as Run<u16>);
+        #[cfg(not(target_arch = "x86_64"))]
+        let run = {
+            let _ = isa;
+            None
+        };
+        Self::checked_halves(run?, lhs, rhs, inner, columns)
+    }
+
     fn bf16_kernel<const PARTS: usize>(isa: SimdIsa) -> Option<Run<u16>> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx512
@@ -285,7 +305,7 @@ pub(crate) mod x86 {
     // F32 FMA on AVX2 holds 6 x 2 accumulators and uses a shorter depth
     // to reuse the weights across the register tiles of a prompt.
     macro_rules! tile {
-        ($name:ident,$isa:literal,$t:ty,($lanes:literal,$height:literal,$block:literal),$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)? $(, stride_parts = $parts:literal)?) => {
+        ($name:ident,$isa:literal,$t:ty,($lanes:literal,$height:literal,$block:literal),$read:ident,$load:ident,$set:ident,$madd:ident,$store:ident $(, accumulate = $carry:literal)? $(, stride_parts = $parts:literal)? $(, register_rows = $tall:literal)?) => {
             #[target_feature(enable=$isa)]
             pub(super) fn $name<const BLOCK: bool>(
                 x: &[f32],
@@ -333,7 +353,7 @@ pub(crate) mod x86 {
                                         $(
                                             // The F32 AVX-512 tile spans two cache
                                             // lines. Stay inside this depth block.
-                                            if $lanes == 16 && i + 5 < stop {
+                                            if $lanes == 16 && size_of::<$t>() == 4 && i + 5 < stop {
                                                 let next = p.add(5 * n * $parts);
                                                 _mm_prefetch::<_MM_HINT_T0>(next.cast());
                                                 _mm_prefetch::<_MM_HINT_T0>(next.add($lanes).cast());
@@ -363,6 +383,15 @@ pub(crate) mod x86 {
                     }
                 }
                 let count = x.len() / k;
+                // BF16 FMA can keep 13 x 2 sums, both widened weights and
+                // a broadcast in 32 ZMM registers. Use complete tiles only,
+                // keeping jobs wider than 2048 columns on the 8-row path.
+                $(
+                    if BLOCK && n <= 2048 && count.is_multiple_of($tall) {
+                        rows::<$tall, true>(x, w, y, k, n, 0..k);
+                        return;
+                    }
+                )?
                 let full = if BLOCK { count / $height * $height } else { 0 };
                 if full == count {
                     rows::<$height, true>(x, w, y, k, n, 0..k);
@@ -570,7 +599,21 @@ pub(crate) mod x86 {
         _mm512_loadu_ps,
         _mm512_set1_ps,
         _mm512_fmadd_ps,
-        _mm512_storeu_ps
+        _mm512_storeu_ps,
+        register_rows = 13
+    );
+    tile!(
+        fma_bf16_half,
+        "avx512f",
+        u16,
+        (16, 8, 64),
+        bf512,
+        _mm512_loadu_ps,
+        _mm512_set1_ps,
+        _mm512_fmadd_ps,
+        _mm512_storeu_ps,
+        stride_parts = 2,
+        register_rows = 13
     );
     tile!(
         f16_512,
@@ -639,6 +682,51 @@ mod tests {
                     let expected =
                         (0..k).fold(0f32, |sum, d| x[row * k + d].mul_add(w[d * n + col], sum));
                     assert_eq!(v.to_bits(), expected.to_bits());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bf16_fma_complete_register_tiles_keep_depth_order_and_half_stride() {
+        let isa = SimdIsa::Avx512;
+        let Some(tile) = FloatTile::compact_fma(isa, quantinfer_core::DType::BF16) else {
+            return;
+        };
+        for (k, n, sizes) in [
+            (131, 192, &[8, 12, 13, 14, 25, 26, 27, 32][..]),
+            // The full job at 2112 falls back, but both halves stay tall.
+            (65, 2048, &[13, 26][..]),
+            (65, 2112, &[13, 26][..]),
+        ] {
+            let sample = |i: usize| ((i * 719 + 123) % 1583) as f32 / 721. - 1.;
+            let x: Vec<_> = (0..32 * k).map(sample).collect();
+            let w: Vec<_> = (0..k * n)
+                .map(|i| (sample(i * 3).to_bits() >> 16) as u16)
+                .collect();
+            for other in [SimdIsa::Neon, SimdIsa::Avx2] {
+                assert!(FloatTile::bf16_fma_halves(other, &x, &w, k, n).is_none());
+            }
+            assert!(FloatTile::bf16_fma_halves(isa, &x, &w[1..], k, n).is_none());
+            assert!(FloatTile::bf16_fma_halves(isa, &x, &w[..k * 96], k, 96).is_none());
+            for &m in sizes {
+                let lhs = &x[..m * k];
+                let mut full = vec![f32::NAN; m * n];
+                tile.apply(lhs, &w, &mut full, k, n);
+                let project = FloatTile::bf16_fma_halves(isa, lhs, &w, k, n).unwrap();
+                for right in [false, true] {
+                    let mut half = vec![f32::NAN; m * n / 2];
+                    project(right, &mut half);
+                    for (i, value) in half.into_iter().enumerate() {
+                        let row = i / (n / 2);
+                        let col = i % (n / 2) + usize::from(right) * (n / 2);
+                        let expected = (0..k).fold(0f32, |acc, d| {
+                            let weight = f32::from_bits(u32::from(w[d * n + col]) << 16);
+                            x[row * k + d].mul_add(weight, acc)
+                        });
+                        assert_eq!(value.to_bits(), expected.to_bits());
+                        assert_eq!(full[row * n + col].to_bits(), expected.to_bits());
+                    }
                 }
             }
         }

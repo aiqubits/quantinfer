@@ -4402,13 +4402,28 @@ fn native_bf16_dispatch_rounds_activations_keeps_f32_sums_and_excludes_decode() 
 #[cfg(feature = "simd")]
 #[test]
 fn native_bf16_two_workers_split_only_eligible_projections_and_count_once() {
+    check_bf16_workers(false);
+}
+
+#[cfg(feature = "simd")]
+#[test]
+fn fused_bf16_two_workers_split_only_complete_register_tiles_and_count_once() {
+    check_bf16_workers(true);
+}
+
+#[cfg(feature = "simd")]
+fn check_bf16_workers(use_fma: bool) {
     let make = |threads| {
-        CpuScalar::with_config(CpuRuntimeConfig {
+        let cpu = CpuScalar::with_config(CpuRuntimeConfig {
             isa: CpuIsa::Avx512,
             threads,
             workspace_reuse: true,
-        })
-        .with_bf16_prefill()
+        });
+        if use_fma {
+            cpu.with_fused_prefill()
+        } else {
+            cpu.with_bf16_prefill()
+        }
     };
     let Ok(cpu) = make(2) else { return };
     let single = make(1).unwrap();
@@ -4416,7 +4431,7 @@ fn native_bf16_two_workers_split_only_eligible_projections_and_count_once() {
     let bits: Vec<_> = (0..k * n)
         .map(|i| half::bf16::from_f32((i * 397 % 3499) as f32 / 897. - 1.99).to_bits())
         .collect();
-    for m in [15, 16, 26, 32, 33] {
+    for m in [13, 15, 16, 25, 26, 27, 32, 33] {
         let lhs = Tensor::from_f32(
             vec![m, k],
             (0..m * k)
@@ -4427,7 +4442,14 @@ fn native_bf16_two_workers_split_only_eligible_projections_and_count_once() {
         let x = lhs.as_f32().unwrap();
         assert!(single.split_bf16_rows(x, &bits, m, k, n).unwrap().is_none());
         let split = cpu.split_bf16_rows(x, &bits, m, k, n).unwrap();
-        assert_eq!(split.is_some(), (16..=32).contains(&m));
+        assert_eq!(
+            split.is_some(),
+            if use_fma {
+                m == 26
+            } else {
+                (16..=32).contains(&m)
+            }
+        );
         let run = |backend: CpuScalar| {
             backend
                 .matmul_compact_float(&lhs, quantinfer_core::DType::BF16, &[k, n], &bits)
@@ -4444,7 +4466,15 @@ fn native_bf16_two_workers_split_only_eligible_projections_and_count_once() {
         };
         let [float, compact, native, fused] = calls();
         let actual = run(cpu);
-        assert_eq!(calls(), [float + 1, compact + 1, native + 1, fused]);
+        assert_eq!(
+            calls(),
+            [
+                float + 1,
+                compact + 1,
+                native + u64::from(!use_fma),
+                fused + u64::from(use_fma)
+            ]
+        );
         let expected = control.as_f32().unwrap();
         let assert_bits = |output: &[f32]| {
             assert_eq!(output.len(), expected.len());
