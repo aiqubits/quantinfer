@@ -887,10 +887,17 @@ class VnniEvidenceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verified_vnni(root, 'abc', 'sha', 'q4_0')
             (root / 'imatrix.sha256').write_text('d' * 64 + '  imatrix.json\n')
-            self.assertEqual(verified_vnni(root, 'abc', 'sha', 'q4_0')['mode'], 'q8_vnni')
+            evidence = verified_vnni(root, 'abc', 'sha', 'q4_0')
+            self.assertEqual(evidence['mode'], 'q8_vnni')
+            self.assertEqual(evidence['imatrix_sha256'], 'd' * 64)
             for args in [('xyz', 'sha', 'q4_0'), ('abc', 'wrong', 'q4_0'), ('abc', 'sha', 'q4_k')]:
                 with self.assertRaises(ValueError):
                     verified_vnni(root, *args)
+            for malformed in ('', 'd' * 64, 'z' * 64 + '  imatrix.json', 'd' * 64 + '  wrong.json',
+                              'd' * 64 + '  imatrix.json\nextra', 'a  imatrix.json'):
+                (root / 'imatrix.sha256').write_text(malformed)
+                with self.subTest(identity=malformed), self.assertRaises(ValueError):
+                    verified_vnni(root, 'abc', 'sha', 'q4_0')
 
 
 class IntegerEvidenceTests(unittest.TestCase):

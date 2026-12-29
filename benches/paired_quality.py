@@ -6,6 +6,8 @@ import re
 import sys
 from pathlib import Path
 
+from quality_replay import replay
+
 
 INTEGER_DTYPES = ('q4_k', 'q5_k', 'q6_k', 'q8_0')
 
@@ -287,6 +289,10 @@ def main(args):
             row['effective_isa'] != 'Avx2' or row.get('requested_isa') != 'Avx2' for row in rows):
         raise ValueError('requested AVX2 quality pair was not exercised')
     compare(*rows, kv_q8=kv_q8)
+    # The scorer and the CPU/HTTP jobs both have the independent reference.
+    # Keep structural checks usable for local pairs archived without it.
+    if 'QUANTINFER_QWEN3_TASK_REFERENCE' in os.environ:
+        replay(Path(os.environ['QUANTINFER_QWEN3_TASK_REFERENCE']), rows, revision=os.getenv('GITHUB_SHA'))
 
 
 if __name__ == '__main__':

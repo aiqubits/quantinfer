@@ -37,6 +37,13 @@ def verified_fused(directory, revision, model_sha, dtype, compact=None):
                 reference_sha256=candidate['reference_sha256'])
 
 
+def calibration_digest(path):
+    fields = path.read_text().split()
+    if len(fields) != 2 or fields[1] != 'imatrix.json' or not re.fullmatch('[0-9a-f]{64}', fields[0]):
+        raise ValueError('invalid calibrated integer identity')
+    return fields[0]
+
+
 def verified_integer(directory, revision, model_sha, dtype):
     """Require both sides of the public task pair for this exact model."""
     if dtype not in (*INTEGER_DTYPES, 'q4_0') or not revision:
@@ -52,11 +59,9 @@ def verified_integer(directory, revision, model_sha, dtype):
     if dtype == 'q4_0' and not calibration.is_file():
         raise ValueError('calibrated AVX2 Q4_0 imatrix identity is missing')
     if calibration.is_file():
-        fields = calibration.read_text().split()
-        if (dtype not in ('q4_k', 'q5_k', 'q4_0') or len(fields) != 2 or fields[1] != 'imatrix.json'
-                or len(fields[0]) != 64 or any(c not in '0123456789abcdef' for c in fields[0])):
+        if dtype not in ('q4_k', 'q5_k', 'q4_0'):
             raise ValueError('invalid calibrated integer identity')
-        metadata['imatrix_sha256'] = fields[0]
+        metadata['imatrix_sha256'] = calibration_digest(calibration)
     return dict(mode='q8_avx2' if dtype == 'q4_0' else 'integer', **metadata,
                 online_attention=candidate.get('online_attention', False),
                 control_sha256=digest(directory / 'control.json'),
@@ -80,7 +85,7 @@ def verified_vnni(directory, revision, model_sha, dtype):
                 control_sha256=digest(directory / 'control.json'),
                 candidate_sha256=digest(directory / 'task-quality.json'),
                 reference_sha256=candidate['reference_sha256'],
-                imatrix_sha256=(directory / 'imatrix.sha256').read_text().split()[0])
+                imatrix_sha256=calibration_digest(directory / 'imatrix.sha256'))
 
 
 def require_avx2_backend(cpu):

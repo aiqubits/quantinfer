@@ -10,7 +10,7 @@
 
 | 范围 | 已核实 | 仍需解决 |
 | --- | --- | --- |
-| P0 严格 Q4_0 增量 | 相对 2e2af4f，26、256、2048 的状态、解码及内存对照均有通过记录 | 双线程 2048 首字需降低至少 15%。[46a73e3 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52462342972) 降低 9.20%，[62ab0a6 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52467530662) 降低 4.07%，[7fe83f6 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52490272772) 降低 10.08%，均未通过 |
+| P0 严格 Q4_0 增量 | 相对 2e2af4f，26、256、2048 的状态、解码及内存对照均有通过记录 | 双线程 2048 首字需降低至少 15%。[46a73e3 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52462342972) 降低 9.20%，[62ab0a6 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52467530662) 降低 4.07%，[7fe83f6 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52490272772) 降低 10.08%，[353a902 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52500238970) 降低 5.30%，均未通过 |
 | P0 默认严格 Q4_0 | [4dfe91f 同机 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52299675289) 相对 9d102ac 双线程 2048 首字降低 15.17%，增量通过。[97f0fbd 限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52380994915) 七组及 [13bf08b 同型主机](https://github.com/aiqubits/quantinfer/actions/runs/52384216338) 六组全请求通过，均为 Xeon 6975P-C | [6884ff0 限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52303871617) 首字耗时比 1.269～1.572，仍超过 1.10，六组解码达标。[b298007 严格 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52305129937) 首字比 1.259～1.558。[cc19610](https://github.com/aiqubits/quantinfer/actions/runs/52310205092) 首字比 1.393～2.477。两次六组解码均达标。[5d9d136 两端限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52333204885) 的 26 两组全请求通过，256 和 2048 首字仍超限。[b9b23d1](https://github.com/aiqubits/quantinfer/actions/runs/52345006585) 在 EPYC 9V74 上六组首字和 26 单线程解码超限。[9978f75 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52357963939) 逐次复核解码通过，首字比 1.386～2.482。[同版 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52357957302) 首字比 1.373～1.581，短输入解码和稳定性仍有不足。[7279519 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52361778245) 六组解码和稳定性通过，首字比 1.444～1.703。[c1b52c8 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52365944132) 解码达标，首字比 1.265～1.541。[7641f80 末层取行](https://github.com/aiqubits/quantinfer/actions/runs/52370374364) AVX‑512 首字比 1.241～1.504，六组解码通过。[同版 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52370368348) 首字比 1.323～1.541，26 单线程解码仅 0.941。[23a2b39 Xeon 6975P-C](https://github.com/aiqubits/quantinfer/actions/runs/52373818451) 七组解码通过，首字比 1.356～2.432。[97f0fbd Xeon 8573C](https://github.com/aiqubits/quantinfer/actions/runs/52381001340) 七组解码速度达标，首字比 1.290～2.328，256 双线程不稳定 |
 | P0 显式量化和在线注意力 | 校准 Q4_0 的 VNNI 和 [限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52264917964) 各有八组整机通过记录。[3bf3a53 的 Q4_K](https://github.com/aiqubits/quantinfer/actions/runs/52266263478) 在线组合通过扩展质量和整机六组 | 32 档 Q4_K 两组扩展质量失败，恢复 16 档后在线组合扩展质量和两端 AVX2 六组对标通过。[双网格有序组合](https://github.com/aiqubits/quantinfer/actions/runs/52331230322) 归一化 PIQA 达到 182/256，复核通过。严格 K 系列及部分 VNNI 预填充仍落后 |
 | P1 浮点与 KV | [2a7d7ee F32 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52274723753) 解码通过。F16 和 Q8_0 KV 有独立数值、任务和内存记录。[c398c3d 限定 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52385690885) 的严格 F32 在 EPYC 9V45 六组全请求通过 | [同版 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52385697133) 26 单线程计时不稳。[5d9d136 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52336804154) 和 [caf32fd AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52337641466) 的 F32 FMA 与在线注意力均通过六组全请求，当时严格 AVX‑512 的六组首字仍超限。[7d80b03 严格 F32](https://github.com/aiqubits/quantinfer/actions/runs/52483689260) 仅 256 单双线程首字超限，[同版显式 FMA 加在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52483694645) 在另一台主机上六组通过。紧凑浮点在不同主机上结果不一致。短输入分块的内存、F16 与 Q8_0 KV 专项已通过。长输入两种指令集的 32、64、128 行均通过 F32 内存与数值专项，首字性能仍待改进 |
@@ -3872,6 +3872,28 @@ AVX2 严格 Q4_0 用同一份输入重排区处理左右输出时，每段计算
 * Xeon 8370C 上单独测重排，分别固定逻辑核 0、1、2，ABBA 或 BAAB，127 轮，按配对线程 CPU 时间先取各核中位数再取跨核中位数。5×8、8×32、8×64、13×32、16×32、16×64、26×32、32×32（行×量化块）的新旧比值为 0.2950、0.4785、0.4879、0.5165、0.5394、0.5340、0.5361、0.6024。仅限重排部分。
 * 用校准 GGUF 5ab343f758ea 的第 0、12、24 层权重与合成输入，完整投影每组预热核对输出位型。三个绑核组合，29 种尺寸与线程组合各 117 对，墙钟中位比 0.7594～1.1155。换种子，对其中 9 组以 ABBA 或 BAAB 各复测 171 次，进程 CPU 时间比 0.9420～1.0246，墙钟比 0.9265～1.0577。3072→1024 的 16 行单线程由 1.1155 变为 0.9841，26 行双线程由 1.0797 变为 1.0577。编译结束后单独测 26 行双线程，第三个种子共 513 组，进程 CPU 时间比 0.9846，墙钟比 0.9822。共享虚机存在高抢占及并行编译干扰，整模型首字仍需独立配对。
 * 未部署的方案包括直接按索引读入、缩减重排空间和进一步拆分深投影。直接读在合成的 25 组中有 23 组较慢。真实权重的 64 KiB 自适应上限使 32 行 1024→1024 墙钟比增至 1.1253。再用五层权重测 11～16 行 3072→1024，每组 195 对，仅对超过 128 KiB 的输入分段，32 块、48 块、32 块配合新重排的最差中位比分别为 1.0850、1.1257、1.1725。保留原工作区上限和分段策略。
+
+### 353a902 的 AVX2 增量与配对公开质量
+
+* [严格 AVX2 首字配对](https://github.com/aiqubits/quantinfer/actions/runs/52500238970) 产物 18137110949。Xeon 6975P-C，glibc 2.43，GGUF 0d9f499a861a，两端限定 AVX2，以 2e2af4f 为基线。使用当次提交脚本重放全部 40 条原始记录，核对构建、指数扫描及实际分派，报告与上传文件相同。26、256、2048 三组逐一比对生成 token、九份全词表 logits 和 28 层 K/V，两份状态文件摘要均为 `8bcf4745c0e1f4781b520a31469e8f2442a568f127959c2c6e5137a0c4aff389`。KV 与工作区分配比均为 1。
+* 五组基础回归均通过。双线程 2048 输入首字降低 **5.30%**，距 15384.410 ms 上限仍差 1755.312 ms，未达到 15% 目标。该增量涵盖基线以来全部改动，不能单独归因于重排。
+
+| 输入 | 线程 | 基线首字 ms | 候选首字 ms | 首字比 | 解码吞吐比 | 峰值 RSS 比 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 26 | 1 | 355.445 | 349.734 | 0.9839 | 1.0067 | 1.00028 |
+| 26 | 2 | 202.915 | 187.599 | 0.9245 | 1.0360 | 1.00022 |
+| 256 | 1 | 3380.783 | 3282.992 | 0.9711 | 0.9977 | 1.00021 |
+| 256 | 2 | 1750.375 | 1685.313 | 0.9628 | 0.9890 | 1.00023 |
+| 2048 | 2 | 18099.306 | 17139.722 | 0.9470 | 1.1185 | 1.00015 |
+
+* [同版 AVX2 标准质量](https://github.com/aiqubits/quantinfer/actions/runs/52500251987) 产物 18135931762 和 18135832873，5ab343f758ea。严格与显式动态 Q8 在线候选均命中 20384 个投影，逐项复算困惑度 59.641710、60.210148，参考 52.351895。两者原始及归一化得分同为 23/32 和 22/32，均通过。
+* Xeon 8370C 分别固定逻辑核 0、1、2，交替 ABBA、BAAB 各组 43 轮。对 AVX2 指数尝试八次式、半步归约配合二选一缩放、按平方项用 Horner 求八次式，缩小中点回退区间。256 到 65536 个元素的六组配对线程 CPU 耗时比取跨核中位数，三种方案在 2048 个元素分别为 1.1884、1.2622、1.0261。另换种子，试两种八次式拆分及七次式嵌套，2048 处分别为 1.1805、1.1731、1.0021。均保留为本地试验。
+
+### 对公开质量报告逐 token 复算
+
+* 生成配对报告和复用配对进行 CLI、HTTP 比较时，按独立参考、冻结协议、源码与模型清单摘要验证。重新拼接 WikiText 窗口，按输入 ID 摘要核对题目与选项，按每个选项逐 token 重建总损失、归一化损失和并列时的选择。独立重算困惑度、两种准确率、逐 token 最大误差和原协议门槛。按真实上下文块及去掉首个目标的选项长度，核对预填充、在线查询、紧凑投影、K 系列和 F32 调用量。VNNI 校准摘要和 AVX2 一样要求一个指向 `imatrix.json` 的合法记录，工作流继续独立比较实际生成文件。
+* 16 组使用当前评分源码的历史配对均通过，涵盖标准及扩展、Q4_0 的 VNNI 和 AVX2、Q8_0 KV、Q5_K 和 F32 FMA。另用各自提交的源码、协议等核对 23 组旧版输入，19 组通过新增复核。13bf08b 的三个严格 K 对照在旧策略中会多算 377 个查询行，记录为 542980，现行算法要求 542603。8871965 未记录上下文中间块计数。四组均不纳入现行覆盖证明。
+* 分别在 18134519448、18134429871、18128088662 和 18116234714 上改动单个损失、汇总值、分数序列或评分源码摘要等十种字段。只看原配对检查均被接受，接入独立参考后全部 40 组被拒绝。基准脚本 178 项测试通过，工作流通过 actionlint。06233eb 的性能回归通过，常规 CI、模型一致性及校准量化取消。8f470ae 的常规 CI、模型一致性取消。
 
 ## 分阶段进度
 

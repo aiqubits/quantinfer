@@ -1259,6 +1259,24 @@ untied output, and rejects Qwen3 grouped decode counts. The same spread,
 steal, memory, latency and throughput limits apply as in the Qwen3 T-MAC
 driver. Run the existing Qwen3 comparison without `--tinyllama`.
 
+### Replay a paired public quality report
+
+Use the source revision that produced both reports and its independent
+reference artifact. For a standard or extended activation pair run
+
+```sh
+GITHUB_SHA=$(git rev-parse HEAD) \
+QUANTINFER_QWEN3_TASK_REFERENCE=reference/reference.json \
+python3 benches/paired_quality.py quality/control.json quality/task-quality.json
+```
+
+For Q8_0 KV add `--kv-q8` before the two paths. The public quality job and
+the CPU and HTTP comparison jobs supply the reference automatically. Replay
+checks scoring source files, protocol, input IDs, actual forward sizes and
+operator counts. It recalculates both PIQA predictions per question, the
+per-token errors, perplexity and the frozen limits. Running the local script
+without the reference retains the structural pair checks only.
+
 ### Strict AVX2 Q4_0 quality
 
 Run `gh workflow run qwen3-task-quality.yml --ref main -f avx2_only=true`
