@@ -66,25 +66,14 @@ fn apply(chunk: __m128) -> __m128 {
     let n = _mm256_sub_pd(biased, bias);
     let r = _mm256_fnmadd_pd(n, b(std::f64::consts::LN_2), x);
 
-    // Interpolate exp at the 8 Chebyshev roots on [-0.347, 0.347].
-    // Coefficients rounded to binary64 from mpmath.chebyfit(exp, [-a,a], 8)
-    // at 100 digits, a = mpf("0.347"). The absolute error is at most
-    // exp(a)*a^8 / (128*8!). Even after dividing by exp(-a), allowing
-    // 1e-13 for range reduction and evaluation and multiplying by 2^24,
-    // the error is below 0.0014 f32 ulp. |n| <= 116 keeps scaling normal.
     let r2 = _mm256_mul_pd(r, r);
     let r4 = _mm256_mul_pd(r2, r2);
-    let pair = |a, c| _mm256_fmadd_pd(r, b(c), b(a));
-    let lo = _mm256_fmadd_pd(
-        r2,
-        pair(0.500000010852759, 0.1666666678719516),
-        pair(0.9999999999591618, 0.9999999999954646),
-    );
-    let hi = _mm256_fmadd_pd(
-        r2,
-        pair(0.0013948725566063458, 0.00019907732801207004),
-        pair(0.04166621610603964, 0.00833328329295277),
-    );
+    let pair = |i: usize| {
+        let (even, odd) = super::EXP_PAIRS[i];
+        _mm256_fmadd_pd(r, b(odd), b(even))
+    };
+    let lo = _mm256_fmadd_pd(r2, pair(1), pair(0));
+    let hi = _mm256_fmadd_pd(r2, pair(3), pair(2));
     let value = _mm256_fmadd_pd(r4, hi, lo);
     let adjustment = _mm256_slli_epi64::<52>(_mm256_castpd_si256(biased));
     let bits = _mm256_add_epi64(_mm256_castpd_si256(value), adjustment);

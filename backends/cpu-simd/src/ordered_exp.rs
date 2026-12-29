@@ -7,6 +7,20 @@ use std::sync::OnceLock;
 
 pub(crate) mod avx2;
 
+// Interpolate exp at the 8 Chebyshev roots on [-0.347, 0.347].
+// Coefficients rounded to binary64 from mpmath.chebyfit(exp, [-a,a], 8)
+// at 100 digits, a = mpf("0.347"). The absolute error is at most
+// exp(a)*a^8 / (128*8!). Even after dividing by exp(-a), allowing
+// 1e-13 for range reduction and evaluation and multiplying by 2^24,
+// the error is below 0.0014 f32 ulp. |n| <= 116 keeps scaling normal.
+// Each pair contains the coefficients of adjacent powers, even then odd.
+const EXP_PAIRS: [(f64, f64); 4] = [
+    (0.9999999999591618, 0.9999999999954646),
+    (0.500000010852759, 0.1666666678719516),
+    (0.04166621610603964, 0.00833328329295277),
+    (0.0013948725566063458, 0.00019907732801207004),
+];
+
 fn supported_version(version: &str) -> bool {
     version
         .strip_prefix("2.")
@@ -120,30 +134,34 @@ fn apply(chunk: __m256) -> __m256 {
     let valid = _mm512_cmp_pd_mask::<_CMP_GE_OQ>(input, b(-80.))
         & _mm512_cmp_pd_mask::<_CMP_LE_OQ>(input, b(80.));
     let x = _mm512_maskz_mov_pd(valid, input);
-    let n = _mm512_roundscale_pd::<{ _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC }>(
-        _mm512_mul_pd(x, b(std::f64::consts::LOG2_E)),
-    );
+    // With round-to-nearest, adding 1.5 * 2^52 leaves the signed
+    // reduction index in the low bits. Shift it into the exponent
+    // field to multiply the polynomial by an exact power of two.
+    let bias = b(6_755_399_441_055_744.);
+    let biased = _mm512_fmadd_pd(x, b(std::f64::consts::LOG2_E), bias);
+    let n = _mm512_sub_pd(biased, bias);
     let r = _mm512_fnmadd_pd(n, b(std::f64::consts::LN_2), x);
 
-    // |r| < 0.347 and |n| <= 116. The degree-10 Taylor remainder is
-    // below 3.2e-13. Including binary64 range reduction and evaluation
-    // the error is below 1e-5 f32 ulp. Scaling stays normal even in f32.
     let r2 = _mm512_mul_pd(r, r);
     let r4 = _mm512_mul_pd(r2, r2);
-    let pair = |a, c| _mm512_fmadd_pd(r, b(c), b(a));
-    let lo = _mm512_fmadd_pd(r2, pair(0.5, 1. / 6.), pair(1., 1.));
-    let mid = _mm512_fmadd_pd(r2, pair(1. / 720., 1. / 5040.), pair(1. / 24., 1. / 120.));
-    let hi = _mm512_fmadd_pd(r2, b(1. / 3628800.), pair(1. / 40320., 1. / 362880.));
-    let value = _mm512_scalef_pd(_mm512_fmadd_pd(r4, _mm512_fmadd_pd(r4, hi, mid), lo), n);
+    let pair = |i: usize| {
+        let (even, odd) = EXP_PAIRS[i];
+        _mm512_fmadd_pd(r, b(odd), b(even))
+    };
+    let lo = _mm512_fmadd_pd(r2, pair(1), pair(0));
+    let hi = _mm512_fmadd_pd(r2, pair(3), pair(2));
+    let value = _mm512_fmadd_pd(r4, hi, lo);
+    let adjustment = _mm512_slli_epi64::<52>(_mm512_castpd_si512(biased));
+    let bits = _mm512_add_epi64(_mm512_castpd_si512(value), adjustment);
 
     // glibc 2.31..=2.44 sysdeps/ieee754/flt-32/e_expf.c specifies a
     // pre-round relative error of 1.69 * 2^-34 (< 0.0017 f32 ulp).
     // Binary64 has 29 more fraction bits. Within 2^-8 ulp of a rounding
     // midpoint, or outside the normal domain above, use scalar expf.
-    let low = _mm512_and_epi64(_mm512_castpd_si512(value), _mm512_set1_epi64((1 << 29) - 1));
+    let low = _mm512_and_epi64(bits, _mm512_set1_epi64((1 << 29) - 1));
     let distance = _mm512_abs_epi64(_mm512_sub_epi64(low, _mm512_set1_epi64(1 << 28)));
     let mut fallback = !valid | _mm512_cmplt_epi64_mask(distance, _mm512_set1_epi64(1 << 21));
-    let result = _mm512_cvtpd_ps(value);
+    let result = _mm512_cvtpd_ps(_mm512_castsi512_pd(bits));
     if fallback == 0 {
         return result;
     }
@@ -205,8 +223,10 @@ mod tests {
     #[test]
     fn scalar_bits_at_range_reduction_rounding_and_tail_boundaries() {
         let mut values = Vec::new();
-        for i in 0..=116 {
-            let x = -(i as f32 + 0.5) * std::f32::consts::LN_2;
+        // Check the changes in the rounded reduction index (odd steps)
+        // and the output exponent (even steps), including the range edges.
+        for step in 1..=233 {
+            let x = -(step as f32 * 0.5) * std::f32::consts::LN_2;
             for offset in -16i32..=16 {
                 values.push(f32::from_bits(x.to_bits().wrapping_add_signed(offset)));
             }
@@ -222,6 +242,8 @@ mod tests {
             -0.,
             1.,
             f32::MIN_POSITIVE,
+            f32::from_bits(0x3200_0000).next_down(),
+            f32::from_bits(0x3200_0000),
             -f32::from_bits(1),
             -80.,
             (-80f32).next_down(),
@@ -353,6 +375,10 @@ mod tests {
         }
     }
 
+    // Below 2^-27 exp(x) rounds to 1 with substantial margin. The regular
+    // host checks also cover the first block of the scalar fallback range.
+    const REDUCED: std::ops::RangeInclusive<u32> = 0x3200_0000..=0x42a0_0000;
+
     #[test]
     #[ignore = "release-only exhaustive comparison with the local glibc expf"]
     fn scan_ordered_exp_inputs() {
@@ -360,21 +386,32 @@ mod tests {
             is_x86_feature_detected!("avx512f") && available(),
             "eligible host required"
         );
-        scan(SimdIsa::Avx512);
+        scan(SimdIsa::Avx512, REDUCED);
     }
 
     #[test]
     #[ignore = "release-only exhaustive comparison with the local glibc expf"]
     fn scan_avx2_exp_inputs() {
         assert!(avx2::supported() && available(), "eligible host required");
-        scan(SimdIsa::Avx2);
+        scan(SimdIsa::Avx2, REDUCED);
     }
 
-    fn scan(isa: SimdIsa) {
-        // For |x| < 2^-27 exp(x) rounds to 1 with substantial margin.
+    #[test]
+    #[ignore = "manual release check of every f32 bit pattern on both x86 paths"]
+    fn all_f32_exp_patterns() {
+        assert!(
+            is_x86_feature_detected!("avx512f") && avx2::supported() && available(),
+            "eligible host required"
+        );
+        for isa in [SimdIsa::Avx2, SimdIsa::Avx512] {
+            scan(isa, 0..=0x7fff_ffff);
+        }
+    }
+
+    fn scan(isa: SimdIsa, magnitudes: std::ops::RangeInclusive<u32>) {
         let mut values = [0.; 8192];
         for sign in [0, 1 << 31] {
-            for start in (0x3200_0000u32..=0x42a0_0000).step_by(values.len()) {
+            for start in magnitudes.clone().step_by(values.len()) {
                 for (i, x) in values.iter_mut().enumerate() {
                     *x = f32::from_bits(sign | (start + i as u32));
                 }
