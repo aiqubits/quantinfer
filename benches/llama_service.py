@@ -14,7 +14,7 @@ import time
 
 from llama_compare import (FIXTURE, LLAMA, verified_integer, verified_vnni,
                            verify_avx2_reference, verify_avx512_reference)
-from workload import cpu_counters, digest, host_report, physical_cpus, steal_fraction
+from workload import cpu_counters, cpu_location, digest, host_report, physical_cpus, steal_fraction
 
 COUNT = 8
 REQUESTS = 4
@@ -96,7 +96,7 @@ def command(name, binary, model, port, mode="strict", threads=1, context=512, on
             "--requests-per-second", "10000", "--request-timeout-ms", "600000" if context > 512 else "180000"]
 
 
-def check_affinity(process, cpus, verify_pool=False):
+def check_affinity(process, cpus, verify_pool=False, *, pool_ticks=None):
     if process.poll() is not None:
         raise RuntimeError("service exited during the comparison")
     workers = pool_workers = 0
@@ -104,6 +104,11 @@ def check_affinity(process, cpus, verify_pool=False):
         try:
             mask = os.sched_getaffinity(int(thread.name))
             is_worker = (thread / "comm").read_text().startswith("quantinfer-cpu-")
+            if is_worker and pool_ticks is not None:
+                # The comm field may itself contain spaces or parentheses.
+                # After it, field 3 is state and fields 14/15 are utime/stime.
+                fields = (thread / "stat").read_text().rsplit(")", 1)[1].split()
+                pool_ticks[thread.name] = int(fields[11]) + int(fields[12])
         except (ProcessLookupError, FileNotFoundError):
             continue
         if mask != set(cpus):
@@ -302,7 +307,9 @@ def check_counts(before, after, concurrency, mode="strict", *, prompt_length, on
 
 def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, online=False, cpu_isa=None):
     port, process = service
-    workers = check_affinity(process, cpus)
+    dual = name == "quantinfer" and len(cpus) > 1
+    before_ticks, after_ticks = ({}, {}) if dual else (None, None)
+    workers = check_affinity(process, cpus, pool_ticks=before_ticks)
     initial = counters(port) if name == "quantinfer" else None
     streams = []
     before = cpu_counters(cpus)
@@ -320,10 +327,11 @@ def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, on
     rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
     metrics = (check_counts(initial, counters(port), concurrency, mode, prompt_length=len(prompt), online_rows=rows, cpu_isa=cpu_isa)
                if initial is not None else None)
+    remaining = check_affinity(process, cpus, dual, pool_ticks=after_ticks)
     return dict(start_ns=start, end_ns=end, seconds=seconds, streams=streams,
                 steal_fraction=steal, workers_before=workers, metrics=metrics,
                 cpu_before=before, cpu_after=after,
-                workers_after=check_affinity(process, cpus, name == "quantinfer" and len(cpus) > 1))
+                workers_after=remaining, pool_ticks_before=before_ticks, pool_ticks_after=after_ticks)
 
 
 def assess(samples):
@@ -399,6 +407,44 @@ def check_windows(samples, concurrency, previous_end):
     return previous_end
 
 
+def check_dual_placement(host, selected):
+    """Replay the same-package, one-logical-CPU-per-core selection."""
+    locations = host.get("cpu_locations")
+    if (host.get("affinity") != selected or not isinstance(locations, list)
+            or len(locations) != len(selected)):
+        raise ValueError("missing dual service CPU placement")
+    cores = set()
+    for cpu, location in zip(selected, locations):
+        if (not isinstance(location, dict)
+                or any(type(location.get(k)) is not int or location[k] < 0
+                       for k in ("cpu", "package", "core"))
+                or location["cpu"] != cpu or location["core"] in cores
+                or location["package"] != locations[0]["package"]
+                or not isinstance(location.get("node"), str) or not location["node"]
+                or location["node"] != locations[0]["node"]):
+            raise ValueError("inconsistent dual service CPU topology")
+        cores.add(location["core"])
+
+
+def check_pool_progress(batch, threads, previous):
+    """Require CPU work from each persistent inference worker, outside HTTP timing."""
+    before, after = batch.get("pool_ticks_before"), batch.get("pool_ticks_after")
+    for ticks, count in ((before, batch["workers_before"]), (after, batch["workers_after"])):
+        if (not isinstance(ticks, dict) or type(count) is not int or count < len(ticks)
+                or any(not isinstance(tid, str) or not tid.isascii() or not tid.isdecimal()
+                       or tid.startswith("0") or type(value) is not int or value < 0
+                       for tid, value in ticks.items())):
+            raise ValueError("invalid inference worker CPU counters")
+    # The first warm-up may create the pool. The same workers must then
+    # survive the alternating reference batches and subsequent workloads.
+    if (len(after) != threads or not before.keys() <= after.keys()
+            or (previous is not None and (before.keys() != previous.keys()
+                or any(before[tid] < value for tid, value in previous.items())))
+            or any(value <= before.get(tid, 0) for tid, value in after.items())):
+        raise ValueError("missing CPU progress from the requested inference pool")
+    return after
+
+
 def finalize(report, *, require_isa=None):
     """Recompute the HTTP gate from every raw stream, including dispatch on warm-ups."""
     report["accepted"] = False
@@ -408,6 +454,8 @@ def finalize(report, *, require_isa=None):
             or report["llama_revision"] != LLAMA or report["measured_pairs"] != PAIRS
             or "error" in report):
         raise ValueError("invalid service configuration or incomplete run")
+    if len(cpus) > 1:
+        check_dual_placement(report.get("host", {}), [*cpus, driver])
     context, prompts = workload(profile)
     matrix = [(prompt, n) for prompt in prompts for n in (1, REQUESTS)]
     cases = report["cases"]
@@ -422,6 +470,7 @@ def finalize(report, *, require_isa=None):
     online = report["activation"].get("online_attention", False)
     suppressed = report["suppress_token_ids"]
     previous_end = 0
+    previous_pool = None
     for case, (prompt, concurrency) in zip(cases, matrix):
         rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
         samples = case["samples"]
@@ -434,6 +483,8 @@ def finalize(report, *, require_isa=None):
                         or batch["steal_fraction"] != steal_fraction(batch.get("cpu_before"), batch.get("cpu_after"), cpus)):
                     raise ValueError("invalid service batch evidence")
                 if name == "quantinfer":
+                    if len(cpus) > 1:
+                        previous_pool = check_pool_progress(batch, len(cpus), previous_pool)
                     delta = batch["metrics"]
                     if delta.get("paged_gqa_rows_total") != 0:
                         raise ValueError("expected contiguous service attention")
@@ -488,6 +539,9 @@ def main():
                   host=host_report([*cpus, driver]), server_cpu=cpus[0] if len(cpus) == 1 else None,
                   server_cpus=cpus, client_cpu=driver, profile=args.profile, context_per_slot=context,
                   measured_pairs=PAIRS, cases=[], accepted=False)
+    if len(cpus) > 1:
+        report["host"]["cpu_locations"] = [cpu_location(cpu) for cpu in (*cpus, driver)]
+        check_dual_placement(report["host"], [*cpus, driver])
     path = args.output / "service.json"
     original = os.sched_getaffinity(0)
     try:

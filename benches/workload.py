@@ -93,16 +93,22 @@ def inventory(path):
             for file in files if file.is_file()]
 
 
+def cpu_location(cpu):
+    root = Path(f"/sys/devices/system/cpu/cpu{cpu}")
+    package = int((root / "topology/physical_package_id").read_text())
+    core = int((root / "topology/core_id").read_text())
+    nodes = sorted(root.glob("node[0-9]*"))
+    node = nodes[0].name if nodes else "unknown"
+    return dict(cpu=cpu, package=package, core=core, node=node)
+
+
 def physical_cpus():
     """One allowed hardware thread per core, on a single package and NUMA node."""
     groups = {}
     for cpu in sorted(os.sched_getaffinity(0)):
-        root = Path(f"/sys/devices/system/cpu/cpu{cpu}")
-        package = int((root / "topology/physical_package_id").read_text())
-        core = int((root / "topology/core_id").read_text())
-        nodes = sorted(root.glob("node[0-9]*"))
-        node = nodes[0].name if nodes else "unknown"
-        groups.setdefault((package, node), {}).setdefault(core, cpu)
+        location = cpu_location(cpu)
+        group = location["package"], location["node"]
+        groups.setdefault(group, {}).setdefault(location["core"], cpu)
     cores = max(groups.values(), key=len)
     return sorted(cores.values())[:4]
 

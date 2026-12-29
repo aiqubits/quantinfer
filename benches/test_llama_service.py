@@ -45,6 +45,9 @@ def report_for(profile):
     report = dict(llama_revision=LLAMA, measured_pairs=PAIRS, activation={"mode": "strict"},
                   profile=profile, context_per_slot=context, server_cpus=cpus,
                   client_cpu=client, suppress_token_ids=[17], cases=[])
+    report["host"] = {"affinity": [*cpus, client],
+                      "cpu_locations": [dict(cpu=c, package=0, node="node0", core=c) for c in (*cpus, client)]}
+    ticks = {}
     for prompt in prompts:
         for concurrency in (1, REQUESTS):
             paired = samples()
@@ -56,6 +59,10 @@ def report_for(profile):
                     for s in batch["streams"]:
                         s["arrival_ms"] = [s["ttft_ms"] + i * s["tpot_ms"] for i in range(COUNT)]
                     if name == "quantinfer":
+                        if len(cpus) > 1:
+                            batch["pool_ticks_before"] = ticks.copy()
+                            ticks = {tid: ticks.get(tid, 0) + 5 for tid in ("123", "124")}
+                            batch["pool_ticks_after"] = ticks.copy()
                         steps = COUNT - 1 if concurrency > 1 else 0
                         prefill = (len(prompt) + 127) // 128
                         forwards = REQUESTS * (prefill + COUNT - 1 - steps) + steps
@@ -241,6 +248,41 @@ class ServiceReplay(unittest.TestCase):
 
 
 class ServiceComparison(unittest.TestCase):
+    def test_dual_rejects_a_sibling_driver_or_inconsistent_socket_and_node(self):
+        for key, value in (("cpu", 7), ("core", 0), ("core", False), ("package", 1), ("node", "node1")):
+            with self.subTest(key=key, value=value):
+                report = report_for("dual")
+                report["host"]["cpu_locations"][-1][key] = value
+                with self.assertRaisesRegex(ValueError, "topology"):
+                    finalize(report)
+
+    def test_dual_requires_both_inference_workers_to_advance_across_batches(self):
+        for damage in ("missing", "idle", "pid", "backwards", "reset", "count", "boolean", "reused"):
+            with self.subTest(damage=damage):
+                report = report_for("dual-long")
+                report["accepted"] = True
+                batch = report["cases"][1]["samples"]["quantinfer"][0]
+                before, after = batch["pool_ticks_before"], batch["pool_ticks_after"]
+                if damage == "missing":
+                    del batch["pool_ticks_after"]
+                elif damage == "idle":
+                    after["124"] = before["124"]
+                elif damage == "pid":
+                    after["124x"] = after.pop("124")
+                elif damage == "backwards":
+                    before["123"] -= 1
+                elif damage == "reset":
+                    before.clear()
+                elif damage == "count":
+                    batch["workers_after"] = 1
+                elif damage == "boolean":
+                    before["123"] = True
+                elif damage == "reused":
+                    after["125"] = after.pop("124")
+                with self.assertRaisesRegex(ValueError, "inference"):
+                    finalize(report)
+                self.assertFalse(report["accepted"])
+
     def test_isolated_cpu_placement_and_profile_sizes(self):
         for profile in ("short", "long", "dual", "dual-long"):
             cpus, driver = placement(profile, [2, 5, 9, 13])
@@ -267,6 +309,22 @@ class ServiceComparison(unittest.TestCase):
                 placement("dual", cores)
         with self.assertRaises(ValueError):
             placement("unknown", [0, 1, 2])
+
+    def test_worker_cpu_ticks_exclude_http_and_child_processes(self):
+        process = Mock(pid=123)
+        process.poll.return_value = None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for tid, name in [("11", "quantinfer-cpu-"), ("12", "http")]:
+                task = root / tid
+                task.mkdir()
+                (task / "comm").write_text(name + "\n")
+                (task / "stat").write_text(f"{tid} (name ) here) R " + "0 " * 10 + "3 7 100 200")
+            with (patch("llama_service.Path", return_value=root),
+                  patch("llama_service.os.sched_getaffinity", return_value={0})):
+                ticks = {}
+                self.assertEqual(check_affinity(process, [0], pool_ticks=ticks), 2)
+                self.assertEqual(ticks, {"11": 10})
 
     def test_reject_escaped_workers_or_silent_single_thread_fallback(self):
         process = Mock(pid=123)

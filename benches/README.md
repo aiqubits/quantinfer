@@ -766,6 +766,14 @@ before the first stream receives its last token. Server counters separately
 check QuantInfer batching. Replay cannot independently verify host
 affinity, binary identity or paired quality from the stream file alone.
 
+The `dual` and `dual-long` profiles need two server cores and a separate
+client core on the same package and NUMA node. The report keeps the CPU
+locations from Linux sysfs. Replay checks for distinct physical cores and
+compares the per-thread user and system CPU ticks collected outside each
+QuantInfer batch. The first warm-up can create the pool. Both inference
+workers must then persist and accrue CPU time in every batch. These counters
+show participation only. The latency, throughput and noise checks still apply.
+
 To compare the two strict Q4_0 servers on AVX2, run
 `gh workflow run llama-cpu.yml --ref main -f service_only=true -f avx2_only=true`.
 For AVX-512 select `-f require_avx512=true` in place of `-f avx2_only=true`.
