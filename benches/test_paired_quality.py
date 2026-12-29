@@ -24,6 +24,8 @@ def chunk_record(variant, isa='Avx512', workers=1):
                 paired_q4_k_gemv_decode=196 if paired else 0,
                 quad_affine_gemv_prefill=5 if quad else 0,
                 quad_affine_gemv_decode=196 if quad else 0,
+                k_column_splits_prefill=191 if k and workers == 2 else 0,
+                k_column_splits_decode=0,
                 counter='panel_rows' if k else 'panel_calls', full=26656 if k else 392,
                 optimized=(25981 if workers <= 2 else 25988) if k else 387,
                 logits_sha256=next(ids), continuation_sha256=next(ids),
@@ -44,7 +46,7 @@ class QualityPair(unittest.TestCase):
     def test_strict_pair_requires_complete_disjoint_intermediate_state(self):
         import copy
         for variant in ('q4_ggml', 'f32_ggml', 'q4_k_ggml', 'q5_k_ggml', 'q6_k_ggml'):
-            for isa, workers in [('Avx2', 1), ('Avx512', 2), ('Avx2', 3), ('Avx512', 3)]:
+            for isa, workers in [('Avx2', 1), ('Avx2', 2), ('Avx512', 2), ('Avx2', 3), ('Avx512', 3)]:
                 report = chunk_record(variant, isa, workers)
                 row = dict(self.control, effective_isa=isa, effective_threads=workers,
                            variant=variant, intermediate_chunk=report)
@@ -56,7 +58,8 @@ class QualityPair(unittest.TestCase):
                         check_intermediate_chunk(dict(row, intermediate_chunk=partial))
                 for field in ('selected_queries', 'paired_q4_k_gemv_prefill',
                               'paired_q4_k_gemv_decode', 'quad_affine_gemv_prefill',
-                              'quad_affine_gemv_decode', 'optimized', 'full'):
+                              'quad_affine_gemv_decode', 'k_column_splits_prefill',
+                              'k_column_splits_decode', 'optimized', 'full'):
                     wrong = dict(report, **{field: report[field] + 1})
                     with self.assertRaises(ValueError):
                         check_intermediate_chunk(dict(row, intermediate_chunk=wrong))

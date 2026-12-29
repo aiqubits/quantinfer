@@ -1126,7 +1126,12 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                 }
                 let model = CpuModel::with_backend(cpu, &reader, None).unwrap();
                 let mut full = model.new_cache(32).unwrap();
+                let split =
+                    threads == 2 && matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K);
+                let splits = CpuScalar::k_column_splits;
+                let start = splits();
                 let reference = model.forward(&prompt, &mut full).unwrap();
+                assert_eq!(splits() - start, if split { 7 } else { 0 });
                 let expected = &reference.as_f32().unwrap()[(prompt.len() - 1) * 4..];
                 assert!(expected.iter().any(|x| *x != 0.0));
                 let paired = dtype == DType::Q4_K && isa == CpuIsa::Avx2;
@@ -1142,7 +1147,10 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                     CpuScalar::quad_affine_gemv_calls() - before_quad,
                     if quad { 7 } else { 0 }
                 );
-                for chunk in [9, 11, 16, 19] {
+                assert_eq!(splits() - start, if split { 7 } else { 0 });
+                // Only K and V process every token. The 16+3 case keeps row partitioning.
+                for (chunk, split_calls) in [(9, 4), (11, 4), (16, 0), (19, 2)] {
+                    let start = splits();
                     let before_quad = CpuScalar::quad_affine_gemv_calls();
                     let before = CpuScalar::paired_q4_k_gemv_calls();
                     let mut last = model.new_cache(32).unwrap();
@@ -1169,7 +1177,9 @@ fn strict_panel_last_rows_match_full_forward_across_prompt_chunks() {
                             .all(|(a, b)| a.to_bits() == b.to_bits()),
                         "{dtype:?} {isa:?} {threads} {chunk}"
                     );
+                    assert_eq!(splits() - start, if split { split_calls } else { 0 });
                     let b = model.forward_last(&[2], &mut last).unwrap();
+                    assert_eq!(splits() - start, if split { split_calls } else { 0 });
                     assert_eq!(a, b);
                     assert_eq!(full.key_values(0).unwrap(), last.key_values(0).unwrap());
                     assert_eq!(full.value_values(0).unwrap(), last.value_values(0).unwrap());

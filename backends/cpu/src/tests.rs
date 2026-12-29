@@ -2163,6 +2163,97 @@ mod output_panels {
         }
     }
     #[test]
+    fn strict_short_k_splits_count_logical_rows_and_preserve_bits() {
+        use quantinfer_core::{Q5KOutputPanels, Shape};
+        let mut seed = 4921_u32;
+        let raw: Vec<[u8; 176]> = (0..257)
+            .map(|_| {
+                let mut block = std::array::from_fn(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed >> 24) as u8
+                });
+                block[1] = 0x25;
+                block[3] = 0x22;
+                block
+            })
+            .collect();
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            let cpu = |threads| {
+                CpuScalar::with_config(CpuRuntimeConfig {
+                    threads,
+                    isa,
+                    ..Default::default()
+                })
+            };
+            let dual = cpu(2);
+            let Some(kernel) = dual.strict_affine_kernel::<32>() else {
+                continue;
+            };
+            if isa.effective() != isa {
+                continue;
+            }
+            for (k, n) in [(1024, 3072), (3072, 1024), (1024, 1040)] {
+                let w = Q5KOutputPanels::from_ggml_blocks(&Shape::from(vec![k, n]), |i, b| {
+                    &raw[(i * 31 + b) % raw.len()]
+                })
+                .unwrap();
+                for rows in [7, 8, 15, 16, 17, 23, 24, 25, 26, 31, 32, 33] {
+                    let x = Tensor::from_f32(
+                        vec![rows, k],
+                        (0..rows * k)
+                            .map(|i| ((i * 7 % 257) as f32 - 125.) / 127.)
+                            .collect(),
+                    )
+                    .unwrap();
+                    let mut expected = vec![0.; rows * n];
+                    kernel.batch(x.as_f32().unwrap(), w.panels(), &mut expected, k, n);
+                    let before = (
+                        CpuScalar::float_projection_calls(),
+                        CpuScalar::k_column_splits(),
+                        CpuScalar::avx2_affine_rows(),
+                        CpuScalar::paired_k_rows(),
+                    );
+                    let out = dual.strict_affine_panels(&x, &w).unwrap();
+                    let split = n != 1040 && !matches!(rows, 7 | 16 | 24 | 33);
+                    assert_eq!(CpuScalar::k_column_splits() - before.1, u64::from(split));
+                    assert_eq!(CpuScalar::float_projection_calls(), before.0);
+                    let workers = if split {
+                        [rows, 0]
+                    } else {
+                        [rows.div_ceil(2), rows / 2]
+                    };
+                    let active = workers
+                        .into_iter()
+                        .filter(|&m| m >= 8 && (isa != CpuIsa::Avx2 || m != 16))
+                        .sum::<usize>() as u64;
+                    let counts = (
+                        CpuScalar::avx2_affine_rows() - before.2,
+                        CpuScalar::paired_k_rows() - before.3,
+                    );
+                    assert_eq!(
+                        counts,
+                        if isa == CpuIsa::Avx2 {
+                            (active, 0)
+                        } else if n % 32 == 0 {
+                            (0, active)
+                        } else {
+                            (0, 0)
+                        }
+                    );
+                    assert!(
+                        out.as_f32()
+                            .unwrap()
+                            .iter()
+                            .zip(expected)
+                            .all(|(a, b)| b.is_finite() && a.to_bits() == b.to_bits()),
+                        "{isa:?} {rows} {k} {n}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn strict_q4_k_single_and_grouped_projections_preserve_order() {
         use quantinfer_core::{Q4KOutputPanels, Shape};
         use quantinfer_kernel::KPanelGroup;

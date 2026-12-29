@@ -167,21 +167,30 @@ def verify_dispatch(cpu, dtype, mode, prompt_length, output_count, *, online=Fal
     ordered_rows = (kv_only_prefill(dtype, mode, online, cpu.get('effective_threads'))
                     and not (pre_grouped_reference or pre_kv_reference))
     cached = (prompt_length - 1) // 128 if ordered_rows else 0
-    paired_rows = narrow_rows = 0
+    paired_rows = narrow_rows = column_splits = 0
     if mode == 'strict' and dtype.endswith('_k') and isa in ('Avx2', 'Avx512'):
         workers = cpu.get('effective_threads')
         if workers not in (1, 2):
             raise ValueError('missing or invalid worker count for strict K panels')
         # The final Q, O and three MLP projections never enter a row tile
         # on the ordered path. K and V still consume all prompt rows.
-        # A partial 128-token chunk can have only one eligible worker.
+        # Both column halves cover the same logical rows. The balanced
+        # 8+8 and 12+12 cases retain the original worker partition.
         full, tail = divmod(prompt_length, 128)
-        span = (tail + workers - 1) // workers
-        active = [r for r in (span, tail - span) if r >= 8]
+        if workers == 2 and 8 <= tail <= 32 and tail not in (16, 24):
+            column_splits = 191 if ordered_rows else 192
+            active = [tail]
+        else:
+            span = (tail + workers - 1) // workers
+            active = [r for r in (span, tail - span) if r >= 8]
         if isa == 'Avx512':
             paired_rows = full * 128 + sum(active)
         elif dtype in ('q4_k', 'q5_k'):
             narrow_rows = full * 128 + sum(r for r in active if dtype != 'q5_k' or r != 16)
+    for phase, expected in [('prefill', column_splits), ('decode', 0)]:
+        actual = cpu.get('k_column_splits_' + phase, 0)
+        if type(actual) is not int or actual != expected:
+            raise ValueError(f'unexpected strict K column splits in {phase}')
     for key, rows in [('paired_k_rows', paired_rows), ('avx2_affine_rows', narrow_rows)]:
         expected = rows * (191 if ordered_rows else 192)
         if cpu.get(key + '_prefill', 0) != expected or cpu.get(key + '_decode', 0) != 0:

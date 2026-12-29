@@ -642,7 +642,7 @@ six-bit codes in three bytes. On AVX-512 all three strict K formats pair
 adjacent 16-column panels for workers handling 8–128 rows and widths
 divisible by 32. The two 256-deep stripes occupy 32 KiB of worker stack.
 Other shapes keep the token kernel. The profile counts completed rows
-in `paired_k_rows_prefill` after each worker finishes. The comparison
+in `paired_k_rows_prefill` once per logical row. The comparison
 checks this count independently of total resident rows, including uneven
 prompt tails, and rejects any paired decode hits. On AVX2, Q4_K and
 Q5_K decode one 16 KiB panel into the ordered 6×16 kernel for 8–128
@@ -650,6 +650,16 @@ rows per worker. Q5_K retains the token kernel for exactly 16 rows.
 `avx2_affine_rows_prefill` counts only completed 6×16 projections by
 row, so a 33-token Q5_K chunk on two workers contributes 17 rows per
 projection. These counts exclude single-token decode.
+
+On two threads, strict Q4_K, Q5_K and Q6_K split the five Qwen3 projection
+shapes by output columns for 8–15, 17–23 and 25–32 rows. Both workers process
+the entire input, and each finishes half of each row. The right half needs
+at most 192 KiB of temporary storage. Allocation failure keeps the row
+partition. `k_column_splits_prefill` counts completed projections, so a
+128+8 prompt contributes 191 splits on the last-position path. Neither
+the 128-row chunk nor single-token decode contributes a split. In a
+32-row Q5_K prompt both AVX2 workers process 32 rows, contributing 32
+logical rows per projection to `avx2_affine_rows_prefill`.
 
 Strict AVX-512F Q4_K and Q5_K share a single activation across four
 16-column panels for the five Qwen3 projection shapes on one or two

@@ -685,6 +685,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
     let before_avx2_affine = quantinfer::cpu::CpuScalar::avx2_affine_rows();
     let before_paired_k = quantinfer::cpu::CpuScalar::paired_k_rows();
+    let before_k_splits = quantinfer::cpu::CpuScalar::k_column_splits();
     let before_q6_panels = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_amx = cpu_execution
@@ -821,6 +822,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         if rows != 0 {
             report["paired_k_rows_prefill"] = rows.into();
         }
+        let splits = quantinfer::cpu::CpuScalar::k_column_splits().wrapping_sub(before_k_splits);
+        if splits > 0 {
+            report["k_column_splits_prefill"] = splits.into();
+        }
         let rows = quantinfer::cpu::CpuScalar::q6_panel_rows().wrapping_sub(before_q6_panels);
         if rows != 0 {
             report["q6_panel_rows_prefill"] = rows.into();
@@ -862,6 +867,7 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
     let before_q5_panels = quantinfer::cpu::CpuScalar::q5_panel_rows();
     let before_avx2_affine = quantinfer::cpu::CpuScalar::avx2_affine_rows();
     let before_paired_k = quantinfer::cpu::CpuScalar::paired_k_rows();
+    let before_k_splits = quantinfer::cpu::CpuScalar::k_column_splits();
     let before_q6_panels = quantinfer::cpu::CpuScalar::q6_panel_rows();
     let before_q8_panels = quantinfer::cpu::CpuScalar::q8_panel_counts();
     let before_gemv = cpu_execution
@@ -994,6 +1000,10 @@ pub(crate) fn generate(arguments: &[String]) -> Result<(), String> {
         let rows = quantinfer::cpu::CpuScalar::paired_k_rows().wrapping_sub(before_paired_k);
         if rows != 0 {
             report["paired_k_rows_decode"] = rows.into();
+        }
+        let splits = quantinfer::cpu::CpuScalar::k_column_splits().wrapping_sub(before_k_splits);
+        if splits > 0 {
+            report["k_column_splits_decode"] = splits.into();
         }
         let rows = quantinfer::cpu::CpuScalar::q6_panel_rows().wrapping_sub(before_q6_panels);
         if rows != 0 {

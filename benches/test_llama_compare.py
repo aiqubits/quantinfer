@@ -551,10 +551,11 @@ class VnniEvidenceTests(unittest.TestCase):
                 if threads == 2:
                     cpu['decode_k_panel_row_groups'] = 8 * 56
                     cpu['prefill_k_panel_row_groups'] = {26: 1, 129: 56, 141: 1}[tokens]
+                    cpu['k_column_splits_prefill'] = 0 if tokens == 129 else 191
                 cpu[panel + '_prefill'] = tokens * 191 + 5
                 cpu[panel + '_decode'] = 8 * 196
                 if dtype != 'q6_k':
-                    active = 128 if tokens == 129 or (tokens == 141 and threads == 2) else tokens
+                    active = 128 if tokens == 129 else tokens
                     cpu['avx2_affine_rows_prefill'] = active * 191
                 if dtype == 'q4_k':
                     cpu.update(paired_q4_k_gemv_prefill=196 if tokens == 129 else 5, paired_q4_k_gemv_decode=196 * 8)
@@ -574,10 +575,11 @@ class VnniEvidenceTests(unittest.TestCase):
     def test_avx2_affine_reports_partial_workers_and_full_q5_token_tiles(self):
         from llama_compare import verify_dispatch
         for dtype, key in [('q4_k', 'q4_k_panel_rows'), ('q5_k', 'q5_panel_rows')]:
-            for workers, tail, q4, q5 in [(1, 16, 16, 0), (2, 15, 8, 8), (2, 26, 26, 26),
-                                          (2, 31, 31, 15), (2, 32, 32, 0), (2, 33, 33, 17)]:
+            for workers, tail, q4, q5 in [(1, 16, 16, 0), (2, 15, 15, 15), (2, 26, 26, 26),
+                                          (2, 31, 31, 31), (2, 32, 32, 32), (2, 33, 33, 17)]:
                 rows = 128 + (q4 if dtype == 'q4_k' else q5)
                 cpu = dict(effective_isa='Avx2', effective_threads=workers, avx2_affine_rows_prefill=rows * 191,
+                           k_column_splits_prefill=191 if tail in (15, 26, 31, 32) else 0,
                            prefill_k_panel_row_groups=1 if workers == 2 else 0)
                 cpu['decode_k_panel_row_groups'] = 8 * 56 if workers == 2 else 0
                 cpu[key + '_prefill'] = (128 + tail) * 191 + 5
@@ -632,14 +634,26 @@ class VnniEvidenceTests(unittest.TestCase):
 
     def test_strict_paired_k_accounts_for_each_partial_worker(self):
         from llama_compare import verify_dispatch
-        for workers, tail, active in [(1, 7, 0), (1, 8, 8), (2, 8, 0), (2, 14, 0),
-                                      (2, 15, 8), (2, 16, 16), (2, 26, 26), (2, 0, 0)]:
+        for workers, tail, splits in [(1, 7, 0), (1, 8, 0), (2, 7, 0), (2, 8, 191),
+                                      (2, 15, 191), (2, 16, 0), (2, 17, 191), (2, 23, 191),
+                                      (2, 24, 0), (2, 25, 191), (2, 26, 191), (2, 32, 191),
+                                      (2, 33, 0), (2, 0, 0)]:
+            active = tail if tail >= 8 else 0
             cpu = dict(effective_isa='Avx512', effective_threads=workers,
-                       paired_k_rows_prefill=(128 + active) * 191,
+                       k_column_splits_prefill=splits, paired_k_rows_prefill=(128 + active) * 191,
                        prefill_k_panel_row_groups=1 if workers == 2 else 0,
                        decode_k_panel_row_groups=8 * 56 if workers == 2 else 0,
                        q6_panel_rows_prefill=(128 + tail) * 191 + 5, q6_panel_rows_decode=8 * 196)
             verify_dispatch(cpu, 'q6_k', 'strict', 128 + tail, 8)
+            for field in ('k_column_splits_prefill', 'k_column_splits_decode'):
+                for invalid in (False, cpu.get(field, 0) + 1, 382):
+                    with self.assertRaisesRegex(ValueError, 'strict K column splits'):
+                        verify_dispatch({**cpu, field: invalid}, 'q6_k', 'strict', 128 + tail, 8)
+            if splits:
+                del cpu['k_column_splits_prefill']
+                with self.assertRaisesRegex(ValueError, 'strict K column splits'):
+                    verify_dispatch(cpu, 'q6_k', 'strict', 128 + tail, 8)
+                cpu['k_column_splits_prefill'] = splits
             for change in (dict(paired_k_rows_prefill=0), dict(effective_threads=3),
                            dict(effective_isa='Avx2'), dict(paired_k_rows_decode=1)):
                 with self.assertRaises(ValueError):

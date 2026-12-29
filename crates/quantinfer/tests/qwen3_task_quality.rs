@@ -84,6 +84,10 @@ fn check_intermediate_chunk(
     let quad = matches!(dtype, DType::Q4_K | DType::Q5_K)
         && backend.config().isa.effective() == quantinfer::cpu::CpuIsa::Avx512
         && backend.effective_threads() <= 2;
+    let counts_rows = matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K);
+    let split = counts_rows && backend.effective_threads() == 2;
+    let splits = CpuScalar::k_column_splits;
+    let initial_splits = splits();
     let quads = CpuScalar::quad_affine_gemv_calls;
     let initial_quads = quads();
     let pairs = CpuScalar::paired_q4_k_gemv_calls;
@@ -92,6 +96,11 @@ fn check_intermediate_chunk(
     drop(model.forward(&prompt[..128], &mut full).unwrap());
     let expected = model.forward(&prompt[128..], &mut full).unwrap();
     let middle = counter();
+    let middle_splits = splits();
+    assert_eq!(
+        middle_splits.wrapping_sub(initial_splits),
+        if split { 196 } else { 0 }
+    );
     let queries = CpuScalar::gqa_decode_rows();
     assert_eq!(pairs(), initial_pairs);
     assert_eq!(quads(), initial_quads);
@@ -107,7 +116,9 @@ fn check_intermediate_chunk(
     let after_prefill = pairs();
     let prefill_pairs = after_prefill.wrapping_sub(initial_pairs);
     assert_eq!(prefill_pairs, if paired { 5 } else { 0 });
-    let counts_rows = matches!(dtype, DType::Q4_K | DType::Q5_K | DType::Q6_K);
+    let after_splits = splits();
+    let prefill_splits = after_splits.wrapping_sub(middle_splits);
+    assert_eq!(prefill_splits, if split { 191 } else { 0 });
     let counts = if counts_rows {
         // Above two workers the final eight-row chunk keeps all Q rows.
         (136 * 196, 136 * 191 + 5 + if single_query { 0 } else { 7 })
@@ -125,15 +136,19 @@ fn check_intermediate_chunk(
     assert_eq!(decode_pairs, if paired { 196 } else { 0 });
     let decode_quads = quads().wrapping_sub(after_quads);
     assert_eq!(decode_quads, if quad { 196 } else { 0 });
+    let decode_splits = splits().wrapping_sub(after_splits);
+    assert_eq!(decode_splits, 0);
     let before_quad_selected = quads();
     let before_selected = pairs();
     let actual = model.forward_last(&next[8..9], &mut selected).unwrap();
     assert_eq!(pairs().wrapping_sub(before_selected), decode_pairs);
     assert_eq!(quads().wrapping_sub(before_quad_selected), decode_quads);
+    assert_eq!(splits(), after_splits);
     let continuation = identical_f32(expected.as_f32().unwrap(), actual.as_f32().unwrap());
     let decode_kv = check_matching_cache(&full, &selected, 137);
     json!({"prompt_tokens":136,"chunk_tokens":128,"vocabulary":width,"selected_queries":selected_queries,
            "counter": if counts_rows {"panel_rows"} else {"panel_calls"},
+           "k_column_splits_prefill":prefill_splits, "k_column_splits_decode":decode_splits,
            "quad_affine_gemv_prefill":prefill_quads, "quad_affine_gemv_decode":decode_quads,
            "paired_q4_k_gemv_prefill":prefill_pairs, "paired_q4_k_gemv_decode":decode_pairs,
            "full":complete,"optimized":optimized,"logits_sha256":logits,

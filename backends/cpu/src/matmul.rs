@@ -45,6 +45,7 @@ thread_local! {
     static QUAD_AFFINE_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAIRED_Q4_K_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AVX2_AFFINE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static K_COLUMN_SPLITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static PAIRED_K_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static ORDERED_K_TILE_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static K_PANEL_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1186,7 +1187,12 @@ impl CpuScalar {
         AVX2_AFFINE_ROWS.get()
     }
 
-    /// Actual rows accumulated in paired K panels, summed across workers.
+    /// Strict K projections completed by two workers splitting the output columns.
+    pub fn k_column_splits() -> u64 {
+        K_COLUMN_SPLITS.get()
+    }
+
+    /// Actual rows accumulated in paired K panels, counted once across column halves.
     pub fn paired_k_rows() -> u64 {
         PAIRED_K_ROWS.get()
     }
@@ -1569,6 +1575,22 @@ impl CpuScalar {
         columns: usize,
         project: impl Fn(bool, &mut [f32]) + Sync,
     ) -> Result<Option<Vec<f32>>> {
+        Ok(
+            Self::column_halves(rows, columns, project)?.map(|(output, ())| {
+                FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
+                output
+            }),
+        )
+    }
+
+    // Both halves cover the same input rows. Report row coverage only once.
+    #[cfg(feature = "simd")]
+    fn column_halves<R: Send + Eq>(
+        rows: usize,
+        columns: usize,
+        project: impl Fn(bool, &mut [f32]) -> R + Sync,
+    ) -> Result<Option<(Vec<f32>, R)>> {
+        debug_assert!(columns.is_multiple_of(2));
         let width = columns / 2;
         let half = rows * width;
         // Keep only the right half in temporary storage (at most 256 KiB).
@@ -1578,12 +1600,17 @@ impl CpuScalar {
         }
         right.resize(half, 0.);
         let mut result = vec![0.; rows * columns];
-        Self::pool_for(2)?.install(|| {
+        let (left_rows, right_rows) = Self::pool_for(2)?.install(|| {
             rayon::join(
                 || project(false, &mut result[..half]),
                 || project(true, &mut right),
             )
         });
+        if left_rows != right_rows {
+            return Err(KernelError::InvalidInput(
+                "inconsistent column tile coverage".into(),
+            ));
+        }
         // Expand backwards so each source row is read before it is overwritten.
         for row in (0..rows).rev() {
             let start = row * width;
@@ -1591,8 +1618,7 @@ impl CpuScalar {
             result.copy_within(start..start + width, dst);
             result[dst + width..dst + columns].copy_from_slice(&right[start..start + width]);
         }
-        FLOAT_PROJECTIONS.set(FLOAT_PROJECTIONS.get().wrapping_add(1));
-        Ok(Some(result))
+        Ok(Some((result, left_rows)))
     }
 
     pub(crate) fn matmul_rows(
@@ -1849,9 +1875,13 @@ impl CpuScalar {
     }
 
     #[cfg(feature = "simd")]
+    fn qwen3_k_shape(dims: &[usize]) -> bool {
+        matches!(dims, [1024, 1024 | 2048 | 3072] | [2048 | 3072, 1024])
+    }
+
+    #[cfg(feature = "simd")]
     fn grouped_affine_decode(&self, dims: &[usize]) -> bool {
-        self.effective_threads() <= 2
-            && matches!(dims, [1024, 1024 | 2048 | 3072] | [2048 | 3072, 1024])
+        self.effective_threads() <= 2 && Self::qwen3_k_shape(dims)
     }
 
     #[cfg(feature = "simd")]
@@ -2002,21 +2032,45 @@ impl CpuScalar {
         let len = rows.checked_mul(n).ok_or_else(|| {
             KernelError::InvalidInput("matmul output size overflows usize".into())
         })?;
-        let mut result = vec![0.; len];
         let threads = self.effective_threads();
-        let (paired, avx2) = if threads > 1 && len.saturating_mul(k) >= 32768 {
-            let span = rows.div_ceil(threads);
-            Self::pool_for(threads)?.install(|| {
-                result
-                    .par_chunks_mut(span * n)
-                    .zip(x.par_chunks(span * k))
-                    .map(|(out, src)| batch(src, w, out, k, n))
-                    .reduce(|| (0, 0), |(a, b), (c, d)| (a + c, b + d))
-            })
+        // Row partitioning can drop one or both workers below the 8-row
+        // kernel threshold. For short Qwen3 chunks share x and halve the
+        // panel stream instead. The balanced 8+8 and 12+12 cases did not
+        // consistently benefit. The temporary half fits in 192 KiB.
+        let split = if threads == 2
+            && matches!(rows, 8..=15 | 17..=23 | 25..=32)
+            && Self::qwen3_k_shape(shape.dims())
+        {
+            let (left, right) = w.split_at(w.len() / 2);
+            Self::column_halves(rows, n, |second, out| {
+                batch(x, if second { right } else { left }, out, k, n / 2)
+            })?
         } else {
-            batch(x, w, &mut result, k, n)
+            None
+        };
+        let by_column = split.is_some();
+        let (result, (paired, avx2)) = if let Some(output) = split {
+            output
+        } else {
+            let mut result = vec![0.; len];
+            let counts = if threads > 1 && len.saturating_mul(k) >= 32768 {
+                let span = rows.div_ceil(threads);
+                Self::pool_for(threads)?.install(|| {
+                    result
+                        .par_chunks_mut(span * n)
+                        .zip(x.par_chunks(span * k))
+                        .map(|(out, src)| batch(src, w, out, k, n))
+                        .reduce(|| (0, 0), |(a, b), (c, d)| (a + c, b + d))
+                })
+            } else {
+                batch(x, w, &mut result, k, n)
+            };
+            (result, counts)
         };
         let tensor = Tensor::from_f32(vec![rows, n], result)?;
+        if by_column {
+            K_COLUMN_SPLITS.set(K_COLUMN_SPLITS.get().wrapping_add(1));
+        }
         AVX2_AFFINE_ROWS.set(AVX2_AFFINE_ROWS.get().wrapping_add(avx2 as u64));
         PAIRED_K_ROWS.set(PAIRED_K_ROWS.get().wrapping_add(paired as u64));
         Ok(tensor)
