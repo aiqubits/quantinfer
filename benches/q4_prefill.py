@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from llama_compare import verify_attention, verify_dispatch, verify_tied_head
-from workload import digest, execution_identity, sample_pair
+from workload import digest, execution_identity, gqa_dispatch, sample_pair
 from workload_matrix import MatrixFailure, ROOT, check_case, read, replay_selection, require
 
 MAX_TTFT_RATIO = 0.85
@@ -139,24 +139,21 @@ def check_dispatch(case, mode, decode_tokens=8):
                     'GQA comparison changed CPU or matrix dispatch')
             n = len(case['case']['tokens'])
             narrow = wide = 0
-            if current or mode == 'head':
+            if current:
+                dispatch = gqa_dispatch(cpu['effective_isa'], n, 128, decode_tokens, cpu['effective_threads'])
+                wide = dispatch.get('gqa_prefill_wide', {}).get('query_rows', 0)
+                narrow = dispatch.get('gqa_prefill', {}).get('query_rows', 0)
+            elif mode == 'head':
                 # Frozen head references used 8x2 only on full chunks.
-                # Current code can also finish aligned continuation chunks.
-                if cpu['effective_isa'] == 'Avx512':
-                    wide = n // 128 * 128
-                    tail = n - wide
-                    if current and 16 <= n < 128:
-                        wide = n // 8 * 8
-                    elif current and wide and tail >= 32 and tail % 8 == 0:
-                        wide += tail
-                narrow = (n - wide) // 4 * 4
+                wide = n // 128 * 128 * 28 if cpu['effective_isa'] == 'Avx512' else 0
+                narrow = n // 4 * 4 * 28 - wide
             elif mode in ('decode', 'gemv') and n == 2048:
                 # Frozen references borrowed output space for scores.
-                narrow = 6 * 124 + 8 * 120
+                narrow = (6 * 124 + 8 * 120) * 28
             for key, kernel, isa, rows in [('gqa_prefill', 'gqa_4x2', 'Avx2', narrow),
                                            ('gqa_prefill_wide', 'gqa_8x2', 'Avx512', wide)]:
                 if rows:
-                    require(cpu.get(key) == dict(kernel=kernel, isa=isa, query_rows=28 * rows),
+                    require(cpu.get(key) == dict(kernel=kernel, isa=isa, query_rows=rows),
                             'missing or wrong GQA dispatch')
                 else:
                     require(key not in cpu, 'unexpected GQA dispatch on reference or short input')

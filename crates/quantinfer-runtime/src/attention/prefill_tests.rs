@@ -529,6 +529,57 @@ fn ordered_wide_batch_threshold_and_split_match_single_tile_bits() {
 }
 
 #[test]
+fn ordered_wide_prefix_keeps_narrow_tail_bits_and_scratch_bound() {
+    if CpuIsa::Avx512.effective() != CpuIsa::Avx512 || CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    for (end, rows, wide) in [
+        (128, 33, 32),
+        (129, 34, 32),
+        (165, 35, 32),
+        (192, 36, 32),
+        (200, 37, 32),
+        (254, 38, 32),
+        (256, 39, 32),
+        (257, 39, 0),
+        (511, 63, 0),
+        (511, 65, 64),
+        (512, 68, 64),
+        (1023, 119, 112),
+        (2048, 127, 120),
+        (2049, 127, 0),
+        (2048, 129, 0),
+    ] {
+        let query = tensor(rows, 16, 101);
+        // Leave three future rows in the cache. Both the four-row tile
+        // and the individual queries must stop at their own position.
+        for threads in [1, 2] {
+            let mut narrow = cache(end + 3, KvStorage::F32);
+            let expected = run(
+                &query,
+                &mut narrow,
+                end - rows,
+                &backend(CpuIsa::Avx2, true).with_threads(threads),
+            );
+            let mut kv = cache(end + 3, KvStorage::F32);
+            let cpu = backend(CpuIsa::Avx512, true).with_threads(threads);
+            let before = (CpuScalar::gqa_prefill_rows(), CpuScalar::gqa_wide_rows());
+            let actual = run(&query, &mut kv, end - rows, &cpu);
+            equal_bits(&expected, &actual);
+            assert_eq!(
+                CpuScalar::gqa_prefill_rows() - before.0,
+                (rows / 4 * 4) as u64
+            );
+            assert_eq!(CpuScalar::gqa_wide_rows() - before.1, wide);
+            assert!(kv.workspace_allocated_bytes() <= narrow.workspace_allocated_bytes());
+            if wide > 0 && end < 512 {
+                assert_eq!(kv.workspace_allocated_bytes(), 0);
+            }
+        }
+    }
+}
+
+#[test]
 fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
     if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
         return;
@@ -555,6 +606,7 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
             (95, 32),
             (96, 32),
             (99, 33),
+            (128, 37),
             (129, 40),
             (448, 64),
             (960, 64),
@@ -565,7 +617,9 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
             let before = CpuScalar::gqa_wide_rows();
             let actual = run(&q, &mut kv, start, &cpu);
             let wide = cpu.config().isa == CpuIsa::Avx512
-                && ((n >= 32 && n % 8 == 0) || (storage == KvStorage::F32 && start + n < 128));
+                && ((n >= 32 && n % 8 == 0)
+                    || (storage == KvStorage::F32
+                        && (start + n < 128 || (n >= 32 && start + n <= 256))));
             assert_eq!(
                 CpuScalar::gqa_wide_rows() - before,
                 if wide { (n / 8 * 8) as u64 } else { 0 }
@@ -606,6 +660,26 @@ fn gqa_dual_width_probe() {
     let avx512 = backend(CpuIsa::Avx512, true).with_threads(2);
     assert_eq!(avx2.effective_threads(), 2);
     compare_tiled_prefill(avx2, avx512);
+}
+
+#[test]
+#[ignore = "paired AVX2 and mixed AVX-512 causal prefill with uneven final chunks"]
+fn gqa_mixed_width_probe() {
+    assert_eq!(CpuIsa::Avx512.effective(), CpuIsa::Avx512);
+    for threads in [1, 2] {
+        compare_gqa_shapes::<11>(
+            backend(CpuIsa::Avx2, true).with_threads(threads),
+            backend(CpuIsa::Avx512, true).with_threads(threads),
+            &[
+                (128, 37),
+                (128, 126),
+                (384, 127),
+                (448, 67),
+                (896, 119),
+                (1920, 127),
+            ],
+        );
+    }
 }
 
 fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {

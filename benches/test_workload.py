@@ -42,17 +42,26 @@ class WorkloadTests(unittest.TestCase):
             online = gqa_dispatch(isa, 264, 128, 1, 1, online=True)
             self.assertEqual(online['gqa_online']['query_rows'], 264 * 28)
 
-    def test_short_f32_tiles_and_aligned_continuations_cover_each_row_once(self):
+    def test_short_and_mixed_f32_tiles_cover_each_row_once(self):
         for length, chunk, wide, narrow in [
                 (15, 128, 0, 0), (16, 128, 16, 0), (26, 128, 24, 0), (31, 128, 24, 4),
                 (127, 128, 120, 4), (96, 32, 96, 0), (128, 32, 128, 0), (256, 64, 256, 0),
-                (256, 120, 240, 16), (168, 128, 168, 0), (165, 128, 128, 36),
+                (256, 120, 240, 16), (168, 128, 168, 0), (165, 128, 160, 4),
+                (254, 128, 248, 4), (293, 128, 256, 36), (319, 128, 256, 60),
+                (325, 128, 320, 4), (511, 128, 504, 4), (2047, 128, 2040, 4),
+                (2175, 128, 2048, 124),
                 (144, 128, 128, 16), (136, 136, 0, 136)]:
             for strict, layers in [(False, 28), (True, 27)]:
                 with self.subTest(length=length, chunk=chunk, strict=strict):
                     result = gqa_dispatch('Avx512', length, chunk, 8, 2, kv_only=strict)
                     self.assertEqual(result.get('gqa_prefill_wide', {}).get('query_rows', 0), wide * layers)
                     self.assertEqual(result.get('gqa_prefill', {}).get('query_rows', 0), narrow * layers)
+
+    def test_unaligned_continuation_leaves_compact_and_frozen_dispatch_unchanged(self):
+        for options in (dict(storage='f16'), dict(storage='q8_0'), dict(pre_short_wide_reference=True)):
+            result = gqa_dispatch('Avx512', 165, 128, 8, 1, **options)
+            self.assertEqual(result['gqa_prefill_wide']['query_rows'], 128 * 28)
+            self.assertEqual(result['gqa_prefill']['query_rows'], 36 * 28)
 
     def test_host_glibc_version_is_reported_only_if_available(self):
         with patch("workload.os.confstr", create=True, return_value="glibc 2.43") as confstr:

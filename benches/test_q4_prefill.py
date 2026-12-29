@@ -467,6 +467,20 @@ class PrefillTests(unittest.TestCase):
                 raw['cpu_execution'] = original
                 update(case, raw)
 
+    def test_mixed_continuation_rejects_old_widths_even_with_the_correct_total(self):
+        from q4_prefill import check_dispatch
+        cpu = dict(requested_threads=2, effective_threads=2, requested_isa='Avx512', effective_isa='Avx512',
+                   matmul_dispatch=[dict(isa='Avx512')],
+                   packed_q4_prefill=dict(kernel='q4_0_native_packed_4x32', rows=4, columns=32, tiles=41*10752),
+                   gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=160*28),
+                   gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=4*28))
+        case = dict(case=dict(tokens=[1]*165), raw=[dict(label='current-1', cpu_execution=cpu)])
+        check_dispatch(case, 'gqa')
+        cpu['gqa_prefill_wide']['query_rows'] = 128*28
+        cpu['gqa_prefill']['query_rows'] = 36*28
+        with self.assertRaisesRegex(ValueError, 'wrong GQA'):
+            check_dispatch(case, 'gqa')
+
     def test_wide_prefill_counts_every_row_and_rejects_double_counting(self):
         from q4_prefill import check_dispatch
         cpu = dict(requested_threads=2, effective_threads=2, requested_isa='Avx512', effective_isa='Avx512',

@@ -77,12 +77,21 @@ impl CpuScalar {
         input: GqaPrefill<'_, impl KvElement>,
         output: &mut [f32],
     ) -> Result<(usize, usize)> {
+        Self::wide_tiles(input, output, &mut [0.; CAP])
+    }
+
+    // Each partition may finish with a complete four-row AVX2 tile.
+    // It can reuse the wide tile's scores once the prefix has been stored.
+    fn wide_tiles(
+        input: GqaPrefill<'_, impl KvElement>,
+        output: &mut [f32],
+        scores: &mut [f32],
+    ) -> Result<(usize, usize)> {
         let (rows, end) = validate_views(&input, output)?;
-        let invalid = || KernelError::InvalidInput("invalid short GQA tile".into());
-        if rows < 8 || end > CAP / 16 {
+        let invalid = || KernelError::InvalidInput("invalid wide GQA tile".into());
+        if rows < 8 || end > scores.len() / 16 {
             return Err(invalid());
         }
-        let mut scores = [0.; CAP];
         let prefix = rows / 8 * 8;
         let (dst, suffix) = output.split_at_mut(prefix * 2048);
         let (q, tail) = input.queries.split_at(prefix * 2048);
@@ -92,7 +101,7 @@ impl CpuScalar {
             input.values,
             input.start_position,
             dst,
-            &mut scores,
+            scores,
         )
         .filter(|&n| n == prefix)
         .ok_or_else(invalid)?;
@@ -160,15 +169,31 @@ impl CpuScalar {
         // A populated F32 prefix benefits from reusing KV before the
         // long-context heap batching threshold. A 32 KiB stack buffer
         // fits four score spans at 256 keys and two through 511.
-        let stack_batch =
-            !wide && T::BATCH_PREFILL && rows >= 32 && input.start_position >= 128 && end < 512;
+        let mixed = wide && !rows.is_multiple_of(8);
+        let stack_batch = if mixed {
+            end < 512
+        } else {
+            !wide && T::BATCH_PREFILL && rows >= 32 && input.start_position >= 128 && end < 512
+        };
         let lanes = if stack_batch {
             0
         } else {
             score_lanes::<T>(rows, end, wide)
         };
         let partition = |queries: &[f32], start_position, dst: &mut [f32], buf: &mut [f32]| {
-            if stack_batch {
+            if mixed {
+                let part = GqaPrefill {
+                    queries,
+                    start_position,
+                    ..input
+                };
+                let result = if stack_batch {
+                    Self::short_wide::<8192>(part, dst)
+                } else {
+                    Self::wide_tiles(part, dst, buf)
+                };
+                result.ok().map(|(eight, four)| eight + four)
+            } else if stack_batch {
                 short_narrow::<_, 8192>(
                     GqaPrefill {
                         queries,
@@ -207,9 +232,12 @@ impl CpuScalar {
         }
         // The two partitions receive disjoint bounded score buffers.
         // Earlier rows see fewer keys. Split near the median of the cumulative visible KV lengths, aligned to complete tiles.
-        let complete = rows / tile * tile;
+        let step = if mixed { 4 } else { tile };
+        let complete = rows / step * step;
         let start = input.start_position;
-        let split = split_rows(start, complete, tile);
+        // Keep the four-row tail on the second worker. Rounding the old
+        // split down cannot increase the first worker's score allocation.
+        let split = split_rows(start, complete, step) / tile * tile;
         // Each eight-row tile uses one 16-lane score span. A worker
         // assigned fewer than four tiles cannot use the extra spans.
         let worker_lanes = |n: usize| if wide { lanes.min(2 * n) } else { lanes };

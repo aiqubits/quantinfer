@@ -43,13 +43,15 @@ def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=
     narrow = wide = streamed = 0
     for start in range(0, prompt, chunk):
         n = min(chunk, prompt - start)
+        end = start + n
         # In the final layer, intermediate chunks append K/V only. The last
         # chunk uses the one-query decoder, outside the prefill tile counts.
         layers = 27 if kv_only and n > 1 and (start + n < prompt or workers <= 2) else 28
         if online:
             streamed += n // 8 * 8
         elif (not pre_short_wide_reference and isa == 'Avx512' and storage == 'f32'
-              and n >= 16 and start + n < 128):
+              and ((n >= 16 and end < 128) or
+                   (32 <= n <= 128 and (end <= 256 or (n >= 64 and end <= 2048))))):
             wide += n // 8 * 8 * layers
             narrow += n % 8 // 4 * 4 * layers
         elif (isa == 'Avx512' and n >= 32 and n % 8 == 0
@@ -59,7 +61,6 @@ def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=
             # Short ordered F32 chunks borrow their output suffix for scores
             # (8 lanes per visible key, 2048 floats per query). Single-row
             # suffixes are neither complete tiles nor generation steps.
-            end = start + n
             tiled = n
             if storage == 'f32' and n < 16 and end <= 2048:
                 tiled = 0 if end <= 256 else max(0, n - (end + 255) // 256)

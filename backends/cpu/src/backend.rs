@@ -677,10 +677,12 @@ impl KernelBackend for CpuScalar {
             let wide = isa == CpuIsa::Avx512
                 && end >= 128
                 && (32..=128).contains(&count)
-                && count.is_multiple_of(8);
+                // Use the existing stack budget for a short prefix or
+                // the narrow path's batched score budget on longer ones.
+                && (count.is_multiple_of(8) || end <= 256 || (count >= 64 && end <= 2048));
             let rows = self.tiled_prefill(input, output, scores, wide)?;
             if wide {
-                GQA_WIDE.set(GQA_WIDE.get().wrapping_add(rows as u64));
+                GQA_WIDE.set(GQA_WIDE.get().wrapping_add((rows / 8 * 8) as u64));
             }
             GQA_ROWS.set(GQA_ROWS.get().wrapping_add(rows as u64));
             rows
