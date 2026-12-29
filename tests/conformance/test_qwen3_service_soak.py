@@ -6,13 +6,21 @@ from qwen3_service_soak import compare_paged, page_options, replica_plan
 
 def sample(page, rounds=10, seconds=1., latency=100.):
     return {
-        "rounds": rounds, "kv_page_tokens": page,
-        "samples": [{"elapsed_seconds": seconds,
-                     "metrics": {"quantinfer_paged_gqa_rows_total": (i + 1) * 28 if page else 0,
+        "rounds": rounds, "kv_page_tokens": page, "seconds": rounds * seconds,
+        "requests": rounds * 4, "disconnects": rounds, "concurrency": 4,
+        "warm_rss_kib": 1024, "final_rss_kib": 1024,
+        "maximum_final_rss_kib": 1024 * 1.10 + 32 * 1024,
+        "all_reservations_drained": True, "rss_gate_passed": True,
+        "samples": [{"round": i + 1, "elapsed_seconds": seconds, "memory": {"VmRSS": 1024},
+                     "metrics": {"quantinfer_requests_total": 4 * (i + 1),
+                                 "quantinfer_requests_finished_total": 4 * (i + 1),
+                                 "quantinfer_requests_rejected_total": 0,
+                                 "quantinfer_paged_gqa_rows_total": (i + 1) * 28 if page else 0,
                                  "quantinfer_online_gqa_rows_total": 0}}
                     for i in range(rounds)],
-        "complete_streams": [{"case": str(i), "ttft_ms": latency, "tpot_ms": latency}
-                             for i in range(2 * rounds)],
+        "complete_streams": [{"case": ("english", "chinese_history", "thinking")[(i + j) % 3],
+                              "ttft_ms": latency, "tpot_ms": latency, "duration_ms": 950.}
+                             for i in range(rounds) for j in (1, 2)],
     }
 
 
@@ -51,6 +59,57 @@ class ServicePair(unittest.TestCase):
         missing["samples"][-1]["metrics"]["quantinfer_paged_gqa_rows_total"] = 0
         with self.assertRaises(ValueError):
             compare_paged(sample(0), missing)
+
+    def test_unpaired_suffix_is_validated_but_excluded_from_ratios(self):
+        for side in (0, 1):
+            def reports():
+                return [sample(0, 11 if side == 0 else 10), sample(32, 11 if side == 1 else 10)]
+
+            pair = reports()
+            extra = pair[side]
+            extra["seconds"] += 14
+            extra["samples"][-1]["elapsed_seconds"] = 15
+            for stream in extra["complete_streams"][-2:]:
+                stream.update(ttft_ms=3000, duration_ms=4000)
+            self.assertEqual(set(compare_paged(*pair)["ratios"].values()), {1.})
+            for mutation, change in enumerate((
+                lambda a: a["samples"].pop(),
+                lambda a: a["complete_streams"].pop(),
+                lambda a: a["complete_streams"][-1].update(case="wrong"),
+                lambda a: a["complete_streams"][-1].update(ttft_ms=float("nan")),
+                lambda a: a["complete_streams"][-1].update(duration_ms=10),
+                lambda a: a["complete_streams"][-1].update(duration_ms=1500),
+                lambda a: a["samples"][-1].update(elapsed_seconds=-1),
+                lambda a: a["samples"][-1].update(round=10),
+                lambda a: a["samples"][-1]["metrics"].update(quantinfer_requests_finished_total=40),
+                lambda a: a["samples"][-1]["metrics"].update(quantinfer_online_gqa_rows_total=1),
+                lambda a: a["samples"][-1]["metrics"].update(quantinfer_paged_gqa_rows_total=float("nan")),
+                lambda a: a.update(seconds=10),
+                lambda a: a.update(requests=40),
+                lambda a: a.update(disconnects=9),
+                lambda a: a.update(all_reservations_drained=False),
+                lambda a: a.update(rss_gate_passed=False),
+                lambda a: a.update(final_rss_kib=999),
+                lambda a: a.update(kv_page_tokens=-16),
+            )):
+                with self.subTest(side=side, mutation=mutation):
+                    pair = reports()
+                    change(pair[side])
+                    with self.assertRaises(ValueError):
+                        compare_paged(*pair)
+
+    def test_reject_shared_wrong_order_and_inflated_rss_limit(self):
+        pair = [sample(0), sample(32)]
+        for report in pair:
+            report["complete_streams"][0]["case"] = "swapped"
+        with self.assertRaisesRegex(ValueError, "order"):
+            compare_paged(*pair)
+        altered = sample(16)
+        for row in altered["samples"][-3:]:
+            row["memory"]["VmRSS"] = 65536
+        altered.update(final_rss_kib=65536, maximum_final_rss_kib=70000)
+        with self.assertRaisesRegex(ValueError, "RSS"):
+            compare_paged(sample(0), altered)
 
     def test_invalid_round_stream_or_order_fails(self):
         for bad in ("short", "nan", "reordered", "incomplete"):

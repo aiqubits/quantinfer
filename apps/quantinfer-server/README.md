@@ -92,4 +92,8 @@ remains the default.
 For a matched dense and paged soak, run the manual Qwen3 CPU Service
 Acceptance workflow with `kv_page_tokens=16`. It compares client-observed
 throughput, p95 time to first token and p95 mean time per subsequent token
-over the same request sequence. It also checks disconnects and hot reload.
+over the same request sequence. Both runs must have complete round and stream
+records, matching request and disconnect counts, ordered attention counters,
+and valid timings and RSS measurements. Extra rounds must pass these checks
+even though only the shared prefix contributes to the performance ratios.
+The workflow also checks hot reload.

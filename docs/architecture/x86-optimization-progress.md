@@ -4,7 +4,7 @@
 
 ## 验收状态索引
 
-当前仍未完成全量验收。最近的同文件整机回放中，[显式 F16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52401756695) 在 Xeon 6975P-C 上六组完整请求通过。[严格 Q4_0 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52426904361) 在 Xeon 6975P-C 六组全请求通过，[校准 Q4_0、VNNI 与在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52422083479) 在 Xeon 6973P-C 八组通过，最长 8192 输入。[严格 Q4_0 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52426899253) 六组解码速度通过，六组首字超限，2048 输入短解码波动超限，[严格 Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52401751277) 还存在短输入解码差距。[BF16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52414112571) 在 EPYC 9V45 上质量和六组解码通过，首字未达标。[新分块](https://github.com/aiqubits/quantinfer/actions/runs/52420766163) 在 Xeon 8573C 上六组完整请求通过。[4f04114 严格增量](https://github.com/aiqubits/quantinfer/actions/runs/52441716819) 相对 2e2af4f，2048 双线程首字降低 10.98%，仍未达到 15%。[严格 HTTP](https://github.com/aiqubits/quantinfer/actions/runs/52426909649) 四组 P95 首字超限，多 NUMA 实机和同版最终回归仍需验收。
+当前仍未完成全量验收。最近的同文件整机回放中，[显式 F16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52401756695) 在 Xeon 6975P-C 上六组完整请求通过。[严格 Q4_0 AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52443345530) 在 Xeon 6975P-C 六组全请求通过，[校准 Q4_0、VNNI 与在线注意力](https://github.com/aiqubits/quantinfer/actions/runs/52422083479) 在 Xeon 6973P-C 八组通过，最长 8192 输入。[严格 Q4_0 AVX‑512](https://github.com/aiqubits/quantinfer/actions/runs/52426899253) 六组解码速度通过，六组首字超限，2048 输入短解码波动超限，[严格 Q4_K AVX2](https://github.com/aiqubits/quantinfer/actions/runs/52401751277) 还存在短输入解码差距。[BF16 FMA](https://github.com/aiqubits/quantinfer/actions/runs/52414112571) 在 EPYC 9V45 上质量和六组解码通过，首字未达标。[新分块](https://github.com/aiqubits/quantinfer/actions/runs/52420766163) 在 Xeon 8573C 上六组完整请求通过。[4f04114 严格增量](https://github.com/aiqubits/quantinfer/actions/runs/52441716819) 相对 2e2af4f，2048 双线程首字降低 10.98%，仍未达到 15%。[严格 HTTP](https://github.com/aiqubits/quantinfer/actions/runs/52426909649) 四组 P95 首字超限，多 NUMA 实机和同版最终回归仍需验收。
 
 下表列出决定整体结论的项目。[分阶段进度](#分阶段进度)按轮次记录实现和复验。不同提交、主机和组合的通过项不能拼成一次全量验收。
 
@@ -3207,6 +3207,23 @@ cargo test --release --locked -p quantinfer-backend-cpu-simd --lib ordered_exp::
 AVX2 严格 Q4_0 用同一份输入重排区处理左右输出时，每段计算后必须等两个线程完成。读取校准权重第 0、12、24 层的 O 和 down，测 8、13、16、24、26、32 行，三组绑核分别做 11 轮。每种方案 1188 对逐位一致。每段 32、16、8 个量化块的共享方案，投影墙钟耗时比分别为 1.233、1.297、1.315。独立重排的 16、8 块版本墙钟中位比分别为 0.991 和 1.020，不同深度和行数的表现不一致。保留原有独立缓冲。
 
 把 AVX‑512 的查询广播从两组八行改为四组六键，完整 F32 注意力的九种起点与行数组合各做 126 或 246 组，候选和原版输出逐位相同。仅分块 softmax 相对 b2be0a0 的线程 CPU 中位耗时比为 0.979～1.028，同时更换查询广播为 0.964～1.043。云主机波动明显，未确认整体收益，保留原有双组广播。
+
+### 分页服务先检查完整记录，再比较共同轮次
+
+* 使用 [3c96d88 服务报告](https://github.com/aiqubits/quantinfer/actions/runs/52429206625) 的副本复现。稠密 73 轮、分页 72 轮。原先先取前 72 轮，删除稠密最后一轮或其流记录、在最后一轮写入 NaN 时间或在线注意力计数、改错请求数、页长、轮号或预留状态都仍会通过。
+* 现在对两侧完整运行分别核对轮数、每轮完成与拒绝计数、断连、请求顺序、服务计时窗口、首字和其后七个 token 的时间、分页与在线注意力计数。检查五轮预热和最后五轮 RSS 中位数及原有 10% 加 32 MiB 上限。全部通过后只用共同前缀比较吞吐和 P95，原有性能阈值不变。每次实时采集包括独立稠密和多节点副本都执行检查，记录共享驱动摘要。
+* 原报告重新计算的分页/稠密吞吐、首字 P95、后续 token P95 比值分别为 0.997462、1.000688、1.005246，与存档一致。上述八份异常副本均被拒绝。b2be0a0 的 71 轮稠密报告也通过新检查。41 项一致性和 155 项基准脚本测试通过。
+
+### b2be0a0 同文件单请求复算
+
+每个任务重放 78 份原始记录。以下依次为 26 单/双线程、256 单/双线程、2048 双线程生成 8/128 的首字耗时比与解码速率比。所有生成 token 均与 llama.cpp 一致。
+
+| 机器与格式 | 26×1 | 26×2 | 256×1 | 256×2 | 2048×2 / 8 | 2048×2 / 128 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Q4_0 AVX2 6975P-C](https://github.com/aiqubits/quantinfer/actions/runs/52443345530) | 0.888 / 1.366 | 0.952 / 1.357 | 1.058 / 1.416 | 1.081 / 1.372 | 1.013 / 2.367 | 1.015 / 2.539 |
+| [Q5_K AVX‑512 9V74](https://github.com/aiqubits/quantinfer/actions/runs/52443352885) | 2.483 / 0.822 | 2.269 / 1.010 | 3.333 / 0.924 | 3.207 / 1.050 | 2.216 / 1.384 | 2.220 / 1.424 |
+
+严格 Q4_0 在该主机六组完整请求通过。严格 Q5_K 在该主机六组首字超限，两组单线程解码不足。不同主机或指令集的结果不能合并。
 
 ## 分阶段进度
 
