@@ -4,6 +4,7 @@
 set -euo pipefail
 mode=${1:-allow-fallback}
 [[ $mode == allow-fallback || $mode == require-native ]] || exit 2
+[[ $# -le 1 || ( $# -eq 2 && $mode == require-native ) ]] || exit 2
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 cargo test --release --locked -p quantinfer-backend-cpu-simd --features amx --lib amx::tests:: \
@@ -35,7 +36,9 @@ if [[ $mode == require-native ]]; then
         grep -Fxq "AMX group threads=$threads panels=6 vnni_calls=0" "$logs/projection"
     done
     report_args+=(--require-native)
+    if [[ $# -eq 2 ]]; then report_args+=(--archive "$2"); fi
 fi
-python3 benches/amx_report.py "$logs/projection" "${report_args[@]}" > "$logs/timings"
+cat "$logs/tile" "$logs/projection" > "$logs/combined"
+python3 benches/amx_report.py "$logs/combined" "${report_args[@]}" > "$logs/timings"
 cat "$logs/timings"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$logs/timings" >> "$GITHUB_STEP_SUMMARY"; fi

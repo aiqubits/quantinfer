@@ -228,7 +228,7 @@ jobs:
         run: bash benches/check_ordered_exp.sh
       - name: Require tile permission and bit-exact native AMX groups on this runner
         if: inputs.require_amx
-        run: bash benches/check_amx.sh require-native
+        run: bash benches/check_amx.sh require-native amx-native.json
       - name: Validate service protocol
         if: inputs.service_only
         run: |
@@ -325,10 +325,14 @@ jobs:
           if [[ "$TRACE" == true ]]; then options+=(--trace); fi
           python3 benches/llama_compare.py "${options[@]}" --model model.gguf --llama "$RUNNER_TEMP/llama/probe" \
             --cli target/release/quantinfer-cli --output results
+      - name: Replay native AMX probes against the comparison host and commit
+        if: inputs.require_amx
+        run: python3 benches/amx_report.py amx-native.json --comparison results/comparison.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: ${{ inputs.service_only && 'qwen3-llama-service' || inputs.paired_quality && format('qwen3-llama-cpu-{0}-paired', inputs.dtype) || 'qwen3-llama-cpu' }}
           path: |
             qwen3.sha256
+            amx-native.json
             results/

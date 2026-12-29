@@ -967,6 +967,14 @@ For full CLI acceptance on main, run
 `gh workflow run qwen3-task-quality.yml --ref main -f vnni_imatrix=true -f online_attention=true -f compare_cpu=true -f require_amx=true`.
 The comparison starts only after paired activation quality passes. It repeats
 the native checks on its own runner and verifies every measured dispatch.
+The native workflow adds `amx-native.json` to the same artifact as
+`results/comparison.json`. From the repository root with the artifact
+extracted to `RUN`, replay both sets of QKV samples and check the tile,
+projection, grouped dispatch, commit and host metadata with
+`python3 benches/amx_report.py RUN/amx-native.json --comparison RUN/results/comparison.json`.
+The CLI's pinned CPUs must be a subset of the probe's allowed CPUs.
+This check does not replace replay of the request timings and outputs.
+
 Hosted runners may lack tile support. A missing feature or failed permission
 check leaves native performance unverified. The fallback build remains the
 default for all existing comparisons.
