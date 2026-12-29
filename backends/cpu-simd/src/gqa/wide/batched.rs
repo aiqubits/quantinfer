@@ -3,7 +3,7 @@
 use super::{
     pack_queries,
     x86::{dot, load, normalize, store},
-    KvElement, DIM, KV, Q, ROWS, WIDTH,
+    KvElement, DIM, Q, ROWS, WIDTH,
 };
 use std::arch::x86_64::*;
 
@@ -12,10 +12,10 @@ const GROUPS: usize = 4;
 const STEP: usize = 8;
 
 #[target_feature(enable = "avx512f")]
-pub(super) fn run<T: KvElement>(
+pub(super) fn run<T: KvElement, const STRIDE: usize>(
     queries: &[[f32; Q]],
-    keys: &[[T; KV]],
-    values: &[[T; KV]],
+    keys: &[[T; STRIDE]],
+    values: &[[T; STRIDE]],
     start: usize,
     output: &mut [[f32; Q]],
     buf: &mut [[f32; WIDTH]],
@@ -58,17 +58,17 @@ pub(super) fn run<T: KvElement>(
                     .zip(buf.chunks_exact_mut(end))
                     .skip(paired)
                 {
-                    dot::<STEP, _, KV>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
+                    dot::<STEP, _, STRIDE>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
             }
             for (i, (q, score)) in transposed.iter().zip(buf.chunks_exact_mut(end)).enumerate() {
                 let n = begin + (i + 1) * ROWS;
                 let tail_end = n / STEP * STEP;
                 for k in (full..tail_end).step_by(STEP) {
-                    dot::<STEP, _, KV>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
+                    dot::<STEP, _, STRIDE>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
                 for k in tail_end..n {
-                    dot::<1, _, KV>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
+                    dot::<1, _, STRIDE>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
                 }
                 normalize(&mut score[..n]);
             }
@@ -117,9 +117,9 @@ pub(super) fn run<T: KvElement>(
 // Sixteen independent ordered accumulators reuse each key broadcast
 // for two transposed query tiles before advancing one head coordinate.
 #[target_feature(enable = "avx512f")]
-fn dot_pair<T: KvElement>(
+fn dot_pair<T: KvElement, const STRIDE: usize>(
     q: &[[__m512; DIM]],
-    keys: &[[T; KV]],
+    keys: &[[T; STRIDE]],
     offset: usize,
     scores: &mut [[f32; WIDTH]],
     stride: usize,

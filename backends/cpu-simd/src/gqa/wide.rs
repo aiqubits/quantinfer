@@ -51,7 +51,7 @@ pub fn gqa_wide<T: KvElement>(
                 );
             } else {
                 let kernel = if T::BATCH_PREFILL && rows >= ROWS * 2 && scratch.len() / end >= 2 {
-                    batched::run::<T>
+                    batched::run::<T, KV>
                 } else {
                     x86::run::<T, KV>
                 };
@@ -141,12 +141,31 @@ mod x86 {
         output: &mut [[f32; Q]],
         scores: &mut [[f32; WIDTH]],
     ) {
-        // Compact KV uses a single score span. With more than 32 visible
-        // positions, share each expanded value across both query heads.
-        // Keep the one-head traversal for short prefixes and dense F32.
-        if start + queries.len() > 32
-            && (STRIDE == 32 || T::f16_rows(keys.as_flattened()).is_some())
-        {
+        let end = start + queries.len();
+        let compact = STRIDE == 32 || T::f16_rows(keys.as_flattened()).is_some();
+        // Reserve enough complete output tiles for two score spans. Each
+        // span needs at most end * WIDTH floats. The final queries overwrite
+        // every borrowed coordinate using the caller's single score span.
+        let mut prefix = 0;
+        if compact && queries.len() >= 3 * ROWS {
+            let reserve = end.div_ceil(Q / (2 * WIDTH)).next_multiple_of(ROWS);
+            if queries.len() >= reserve + 2 * ROWS {
+                prefix = queries.len() - reserve;
+                let (dst, unused) = output.split_at_mut(prefix);
+                super::batched::run(
+                    &queries[..prefix],
+                    keys,
+                    values,
+                    start,
+                    dst,
+                    unused.as_flattened_mut().as_chunks_mut::<WIDTH>().0,
+                );
+            }
+        }
+        let queries = &queries[prefix..];
+        let output = &mut output[prefix..];
+        let start = start + prefix;
+        if compact && end > 32 {
             run_tiles::<_, STRIDE, 2>(queries, keys, values, start, output, scores);
         } else {
             run_tiles::<_, STRIDE, 1>(queries, keys, values, start, output, scores);
@@ -537,6 +556,87 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         compare(&signed(&keys), &signed(&values));
+    }
+
+    #[test]
+    fn compact_prefix_overwrites_borrowed_rows_and_respects_one_score_span() {
+        use half::f16;
+        use quantinfer_core::Q8_0Block;
+
+        if !std::arch::is_x86_feature_detected!("avx512f") {
+            return;
+        }
+        fn check<T: KvElement>(start: usize, rows: usize, keys: &[T], values: &[T]) {
+            let query = data(rows * Q);
+            let span = (start + rows) * WIDTH;
+            let mut scores = vec![f32::NAN; span + 1];
+            let mut actual = vec![f32::NAN; query.len() + 2];
+            actual[0] = 17.;
+            actual[query.len() + 1] = -19.;
+            let mut expected = vec![0.; query.len()];
+            // One query tile at a time never borrows output as scratch.
+            for (i, (q, dst)) in query
+                .as_chunks::<{ ROWS * Q }>()
+                .0
+                .iter()
+                .zip(expected.as_chunks_mut::<{ ROWS * Q }>().0)
+                .enumerate()
+            {
+                assert_eq!(
+                    gqa_wide(q, keys, values, start + i * ROWS, dst, &mut scores[..span]),
+                    Some(ROWS)
+                );
+            }
+            scores.fill(f32::NAN);
+            assert_eq!(
+                gqa_wide(
+                    &query,
+                    keys,
+                    values,
+                    start,
+                    &mut actual[1..=query.len()],
+                    &mut scores[..span]
+                ),
+                Some(rows)
+            );
+            assert!(scores[span].is_nan());
+            assert_eq!(actual[0], 17.);
+            assert_eq!(actual[query.len() + 1], -19.);
+            assert!(
+                actual[1..=query.len()]
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.is_finite() && a.to_bits() == b.to_bits()),
+                "start={start} rows={rows}"
+            );
+        }
+
+        // Cross a change of suffix size and exercise the single-span
+        // fallback when fewer than two tiles fit before the suffix.
+        for (start, rows) in [
+            (0, 24),
+            (472, 40),
+            (473, 40),
+            (960, 64),
+            (961, 64),
+            (2016, 32),
+            (1984, 64),
+        ] {
+            let n = start + rows;
+            let mut halves: Vec<_> = data(n * KV).into_iter().map(f16::from_f32).collect();
+            let keys = halves.clone();
+            halves.reverse();
+            check(start, rows, &keys, &halves);
+            let mut blocks: Vec<_> = (0..n * 32)
+                .map(|i| Q8_0Block {
+                    scale: (1 + i % 7) as f32 / 111.,
+                    values: std::array::from_fn(|j| (i * 17 + j * 113) as i8),
+                })
+                .collect();
+            let keys = blocks.clone();
+            blocks.reverse();
+            check(start, rows, &keys, &blocks);
+        }
     }
 
     #[test]

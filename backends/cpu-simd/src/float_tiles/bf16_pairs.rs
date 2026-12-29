@@ -1,26 +1,36 @@
-//! Ordered F32 FMA using the two BF16 words in each 32-bit lane.
+//! F32 accumulation using the two BF16 words in each 32-bit lane.
 //! Unlike the native BF16 dot kernel, activations remain full precision.
 use std::arch::x86_64::*;
 
 const DEPTH: usize = 64;
 
 #[target_feature(enable = "avx512f")]
-pub(super) fn blocked(x: &[f32], w: &[u16], y: &mut [f32], k: usize, n: usize) {
-    // Retain the existing register tiles for small jobs and tails.
-    if x.len() / k != 32 || k < DEPTH || !n.is_multiple_of(64) {
-        return super::x86::fma_bf16_512::<true>(x, w, y, k, n);
+pub(super) fn blocked<const FUSED: bool>(x: &[f32], w: &[u16], y: &mut [f32], k: usize, n: usize) {
+    // Use the separate multiply and add kernel only on the measured
+    // projection sizes. Wider jobs benefit only from the FMA variant.
+    let eligible = if FUSED {
+        k >= DEPTH && n.is_multiple_of(64)
+    } else {
+        n == 1024 && matches!(k, 1024 | 2048 | 3072)
+    };
+    if !eligible || x.len() / k != 32 {
+        return if FUSED {
+            super::x86::fma_bf16_512::<true>(x, w, y, k, n)
+        } else {
+            super::x86::bf16_512::<true>(x, w, y, k, n)
+        };
     }
     // Four six-row groups keep 24 accumulators and four weight
     // vectors live. Finish with eight rows and two vectors.
     for base in (0..k).step_by(DEPTH) {
         let depth = base..(base + DEPTH).min(k);
-        tile::<6, 4>(&x[..24 * k], w, &mut y[..24 * n], k, n, depth.clone());
-        tile::<8, 2>(&x[24 * k..], w, &mut y[24 * n..], k, n, depth);
+        tile::<6, 4, FUSED>(&x[..24 * k], w, &mut y[..24 * n], k, n, depth.clone());
+        tile::<8, 2, FUSED>(&x[24 * k..], w, &mut y[24 * n..], k, n, depth);
     }
 }
 
 #[target_feature(enable = "avx512f")]
-fn tile<const M: usize, const W: usize>(
+fn tile<const M: usize, const W: usize, const FUSED: bool>(
     x: &[f32],
     w: &[u16],
     y: &mut [f32],
@@ -57,7 +67,11 @@ fn tile<const M: usize, const W: usize>(
                     // SAFETY: d < k and input contains M complete rows.
                     let v = _mm512_set1_ps(unsafe { *input.get_unchecked(r * k + d) });
                     for (sum, weight) in row.iter_mut().zip(weights) {
-                        *sum = _mm512_fmadd_ps(v, weight, *sum);
+                        *sum = if FUSED {
+                            _mm512_fmadd_ps(v, weight, *sum)
+                        } else {
+                            _mm512_add_ps(*sum, _mm512_mul_ps(v, weight))
+                        };
                     }
                 }
             }

@@ -3,7 +3,7 @@
 #[cfg(target_arch = "x86_64")]
 mod bf16;
 #[cfg(target_arch = "x86_64")]
-mod bf16_fma;
+mod bf16_pairs;
 
 use super::SimdIsa;
 use quantinfer_core::DType;
@@ -223,7 +223,11 @@ impl FloatTile<u16> {
         #[cfg(target_arch = "x86_64")]
         if isa == SimdIsa::Avx512 && std::arch::is_x86_feature_detected!("avx512f") {
             return match dtype {
-                DType::BF16 => Some(Self(x86::bf16_512::<false>, x86::bf16_512::<true>, 8)),
+                DType::BF16 => Some(Self(
+                    x86::bf16_512::<false>,
+                    bf16_pairs::blocked::<false>,
+                    8,
+                )),
                 DType::F16 => Some(Self(x86::f16_512::<false>, x86::f16_512::<true>, 8)),
                 _ => None,
             };
@@ -245,9 +249,11 @@ impl FloatTile<u16> {
         #[cfg(target_arch = "x86_64")]
         if FloatTile::full_fma(isa).is_some() {
             return match (isa, dtype) {
-                (SimdIsa::Avx512, DType::BF16) => {
-                    Some(Self(x86::fma_bf16_512::<false>, bf16_fma::blocked, 8))
-                }
+                (SimdIsa::Avx512, DType::BF16) => Some(Self(
+                    x86::fma_bf16_512::<false>,
+                    bf16_pairs::blocked::<true>,
+                    8,
+                )),
                 (SimdIsa::Avx512, DType::F16) => {
                     Some(Self(x86::fma_f16_512::<false>, x86::fma_f16_512::<true>, 8))
                 }
@@ -776,6 +782,56 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn ordered_bf16_column_pairs_keep_separate_multiply_and_add() {
+        let Some(tile) = FloatTile::compact(SimdIsa::Avx512, quantinfer_core::DType::BF16) else {
+            return;
+        };
+        let n = 1024;
+        for k in [1024, 2048, 3072] {
+            let x: Vec<_> = (0..32 * k)
+                .map(|i| ((i * 47 % 317) as f32 - 158.) / 39.)
+                .collect();
+            let w: Vec<_> = (0..k * n)
+                .map(|i| {
+                    let v = ((i * 719 + 123) % 1583) as f32 / 721. - 1.;
+                    (v.to_bits() >> 16) as u16
+                })
+                .collect();
+            let mut actual = vec![f32::NAN; 32 * n];
+            tile.apply(&x, &w, &mut actual, k, n);
+            // A 16-row call uses the original ordered tile for every depth.
+            let mut expected = vec![0.; 32 * n];
+            for (lhs, dst) in x
+                .chunks_exact(16 * k)
+                .zip(expected.chunks_exact_mut(16 * n))
+            {
+                tile.apply(lhs, &w, dst, k, n);
+            }
+            assert!(actual
+                .iter()
+                .zip(expected)
+                .all(|(v, r)| v.is_finite() && v.to_bits() == r.to_bits()));
+            // Sample both register shapes and verify that the inputs can
+            // distinguish separate rounding from the optional FMA path.
+            let mut different = false;
+            for r in [0, 23, 24, 31] {
+                for col in [0, 1, 15, 16, 31, 32, 63, 64, n - 1] {
+                    let (mut separate, mut fused) = (0f32, 0f32);
+                    for d in 0..k {
+                        let a = x[r * k + d];
+                        let b = f32::from_bits(u32::from(w[d * n + col]) << 16);
+                        separate += a * b;
+                        fused = a.mul_add(b, fused);
+                    }
+                    assert_eq!(actual[r * n + col].to_bits(), separate.to_bits());
+                    different |= separate.to_bits() != fused.to_bits();
+                }
+            }
+            assert!(different);
         }
     }
 
