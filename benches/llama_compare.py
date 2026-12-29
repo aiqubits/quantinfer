@@ -370,11 +370,12 @@ def verify_tied_head(metrics, decoded):
             raise ValueError(f'incomplete Qwen3 BF16 head dispatch in {phase}: {hit}')
 
 
-def verify_attention(cpu, prompt_length, decoded, threads, *, online, kv_only=False):
-    # The CLI uses 128-row chunks and F32 KV for every comparison. In
-    # particular a short prompt still uses AVX2 on an AVX-512 host.
+def verify_attention(cpu, prompt_length, decoded, threads, *, online, kv_only=False,
+                     pre_short_wide_reference=False):
+    # The CLI uses 128-row chunks and F32 KV for every comparison.
     expected = gqa_dispatch(cpu.get('effective_isa'), prompt_length, 128, decoded, threads,
-                            online=online, kv_only=kv_only)
+                            online=online, kv_only=kv_only,
+                            pre_short_wide_reference=pre_short_wide_reference)
     observed = {k: v for k, v in cpu.items() if k.startswith('gqa_') or k == 'grouped_gqa_rows'}
     if observed != expected:
         raise ValueError(f'incomplete Qwen3 GQA dispatch: {observed}, expected {expected}')

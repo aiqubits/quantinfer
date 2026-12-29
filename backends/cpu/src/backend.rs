@@ -661,9 +661,19 @@ impl KernelBackend for CpuScalar {
         } else if count < 16 && end <= 2048 {
             // Tiny chunks can borrow the uncomputed output suffix.
             self.gqa_prefill_prefix(input, output)?
+        } else if isa == CpuIsa::Avx512 && end < 128 {
+            // The complete prefix needs at most 32 KiB of stack scores.
+            // Keep the 8 KiB bound for the shortest prompts.
+            let (wide, narrow) = if end <= 32 {
+                Self::short_wide::<{ 32 * 64 }>(input, output)?
+            } else {
+                Self::short_wide::<{ 128 * 64 }>(input, output)?
+            };
+            GQA_WIDE.set(GQA_WIDE.get().wrapping_add(wide as u64));
+            GQA_ROWS.set(GQA_ROWS.get().wrapping_add((wide + narrow) as u64));
+            wide + narrow
         } else {
-            // A short prefix still favors the narrow tile. Once 128 positions
-            // are visible, use the full 16 lanes on aligned continuation rows.
+            // Longer prefixes retain the parallel split for aligned rows.
             let wide = isa == CpuIsa::Avx512
                 && end >= 128
                 && (32..=128).contains(&count)

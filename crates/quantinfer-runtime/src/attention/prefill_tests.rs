@@ -436,11 +436,7 @@ fn ordered_gqa_counts_complete_rows_for_memory_audit_chunks() {
             let q = tensor(rows, 16, 67);
             let before = (CpuScalar::gqa_prefill_rows(), CpuScalar::gqa_wide_rows());
             let result = run(&q, &mut kv, 0, &cpu);
-            let wide = if rows == 128 && isa == CpuIsa::Avx512 {
-                128
-            } else {
-                0
-            };
+            let wide = if isa == CpuIsa::Avx512 { expected } else { 0 };
             assert_eq!(CpuScalar::gqa_prefill_rows() - before.0, expected);
             assert_eq!(CpuScalar::gqa_wide_rows() - before.1, wide);
             equal_bits(&result, &run(&q, &mut kv, 0, &CpuScalar::new()));
@@ -529,6 +525,14 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
         for (start, n) in [
             (0, 26),
             (0, 128),
+            (0, 16),
+            (1, 17),
+            (8, 21),
+            (4, 28),
+            (4, 29),
+            (0, 36),
+            (1, 39),
+            (0, 127),
             (115, 19),
             (2040, 17),
             (95, 31),
@@ -545,11 +549,10 @@ fn parallel_prefill_preserves_causal_rows_tails_and_storage_bounds() {
             let before = CpuScalar::gqa_wide_rows();
             let actual = run(&q, &mut kv, start, &cpu);
             let wide = cpu.config().isa == CpuIsa::Avx512
-                && matches!(n, 32 | 40 | 64 | 120 | 128)
-                && (start + n >= 128 || storage == KvStorage::F16);
+                && ((n >= 32 && n % 8 == 0) || (storage == KvStorage::F32 && start + n < 128));
             assert_eq!(
                 CpuScalar::gqa_wide_rows() - before,
-                if wide { n as u64 } else { 0 }
+                if wide { (n / 8 * 8) as u64 } else { 0 }
             );
             let lanes = if storage == KvStorage::F32 && wide {
                 (2 * n).min(128)
@@ -590,14 +593,49 @@ fn gqa_dual_width_probe() {
 }
 
 fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {
+    // Exercise both sides of the long-context grouping thresholds.
+    compare_gqa_shapes::<5>(
+        first,
+        second,
+        &[(0, 128), (128, 128), (384, 128), (896, 128), (1920, 128)],
+    );
+}
+
+#[test]
+#[ignore = "compare short ordered F32 prefill on AVX2 and AVX-512"]
+fn gqa_short_width_probe() {
+    assert_eq!(CpuIsa::Avx512.effective(), CpuIsa::Avx512);
+    compare_gqa_shapes::<31>(
+        backend(CpuIsa::Avx2, true),
+        backend(CpuIsa::Avx512, true),
+        &[
+            (0, 16),
+            (0, 24),
+            (0, 26),
+            (0, 28),
+            (0, 31),
+            (0, 32),
+            (0, 64),
+            (0, 127),
+            (7, 25),
+            (17, 23),
+            (64, 63),
+            (111, 16),
+        ],
+    );
+}
+
+fn compare_gqa_shapes<const PAIRS: usize>(
+    first: CpuScalar,
+    second: CpuScalar,
+    shapes: &[(usize, usize)],
+) {
     eprintln!("comparing {:?} to {:?}", first.config(), second.config());
-    let mut kv = cache(2048, KvStorage::F32);
-    let query = tensor(128, 16, 67);
-    // Exercise the downstream crate's actual instantiations on both
-    // sides of the 512 (AVX2) and 1024 (AVX-512) grouping thresholds.
-    for start in [0, 128, 384, 896, 1920] {
-        let mut times = [[0.; 5]; 2];
-        let mut ratios = [0.; 5];
+    for &(start, rows) in shapes {
+        let mut kv = cache(start + rows, KvStorage::F32);
+        let query = tensor(rows, 16, 67);
+        let mut times = [[0.; PAIRS]; 2];
+        let mut ratios = [0.; PAIRS];
         let [a, b] = &mut times;
         let expected = run(&query, &mut kv, start, &first);
         equal_bits(&expected, &run(&query, &mut kv, start, &second));
@@ -610,10 +648,13 @@ fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {
                 let result = run(&query, &mut kv, start, cpu);
                 *pair[j] = begin.elapsed().as_secs_f64() * 1000.;
                 let wide = cpu.config().isa.effective() == CpuIsa::Avx512;
-                assert_eq!(CpuScalar::gqa_prefill_rows() - before.0, 128);
+                assert_eq!(
+                    CpuScalar::gqa_prefill_rows() - before.0,
+                    (rows / 4 * 4) as u64
+                );
                 assert_eq!(
                     CpuScalar::gqa_wide_rows() - before.1,
-                    if wide { 128 } else { 0 }
+                    if wide { (rows / 8 * 8) as u64 } else { 0 }
                 );
                 equal_bits(&expected, &result);
             }
@@ -624,8 +665,10 @@ fn compare_tiled_prefill(first: CpuScalar, second: CpuScalar) {
         }
         ratios.sort_by(f64::total_cmp);
         eprintln!(
-            "GQA start={start} rows=128 first={:.4} second={:.4} ms paired_ratio={:.4}",
-            times[0][2], times[1][2], ratios[2]
+            "GQA start={start} rows={rows} first={:.4} second={:.4} ms paired_ratio={:.4}",
+            times[0][PAIRS / 2],
+            times[1][PAIRS / 2],
+            ratios[PAIRS / 2]
         );
     }
 }

@@ -66,6 +66,49 @@ fn validate_views<T: KvElement>(
 }
 
 impl CpuScalar {
+    /// Use up to four score spans for the complete eight-row tiles. A
+    /// remaining four-row tile can reuse the same stack storage on AVX2.
+    /// The caller handles at most three remaining single queries.
+    #[inline(never)]
+    pub(crate) fn short_wide<const CAP: usize>(
+        input: GqaPrefill<'_>,
+        output: &mut [f32],
+    ) -> Result<(usize, usize)> {
+        let (rows, end) = validate_views(&input, output)?;
+        let invalid = || KernelError::InvalidInput("invalid short GQA tile".into());
+        if rows < 16 || end > CAP / 64 {
+            return Err(invalid());
+        }
+        let mut scores = [0.; CAP];
+        let prefix = rows / 8 * 8;
+        let (dst, suffix) = output.split_at_mut(prefix * 2048);
+        let (q, tail) = input.queries.split_at(prefix * 2048);
+        let wide = gqa_wide(
+            q,
+            input.keys,
+            input.values,
+            input.start_position,
+            dst,
+            &mut scores,
+        )
+        .filter(|&n| n == prefix)
+        .ok_or_else(invalid)?;
+        let narrow = if rows - wide >= 4 {
+            gqa_with_buffer(
+                tail,
+                input.keys,
+                input.values,
+                input.start_position + wide,
+                suffix,
+                &mut scores[..end * 8],
+            )
+            .ok_or_else(invalid)?
+        } else {
+            0
+        };
+        Ok((wide, narrow))
+    }
+
     pub(crate) fn online_prefill(
         &self,
         input: GqaPrefill<'_>,
@@ -323,7 +366,17 @@ fn short_gqa_completes_tails_without_retaining_scores() {
             threads: 2,
             workspace_reuse: true,
         });
-        for (rows, start, lanes) in [(16, 0, 0), (26, 0, 0), (24, 8, 0), (32, 0, 0), (32, 1, 8)] {
+        for (rows, start, lanes) in [
+            (16, 0, 0),
+            (26, 0, 0),
+            (24, 8, 0),
+            (32, 0, 0),
+            (32, 1, 8),
+            (36, 0, 8),
+            (63, 64, 8),
+            (127, 0, 8),
+            (31, 97, 8),
+        ] {
             let end = start + rows;
             let q = vec![0.; rows * 2048];
             let kv = vec![0.25; end * 1024];
@@ -342,9 +395,13 @@ fn short_gqa_completes_tails_without_retaining_scores() {
                 .gqa_prefill_with_scratch(input, &mut out, &mut scores)
                 .unwrap();
             assert_eq!(n, rows);
-            assert_eq!(scores.len(), end * lanes);
-            if end <= 32 {
+            if end <= 32 || (isa == CpuIsa::Avx512 && end < 128) {
                 assert_eq!(scores.capacity(), 0);
+            } else if end == 128 {
+                // The 31-row boundary case splits after 16 complete rows.
+                assert_eq!(scores.len(), (start + 16 + end) * lanes);
+            } else {
+                assert_eq!(scores.len(), end * lanes);
             }
             assert!(out.iter().all(|x| (*x - 0.25).abs() < 1e-6));
         }

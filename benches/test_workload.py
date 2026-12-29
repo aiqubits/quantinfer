@@ -42,10 +42,11 @@ class WorkloadTests(unittest.TestCase):
             online = gqa_dispatch(isa, 264, 128, 1, 1, online=True)
             self.assertEqual(online['gqa_online']['query_rows'], 264 * 28)
 
-    def test_aligned_f32_continuations_use_wide_tiles_at_128_visible_positions(self):
+    def test_short_f32_tiles_and_aligned_continuations_cover_each_row_once(self):
         for length, chunk, wide, narrow in [
-                (96, 32, 0, 96), (128, 32, 32, 96), (256, 64, 192, 64),
-                (256, 120, 120, 136), (168, 128, 168, 0), (165, 128, 128, 36),
+                (15, 128, 0, 0), (16, 128, 16, 0), (26, 128, 24, 0), (31, 128, 24, 4),
+                (127, 128, 120, 4), (96, 32, 96, 0), (128, 32, 128, 0), (256, 64, 256, 0),
+                (256, 120, 240, 16), (168, 128, 168, 0), (165, 128, 128, 36),
                 (144, 128, 128, 16), (136, 136, 0, 136)]:
             for strict, layers in [(False, 28), (True, 27)]:
                 with self.subTest(length=length, chunk=chunk, strict=strict):

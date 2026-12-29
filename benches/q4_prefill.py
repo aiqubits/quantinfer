@@ -97,7 +97,7 @@ def check_dispatch(case, mode, decode_tokens=8):
                             pre_grouped_reference=mode == 'ggml' and reference, pre_kv_reference=reference)
             if mode in ORDERED_MODES:
                 verify_attention(cpu, n, decode_tokens, case['case']['threads'], online=False,
-                                 kv_only=not reference)
+                                 kv_only=not reference, pre_short_wide_reference=reference)
             continue
         current = row['label'].startswith('current-')
         if current or mode in ('gqa', 'decode', 'gemv', 'head'):
@@ -141,7 +141,9 @@ def check_dispatch(case, mode, decode_tokens=8):
                 if cpu['effective_isa'] == 'Avx512':
                     wide = n // 128 * 128
                     tail = n - wide
-                    if current and wide and tail >= 32 and tail % 8 == 0:
+                    if current and 16 <= n < 128:
+                        wide = n // 8 * 8
+                    elif current and wide and tail >= 32 and tail % 8 == 0:
                         wide += tail
                 narrow = (n - wide) // 4 * 4
             elif mode in ('decode', 'gemv') and n == 2048:

@@ -27,24 +27,20 @@ class KvStorageGateTests(unittest.TestCase):
             for row in group:
                 count = 2048
                 row['metrics']['cpu_execution'].update(effective_isa='Avx512',
-                    gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=count*28),
+                    gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=count*28),
                     gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
                 cpu = row['metrics']['cpu_execution']
                 if kind == 'f32':
                     cpu['grouped_gqa_rows'] = 112
-                    cpu['gqa_prefill']['query_rows'] = 96 * 28
-                    cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=1952 * 28)
                 else:
                     row['metrics']['prefill_workspace_allocated_bytes'] = 2048 * 16 * 4
-                    del cpu['gqa_prefill']
-                    cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=count*28)
         self.assertTrue(compare(self.rows, self.protocol)['passed'])
-        # Keeping every row narrow or widening the first three chunks would
-        # preserve the total row count but select the wrong kernels.
-        for narrow in (0, 2048):
+        # Both the former 96-row narrow prefix and a complete fallback
+        # preserve the total count while selecting the wrong kernels.
+        for narrow in (96, 2048):
             bad = copy.deepcopy(self.rows)
             cpu = bad['f32'][0]['metrics']['cpu_execution']
-            cpu['gqa_prefill']['query_rows'] = narrow * 28
+            cpu['gqa_prefill'] = dict(kernel='gqa_4x2', isa='Avx2', query_rows=narrow * 28)
             cpu['gqa_prefill_wide']['query_rows'] = (2048 - narrow) * 28
             with self.assertRaises(ValueError):
                 compare(bad, self.protocol)
@@ -93,12 +89,9 @@ class KvStorageGateTests(unittest.TestCase):
                 cpu = m['cpu_execution']
                 cpu.update(effective_isa='Avx512',
                            gqa_decode=dict(kernel='gqa_1x2', isa='Avx512', calls=112, query_rows=112))
-                if compact:
-                    cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=2048 * 28)
-                else:
-                    cpu.update(grouped_gqa_rows=112,
-                               gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=96 * 28),
-                               gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=1952 * 28))
+                cpu['gqa_prefill_wide'] = dict(kernel='gqa_8x2', isa='Avx512', query_rows=2048 * 28)
+                if not compact:
+                    cpu['grouped_gqa_rows'] = 112
         self.assertTrue(compare(self.rows, protocol)['passed'])
         self.rows['q8_0'][0]['metrics']['prefill_workspace_allocated_bytes'] += 1
         with self.assertRaisesRegex(ValueError, 'wide Q8_0 prefill workspace'):

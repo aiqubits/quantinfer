@@ -31,12 +31,19 @@ class ComparisonTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         verify_tied_head(dict(row, cpu_execution={**cpu, **change}), count)
 
-    def test_ordered_attention_counts_short_avx2_tiles_and_wide_chunks(self):
+    def test_ordered_attention_counts_short_wide_tiles_and_narrow_continuations(self):
         from llama_compare import verify_attention
         decode = dict(kernel='gqa_1x2', isa='Avx512', calls=224, query_rows=224)
         small = dict(kernel='gqa_4x2', isa='Avx2', query_rows=24 * 28)
         cpu = dict(effective_isa='Avx512', gqa_prefill=small, gqa_decode=decode)
-        verify_attention(cpu, 26, 8, 2, online=False)
+        verify_attention(cpu, 26, 8, 2, online=False, pre_short_wide_reference=True)
+        with self.assertRaises(ValueError):
+            verify_attention(cpu, 26, 8, 2, online=False)
+        short = dict(effective_isa='Avx512', gqa_decode=decode,
+                     gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=24 * 28))
+        verify_attention(short, 26, 8, 2, online=False)
+        with self.assertRaises(ValueError):
+            verify_attention(short, 26, 8, 2, online=False, pre_short_wide_reference=True)
         wide = dict(kernel='gqa_8x2', isa='Avx512', query_rows=128 * 28)
         mixed = dict(cpu, gqa_prefill_wide=wide)
         verify_attention(mixed, 154, 8, 1, online=False)

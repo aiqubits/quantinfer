@@ -111,7 +111,8 @@ class PrefillTests(unittest.TestCase):
                                matmul_dispatch=[dict(dtype='Q4_0', layout='output_rows', isa=isa,
                                                      kernel='q4_0_output_dot')])
                     cpu.update(gqa_dispatch(isa, len(case['tokens']), 128, 8, case['threads'],
-                                            kv_only=raw['label'].startswith('current-')))
+                                            kv_only=raw['label'].startswith('current-'),
+                                            pre_short_wide_reference=raw['label'].startswith('reference-')))
                     sample['metrics']['shared_lm_head_bytes'] = 151936 * 1024 * 4
                     cpu['tied_bf16_bytes'] = 151936 * 1024 * 2
                     for phase, count in [('prefill', 1), ('decode', 8)]:
@@ -293,7 +294,7 @@ class PrefillTests(unittest.TestCase):
                    matmul_dispatch=[dict(isa='Avx512')],
                    gqa_decode=dict(isa='Avx512', kernel='gqa_1x2', calls=224, query_rows=224),
                    packed_q4_prefill=dict(kernel='q4_0_native_packed_4x32', rows=4, columns=32, tiles=6*10752))
-        current = dict(cpu, gqa_prefill=dict(kernel='gqa_4x2', isa='Avx2', query_rows=24*28),
+        current = dict(cpu, gqa_prefill_wide=dict(kernel='gqa_8x2', isa='Avx512', query_rows=24*28),
                        packed_q4_decode=dict(isa='Avx512', kernel='q4_0_gemv', calls=1568),
                        shared_f32_decode=dict(isa='Avx2', kernel='shared_f32_gemv', calls=8))
         case = dict(case=dict(tokens=[1]*26), raw=[dict(label='reference-1', cpu_execution=cpu),
@@ -324,6 +325,9 @@ class PrefillTests(unittest.TestCase):
             new = dict(cpu, tied_bf16_bytes=151936*1024*2,
                        tied_bf16_prefill=dict(isa=isa, kernel='tied_bf16_128', calls=1),
                        tied_bf16_decode=dict(isa=isa, kernel='tied_bf16_128', calls=8))
+            if isa == 'Avx512':
+                del new['gqa_prefill']
+                new['gqa_prefill_wide'] = dict(isa=isa, kernel='gqa_8x2', query_rows=24*28)
             case = dict(case=dict(tokens=[1]*26), raw=[dict(label='reference-1', cpu_execution=old),
                                                        dict(label='current-1', cpu_execution=new)])
             check_dispatch(case, 'head')

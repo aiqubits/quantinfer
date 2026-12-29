@@ -30,7 +30,8 @@ def grouped_gqa_rows(prompt, decoded, workers):
     return 28 * max(0, last - first + 1)
 
 
-def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=False, kv_only=False):
+def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=False, kv_only=False,
+                 pre_short_wide_reference=False):
     """Derive the Qwen3-0.6B CLI's complete SIMD query tiles and decode calls."""
     if isa not in ('Avx2', 'Avx512') or min(prompt, chunk, decoded, workers) < 1:
         raise ValueError('expected an x86 SIMD workload with positive dimensions')
@@ -47,6 +48,10 @@ def gqa_dispatch(isa, prompt, chunk, decoded, workers, *, storage='f32', online=
         layers = 27 if kv_only and n > 1 and (start + n < prompt or workers <= 2) else 28
         if online:
             streamed += n // 8 * 8
+        elif (not pre_short_wide_reference and isa == 'Avx512' and storage == 'f32'
+              and n >= 16 and start + n < 128):
+            wide += n // 8 * 8 * layers
+            narrow += n % 8 // 4 * 4 * layers
         elif (isa == 'Avx512' and n >= 32 and n % 8 == 0
               and (storage != 'f32' or (n <= 128 and start + n >= 128))):
             wide += n * layers

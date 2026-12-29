@@ -351,6 +351,12 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
     // A short F32 tail borrows its output suffix. Compact storage always
     // uses separate score tiles and can therefore process all eight rows.
     for (dtype, count, tiled) in [
+        ("f32", 26, 24),
+        ("f32", 31, 28),
+        ("f32", 32, 32),
+        ("f32", 127, 124),
+        ("f16", 26, 24),
+        ("q8_0", 26, 24),
         ("f32", 256, 256),
         ("f32", 264, 260),
         ("f32", 288, 288),
@@ -416,6 +422,10 @@ fn gqa_profile_counts_actual_tiles_and_separates_decode() {
             // Aligned 32- and 120-row continuations use the wide tile.
             // An extra row makes the 33-row suffix narrow again.
             match count {
+                26 if dtype != "f32" => 0,
+                26 | 31 => 24,
+                32 => 32,
+                127 => 120,
                 256 | 264 | 289 => 256,
                 288 | 376 | 384 => count,
                 _ => unreachable!(),

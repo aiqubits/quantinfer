@@ -380,27 +380,33 @@ gh workflow run q4-prefill.yml --ref main -f mode=gqa -f baseline="$base"
 python3 benches/q4_prefill.py paired --mode gqa --reference "$base" --current "$(git rev-parse HEAD)"
 ```
 
-On x86-64 with CPU SIMD and AVX2 available, both Avx2 and Avx512 configurations
-use the AVX2 kernel for 16 query heads, 8 KV heads and head width 128. Each
-lane represents one of two query heads at one of four consecutive positions.
-Every dot product accumulates dimensions in order. Each lane normalizes and
-uses only its causal prefix. The F16 path converts just the current tile
-and evaluates any remaining queries as single rows.
+For 16 query heads, 8 KV heads and head width 128, each SIMD lane
+represents one of two query heads at one position. The ordered kernels
+accumulate head coordinates and visible keys in their original order.
+The CLI reports complete four-row tiles in `cpu_execution.gqa_prefill`
+and eight-row tiles in `cpu_execution.gqa_prefill_wide`. Both counts
+exclude single-query suffixes and generation steps.
 
-For F32 chunks ending at `256 < n <= 2048`, the kernel borrows the unused
-output tail for eight columns of `n` scores. It reserves `ceil(n / 256)`
-output rows, rounds the remaining prefix down to a multiple of four tokens
-and clears the borrowed space before scalar evaluation. Short multi-token
-F32 chunks at or below 256 positions and incomplete F32 groups use the
-scalar loop. Single-token decode has a separate paired-head kernel.
+In ordered F32 KV prefill on AVX-512, chunks of at least 16 rows ending
+before 128 visible positions use all complete eight-row tiles and then
+one AVX2 tile if at least four rows remain. The score spans use 8 KiB
+of stack through position 32 and 32 KiB thereafter, with no retained
+heap scores. At 128 visible positions and above, aligned chunks of
+32–128 rows use the wide kernel. Compact KV has separate eligibility
+rules. Online attention reports its own counters.
 
-The CLI reports `cpu_execution.gqa_prefill` only when this kernel ran.
-`query_rows` counts completed token rows across layers, excluding decode.
-At 2,048 tokens and chunk size 128 the first two chunks use the scalar loop,
-six chunks complete 124 rows each and eight complete 120 rows each. The
-verifier requires 47,712 rows across 28 layers on every long candidate run,
-no GQA dispatch on the reference or short workloads, unchanged state digests
-and an additional 15% reduction in median two-thread TTFT.
+For example, a 26-token prompt on the one- or two-worker strict GGUF
+Q4_0 path executes 24 wide rows in 27 layers on AVX-512. The final
+layer needs only the last query. The frozen ordered comparison binaries
+use four-row tiles in all 28 layers. The older decode and GEMV references
+borrowed the output suffix and completed 47,712 rows at 2,048 tokens.
+The verifier checks each side's dispatch separately, unchanged state
+digests and an additional 15% reduction in median two-thread TTFT.
+
+Run the short F32 comparison on an AVX-512 machine with
+`cargo test --release --locked -p quantinfer-runtime --features quantinfer-backend-cpu/simd --lib gqa_short_width_probe -- --ignored --nocapture --test-threads=1`.
+It compares AVX2 and AVX-512 at 12 shapes, including mixed-width
+suffixes, with 31 alternating pairs, bit checks and tile counts.
 
 For a local one-layer diagnostic, run the following on an AVX2 machine.
 It checks every returned float bit and prints all three interleaved timings
@@ -730,8 +736,9 @@ affinity, binary identity or paired quality from the stream file alone.
 
 On x86-64 Linux with glibc 2.31 through 2.44 and the default SIMD
 floating-point control mode, ordered GQA evaluates exponentials in
-binary64 vectors. AVX-512 uses at least 128 shared keys, while AVX2 with
-FMA uses at least 512. Only scores in [-80, 0] qualify. Values near an F32 rounding midpoint and all other
+binary64 vectors. A single shared key supplies two vectors on both
+AVX-512 and AVX2 with FMA. Only scores in [-80, 0] qualify.
+Values near an F32 rounding midpoint and all other
 scores use the host scalar exponential. The denominator and weighted
 value reductions retain their original order. In-place SwiGLU uses the
 same exponential for at least 2,048 elements, accepting both signs in
