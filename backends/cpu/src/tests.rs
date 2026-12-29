@@ -1659,10 +1659,6 @@ fn ordered_rms_rows_preserve_residuals_and_scalar_tails() {
 #[test]
 fn normalized_rope_matches_scalar_for_multiple_table_and_head_shapes() {
     let scalar = CpuScalar::new();
-    let fast = CpuScalar::with_config(CpuRuntimeConfig {
-        isa: CpuIsa::Avx2,
-        ..Default::default()
-    });
     for width in [64, 96, 128, 256] {
         let w = Tensor::from_f32(
             vec![width],
@@ -1689,21 +1685,27 @@ fn normalized_rope_matches_scalar_for_multiple_table_and_head_shapes() {
                 let reference = scalar
                     .rms_norm_rope(input.clone(), &w, 1e-6, &c, &s)
                     .unwrap();
-                let owned = input.clone();
-                let ptr = owned.as_f32().unwrap().as_ptr();
-                let actual = fast.rms_norm_rope(owned, &w, 1e-6, &c, &s).unwrap();
-                assert_eq!(ptr, actual.as_f32().unwrap().as_ptr());
-                for (x, y) in actual
-                    .as_f32()
-                    .unwrap()
-                    .iter()
-                    .zip(reference.as_f32().unwrap())
-                {
-                    assert_eq!(
-                        x.to_bits(),
-                        y.to_bits(),
-                        "width={width} heads={heads} table={count}"
-                    );
+                for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+                    let fast = CpuScalar::with_config(CpuRuntimeConfig {
+                        isa,
+                        ..Default::default()
+                    });
+                    let owned = input.clone();
+                    let ptr = owned.as_f32().unwrap().as_ptr();
+                    let actual = fast.rms_norm_rope(owned, &w, 1e-6, &c, &s).unwrap();
+                    assert_eq!(ptr, actual.as_f32().unwrap().as_ptr());
+                    for (x, y) in actual
+                        .as_f32()
+                        .unwrap()
+                        .iter()
+                        .zip(reference.as_f32().unwrap())
+                    {
+                        assert_eq!(
+                            x.to_bits(),
+                            y.to_bits(),
+                            "isa={isa:?} width={width} heads={heads} table={count}"
+                        );
+                    }
                 }
             }
         }

@@ -10,6 +10,29 @@ pub fn rms_norm_rope(
     cos: &[f32],
     sin: &[f32],
 ) -> bool {
+    rms_norm_rope_for_isa(
+        crate::SimdIsa::Avx2,
+        input,
+        heads,
+        weight,
+        epsilon,
+        cos,
+        sin,
+    )
+}
+
+/// Like [`rms_norm_rope`], with an explicit upper bound on the SIMD ISA.
+/// The AVX-512 path keeps the ordered eight-lane reductions and widens
+/// the channel-wise rotation only.
+pub fn rms_norm_rope_for_isa(
+    isa: crate::SimdIsa,
+    input: &mut [f32],
+    heads: usize,
+    weight: &[f32],
+    epsilon: f32,
+    cos: &[f32],
+    sin: &[f32],
+) -> bool {
     let width = weight.len();
     let Some(stride) = heads.checked_mul(width) else {
         return false;
@@ -24,64 +47,108 @@ pub fn rms_norm_rope(
         return false;
     }
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
-        // SAFETY: AVX2 is present and each token consists of full eight-head groups.
-        unsafe {
-            match width {
-                64 => run::<64>(input, stride, weight, epsilon, cos, sin),
-                128 => run::<128>(input, stride, weight, epsilon, cos, sin),
-                256 => run::<256>(input, stride, weight, epsilon, cos, sin),
-                _ => unreachable!(),
-            }
-        }
+    if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
+        // Wide stores help on small working sets. Larger in-place buffers
+        // lose that advantage on some hosts, especially across cache lines.
+        let wide = isa == crate::SimdIsa::Avx512
+            && input.len() <= 128 * 1024
+            && std::arch::is_x86_feature_detected!("avx512f");
+        let run = match (width, wide) {
+            (64, false) => run256::<64>,
+            (128, false) => run256::<128>,
+            (256, false) => run256::<256>,
+            (64, true) => run512::<64>,
+            (128, true) => run512::<128>,
+            (256, true) => run512::<256>,
+            _ => unreachable!(),
+        };
+        // SAFETY: the chosen ISA is present. Every token has complete
+        // groups of eight heads and either a shared or per-token table.
+        unsafe { run(input, heads / 8, weight, epsilon, cos, sin) };
         return true;
     }
-    let _ = epsilon;
+    let _ = (isa, epsilon);
     false
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-fn run<const D: usize>(
-    input: &mut [f32],
-    stride: usize,
-    weight: &[f32],
-    epsilon: f32,
-    cos: &[f32],
-    sin: &[f32],
-) {
-    use std::arch::x86_64::*;
-    let half = D / 2;
-    for (t, token) in input.chunks_exact_mut(stride).enumerate() {
-        let base = if cos.len() == half { 0 } else { t * half };
-        let c = &cos[base..base + half];
-        let s = &sin[base..base + half];
-        for group in token.chunks_exact_mut(8 * D) {
-            let [scales] = inverse_scales::<1>(group, D, epsilon);
-            for (row, scale) in group.as_chunks_mut::<D>().0.iter_mut().zip(scales) {
-                let inv = _mm256_set1_ps(scale);
-                for i in (0..half).step_by(8) {
-                    // SAFETY: both halves of row and weight have a multiple of eight channels,
-                    // and the current token has one half-width of entries in each table.
-                    unsafe {
-                        let x = _mm256_loadu_ps(row.as_ptr().add(i));
-                        let y = _mm256_loadu_ps(row.as_ptr().add(i + half));
-                        let w0 = _mm256_loadu_ps(weight.as_ptr().add(i));
-                        let w1 = _mm256_loadu_ps(weight.as_ptr().add(i + half));
-                        let a = _mm256_mul_ps(_mm256_mul_ps(x, inv), w0);
-                        let b = _mm256_mul_ps(_mm256_mul_ps(y, inv), w1);
-                        let cos = _mm256_loadu_ps(c.as_ptr().add(i));
-                        let sin = _mm256_loadu_ps(s.as_ptr().add(i));
-                        let lo = _mm256_sub_ps(_mm256_mul_ps(a, cos), _mm256_mul_ps(b, sin));
-                        let hi = _mm256_add_ps(_mm256_mul_ps(a, sin), _mm256_mul_ps(b, cos));
-                        _mm256_storeu_ps(row.as_mut_ptr().add(i), lo);
-                        _mm256_storeu_ps(row.as_mut_ptr().add(i + half), hi);
+macro_rules! rope_kernel {
+    ($name:ident, $isa:literal, $lanes:literal, $set:ident, $load:ident, $mul:ident, $sub:ident, $add:ident, $store:ident) => {
+        #[target_feature(enable = $isa)]
+        fn $name<const D: usize>(
+            input: &mut [f32],
+            groups_per_token: usize,
+            weight: &[f32],
+            epsilon: f32,
+            cos: &[f32],
+            sin: &[f32],
+        ) {
+            use std::arch::x86_64::*;
+            let half = D / 2;
+            // Two independent square sums hide the latency of the ordered
+            // reduction. The pair can straddle a token (e.g. 8 or 24 heads).
+            for (pair, rows) in input.chunks_mut(16 * D).enumerate() {
+                let scales = if rows.len() == 16 * D {
+                    inverse_scales::<2>(rows, D, epsilon)
+                } else {
+                    [inverse_scales::<1>(rows, D, epsilon)[0], [0.; 8]]
+                };
+                for (g, (group, scales)) in rows.chunks_exact_mut(8 * D).zip(scales).enumerate() {
+                    let token = (pair * 2 + g) / groups_per_token;
+                    let base = if cos.len() == half { 0 } else { token * half };
+                    let c = &cos[base..base + half];
+                    let s = &sin[base..base + half];
+                    for (row, scale) in group.as_chunks_mut::<D>().0.iter_mut().zip(scales) {
+                        let inv = $set(scale);
+                        for i in (0..half).step_by($lanes) {
+                            // SAFETY: D/2 is divisible by both vector widths.
+                            // Each table slice covers exactly one half-head.
+                            unsafe {
+                                let x = $load(row.as_ptr().add(i));
+                                let y = $load(row.as_ptr().add(i + half));
+                                let w0 = $load(weight.as_ptr().add(i));
+                                let w1 = $load(weight.as_ptr().add(i + half));
+                                let a = $mul($mul(x, inv), w0);
+                                let b = $mul($mul(y, inv), w1);
+                                let cos = $load(c.as_ptr().add(i));
+                                let sin = $load(s.as_ptr().add(i));
+                                let lo = $sub($mul(a, cos), $mul(b, sin));
+                                let hi = $add($mul(a, sin), $mul(b, cos));
+                                $store(row.as_mut_ptr().add(i), lo);
+                                $store(row.as_mut_ptr().add(i + half), hi);
+                            }
+                        }
                     }
                 }
             }
         }
-    }
+    };
 }
+
+#[cfg(target_arch = "x86_64")]
+rope_kernel!(
+    run256,
+    "avx2",
+    8,
+    _mm256_set1_ps,
+    _mm256_loadu_ps,
+    _mm256_mul_ps,
+    _mm256_sub_ps,
+    _mm256_add_ps,
+    _mm256_storeu_ps
+);
+#[cfg(target_arch = "x86_64")]
+rope_kernel!(
+    run512,
+    "avx2,avx512f",
+    16,
+    _mm512_set1_ps,
+    _mm512_loadu_ps,
+    _mm512_mul_ps,
+    _mm512_sub_ps,
+    _mm512_add_ps,
+    _mm512_storeu_ps
+);
 
 /// Normalize complete groups of eight contiguous rows. When `residual`
 /// is provided, add the input into it first and normalize the sum.
@@ -233,6 +300,49 @@ mod tests {
         if std::arch::is_x86_feature_detected!("avx2") {
             assert!(rms_norm_rope(&mut rows, 8, &w, 1e-6, &w, &w));
             assert_eq!(rows[0], 0.);
+        }
+    }
+
+    #[test]
+    fn rope_preserves_token_tables_on_both_sides_of_the_wide_limit() {
+        use crate::SimdIsa;
+        let w = [1.; 128];
+        // A pair of eight-head groups uses adjacent tokens, including
+        // an unpaired tail just below and above the 512 KiB boundary.
+        for tokens in [127, 128, 129] {
+            let input: Vec<_> = (0..tokens * 8 * 128)
+                .map(|i| (i % 113) as f32 - 56.)
+                .collect();
+            let c: Vec<_> = (0..tokens * 64).map(|i| (i as f32).cos()).collect();
+            let s: Vec<_> = (0..tokens * 64).map(|i| (i as f32).sin()).collect();
+            let mut expected = input.clone();
+            assert!(!rms_norm_rope_for_isa(
+                SimdIsa::Neon,
+                &mut expected,
+                8,
+                &w,
+                1e-6,
+                &c,
+                &s
+            ));
+            assert_eq!(expected, input);
+            if !rms_norm_rope(&mut expected, 8, &w, 1e-6, &c, &s) {
+                continue;
+            }
+            let mut actual = input;
+            assert!(rms_norm_rope_for_isa(
+                SimdIsa::Avx512,
+                &mut actual,
+                8,
+                &w,
+                1e-6,
+                &c,
+                &s
+            ));
+            assert!(actual
+                .iter()
+                .zip(expected)
+                .all(|(x, y)| x.to_bits() == y.to_bits()));
         }
     }
 
