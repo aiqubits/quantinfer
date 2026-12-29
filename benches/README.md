@@ -916,7 +916,11 @@ To validate a Linux x86-64 runner, use `bash benches/check_amx.sh require-native
 This requires both pool workers to acquire tile state and compares all
 128×4096 QKV output values with direct VNNI. The log contains nine
 interleaved pairs per thread count after warmup. Each sample includes
-activation quantization. These timings are diagnostic. The regular CI step
+activation quantization. The summary includes the runner CPU model, allowed
+CPUs, median times and the median of the nine paired AMX/VNNI ratios.
+Replay the raw QKV lines with `python3 benches/amx_report.py LOG --require-native`.
+The two thread counts must each have nine complete samples with 24 AMX
+panels per call. These timings are diagnostic. The regular CI step
 also accepts safe fallback and labels unavailable measurements separately.
 
 For full CLI acceptance on main, run

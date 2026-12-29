@@ -24,6 +24,7 @@ qkv=$(grep '^AMX QKV threads=' "$logs/projection" || true)
     printf '%s\n\n' "$tile" "$projection" "$groups" "${qkv:-No native QKV measurements}"
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
+report_args=(--current-host)
 if [[ $mode == require-native ]]; then
     if [[ "$tile" != 'verified native AMX-INT8' ||
           "$projection" != 'AMX projection threads=2 single_panels=2 pool_panels=2' ]]; then
@@ -32,6 +33,9 @@ if [[ $mode == require-native ]]; then
     fi
     for threads in 1 2; do
         grep -Fxq "AMX group threads=$threads panels=6 vnni_calls=0" "$logs/projection"
-        grep -Fq "AMX QKV threads=$threads panels=24 pairs=9 " "$logs/projection"
     done
+    report_args+=(--require-native)
 fi
+python3 benches/amx_report.py "$logs/projection" "${report_args[@]}" > "$logs/timings"
+cat "$logs/timings"
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then cat "$logs/timings" >> "$GITHUB_STEP_SUMMARY"; fi
