@@ -740,11 +740,28 @@ def validate_topology(topology, node, assigned, events):
 
 
 def verify_scaling(report, pairs, *, require_imc=False, require_topology=False,
-                   duration_seconds=1, minimum_rounds=10):
-    """Replay the recorded pairs, including after JSON converts node keys to strings."""
+                   duration_seconds=1, minimum_rounds=10, nodes=None, threads=None, kv_page_tokens=None):
+    """Replay the recorded pairs, optionally pinning the requested replica configuration."""
     samples = report["samples"]
-    if pairs < 1 or len(samples) != pairs:
+    if type(pairs) is not int or pairs < 1 or len(samples) != pairs:
         raise ValueError("incomplete NUMA scaling pairs")
+
+    # The collector selects one thread count and one KV layout for every
+    # node. Checking each replica only against itself misses mixed settings
+    # and consistently replaying a different workload.
+    first = _index_map(samples[0]["isolated"], "replica")
+    if len(first) < 2:
+        raise ValueError("expected multiple NUMA nodes")
+    if nodes is not None and (len(nodes) != len(first) or any(type(n) is not int for n in nodes)
+                              or set(nodes) != first.keys()):
+        raise ValueError("NUMA nodes differ from requested nodes")
+    initial = next(iter(first.values()))
+    if threads is None:
+        threads = initial["numa"]["service_threads"]
+    if kv_page_tokens is None:
+        kv_page_tokens = initial["kv_page_tokens"]
+    if type(threads) is not int or threads <= 0 or type(kv_page_tokens) is not int or kv_page_tokens not in PAGE_SIZES:
+        raise ValueError("invalid NUMA service settings")
 
     # Legacy reports had no physical CPU inventory. Never mix them with
     # snapshots that have topology or use them for a new hardware run.
@@ -753,6 +770,9 @@ def verify_scaling(report, pairs, *, require_imc=False, require_topology=False,
 
     def settings(row, occupied=None):
         placement = row["numa"]
+        if (type(placement["service_threads"]) is not int or placement["service_threads"] != threads
+                or row["kv_page_tokens"] != kv_page_tokens):
+            raise ValueError("NUMA replica differs from requested service settings")
         events, _ = imc_rates(placement, row["seconds"])
         if require_imc and not events:
             raise ValueError("missing requested IMC measurements")

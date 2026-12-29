@@ -1115,8 +1115,9 @@ counters, RSS samples and all stream timings along with the reported P50,
 P95 and P99 values. A matching throughput ratio alone cannot establish
 that the run met the service checks.
 
-For a recorded five-pair run with IMC counters, replay the measurements
-from the repository root at the revision that produced the report.
+For a recorded five-pair run with IMC counters, two service threads on
+each of nodes 0 and 1 and 32-token KV pages, replay the measurements from
+the repository root at the revision that produced the report.
 
 ```bash
 PYTHONPATH=tests/conformance python3 - service-quality.json <<'PYTHON'
@@ -1126,13 +1127,17 @@ from numa_service import verify_scaling
 
 report = json.loads(Path(sys.argv[1]).read_text())
 verify_scaling(report["numa_scaling"], 5, require_imc=True, require_topology=True,
-               duration_seconds=300, minimum_rounds=10)
+               duration_seconds=300, minimum_rounds=10,
+               nodes=[0, 1], threads=2, kv_page_tokens=32)
 print(report["numa_scaling"]["median_ratios"])
 PYTHON
 ```
 
-Set the pair count, duration and minimum rounds to the requested values for
-the run. The duration and round count apply to every replica in every phase.
+Supply the requested pair count, duration, minimum rounds, nodes, threads per
+node and KV page size. Use zero for dense KV. The duration, round count and
+service settings apply to every replica in every phase. If replay omits the
+placement options, it still checks that all nodes used the same thread
+count and KV page size.
 The same keyword arguments to `compare_paged` check both dense and paged runs
 before selecting a common prefix. Omit `require_imc=True` for runs
 without bandwidth counters. Replay checks per-replica timing, request

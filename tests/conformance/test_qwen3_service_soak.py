@@ -708,7 +708,20 @@ class NumaScalingTests(unittest.TestCase):
                         row["numa"].update(start_monotonic=start, end_monotonic=start + 20)
                     start += 20
         raw = json.dumps(result, allow_nan=False)
-        verify_scaling(json.loads(raw), 3, duration_seconds=10, minimum_rounds=10)
+        verify_scaling(json.loads(raw), 3, duration_seconds=10, minimum_rounds=10,
+                       nodes=[1, 0], threads=1, kv_page_tokens=32)
+        for args in (dict(nodes=[0, 2]), dict(nodes=[0, 1, 1]), dict(threads=2),
+                     dict(threads=True), dict(kv_page_tokens=0), dict(kv_page_tokens=16)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                verify_scaling(json.loads(raw), 3, **args)
+        # All phases for node 1 agree and the paired metrics are unchanged.
+        # The collector still cannot produce two different page sizes.
+        mixed = json.loads(raw)
+        for pair in mixed["samples"]:
+            for phase in (pair["isolated"], pair["concurrent"]["replicas"]):
+                phase["1"]["kv_page_tokens"] = 16
+        with self.assertRaisesRegex(ValueError, "service settings"):
+            verify_scaling(mixed, 3)
         # Every concurrent window is long enough. Each isolated replica
         # must still satisfy the same target even when all ratios replay.
         with self.assertRaisesRegex(ValueError, "requested duration"):

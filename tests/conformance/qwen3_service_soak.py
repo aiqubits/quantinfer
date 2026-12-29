@@ -396,7 +396,9 @@ def main():
                     numa_service.verify_scaling(report["numa_scaling"], args.numa_scaling_pairs,
                                                 require_imc=args.numa_imc_bandwidth, require_topology=True,
                                                 duration_seconds=args.duration_seconds,
-                                                minimum_rounds=args.minimum_rounds)
+                                                minimum_rounds=args.minimum_rounds,
+                                                nodes=args.numa_nodes, threads=args.numa_threads,
+                                                kv_page_tokens=args.kv_page_tokens)
                 else:
                     report["numa_diagnostic"] = numa_service.run_replicas(numa_plan, samples, run)
         report["passed"] = True
