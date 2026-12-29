@@ -41,14 +41,23 @@ pub fn quantize_q8_0_block(chunk: &[f32; Q8_0_BLOCK_SIZE]) -> Result<Q8_0Block> 
     Ok(Q8_0Block { scale, values })
 }
 
-// Truncating twice the magnitude gives the integer part and one half-bit.
-// A signed right shift rounds negative half steps down, so only positive
-// half steps need the bias to reproduce round()'s ties away from zero.
-// Clamp first to keep the bias in range, including for saturated casts.
+// Above 2^23, adjacent f32 values are one unit apart. Adding the bias
+// rounds the bounded magnitude to the nearest integer, with ties to even.
+// The low byte then holds that integer directly, avoiding a saturating
+// float-to-byte cast per lane. Restore ties away from zero only when the
+// magnitude rounded down by exactly 0.5. All inputs have been validated.
 #[inline]
 fn round_q8(x: f32) -> i8 {
-    let twice = ((x * 2.0) as i16).clamp(-254, 254);
-    ((twice + i16::from(twice > 0)) >> 1) as i8
+    const BIAS: f32 = 8_388_608.;
+    let magnitude = x.abs().min(127.);
+    let rounded = magnitude + BIAS;
+    let half = magnitude - (rounded - BIAS) == 0.5;
+    let code = (rounded.to_bits() as i8) + i8::from(half);
+    if x.is_sign_negative() {
+        -code
+    } else {
+        code
+    }
 }
 
 pub fn dequantize_q8_0(input: &QuantizedTensor) -> Result<Tensor> {
@@ -75,6 +84,42 @@ mod tests {
             let x = step as f32 * 0.5;
             for v in [x.next_down(), x, x.next_up()] {
                 assert_eq!(round_q8(v), v.round().clamp(-127.0, 127.0) as i8, "{v}");
+            }
+        }
+    }
+
+    #[test]
+    fn subnormal_scales_can_produce_ratios_beyond_the_code_range() {
+        // 190 / 127 rounds to one unit of the subnormal lattice, so the
+        // first two values really do exceed the representable code range.
+        for units in [127, 128, 189, 190, 191, 192, 317, 318] {
+            let data = std::array::from_fn(|i| {
+                let value = f32::from_bits(units - (i / 2) as u32);
+                if i % 2 == 0 {
+                    value
+                } else {
+                    -value
+                }
+            });
+            let block = quantize_q8_0_block(&data).unwrap();
+            if units == 190 {
+                assert_eq!(block.scale.to_bits(), 1);
+                assert_eq!(&block.values[..2], &[127, -127]);
+            }
+            assert_eq!(
+                block.values,
+                data.map(|v| { (v / block.scale).round().clamp(-127., 127.) as i8 })
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "exhaustive finite f32 comparison, run in release mode"]
+    fn all_finite_q8_inputs_match_scalar_rounding() {
+        for bits in 0..=u32::MAX {
+            let x = f32::from_bits(bits);
+            if x.is_finite() {
+                assert_eq!(round_q8(x), x.round().clamp(-127., 127.) as i8, "{bits:#x}");
             }
         }
     }
