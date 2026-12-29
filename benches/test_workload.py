@@ -206,13 +206,14 @@ print("generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]")
             cpus = [min(os.sched_getaffinity(0))]
             # The child affinity, process reports and files remain real. Drive the
             # external scheduling noise explicitly, including the rejection path.
-            def sample(steal):
+            def sample(steal, isa=None):
                 cpu = f"cpu{cpus[0]}"
                 counters = [{cpu: [0] * 8}, {cpu: [100 - steal] + [0] * 6 + [steal]}]
                 with patch("workload.cpu_counters", side_effect=counters):
                     return sample_pair(current=cli, reference=cli, model=model,
                                        case={"tokens": [1, 2], "threads": 1}, cpus=cpus,
-                                       directory=root / ("samples" if steal == 1 else "noisy"))
+                                       directory=root / (isa or ("samples" if steal == 1 else "noisy")),
+                                       cpu_isa=isa)
             noisy = sample(2)
             self.assertEqual(noisy["status"], "failed")
             self.assertTrue(any("CPU steal fraction" in msg for msg in noisy["failures"]))
@@ -227,9 +228,21 @@ print("generated_tokens=[0, 1, 2, 3, 4, 5, 6, 7]")
                 process = root / "samples" / raw["process_report"]
                 self.assertEqual(digest(process), raw["process_sha256"])
                 observed = json.loads(process.read_text())
+                self.assertNotIn('--cpu-isa', observed['command'])
                 self.assertEqual(observed['outcome'], 'success')
                 self.assertEqual(observed['binding']['label'], raw['label'])
                 self.assertEqual(observed['binding']['cli_sha256'], digest(cli))
+
+            for isa in ('avx2', 'avx512'):
+                result = sample(1, isa)
+                self.assertEqual(len(result['raw']), 8)
+                for raw in result['raw']:
+                    process = root / isa / raw['process_report']
+                    command = json.loads(process.read_text())['command']
+                    self.assertEqual(command.count('--cpu-isa'), 1)
+                    self.assertEqual(command[-2:], ['--cpu-isa', isa])
+            with self.assertRaisesRegex(ValueError, 'paired CPU ISA'):
+                sample(1, 'invalid')
 
 
 if __name__ == "__main__":

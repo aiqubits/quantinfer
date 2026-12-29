@@ -365,12 +365,13 @@ gh workflow run q4-prefill.yml --ref main -f mode=ordered-exp -f baseline="$base
 python3 benches/q4_prefill.py paired --mode ordered-exp --reference "$base" --current "$(git rev-parse HEAD)"
 ```
 
-To exercise the narrow implementation on an AVX-512 host, select
-`mode=ordered-exp-avx2` in both commands above. Both CLIs and both
-state probes use AVX2. Verification checks every recorded process
-command, requested and effective ISA, and actual kernel counters,
-including warmups. The reference and the 0.85 TTFT limit stay fixed.
-Report these results separately from automatic ISA selection.
+To pin both CLIs and both independent state probes, replace `ordered-exp`
+in both commands above with `ordered-exp-avx2` or `ordered-exp-avx512`.
+The wide workflow checks for AVX2 and AVX-512F before building. A runner
+without these features cannot supply a wide result. Verification checks
+every recorded process command, requested and effective ISA, and actual
+kernel counters, including warmups. The reference and the 0.85 TTFT limit
+stay fixed. Report each pinned mode separately from automatic ISA selection.
 
 #### Incremental GQA prefill
 
@@ -787,7 +788,11 @@ floating-point control mode, ordered GQA evaluates exponentials in
 binary64 vectors. A single shared key supplies two vectors on both
 AVX-512 and AVX2 with FMA. Only scores in [-80, 0] qualify.
 Values near an F32 rounding midpoint and all other
-scores use the host scalar exponential. Both kernels track four independent
+scores use the host scalar exponential. AVX-512 uses a 16-entry table and
+a degree-four polynomial on the remainder after reduction by multiples of
+ln(2)/16. AVX2 uses a degree-seven polynomial after reduction by multiples
+of ln(2). Both check four vectors together and repair individual lanes
+with the scalar function. Both kernels track four independent
 maxima per lane across the common prefix. They finish the exponential
 and ordered denominator sum in blocks of 16 visible keys, followed by
 the residual and the packed causal tail. Only the maximum search is

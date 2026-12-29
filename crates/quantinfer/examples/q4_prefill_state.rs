@@ -27,9 +27,20 @@ fn main() {
         .open_reader(None)
         .unwrap();
     let mut config = CpuRuntimeConfig::default();
-    if summary.get("avx2_only") == Some(&Value::Bool(true)) {
-        config.isa = CpuIsa::Avx2;
-        assert_eq!(config.isa.effective(), CpuIsa::Avx2);
+    let selected = |key: &str| match summary.get(key) {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        _ => panic!("invalid {key} flag"),
+    };
+    let forced = match (selected("avx2_only"), selected("avx512_only")) {
+        (true, true) => panic!("conflicting CPU ISA flags"),
+        (true, false) => Some(CpuIsa::Avx2),
+        (false, true) => Some(CpuIsa::Avx512),
+        (false, false) => None,
+    };
+    if let Some(isa) = forced {
+        config.isa = isa;
+        assert_eq!(config.isa.effective(), isa);
     }
     let backend = CpuScalar::with_config(config).with_threads(2);
     assert_eq!(backend.effective_threads(), 2);

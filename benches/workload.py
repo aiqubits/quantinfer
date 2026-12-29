@@ -260,7 +260,9 @@ def compare(samples):
             "medians": medians, "current_over_reference": ratios}
 
 
-def sample_pair(*, current, reference, model, case, cpus, directory, decode_tokens=8, avx2_only=False):
+def sample_pair(*, current, reference, model, case, cpus, directory, decode_tokens=8, cpu_isa=None):
+    if cpu_isa not in (None, 'avx2', 'avx512'):
+        raise ValueError('invalid paired CPU ISA')
     directory.mkdir(parents=True, exist_ok=False)
     binaries = {"current": current, "reference": reference}
     hashes = {kind: digest(path) for kind, path in binaries.items()}
@@ -279,8 +281,8 @@ def sample_pair(*, current, reference, model, case, cpus, directory, decode_toke
                        "--max-new-tokens", str(decode_tokens), "--max-sequence-length", str(len(case["tokens"]) + decode_tokens + 8),
                        "--prefill-chunk-size", "128", "--temperature", "0", "--eos-token-id", "151935",
                        "--profile", "--profile-report", str(report_path)]
-            if avx2_only:
-                command.extend(["--cpu-isa", "avx2"])
+            if cpu_isa:
+                command.extend(["--cpu-isa", cpu_isa])
             started = time.monotonic()
             process_path = directory / f"{label}.process.json"
             with (directory / f"{label}.log").open("w") as output:

@@ -1,6 +1,20 @@
 //! Ordered exponentials for AVX2 with FMA. Evaluate four lanes at a time.
 use std::arch::x86_64::*;
 
+// Interpolate exp at the 8 Chebyshev roots on [-0.347, 0.347].
+// Coefficients rounded to binary64 from mpmath.chebyfit(exp, [-a,a], 8)
+// at 100 digits, a = mpf("0.347"). The absolute error is at most
+// exp(a)*a^8 / (128*8!). Even after dividing by exp(-a), allowing
+// 1e-13 for range reduction and evaluation and multiplying by 2^24,
+// the error is below 0.0014 f32 ulp. |n| <= 116 keeps scaling normal.
+// Each pair contains the coefficients of adjacent powers, even then odd.
+const EXP_PAIRS: [(f64, f64); 4] = [
+    (0.9999999999591618, 0.9999999999954646),
+    (0.500000010852759, 0.1666666678719516),
+    (0.04166621610603964, 0.00833328329295277),
+    (0.0013948725566063458, 0.00019907732801207004),
+];
+
 pub(crate) fn supported() -> bool {
     is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")
 }
@@ -121,7 +135,7 @@ fn polynomial(chunk: __m128) -> (__m128, i32) {
     let r2 = _mm256_mul_pd(r, r);
     let r4 = _mm256_mul_pd(r2, r2);
     let pair = |i: usize| {
-        let (even, odd) = super::EXP_PAIRS[i];
+        let (even, odd) = EXP_PAIRS[i];
         _mm256_fmadd_pd(r, b(odd), b(even))
     };
     let lo = _mm256_fmadd_pd(r2, pair(1), pair(0));

@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, ordered x86 expf (auto or AVX2), GQA prefill or single-token GQA / GEMV / tied head'
+        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, ordered x86 expf (auto, AVX2 or AVX-512), GQA prefill or single-token GQA / GEMV / tied head'
         type: choice
-        options: [q4, ggml, ordered, ordered-exp, ordered-exp-avx2, gqa, decode, gemv, head]
+        options: [q4, ggml, ordered, ordered-exp, ordered-exp-avx2, ordered-exp-avx512, gqa, decode, gemv, head]
         default: q4
         required: true
       baseline:
@@ -25,7 +25,7 @@ jobs:
       PAIR_MODE: ${{ inputs.mode }}
     steps:
       - name: Check ordered GQA requirements before building
-        if: inputs.mode == 'ordered'
+        if: inputs.mode == 'ordered' || inputs.mode == 'ordered-exp-avx512'
         run: |
           set -euo pipefail
           for flag in avx2 avx512f; do
@@ -42,7 +42,7 @@ jobs:
         with:
           toolchain: 1.99.1
       - name: Verify the ordered exponential on the pair host
-        if: inputs.mode == 'ordered-exp' || inputs.mode == 'ordered-exp-avx2'
+        if: startsWith(inputs.mode, 'ordered-exp')
         shell: bash
         run: |
           set -euo pipefail
@@ -95,9 +95,12 @@ jobs:
           label=q4_0-single-none
           extra=()
           case "$PAIR_MODE" in
-            ggml|ordered|ordered-exp|ordered-exp-avx2) label=q4_0-gguf-none ;;
+            ggml|ordered|ordered-exp|ordered-exp-avx2|ordered-exp-avx512) label=q4_0-gguf-none ;;
           esac
-          if [[ "$PAIR_MODE" == ordered-exp-avx2 ]]; then extra=(--avx2-only); fi
+          case "$PAIR_MODE" in
+            ordered-exp-avx2) extra=(--avx2-only) ;;
+            ordered-exp-avx512) extra=(--avx512-only) ;;
+          esac
           taskset -c "$CORES" python3 benches/qwen3-workload.py --source qwen3 --output paired \
             --only "$label" "${extra[@]}" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \

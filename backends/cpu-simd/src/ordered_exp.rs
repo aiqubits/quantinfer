@@ -7,20 +7,6 @@ use std::sync::OnceLock;
 
 pub(crate) mod avx2;
 
-// Interpolate exp at the 8 Chebyshev roots on [-0.347, 0.347].
-// Coefficients rounded to binary64 from mpmath.chebyfit(exp, [-a,a], 8)
-// at 100 digits, a = mpf("0.347"). The absolute error is at most
-// exp(a)*a^8 / (128*8!). Even after dividing by exp(-a), allowing
-// 1e-13 for range reduction and evaluation and multiplying by 2^24,
-// the error is below 0.0014 f32 ulp. |n| <= 116 keeps scaling normal.
-// Each pair contains the coefficients of adjacent powers, even then odd.
-const EXP_PAIRS: [(f64, f64); 4] = [
-    (0.9999999999591618, 0.9999999999954646),
-    (0.500000010852759, 0.1666666678719516),
-    (0.04166621610603964, 0.00833328329295277),
-    (0.0013948725566063458, 0.00019907732801207004),
-];
-
 fn supported_version(version: &str) -> bool {
     version
         .strip_prefix("2.")
@@ -67,6 +53,17 @@ pub(super) fn exponentiate(values: &mut [f32]) {
         return;
     }
     let (chunks, tail) = values.as_chunks_mut::<8>();
+    let (groups, chunks) = chunks.as_chunks_mut::<4>();
+    for group in groups {
+        let input = group.each_ref().map(|x| {
+            // SAFETY: the group contains four whole eight-lane vectors.
+            unsafe { _mm256_loadu_ps(x.as_ptr()) }
+        });
+        for (dst, y) in group.iter_mut().zip(four_vectors(input)) {
+            // SAFETY: each output covers the same eight lanes as the load.
+            unsafe { _mm256_storeu_ps(dst.as_mut_ptr(), y) };
+        }
+    }
     for chunk in chunks {
         // SAFETY: chunk holds eight readable and writable f32 values.
         unsafe {
@@ -106,6 +103,32 @@ pub fn swiglu_in_place_for(isa: SimdIsa, gate: &mut [f32], up: &[f32]) -> bool {
 
 #[target_feature(enable = "avx512f")]
 fn swiglu(gate: &mut [f32], up: &[f32]) {
+    let (blocks, gate) = gate.as_chunks_mut::<32>();
+    let (values, up) = up.as_chunks::<32>();
+    for (g, u) in blocks.iter_mut().zip(values) {
+        let negated = std::array::from_fn(|i| {
+            // SAFETY: four disjoint eight-lane reads fit in g.
+            let x = unsafe { _mm256_loadu_ps(g.as_ptr().add(i * 8)) };
+            _mm256_xor_ps(x, _mm256_set1_ps(-0.))
+        });
+        let exp = four_vectors(negated);
+        for j in 0..2 {
+            // AVX-512F can insert a 256-bit half through the f64 intrinsic.
+            // These casts preserve the original f32 lanes bit for bit.
+            let halves = _mm512_insertf64x4::<1>(
+                _mm512_castpd256_pd512(_mm256_castps_pd(exp[2 * j])),
+                _mm256_castps_pd(exp[2 * j + 1]),
+            );
+            let denominator = _mm512_add_ps(_mm512_set1_ps(1.), _mm512_castpd_ps(halves));
+            // SAFETY: g and u each hold two complete sixteen-lane halves.
+            unsafe {
+                let dst = g.as_mut_ptr().add(j * 16);
+                let silu = _mm512_div_ps(_mm512_loadu_ps(dst), denominator);
+                let scale = _mm512_loadu_ps(u.as_ptr().add(j * 16));
+                _mm512_storeu_ps(dst, _mm512_mul_ps(silu, scale));
+            }
+        }
+    }
     let (gates, tail) = gate.as_chunks_mut::<8>();
     let (ups, rest) = up.as_chunks::<8>();
     for (g, u) in gates.iter_mut().zip(ups) {
@@ -139,42 +162,93 @@ fn polynomial_lanes(chunk: __m256) -> u8 {
 
 #[inline]
 #[target_feature(enable = "avx512f")]
-fn apply(chunk: __m256) -> __m256 {
+fn polynomial(chunk: __m256) -> (__m256, u8) {
     let input = _mm512_cvtps_pd(chunk);
     let b = _mm512_set1_pd;
     let valid = polynomial_lanes(chunk);
     let x = _mm512_maskz_mov_pd(valid, input);
-    // With round-to-nearest, adding 1.5 * 2^52 leaves the signed
-    // reduction index in the low bits. Shift it into the exponent
-    // field to multiply the polynomial by an exact power of two.
+    // Round 16*x/ln(2) to n. The bias leaves n in the low bits of index,
+    // including for negative arguments. Write n = 16*k + i, 0 <= i < 16.
+    // Entry i is bits(round_f64(2^(i/16))) - (i << 48), evaluated at
+    // 100 decimal digits. Adding n << 48 restores the fraction and adds
+    // k to the binary64 exponent. |n| <= 1847 keeps the scale normal.
     let bias = b(6_755_399_441_055_744.);
-    let biased = _mm512_fmadd_pd(x, b(std::f64::consts::LOG2_E), bias);
+    let biased = _mm512_fmadd_pd(x, b(std::f64::consts::LOG2_E * 16.), bias);
+    let index = _mm512_castpd_si512(biased);
+    let lower = _mm512_setr_epi64(
+        0x3ff0_0000_0000_0000,
+        0x3fef_b558_6cf9_890f,
+        0x3fef_72b8_3c7d_517b,
+        0x3fef_387a_6e75_6238,
+        0x3fef_06fe_0a31_b715,
+        0x3fee_dea6_4c12_3422,
+        0x3fee_bfda_d536_2a27,
+        0x3fee_ab07_dd48_5429,
+    );
+    let upper = _mm512_setr_epi64(
+        0x3fee_a09e_667f_3bcd,
+        0x3fee_a114_73eb_0187,
+        0x3fee_ace5_422a_a0db,
+        0x3fee_c491_82a3_f090,
+        0x3fee_e89f_995a_d3ad,
+        0x3fef_199b_dd85_529c,
+        0x3fef_5818_dcfb_a487,
+        0x3fef_a4af_a2a4_90da,
+    );
+    let table = _mm512_permutex2var_epi64(lower, index, upper);
+    let scale = _mm512_castsi512_pd(_mm512_add_epi64(table, _mm512_slli_epi64::<48>(index)));
     let n = _mm512_sub_pd(biased, bias);
-    let r = _mm512_fnmadd_pd(n, b(std::f64::consts::LN_2), x);
+    let r = _mm512_fnmadd_pd(n, b(std::f64::consts::LN_2 / 16.), x);
 
+    // mpmath.chebyfit(exp, [-a, a], 5) at 100 digits, a = 0.022 > ln(2)/32.
+    // The absolute interpolation error is at most exp(a)*a^5/(16*5!).
+    // Divide by exp(-a), allow 1e-13 for reduction and binary64 rounding,
+    // then multiply by 2^24 to bound the error below 0.00005 f32 ulp.
     let r2 = _mm512_mul_pd(r, r);
-    let r4 = _mm512_mul_pd(r2, r2);
-    let pair = |i: usize| {
-        let (even, odd) = EXP_PAIRS[i];
-        _mm512_fmadd_pd(r, b(odd), b(even))
-    };
-    let lo = _mm512_fmadd_pd(r2, pair(1), pair(0));
-    let hi = _mm512_fmadd_pd(r2, pair(3), pair(2));
-    let value = _mm512_fmadd_pd(r4, hi, lo);
-    let adjustment = _mm512_slli_epi64::<52>(_mm512_castpd_si512(biased));
-    let bits = _mm512_add_epi64(_mm512_castpd_si512(value), adjustment);
+    let lo = _mm512_fmadd_pd(r, b(0.4999999998983253), b(0.9999999993899495));
+    let hi = _mm512_fmadd_pd(r, b(0.04166750695170688), b(0.16667170839143292));
+    let value = _mm512_fmadd_pd(r, _mm512_fmadd_pd(r2, hi, lo), b(1.));
+    let bits = _mm512_castpd_si512(_mm512_mul_pd(value, scale));
 
     // glibc 2.31..=2.44 sysdeps/ieee754/flt-32/e_expf.c specifies a
     // pre-round relative error of 1.69 * 2^-34 (< 0.0017 f32 ulp).
-    // Binary64 has 29 more fraction bits. Within 2^-8 ulp of a rounding
-    // midpoint, or outside the normal domain above, use scalar expf.
+    // Binary64 has 29 more fraction bits. Within 2^-9 ulp of a rounding
+    // midpoint (more than both errors combined), use the system expf.
     let low = _mm512_and_epi64(bits, _mm512_set1_epi64((1 << 29) - 1));
     let distance = _mm512_abs_epi64(_mm512_sub_epi64(low, _mm512_set1_epi64(1 << 28)));
-    let mut fallback = !valid | _mm512_cmplt_epi64_mask(distance, _mm512_set1_epi64(1 << 21));
-    let result = _mm512_cvtpd_ps(_mm512_castsi512_pd(bits));
+    let fallback = !valid | _mm512_cmplt_epi64_mask(distance, _mm512_set1_epi64(1 << 20));
+    (_mm512_cvtpd_ps(_mm512_castsi512_pd(bits)), fallback)
+}
+
+#[inline]
+#[target_feature(enable = "avx512f")]
+fn four_vectors(input: [__m256; 4]) -> [__m256; 4] {
+    // Branch once per 32 scores, preserving each vector's repair mask.
+    let mut results = input.map(|x| polynomial(x));
+    if results.iter().fold(0, |flags, &(_, mask)| flags | mask) != 0 {
+        for (x, (y, mask)) in input.into_iter().zip(&mut results) {
+            if *mask != 0 {
+                *y = repair(x, *y, *mask);
+            }
+        }
+    }
+    results.map(|(result, _)| result)
+}
+
+#[inline]
+#[target_feature(enable = "avx512f")]
+fn apply(chunk: __m256) -> __m256 {
+    let (result, fallback) = polynomial(chunk);
     if fallback == 0 {
         return result;
     }
+    repair(chunk, result, fallback)
+}
+
+#[cold]
+#[inline(never)]
+#[target_feature(enable = "avx512f")]
+fn repair(chunk: __m256, result: __m256, mut fallback: u8) -> __m256 {
     let mut input = [0.; 8];
     let mut output = [0.; 8];
     // SAFETY: both arrays hold eight f32 elements.
@@ -265,10 +339,10 @@ mod tests {
     #[test]
     fn scalar_bits_at_range_reduction_rounding_and_tail_boundaries() {
         let mut values = Vec::new();
-        // Check the changes in the rounded reduction index (odd steps)
-        // and the output exponent (even steps), including the range edges.
-        for step in 1..=233 {
-            let x = -(step as f32 * 0.5) * std::f32::consts::LN_2;
+        // Half steps in ln(2)/16 cover both reduction grids, table
+        // wraparound and changes in the output exponent at both edges.
+        for step in 1..=233 * 16 {
+            let x = -(step as f32 * (0.5 / 16.)) * std::f32::consts::LN_2;
             for offset in -16i32..=16 {
                 values.push(f32::from_bits(x.to_bits().wrapping_add_signed(offset)));
             }
@@ -342,6 +416,26 @@ mod tests {
     }
 
     #[test]
+    fn wide_repairs_keep_all_four_masks_and_the_tail_independent() {
+        if !is_x86_feature_detected!("avx512f") || !available() {
+            return;
+        }
+        for mask in 0..=u16::MAX {
+            // Each vector sees every possible repair mask. Adjacent
+            // vectors use different rotations and complementary lanes.
+            let flags = u32::from(mask) | (u32::from(!mask.rotate_left(5)) << 16);
+            let mut values: [f32; 47] = std::array::from_fn(|i| {
+                if flags & (1 << (i % 32)) == 0 {
+                    (i as f32 - 20.) / 16.
+                } else {
+                    -81. - (i % 32) as f32 / 2.
+                }
+            });
+            check(&mut values, SimdIsa::Avx512);
+        }
+    }
+
+    #[test]
     fn short_score_spans_match_libm_at_both_dispatch_boundaries() {
         let inputs = [
             -0.,
@@ -411,9 +505,9 @@ mod tests {
             f32::INFINITY,
             f32::NAN,
         ];
-        // Include every remainder of a sixteen-element AVX2 group,
+        // Cover every remainder for both 16- and 32-element groups,
         // with sentinels on both sides of the unaligned input.
-        let source: Vec<_> = (0..2065)
+        let source: Vec<_> = (0..2081)
             .map(|i| {
                 if i % 29 < special.len() {
                     special[i % 29]
@@ -426,7 +520,7 @@ mod tests {
         let up: Vec<_> = (0..source.len())
             .map(|i| (i % 31) as f32 * 0.25 - 3.)
             .collect();
-        for n in 2048..2064 {
+        for n in 2048..2080 {
             gate.copy_from_slice(&source);
             assert!(swiglu_in_place_for(isa, &mut gate[1..=n], &up[1..=n]));
             assert_eq!(gate[0].to_bits(), source[0].to_bits());

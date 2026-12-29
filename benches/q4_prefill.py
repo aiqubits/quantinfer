@@ -11,7 +11,8 @@ from workload_matrix import MatrixFailure, ROOT, check_case, read, replay_select
 MAX_TTFT_RATIO = 0.85
 ORDERED_REFERENCE = '9d102ac3647559efe64046bd2f42ccf98dd28b65'
 EXP_REFERENCE = '2e2af4fb2f73b54347dbce4726d45f150da14758'
-EXP_MODES = ('ordered-exp', 'ordered-exp-avx2')
+FORCED_ISAS = {'ordered-exp-avx2': 'Avx2', 'ordered-exp-avx512': 'Avx512'}
+EXP_MODES = ('ordered-exp', *FORCED_ISAS)
 ORDERED_MODES = ('ordered', *EXP_MODES)
 GGUF_MODES = ('ggml', *ORDERED_MODES)
 MODES = ('q4', *GGUF_MODES, 'gqa', 'decode', 'gemv', 'head')
@@ -91,9 +92,9 @@ def check_dispatch(case, mode, decode_tokens=8):
             # GGML_REFERENCE predates grouped decode. Only the current
             # binary must report grouped rows in the eligible window.
             n = len(case['case']['tokens'])
-            if mode == 'ordered-exp-avx2':
-                require(cpu['requested_isa'] == cpu['effective_isa'] == 'Avx2',
-                        'forced pair requires requested and effective AVX2')
+            if forced := FORCED_ISAS.get(mode):
+                require(cpu['requested_isa'] == cpu['effective_isa'] == forced,
+                        f'forced pair requires requested and effective {forced.upper()}')
             narrow = mode in EXP_MODES and cpu['effective_isa'] == 'Avx2'
             reference = row['label'].startswith('reference-')
             verify_dispatch(cpu, 'q4_0', 'strict', n, decode_tokens, require_avx2=narrow,
@@ -230,8 +231,10 @@ def verify(directory, current, reference, mode='q4'):
     report = replay_selection(path, 'q4-prefill', [label], current, reference)
     require(len(report['host']['affinity']) == 2, 'expected two physical cores')
     summary = read(path)
-    forced = mode == 'ordered-exp-avx2'
-    require(summary.get('avx2_only', False) is forced, 'AVX2 selection differs from pair mode')
+    forced = FORCED_ISAS.get(mode)
+    for isa in FORCED_ISAS.values():
+        require(summary.get(isa.lower() + '_only', False) is (isa == forced),
+                f'{isa.upper()} selection differs from pair mode')
     check_build(directory, summary)
     entry = summary['artifacts'][0]
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
@@ -246,11 +249,14 @@ def verify(directory, current, reference, mode='q4'):
             for raw in case['raw']:
                 folder = directory / case['case']['name']
                 command = read(folder / raw['process_report']).get('command', [])
+                require(isinstance(command, list) and all(isinstance(arg, str) for arg in command),
+                        'malformed paired command')
+                flags = [arg for arg in command if arg.partition('=')[0] == '--cpu-isa']
                 if forced:
-                    require(command.count('--cpu-isa') == 1 and command[-2:] == ['--cpu-isa', 'avx2'],
-                            'missing or conflicting AVX2 command')
+                    require(flags == ['--cpu-isa'] and command[-2:] == ['--cpu-isa', forced.lower()],
+                            f'missing or conflicting {forced.upper()} command')
                 else:
-                    require('--cpu-isa' not in command, 'automatic pair forced a CPU ISA')
+                    require(not flags, 'automatic pair forced a CPU ISA')
                 profile = read(folder / raw['report'])
                 verify_tied_head(profile['metrics'], 8)
     check_states(entry, *map(read, probes))

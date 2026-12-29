@@ -179,19 +179,39 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'scan libc differs'):
             verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
 
-    def test_forced_avx2_requires_both_clis_and_every_warmup(self):
+    def test_auto_rejects_inline_isa_on_warmup(self):
         self.exp_fixture(narrow=True)
-        mode = 'ordered-exp-avx2'
+        doc = read(self.path)
+        item = doc['artifacts'][0]['cases'][0]
+        raw = next(row for row in item['raw'] if row['label'] == 'current-warmup')
+        path = self.root / item['case']['name'] / raw['process_report']
+        write(path, {**read(path), 'command': ['cli', 'generate', '--cpu-isa=avx2']})
+        raw['process_sha256'] = digest(path)
+        write(self.path, doc)
+        with self.assertRaisesRegex(ValueError, 'automatic pair forced'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
+
+    def test_forced_avx2_requires_both_clis_and_every_warmup(self):
+        self.check_forced_pair('avx2', 'avx512')
+
+    def test_forced_avx512_requires_both_clis_and_every_warmup(self):
+        self.check_forced_pair('avx512', 'avx2')
+
+    def check_forced_pair(self, isa, other):
+        scan = self.exp_fixture(narrow=isa == 'avx2')
+        if isa == 'avx512':
+            scan.write_text(scan.read_text() + 'test ordered_exp::tests::scan_ordered_exp_inputs ... ok\n')
+        mode = 'ordered-exp-' + isa
         with self.assertRaisesRegex(ValueError, 'selection differs'):
             verify(self.root, CURRENT, EXP_REFERENCE, mode)
         doc = read(self.path)
-        doc['avx2_only'] = True
+        doc[isa + '_only'] = True
         entry = doc['artifacts'][0]
         for item in entry['cases']:
             for raw in item['raw']:
                 path = self.root / item['case']['name'] / raw['process_report']
                 process = read(path)
-                process['command'] = ['cli', 'generate', '--cpu-isa', 'avx2']
+                process['command'] = ['cli', 'generate', '--cpu-isa', isa]
                 write(path, process)
                 raw['process_sha256'] = digest(path)
         write(self.path, doc)
@@ -199,19 +219,33 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'selection differs'):
             verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
 
+        doc[other + '_only'] = True
+        write(self.path, doc)
+        with self.assertRaisesRegex(ValueError, 'selection differs'):
+            verify(self.root, CURRENT, EXP_REFERENCE, mode)
+        del doc[other + '_only']
         item = entry['cases'][-1]
-        for label, flags in [('reference-warmup', []), ('current-2', ['--cpu-isa', 'avx512']),
-                             ('current-warmup', ['--cpu-isa', 'avx512', '--cpu-isa', 'avx2'])]:
+        for label, flags in [('reference-warmup', []), ('current-2', ['--cpu-isa', other]),
+                             ('current-warmup', ['--cpu-isa', other, '--cpu-isa', isa]),
+                             ('reference-3', ['--cpu-isa=' + other, '--cpu-isa', isa])]:
             raw = next(r for r in item['raw'] if r['label'] == label)
             path = self.root / item['case']['name'] / raw['process_report']
             original = read(path)
             write(path, {**original, 'command': ['cli', 'generate', *flags]})
             raw['process_sha256'] = digest(path)
             write(self.path, doc)
-            with self.assertRaisesRegex(ValueError, 'AVX2 command'):
+            with self.assertRaisesRegex(ValueError, isa.upper() + ' command'):
                 verify(self.root, CURRENT, EXP_REFERENCE, mode)
             write(path, original)
             raw['process_sha256'] = digest(path)
+
+    def test_forced_avx512_rejects_narrow_execution(self):
+        self.exp_fixture(narrow=True)
+        doc = read(self.path)
+        doc['avx512_only'] = True
+        write(self.path, doc)
+        with self.assertRaisesRegex(ValueError, 'requested and effective AVX512'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp-avx512')
 
     def test_forced_avx2_rejects_wide_execution(self):
         scan = self.exp_fixture()
