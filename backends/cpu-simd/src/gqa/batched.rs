@@ -101,18 +101,24 @@ fn run<T: KvElement, const STRIDE: usize, const SHORT: bool, const STEP: usize>(
                 for k in (full..tail_end).step_by(STEP) {
                     dot::<STEP, _, STRIDE>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
-                let mut last = tail_end;
-                if SHORT && n - last >= 4 {
-                    dot::<4, _, STRIDE>(
-                        q,
-                        &keys[last..last + 4],
-                        offset,
-                        &mut score[last..last + 4],
-                    );
-                    last += 4;
+                // Interleave independent keys even in the causal tail. Each
+                // dot keeps dimension order and reads only the visible prefix.
+                let mut k = tail_end;
+                if n - k >= 4 {
+                    dot::<4, _, STRIDE>(q, &keys[k..k + 4], offset, &mut score[k..k + 4]);
+                    k += 4;
                 }
-                for k in last..n {
-                    dot::<1, _, STRIDE>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
+                if n - k >= 2 {
+                    dot::<2, _, STRIDE>(q, &keys[k..k + 2], offset, &mut score[k..k + 2]);
+                    k += 2;
+                }
+                for tail in k..n {
+                    dot::<1, _, STRIDE>(
+                        q,
+                        &keys[tail..tail + 1],
+                        offset,
+                        &mut score[tail..tail + 1],
+                    );
                 }
                 normalize(&mut score[..n]);
             }
@@ -264,8 +270,16 @@ mod tests {
         }
         for (start, rows) in [
             (0, 4),
+            // Each tile advances by four, so four successive starts
+            // cover all eight remainders on both sides of the short path.
             (0, 24),
+            (1, 24),
             (2, 24),
+            (3, 24),
+            (32, 24),
+            (33, 24),
+            (34, 24),
+            (35, 24),
             (7, 17),
             (4, 28),
             (5, 28),

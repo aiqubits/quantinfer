@@ -436,8 +436,15 @@ mod tests {
         for (start, rows) in [
             (0, 16),
             (7, 24),
+            // Every residual after the common eight-key prefix.
             (8, 24),
             (9, 24),
+            (10, 24),
+            (11, 24),
+            (12, 24),
+            (13, 24),
+            (14, 24),
+            (15, 24),
             (31, 40),
             (192, 64),
             (501, 56),

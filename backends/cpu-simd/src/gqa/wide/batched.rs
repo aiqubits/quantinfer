@@ -67,8 +67,24 @@ pub(super) fn run<T: KvElement, const STRIDE: usize>(
                 for k in (full..tail_end).step_by(STEP) {
                     dot::<STEP, _, STRIDE>(q, &keys[k..k + STEP], offset, &mut score[k..k + STEP]);
                 }
-                for k in tail_end..n {
-                    dot::<1, _, STRIDE>(q, &keys[k..k + 1], offset, &mut score[k..k + 1]);
+                // Interleave independent keys even in the causal tail. Each
+                // dot keeps dimension order and reads only the visible prefix.
+                let mut k = tail_end;
+                if n - k >= 4 {
+                    dot::<4, _, STRIDE>(q, &keys[k..k + 4], offset, &mut score[k..k + 4]);
+                    k += 4;
+                }
+                if n - k >= 2 {
+                    dot::<2, _, STRIDE>(q, &keys[k..k + 2], offset, &mut score[k..k + 2]);
+                    k += 2;
+                }
+                for tail in k..n {
+                    dot::<1, _, STRIDE>(
+                        q,
+                        &keys[tail..tail + 1],
+                        offset,
+                        &mut score[tail..tail + 1],
+                    );
                 }
                 normalize(&mut score[..n]);
             }
