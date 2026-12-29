@@ -253,14 +253,17 @@ def round_work(state, previous):
     return current
 
 
-def validate_soak(report):
-    """Check all rounds before any prefix is selected for paired timings."""
+def validate_soak(report, *, duration_seconds=1, minimum_rounds=10):
+    """Check all rounds against the requested run before selecting any prefix."""
+    if (type(duration_seconds) is not int or not 1 <= duration_seconds <= 3600
+            or type(minimum_rounds) is not int or minimum_rounds < 10):
+        raise ValueError("invalid service measurement targets")
     rounds = report["rounds"]
     page = report["kv_page_tokens"]
     if type(page) is not int or page not in PAGE_SIZES:
         raise ValueError("unknown service page size")
     delivered_tokens(report)
-    if rounds < 10:
+    if rounds < minimum_rounds:
         raise ValueError("incomplete service soak")
     samples, streams = report["samples"], report["complete_streams"]
     if len(samples) != rounds or len(streams) != 2 * rounds:
@@ -301,6 +304,8 @@ def validate_soak(report):
     if (not positive(report["seconds"])
             or math.fsum(row["elapsed_seconds"] for row in samples) > report["seconds"] + 1e-6):
         raise ValueError("rounds exceed the service measurement window")
+    if report["seconds"] < duration_seconds:
+        raise ValueError("service soak shorter than requested duration")
     if report.get("client_latency") != client_latency(streams):
         raise ValueError("inconsistent service latency percentiles")
     # Recompute the same five-round medians used during collection.
@@ -734,7 +739,8 @@ def validate_topology(topology, node, assigned, events):
     return set(cores)
 
 
-def verify_scaling(report, pairs, *, require_imc=False, require_topology=False):
+def verify_scaling(report, pairs, *, require_imc=False, require_topology=False,
+                   duration_seconds=1, minimum_rounds=10):
     """Replay the recorded pairs, including after JSON converts node keys to strings."""
     samples = report["samples"]
     if pairs < 1 or len(samples) != pairs:
@@ -777,7 +783,7 @@ def verify_scaling(report, pairs, *, require_imc=False, require_topology=False):
                 # Recheck every raw round, even on the longer side of a
                 # matched latency sample. Replay must enforce the same
                 # service checks as the live collector.
-                validate_soak(row)
+                validate_soak(row, duration_seconds=duration_seconds, minimum_rounds=minimum_rounds)
                 verify_placement(row["numa"])
                 if node not in reference or settings(row, occupied) != reference[node]:
                     raise ValueError("NUMA settings changed between pairs or phases")

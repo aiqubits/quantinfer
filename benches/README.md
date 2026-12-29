@@ -1116,12 +1116,16 @@ from pathlib import Path
 from numa_service import verify_scaling
 
 report = json.loads(Path(sys.argv[1]).read_text())
-verify_scaling(report["numa_scaling"], 5, require_imc=True, require_topology=True)
+verify_scaling(report["numa_scaling"], 5, require_imc=True, require_topology=True,
+               duration_seconds=300, minimum_rounds=10)
 print(report["numa_scaling"]["median_ratios"])
 PYTHON
 ```
 
-Use the actual requested pair count. Omit `require_imc=True` for runs
+Set the pair count, duration and minimum rounds to the requested values for
+the run. The duration and round count apply to every replica in every phase.
+The same keyword arguments to `compare_paged` check both dense and paged runs
+before selecting a common prefix. Omit `require_imc=True` for runs
 without bandwidth counters. Replay checks per-replica timing, request
 and disconnect counts, paired streams, worker CPU time when applicable,
 disjoint service and client CPU IDs, phase order and placement. For both

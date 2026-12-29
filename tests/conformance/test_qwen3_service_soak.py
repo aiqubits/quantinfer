@@ -31,6 +31,23 @@ def sample(page, rounds=10, seconds=1., latency=100.):
 
 
 class ServicePair(unittest.TestCase):
+    def test_both_phases_must_meet_the_requested_duration_and_rounds(self):
+        for side in (0, 1):
+            pair = [sample(0, rounds=12), sample(32, rounds=12)]
+            pair[side] = sample(32 * side, rounds=11)
+            compare_paged(*pair, duration_seconds=11, minimum_rounds=11)
+            with self.assertRaisesRegex(ValueError, "requested duration"):
+                compare_paged(*pair, duration_seconds=12)
+            with self.assertRaisesRegex(ValueError, "incomplete service soak"):
+                compare_paged(*pair, minimum_rounds=12)
+
+    def test_replay_rejects_invalid_service_targets(self):
+        for key, value in [("duration_seconds", True), ("duration_seconds", 0),
+                           ("duration_seconds", 3601), ("minimum_rounds", 9),
+                           ("minimum_rounds", 10.0)]:
+            with self.assertRaisesRegex(ValueError, "measurement targets"):
+                compare_paged(sample(0), sample(32), **{key: value})
+
     def test_both_controls_require_ordered_attention(self):
         for side in (0, 1):
             for rows in (None, 8):
@@ -691,7 +708,13 @@ class NumaScalingTests(unittest.TestCase):
                         row["numa"].update(start_monotonic=start, end_monotonic=start + 20)
                     start += 20
         raw = json.dumps(result, allow_nan=False)
-        verify_scaling(json.loads(raw), 3)
+        verify_scaling(json.loads(raw), 3, duration_seconds=10, minimum_rounds=10)
+        # Every concurrent window is long enough. Each isolated replica
+        # must still satisfy the same target even when all ratios replay.
+        with self.assertRaisesRegex(ValueError, "requested duration"):
+            verify_scaling(json.loads(raw), 3, duration_seconds=11)
+        with self.assertRaisesRegex(ValueError, "incomplete service soak"):
+            verify_scaling(json.loads(raw), 3, minimum_rounds=11)
         with self.assertRaisesRegex(ValueError, "CPU topology"):
             verify_scaling(json.loads(raw), 3, require_topology=True)
         with_topology = json.loads(raw)

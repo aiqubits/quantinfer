@@ -190,15 +190,15 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
         "warm_rss_kib": warm, "final_rss_kib": final, "maximum_final_rss_kib": limit,
         "all_reservations_drained": True, "rss_gate_passed": final <= limit,
     }
-    validate_soak(report)
+    validate_soak(report, duration_seconds=args.duration_seconds, minimum_rounds=args.minimum_rounds)
     return report
 
 
-def compare_paged(dense, paged):
+def compare_paged(dense, paged, *, duration_seconds=1, minimum_rounds=10):
     # Both processes must pass the entire soak. Compare the common prefix of
     # deterministic rounds so faster runs cannot change the workload mix.
-    validate_soak(dense)
-    validate_soak(paged)
+    for row in (dense, paged):
+        validate_soak(row, duration_seconds=duration_seconds, minimum_rounds=minimum_rounds)
     count = min(dense["rounds"], paged["rounds"])
     if dense["kv_page_tokens"] != 0 or not paged["kv_page_tokens"]:
         raise ValueError("incomplete or mismatched service pair")
@@ -372,7 +372,9 @@ def main():
             report["dense_soak"] = soak(args, chosen, expected, baseline)
         report["soak"] = soak(args, chosen, expected, samples, args.kv_page_tokens)
         if args.kv_page_tokens:
-            report["paged_comparison"] = compare_paged(report["dense_soak"], report["soak"])
+            report["paged_comparison"] = compare_paged(
+                report["dense_soak"], report["soak"],
+                duration_seconds=args.duration_seconds, minimum_rounds=args.minimum_rounds)
         report["reload"] = reload_during_stream(args, cases["thinking"], cases["english"], expected[0], samples)
         if args.kv_page_tokens and not report["paged_comparison"]["passed"]:
             raise ValueError("paged service performance outside acceptance limits")
@@ -392,7 +394,9 @@ def main():
                     report["numa_scaling"] = numa_service.run_scaling(
                         numa_plan, samples, run, args.numa_scaling_pairs)
                     numa_service.verify_scaling(report["numa_scaling"], args.numa_scaling_pairs,
-                                                require_imc=args.numa_imc_bandwidth, require_topology=True)
+                                                require_imc=args.numa_imc_bandwidth, require_topology=True,
+                                                duration_seconds=args.duration_seconds,
+                                                minimum_rounds=args.minimum_rounds)
                 else:
                     report["numa_diagnostic"] = numa_service.run_replicas(numa_plan, samples, run)
         report["passed"] = True
