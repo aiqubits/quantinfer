@@ -799,6 +799,51 @@ fn paged_full_tiles_leave_no_retained_scores() {
 }
 
 #[test]
+fn paged_long_prefill_overwrites_borrowed_score_rows() {
+    if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
+        return;
+    }
+    // Cross the row threshold, leave partial tiles and exercise the
+    // largest borrowed suffix on both sides of the 2048-key boundary.
+    for (start, rows, page) in [
+        (450, 63, 7),
+        (449, 64, 7),
+        (963, 67, 16),
+        (1984, 64, 32),
+        (1985, 64, 32),
+    ] {
+        let end = start + rows;
+        let q = tensor(rows, 16, 451);
+        let expected = run(
+            &q,
+            &mut cache(end, KvStorage::F32),
+            start,
+            &backend(CpuIsa::Avx2, true),
+        );
+        let mut kv = paged_cache(end, page);
+        let future = Tensor::from_f32(vec![1, 8, 128], vec![f32::NAN; 1024]).unwrap();
+        kv.append(0, &future, &future).unwrap();
+        for isa in [CpuIsa::Avx2, CpuIsa::Avx512] {
+            if isa.effective() != isa {
+                continue;
+            }
+            for threads in [1, 2] {
+                let mut fork = kv.clone();
+                let cpu = backend(isa, true).with_threads(threads);
+                let before = CpuScalar::gqa_paged_rows();
+                let actual = run(&q, &mut fork, start, &cpu);
+                assert_eq!(
+                    CpuScalar::gqa_paged_rows().wrapping_sub(before),
+                    rows as u64
+                );
+                equal_bits(&expected, &actual);
+                assert!(fork.workspace_allocated_bytes() <= 4 * end * size_of::<f32>());
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "direct paged prefill and decode on synthetic Qwen3 heads"]
 fn paged_gqa_probe() {
     let isa = CpuIsa::detect();

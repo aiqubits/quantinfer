@@ -281,9 +281,11 @@ impl KvElement for PageRow<'_> {
 
 // One 16-lane score span at the limit fits the 32 KiB score buffer.
 const PAGE_PREFIX: usize = 512;
+// Two tables of borrowed rows require at most 32 KiB on x86-64.
+const LONG_PAGE_PREFIX: usize = 2048;
 
-fn index_pages(pages: &[std::sync::Arc<Vec<f32>>], end: usize) -> [PageRow<'_>; PAGE_PREFIX] {
-    let mut index = [PageRow(&[0.; 1024]); PAGE_PREFIX];
+fn index_pages<const N: usize>(pages: &[std::sync::Arc<Vec<f32>>], end: usize) -> [PageRow<'_>; N] {
+    let mut index = [PageRow(&[0.; 1024]); N];
     let mut rows = pages.iter().flat_map(|p| p.as_chunks::<1024>().0);
     for entry in &mut index[..end] {
         *entry = PageRow(rows.next().expect("validated paged prefix"));
@@ -313,8 +315,8 @@ impl CpuScalar {
         output: &mut [f32],
         end: usize,
     ) -> Result<usize> {
-        let keys = index_pages(input.keys, end);
-        let values = index_pages(input.values, end);
+        let keys = index_pages::<PAGE_PREFIX>(input.keys, end);
+        let values = index_pages::<PAGE_PREFIX>(input.values, end);
         let start = input.start_position;
         let rows = output.len() / 2048;
         let run = |queries: &[f32], start_position, out: &mut [f32]| {
@@ -346,6 +348,59 @@ impl CpuScalar {
             ));
         }
         Ok(split + b?)
+    }
+
+    // For larger prefixes keep the scores in the not-yet-written suffix
+    // of the output. After both partitions finish, score_pairs overwrites
+    // that suffix, starting with the first page for each query.
+    #[inline(never)]
+    fn long_page_tiles(
+        &self,
+        input: quantinfer_kernel::PagedGqa<'_>,
+        output: &mut [f32],
+        end: usize,
+    ) -> Result<usize> {
+        let keys = index_pages::<LONG_PAGE_PREFIX>(input.keys, end);
+        let values = index_pages::<LONG_PAGE_PREFIX>(input.values, end);
+        let start = input.start_position;
+        let threads = self.effective_threads().min(2);
+        let rows = output.len() / 2048;
+        let wide = self.config.isa.effective() == crate::CpuIsa::Avx512;
+        let tile = if wide { 8 } else { 4 };
+        let kernel = if wide {
+            gqa_wide::<PageRow<'_>>
+        } else {
+            gqa_with_buffer::<PageRow<'_>>
+        };
+        // Reserve one score span per worker. Even two 16-lane spans
+        // at 2048 keys fit in 32 output rows, leaving at least 32 rows
+        // for the tiled prefix. Round only the prefix down to whole tiles.
+        let stride = end * 2 * tile;
+        let count = (rows - (stride * threads).div_ceil(2048)) / tile * tile;
+        let (dest, scores) = output.split_at_mut(count * 2048);
+        let queries = &input.queries[..dest.len()];
+        let run = |queries: &[f32], pos, out: &mut [f32], buf: &mut [f32]| {
+            kernel(queries, &keys[..end], &values[..end], pos, out, buf)
+                == Some(queries.len() / 2048)
+        };
+        let complete = if threads == 1 {
+            run(queries, start, dest, scores)
+        } else {
+            let split = split_rows(start, count, tile);
+            let (qa, qb) = queries.split_at(split * 2048);
+            let (oa, ob) = dest.split_at_mut(split * 2048);
+            let (sa, sb) = scores.split_at_mut(stride);
+            let (first, last) = Self::pool_for(threads)?.install(|| {
+                rayon::join(|| run(qa, start, oa, sa), || run(qb, start + split, ob, sb))
+            });
+            first && last
+        };
+        if !complete {
+            return Err(KernelError::InvalidInput(
+                "incomplete paged GQA tiles".into(),
+            ));
+        }
+        Ok(count)
     }
 
     pub(crate) fn paged_attention(
@@ -400,6 +455,8 @@ impl CpuScalar {
             // Index only visible rows. Both workers share the same page
             // references and normalize across the entire causal prefix.
             self.indexed_page_tiles(input, output, end)?
+        } else if rows >= 64 && end <= LONG_PAGE_PREFIX {
+            self.long_page_tiles(input, output, end)?
         } else {
             0
         };
