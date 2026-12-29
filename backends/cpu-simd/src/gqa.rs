@@ -68,6 +68,29 @@ impl KvElement for f32 {
     }
 }
 
+// Expand a whole head in one target-feature call. Calling the generic
+// slice converter from an AVX2-only function can cross the F16C
+// feature boundary once per eight elements.
+#[cfg(target_arch = "x86_64")]
+#[inline]
+#[target_feature(enable = "avx,f16c")]
+fn expand_half(src: &[half::f16; DIM], dst: &mut [f32; DIM]) {
+    use std::arch::x86_64::*;
+    for (x, y) in src
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<8>().0)
+    {
+        // SAFETY: each source contains eight half values and each destination
+        // contains eight floats. Both vector accesses permit unaligned data.
+        unsafe {
+            let v = _mm256_cvtph_ps(_mm_loadu_si128(x.as_ptr().cast()));
+            _mm256_storeu_ps(y.as_mut_ptr(), v);
+        }
+    }
+}
+
 impl KvElement for half::f16 {
     #[inline]
     fn f16_rows(input: &[Self]) -> Option<&[half::f16]> {
@@ -77,7 +100,15 @@ impl KvElement for half::f16 {
     #[inline]
     fn head<'a>(input: &'a [Self], offset: usize, scratch: &'a mut [f32; 128]) -> &'a [f32; 128] {
         use half::slice::HalfFloatSliceExt;
-        input[offset..offset + DIM].convert_to_f32_slice(scratch);
+        let src = &input[offset..offset + DIM];
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx") && std::arch::is_x86_feature_detected!("f16c")
+        {
+            // SAFETY: both features were checked and src is exactly one head.
+            unsafe { expand_half(src.try_into().unwrap(), scratch) };
+            return scratch;
+        }
+        src.convert_to_f32_slice(scratch);
         scratch
     }
 }
@@ -517,6 +548,27 @@ mod x86 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn half_heads_preserve_every_encoding_with_unaligned_storage() {
+        use half::{f16, slice::HalfFloatSliceExt};
+        // Offset both slices by one. Cover all half encodings, including
+        // NaN payloads, signed zero, infinities and subnormal values.
+        let mut input = [f16::ZERO; DIM + 1];
+        let mut output = [17.; DIM + 2];
+        let mut expected = [0.; DIM];
+        for base in (0..=u16::MAX).step_by(DIM) {
+            for (i, v) in input[1..].iter_mut().enumerate() {
+                *v = f16::from_bits(base + i as u16);
+            }
+            input[1..].convert_to_f32_slice(&mut expected);
+            let scratch = (&mut output[1..=DIM]).try_into().unwrap();
+            let actual = <f16 as KvElement>::head(&input, 1, scratch);
+            assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits));
+            assert_eq!(output[0], 17.);
+            assert_eq!(output[DIM + 1], 17.);
+        }
+    }
 
     #[test]
     fn default_panel_accepts_both_borrowed_and_decoded_heads() {
