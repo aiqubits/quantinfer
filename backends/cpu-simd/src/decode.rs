@@ -299,6 +299,35 @@ pub(crate) mod x86 {
     use super::{half_rows, D, KV};
     use std::arch::x86_64::*;
 
+    /// Load sixteen rows of a 16x16 tile and write its columns to `t`.
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    pub(crate) fn transpose16(t: &mut [__m512; 16], load: impl Fn(usize) -> __m512) {
+        // First transpose four independent 4x4 squares within each group.
+        for r in (0..16).step_by(4) {
+            let [a, b, c, d] = std::array::from_fn(|i| load(r + i));
+            let ab0 = _mm512_unpacklo_ps(a, b);
+            let ab1 = _mm512_unpackhi_ps(a, b);
+            let cd0 = _mm512_unpacklo_ps(c, d);
+            let cd1 = _mm512_unpackhi_ps(c, d);
+            t[r] = _mm512_shuffle_ps::<0x44>(ab0, cd0);
+            t[r + 1] = _mm512_shuffle_ps::<0xee>(ab0, cd0);
+            t[r + 2] = _mm512_shuffle_ps::<0x44>(ab1, cd1);
+            t[r + 3] = _mm512_shuffle_ps::<0xee>(ab1, cd1);
+        }
+        // Join matching quarters from all four groups of rows.
+        for j in 0..4 {
+            let a = _mm512_shuffle_f32x4::<0x88>(t[j], t[j + 4]);
+            let b = _mm512_shuffle_f32x4::<0xdd>(t[j], t[j + 4]);
+            let c = _mm512_shuffle_f32x4::<0x88>(t[j + 8], t[j + 12]);
+            let d = _mm512_shuffle_f32x4::<0xdd>(t[j + 8], t[j + 12]);
+            t[j] = _mm512_shuffle_f32x4::<0x88>(a, c);
+            t[j + 4] = _mm512_shuffle_f32x4::<0x88>(b, d);
+            t[j + 8] = _mm512_shuffle_f32x4::<0xdd>(a, c);
+            t[j + 12] = _mm512_shuffle_f32x4::<0xdd>(b, d);
+        }
+    }
+
     /// Transpose an in-bounds 8x8 patch without gathering strided scalars.
     #[target_feature(enable = "avx2")]
     pub(crate) fn transpose(rows: &[f32], stride: usize, start: usize) -> [__m256; 8] {

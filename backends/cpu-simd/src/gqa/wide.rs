@@ -79,35 +79,11 @@ pub(super) fn pack_queries(
     offset: usize,
     dst: &mut [std::arch::x86_64::__m512; DIM],
 ) {
-    use std::arch::x86_64::*;
     for (block, t) in dst.as_chunks_mut::<WIDTH>().0.iter_mut().enumerate() {
-        // First transpose each 4x4 quarter within a 128-bit lane.
-        for r in (0..WIDTH).step_by(4) {
-            let [a, b, c, d] = std::array::from_fn(|i| {
-                let lane = r + i;
-                let start = offset * 2 + (lane % 2) * DIM;
-                x86::load(&query[lane / 2][start..].as_chunks::<WIDTH>().0[block])
-            });
-            let ab0 = _mm512_unpacklo_ps(a, b);
-            let ab1 = _mm512_unpackhi_ps(a, b);
-            let cd0 = _mm512_unpacklo_ps(c, d);
-            let cd1 = _mm512_unpackhi_ps(c, d);
-            t[r] = _mm512_shuffle_ps::<0x44>(ab0, cd0);
-            t[r + 1] = _mm512_shuffle_ps::<0xee>(ab0, cd0);
-            t[r + 2] = _mm512_shuffle_ps::<0x44>(ab1, cd1);
-            t[r + 3] = _mm512_shuffle_ps::<0xee>(ab1, cd1);
-        }
-        // Join matching quarters from all four groups of heads.
-        for j in 0..4 {
-            let a = _mm512_shuffle_f32x4::<0x88>(t[j], t[j + 4]);
-            let b = _mm512_shuffle_f32x4::<0xdd>(t[j], t[j + 4]);
-            let c = _mm512_shuffle_f32x4::<0x88>(t[j + 8], t[j + 12]);
-            let d = _mm512_shuffle_f32x4::<0xdd>(t[j + 8], t[j + 12]);
-            t[j] = _mm512_shuffle_f32x4::<0x88>(a, c);
-            t[j + 4] = _mm512_shuffle_f32x4::<0x88>(b, d);
-            t[j + 8] = _mm512_shuffle_f32x4::<0xdd>(a, c);
-            t[j + 12] = _mm512_shuffle_f32x4::<0xdd>(b, d);
-        }
+        crate::decode::x86::transpose16(t, |lane| {
+            let start = offset * 2 + (lane % 2) * DIM;
+            x86::load(&query[lane / 2][start..].as_chunks::<WIDTH>().0[block])
+        });
     }
 }
 

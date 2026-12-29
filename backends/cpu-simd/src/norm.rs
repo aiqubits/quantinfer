@@ -162,6 +162,19 @@ pub fn rms_norm_rows(
     epsilon: f32,
     out: &mut [f32],
 ) -> usize {
+    rms_norm_rows_for_isa(crate::SimdIsa::Avx2, input, residual, weight, epsilon, out)
+}
+
+/// Like [`rms_norm_rows`], with an explicit upper bound on the SIMD ISA.
+/// Plain inputs up to 256 KiB can use a 16-row AVX-512 transpose.
+pub fn rms_norm_rows_for_isa(
+    isa: crate::SimdIsa,
+    input: &[f32],
+    residual: Option<&mut [f32]>,
+    weight: &[f32],
+    epsilon: f32,
+    out: &mut [f32],
+) -> usize {
     let width = weight.len();
     if width < 128
         || !width.is_multiple_of(8)
@@ -173,14 +186,26 @@ pub fn rms_norm_rows(
         return 0;
     }
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if isa != crate::SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: all buffers have the same complete rows, with a stride
         // divisible by eight. AVX2 was checked above.
         return unsafe {
             // Two groups hide the dependency between consecutive adds.
             // Keep the eight-row working set for wider and residual rows.
             if residual.is_none() && width <= 1024 && input.len() / width >= 16 {
-                let pair = normalize::<2>(input, None, weight, epsilon, out);
+                // A wider reduction is useful on small inputs. For larger
+                // working sets keep the two independent eight-row sums.
+                let pair = if isa == crate::SimdIsa::Avx512
+                    && width.is_multiple_of(16)
+                    && input.len() <= 64 * 1024
+                    // Half-line aligned rows favor two aligned AVX2 reads.
+                    && input.as_ptr().addr() % 64 != 32
+                    && std::arch::is_x86_feature_detected!("avx512f")
+                {
+                    normalize16(input, weight, epsilon, out)
+                } else {
+                    normalize::<2>(input, None, weight, epsilon, out)
+                };
                 if input.len() - pair < 8 * width {
                     return pair;
                 }
@@ -190,7 +215,7 @@ pub fn rms_norm_rows(
             }
         };
     }
-    let _ = epsilon;
+    let _ = (isa, epsilon);
     0
 }
 
@@ -270,6 +295,54 @@ fn inverse_scales<const GROUPS: usize>(
     })
 }
 
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+fn normalize16(input: &[f32], weight: &[f32], epsilon: f32, out: &mut [f32]) -> usize {
+    use crate::decode::x86::transpose16;
+    use std::arch::x86_64::*;
+    let width = weight.len();
+    assert!(width.is_multiple_of(16) && width > 0);
+    let block = 16 * width;
+    let full = input.len() / block * block;
+    for start in (0..full).step_by(block) {
+        let rows = &input[start..start + block];
+        let output = &mut out[start..start + block];
+        let mut sum = _mm512_set1_ps(-0.);
+        for col in (0..width).step_by(16) {
+            let mut tile = [_mm512_setzero_ps(); 16];
+            // SAFETY: transpose16 requests rows 0..16. Each row
+            // contains a full vector at every such column offset.
+            transpose16(&mut tile, |row| unsafe {
+                _mm512_loadu_ps(rows.as_ptr().add(row * width + col))
+            });
+            // Each lane accumulates one row in increasing channel order.
+            for v in tile {
+                sum = _mm512_add_ps(sum, _mm512_mul_ps(v, v));
+            }
+        }
+        let mean = _mm512_div_ps(sum, _mm512_set1_ps(width as f32));
+        let rms = _mm512_sqrt_ps(_mm512_add_ps(mean, _mm512_set1_ps(epsilon)));
+        let inv = _mm512_div_ps(_mm512_set1_ps(1.), rms);
+        let mut scales = [0.; 16];
+        // SAFETY: scales holds one vector.
+        unsafe { _mm512_storeu_ps(scales.as_mut_ptr(), inv) };
+        for (row, scale) in scales.into_iter().enumerate() {
+            let inv = _mm512_set1_ps(scale);
+            for col in (0..width).step_by(16) {
+                let i = row * width + col;
+                // SAFETY: all three spans have a complete group here.
+                unsafe {
+                    let x = _mm512_loadu_ps(rows.as_ptr().add(i));
+                    let w = _mm512_loadu_ps(weight.as_ptr().add(col));
+                    let v = _mm512_mul_ps(_mm512_mul_ps(x, inv), w);
+                    _mm512_storeu_ps(output.as_mut_ptr().add(i), v);
+                }
+            }
+        }
+    }
+    full
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,6 +416,60 @@ mod tests {
                 .iter()
                 .zip(expected)
                 .all(|(x, y)| x.to_bits() == y.to_bits()));
+        }
+    }
+
+    #[test]
+    fn ordered_rows_respect_isa_width_and_working_set_boundaries() {
+        use crate::SimdIsa;
+        for (width, rows) in [
+            (128, 15),
+            (128, 16),
+            (136, 24),
+            (144, 26),
+            (512, 31),
+            (1024, 63),
+            (1024, 64),
+            (1024, 65),
+            (1040, 32),
+        ] {
+            let input: Vec<_> = (0..=width * rows)
+                .map(|i| ((i * 31 % 337) as f32 - 168.) / 17.)
+                .collect();
+            let weight: Vec<_> = (0..width).map(|i| (i % 33) as f32 / 7. - 2.).collect();
+            let input = &input[1..];
+            for isa in [SimdIsa::Avx512, SimdIsa::Avx2, SimdIsa::Neon] {
+                let mut out = vec![-47.; input.len() + 2];
+                let done = rms_norm_rows_for_isa(
+                    isa,
+                    input,
+                    None,
+                    &weight,
+                    1e-6,
+                    &mut out[1..=input.len()],
+                );
+                let expected = 0;
+                #[cfg(target_arch = "x86_64")]
+                let expected =
+                    if isa != SimdIsa::Neon && std::arch::is_x86_feature_detected!("avx2") {
+                        rows / 8 * 8 * width
+                    } else {
+                        expected
+                    };
+                assert_eq!(done, expected);
+                assert_eq!(out[0], -47.);
+                assert!(out[done + 1..].iter().all(|&v| v == -47.));
+                for (src, dst) in input[..done]
+                    .chunks_exact(width)
+                    .zip(out[1..][..done].chunks_exact(width))
+                {
+                    let sum = src.iter().map(|v| v * v).sum::<f32>();
+                    let inv = (sum / width as f32 + 1e-6).sqrt().recip();
+                    for ((&x, &w), &y) in src.iter().zip(&weight).zip(dst) {
+                        assert_eq!(y.to_bits(), (x * inv * w).to_bits());
+                    }
+                }
+            }
         }
     }
 

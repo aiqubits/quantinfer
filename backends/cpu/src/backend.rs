@@ -1296,12 +1296,12 @@ impl KernelBackend for CpuScalar {
         let input_values = self.f32_values(input, "input")?;
         let mut output = vec![0.0; input_values.len()];
         #[cfg(feature = "simd")]
-        let done = if input_values.len() / last_dim >= 8
-            && matches!(
-                self.config.isa.effective(),
-                super::CpuIsa::Avx2 | super::CpuIsa::Avx512
-            ) {
-            quantinfer_backend_cpu_simd::rms_norm_rows(
+        let done = if let Some(isa) = self
+            .float_isa()
+            .filter(|_| input_values.len() / last_dim >= 8)
+        {
+            quantinfer_backend_cpu_simd::rms_norm_rows_for_isa(
+                isa,
                 input_values,
                 None,
                 weight_values,
