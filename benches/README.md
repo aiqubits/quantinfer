@@ -1025,6 +1025,14 @@ physical service core. The report records one feasible assignment under
 `loaded.possible_cpu_by_worker`. This checks CPU eligibility only. The
 scheduler chooses the actual CPU for each worker.
 
+With fixed threads, the driver records the NUMA node, physical package
+and Linux SMT sibling list of every selected CPU in `numa.cpu_topology`.
+It checks the same topology again after measurement. Replay checks for
+physical core overlap within a replica and across nodes, including the
+separate driver CPU. It also verifies the socket of each IMC counter
+against the worker and PMU representative CPUs. An IMC representative
+may be an unused sibling of a selected CPU.
+
 With at least two fixed service threads per node, the driver also reads
 user and system CPU ticks for each Linux inference thread after the first
 and last rounds. Round one can create the pool and is excluded from this
@@ -1083,7 +1091,7 @@ from pathlib import Path
 from numa_service import verify_scaling
 
 report = json.loads(Path(sys.argv[1]).read_text())
-verify_scaling(report["numa_scaling"], 5, require_imc=True)
+verify_scaling(report["numa_scaling"], 5, require_imc=True, require_topology=True)
 print(report["numa_scaling"]["median_ratios"])
 PYTHON
 ```

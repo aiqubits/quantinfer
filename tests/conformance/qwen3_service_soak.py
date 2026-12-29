@@ -125,7 +125,8 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
                 evidence = {"node": node, "allowed_cpus": sorted(cpus),
                             "startup": numa_service.snapshot(process.pid, node, cpus)}
                 if client is not None:
-                    evidence.update(client_cpu=client, service_threads=len(cpus))
+                    evidence.update(client_cpu=client, service_threads=len(cpus),
+                                    cpu_topology=numa_service.cpu_topology(node, cpus, client, counters))
                 barrier.wait()
             if counters:
                 before = numa_imc.snapshot(counters)
@@ -172,6 +173,9 @@ def soak(args, cases, expected, samples, page_tokens=0, placement=None, counters
             if placement:
                 evidence.update(start_monotonic=start, end_monotonic=end,
                                 loaded=numa_service.snapshot(process.pid, node, cpus, workers=workers))
+                if client is not None and evidence["cpu_topology"] != numa_service.cpu_topology(
+                        node, cpus, client, counters):
+                    raise ValueError("NUMA CPU topology changed during service measurement")
                 if workers:
                     evidence["worker_activity"] = numa_service.worker_activity(
                         initial_ticks, numa_service.worker_ticks(process.pid, workers, sample_scheduler=True),
@@ -390,7 +394,7 @@ def main():
                     report["numa_scaling"] = numa_service.run_scaling(
                         numa_plan, samples, run, args.numa_scaling_pairs)
                     numa_service.verify_scaling(report["numa_scaling"], args.numa_scaling_pairs,
-                                                require_imc=args.numa_imc_bandwidth)
+                                                require_imc=args.numa_imc_bandwidth, require_topology=True)
                 else:
                     report["numa_diagnostic"] = numa_service.run_replicas(numa_plan, samples, run)
         report["passed"] = True

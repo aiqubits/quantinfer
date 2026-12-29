@@ -47,6 +47,22 @@ def placements(nodes, root=Path("/sys/devices/system/node"), allowed=None,
     return result
 
 
+def cpu_topology(node, cpus, client, counters=None, root=Path("/sys/devices/system/cpu")):
+    """Keep socket and SMT evidence for workers, driver and IMC representatives."""
+    selected = {*cpus, client}
+    selected.update(event["cpu"] for event, _ in counters or ())
+    result = {}
+    for cpu in sorted(selected):
+        path = root / f"cpu{cpu}"
+        if not (path / f"node{node}").is_dir():
+            raise ValueError(f"CPU {cpu} no longer belongs to NUMA node {node}")
+        topology = path / "topology"
+        siblings = list(linux_indices((topology / "thread_siblings_list").read_text()))
+        result[cpu] = {"node": node, "siblings": siblings,
+                       "socket": int((topology / "physical_package_id").read_text())}
+    return result
+
+
 def isolate_cores(plan, threads, root=Path("/sys/devices/system/cpu")):
     """Use one logical CPU per physical core, including a separate local driver."""
     if threads <= 0:
@@ -668,19 +684,56 @@ def verify_placement(placement):
                 raise ValueError("invalid NUMA worker assignment")
 
 
-def verify_scaling(report, pairs, *, require_imc=False):
+def validate_topology(topology, node, assigned, events):
+    """A PMU may sit on a worker's sibling, but a client or another worker cannot."""
+    records = _index_map(topology, "CPU topology")
+    representatives = {cpu for _, cpu, *_ in events or ()}
+    if set(records) != assigned | representatives:
+        raise ValueError("incomplete NUMA CPU topology")
+    cores = {}
+    for cpu, record in records.items():
+        if not isinstance(record, dict) or type(record.get("node")) is not int or record["node"] != node:
+            raise ValueError("CPU topology disagrees with NUMA node")
+        socket, siblings = record.get("socket"), record.get("siblings")
+        if (type(socket) is not int or socket < 0 or not isinstance(siblings, list)
+                or any(type(s) is not int or s < 0 for s in siblings)
+                or cpu not in siblings or siblings != sorted(set(siblings))):
+            raise ValueError("invalid physical CPU topology")
+        if events and socket != events[0][0]:
+            raise ValueError("IMC socket differs from CPU topology")
+        if len(assigned.intersection(siblings)) > 1:
+            raise ValueError("service or client CPUs share a physical core")
+        for sibling in siblings:
+            if cores.setdefault(sibling, record) != record:
+                raise ValueError("inconsistent CPU sibling topology")
+    return set(cores)
+
+
+def verify_scaling(report, pairs, *, require_imc=False, require_topology=False):
     """Replay the recorded pairs, including after JSON converts node keys to strings."""
     samples = report["samples"]
     if pairs < 1 or len(samples) != pairs:
         raise ValueError("incomplete NUMA scaling pairs")
 
-    def settings(row):
+    # Legacy reports had no physical CPU inventory. Never mix them with
+    # snapshots that have topology or use them for a new hardware run.
+    check_topology = require_topology or any(
+        "cpu_topology" in row["numa"] for row in samples[0]["isolated"].values())
+
+    def settings(row, occupied=None):
         placement = row["numa"]
         events, _ = imc_rates(placement, row["seconds"])
         if require_imc and not events:
             raise ValueError("missing requested IMC measurements")
+        if occupied is not None and check_topology:
+            assigned = {*placement["allowed_cpus"], placement["client_cpu"]}
+            siblings = validate_topology(placement.get("cpu_topology"), placement["node"], assigned, events)
+            if occupied & siblings:
+                raise ValueError("NUMA replicas share physical cores")
+            occupied.update(siblings)
         schedule = placement.get("worker_activity", {}).get("scheduling", {})
         return (placement["allowed_cpus"], placement["client_cpu"], placement["service_threads"],
+                placement.get("cpu_topology"),
                 row["kv_page_tokens"], row["concurrency"], events,
                 bool(schedule), schedule.get("runtime_ns") is not None)
 
@@ -693,16 +746,16 @@ def verify_scaling(report, pairs, *, require_imc=False):
         isolated = sample["isolated"]
         if sample["order"] != order or isolated.keys() != reference.keys():
             raise ValueError("NUMA measurement order or node set changed")
-        for node, row in isolated.items():
-            if settings(row) != reference[node]:
-                raise ValueError("NUMA settings changed between pairs")
         for runs in (isolated, sample["concurrent"]["replicas"]):
-            for row in runs.values():
+            occupied = set()
+            for node, row in runs.items():
                 # Recheck every raw round, even on the longer side of a
                 # matched latency sample. Replay must enforce the same
                 # service checks as the live collector.
                 validate_soak(row)
                 verify_placement(row["numa"])
+                if node not in reference or settings(row, occupied) != reference[node]:
+                    raise ValueError("NUMA settings changed between pairs or phases")
         for key, value in pair_metrics(isolated, sample["concurrent"]).items():
             if sample.get(key) != value:
                 raise ValueError(f"inconsistent NUMA {key}")

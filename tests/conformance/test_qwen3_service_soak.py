@@ -180,6 +180,36 @@ class NumaServiceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 isolate_cores({0: {0, 2}, 1: {1, 3}}, 1, root)
 
+    def test_topology_replay_covers_driver_workers_and_an_unassigned_pmu_sibling(self):
+        import json
+        from pathlib import Path
+        import tempfile
+        from numa_service import cpu_topology, validate_topology
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for cpu, siblings in enumerate(["0-1", "0-1", "2", "3"]):
+                path = root / f"cpu{cpu}/topology"
+                path.mkdir(parents=True)
+                (path.parent / "node8").mkdir()
+                (path / "thread_siblings_list").write_text(siblings)
+                (path / "physical_package_id").write_text("4")
+            mapping = cpu_topology(8, {0, 2}, 3, [({"cpu": 1}, 10)], root)
+            with self.assertRaisesRegex(ValueError, "no longer belongs"):
+                cpu_topology(7, {0, 2}, 3, root=root)
+        assigned = {0, 2, 3}
+        events = [(4, 1)]
+        data = json.loads(json.dumps(mapping))
+        self.assertEqual(validate_topology(data, 8, assigned, events), set(range(4)))
+        for node, cpus, pmus in [(7, assigned, events), (8, assigned, [(7, 1)]),
+                                  (8, assigned, None), (8, {0, 1, 2, 3}, events)]:
+            with self.assertRaises(ValueError):
+                validate_topology(data, node, cpus, pmus)
+        for invalid in ([0], [1], [0, True], [0, 1, 1], [1, 0], []):
+            data["1"]["siblings"] = invalid
+            with self.assertRaises(ValueError):
+                validate_topology(data, 8, assigned, events)
+
     def test_driver_affinity_restored_on_failure(self):
         from contextlib import contextmanager
         from unittest.mock import patch
@@ -591,6 +621,29 @@ class NumaScalingTests(unittest.TestCase):
                     start += 20
         raw = json.dumps(result, allow_nan=False)
         verify_scaling(json.loads(raw), 3)
+        with self.assertRaisesRegex(ValueError, "CPU topology"):
+            verify_scaling(json.loads(raw), 3, require_topology=True)
+        with_topology = json.loads(raw)
+        for pair in with_topology["samples"]:
+            for phase in (pair["isolated"], pair["concurrent"]["replicas"]):
+                for row in phase.values():
+                    placement = row["numa"]
+                    node = placement["node"]
+                    placement["cpu_topology"] = {
+                        str(cpu): dict(node=node, socket=node, siblings=[cpu, cpu + 4])
+                        for cpu in (node, node + 2)}
+        verify_scaling(with_topology, 3, require_topology=True)
+        for change in ("missing", "shared", "moved"):
+            bad = json.loads(json.dumps(with_topology))
+            placement = bad["samples"][2]["concurrent"]["replicas"]["1"]["numa"]
+            if change == "missing":
+                del placement["cpu_topology"]
+            elif change == "shared":
+                placement["cpu_topology"]["3"]["siblings"] = [3, 4]
+            else:
+                placement["cpu_topology"]["3"]["siblings"] = [3, 8]
+            with self.assertRaises(ValueError):
+                verify_scaling(bad, 3)
         # These changes leave every paired throughput and latency ratio
         # intact. Both phases must still pass the original service gates.
         for phase in ("isolated", "concurrent"):
