@@ -74,12 +74,12 @@ impl CpuScalar {
     /// The caller handles at most three remaining single queries.
     #[inline(never)]
     pub(crate) fn short_wide<const CAP: usize>(
-        input: GqaPrefill<'_>,
+        input: GqaPrefill<'_, impl KvElement>,
         output: &mut [f32],
     ) -> Result<(usize, usize)> {
         let (rows, end) = validate_views(&input, output)?;
         let invalid = || KernelError::InvalidInput("invalid short GQA tile".into());
-        if rows < 16 || end > CAP / 64 {
+        if rows < 8 || end > CAP / 16 {
             return Err(invalid());
         }
         let mut scores = [0.; CAP];
@@ -251,10 +251,50 @@ fn reserve_scores(scores: &mut Vec<f32>, count: usize) -> Result<()> {
     Ok(())
 }
 
+// One entry is one token. Only an index of borrowed rows is built,
+// never a concatenated K or V buffer. Each head borrows the original page.
+#[derive(Clone, Copy)]
+struct PageRow<'a>(&'a [f32; 1024]);
+
+impl KvElement for PageRow<'_> {
+    const ROW: usize = 1;
+    const BATCH_PREFILL: bool = true;
+
+    #[inline]
+    fn head<'a>(input: &'a [Self], offset: usize, _: &'a mut [f32; 128]) -> &'a [f32; 128] {
+        input[0].0[offset..offset + 128].try_into().unwrap()
+    }
+
+    #[inline]
+    fn panel<'a>(
+        input: &'a [Self],
+        offset: usize,
+        scratch: &'a mut [f32; 1024],
+    ) -> (&'a [f32], usize, usize) {
+        // The eight borrowed heads need not lie in the same physical page.
+        for (dst, row) in scratch.as_chunks_mut::<128>().0.iter_mut().zip(input) {
+            dst.copy_from_slice(&row.0[offset..offset + 128]);
+        }
+        (scratch, 128, 0)
+    }
+}
+
+// One 16-lane score span at the limit fits the 32 KiB score buffer.
+const PAGE_PREFIX: usize = 512;
+
+fn index_pages(pages: &[std::sync::Arc<Vec<f32>>], end: usize) -> [PageRow<'_>; PAGE_PREFIX] {
+    let mut index = [PageRow(&[0.; 1024]); PAGE_PREFIX];
+    let mut rows = pages.iter().flat_map(|p| p.as_chunks::<1024>().0);
+    for entry in &mut index[..end] {
+        *entry = PageRow(rows.next().expect("validated paged prefix"));
+    }
+    index
+}
+
 impl CpuScalar {
-    fn single_page_tiles<const CAP: usize>(
+    fn page_tiles<const CAP: usize>(
         &self,
-        input: GqaPrefill<'_>,
+        input: GqaPrefill<'_, impl KvElement>,
         output: &mut [f32],
     ) -> Result<usize> {
         if self.config.isa.effective() == crate::CpuIsa::Avx512 {
@@ -264,6 +304,48 @@ impl CpuScalar {
             short_narrow::<_, CAP>(input, output)
                 .ok_or_else(|| KernelError::InvalidInput("invalid paged GQA tile".into()))
         }
+    }
+
+    #[inline(never)]
+    fn indexed_page_tiles(
+        &self,
+        input: quantinfer_kernel::PagedGqa<'_>,
+        output: &mut [f32],
+        end: usize,
+    ) -> Result<usize> {
+        let keys = index_pages(input.keys, end);
+        let values = index_pages(input.values, end);
+        let start = input.start_position;
+        let rows = output.len() / 2048;
+        let run = |queries: &[f32], start_position, out: &mut [f32]| {
+            let view = GqaPrefill {
+                queries,
+                keys: &keys[..end],
+                values: &values[..end],
+                query_heads: input.query_heads,
+                key_value_heads: input.key_value_heads,
+                head_dim: input.head_dim,
+                start_position,
+            };
+            self.page_tiles::<{ PAGE_PREFIX * 16 }>(view, out)
+        };
+        let threads = self.effective_threads();
+        if threads == 1 || end < 96 {
+            return run(input.queries, start, output);
+        }
+        // Align the split to both tile widths, so only the final
+        // partition can leave a suffix for the ordered pair kernel.
+        let split = split_rows(start, rows / 8 * 8, 8);
+        let (qa, qb) = input.queries.split_at(split * 2048);
+        let (oa, ob) = output.split_at_mut(split * 2048);
+        let (a, b) = Self::pool_for(threads)?
+            .install(|| rayon::join(|| run(qa, start, oa), || run(qb, start + split, ob)));
+        if a? != split {
+            return Err(KernelError::InvalidInput(
+                "incomplete paged GQA prefix".into(),
+            ));
+        }
+        Ok(split + b?)
     }
 
     pub(crate) fn paged_attention(
@@ -296,7 +378,7 @@ impl CpuScalar {
         if end > available {
             return Err(invalid());
         }
-        // All visible KV fits on one page. Borrow only its committed
+        // When all visible KV fits on one short page, borrow its committed
         // prefix, even if the page table already contains later tokens.
         // Keep a single global softmax for every query spanning pages.
         let done = if rows >= 16 && end <= 64 && end <= input.keys[0].len() / 1024 {
@@ -310,10 +392,14 @@ impl CpuScalar {
                 start_position: input.start_position,
             };
             if end <= 32 {
-                self.single_page_tiles::<2048>(prefix, output)?
+                self.page_tiles::<2048>(prefix, output)?
             } else {
-                self.single_page_tiles::<4096>(prefix, output)?
+                self.page_tiles::<4096>(prefix, output)?
             }
+        } else if rows >= 16 && end <= PAGE_PREFIX {
+            // Index only visible rows. Both workers share the same page
+            // references and normalize across the entire causal prefix.
+            self.indexed_page_tiles(input, output, end)?
         } else {
             0
         };

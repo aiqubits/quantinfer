@@ -20,7 +20,7 @@ pub fn gqa_wide<T: KvElement>(
 ) -> Option<usize> {
     let rows = queries.len() / Q;
     let end = start.checked_add(rows)?;
-    if !matches!(T::ROW, KV | 32)
+    if !matches!(T::ROW, KV | 32 | 1)
         || !queries.len().is_multiple_of(ROWS * Q)
         || !keys.len().is_multiple_of(T::ROW)
         || keys.len() != values.len()
@@ -38,36 +38,44 @@ pub fn gqa_wide<T: KvElement>(
             let q = queries.as_chunks::<Q>().0;
             let out = output.as_chunks_mut::<Q>().0;
             let scratch = scores.as_chunks_mut::<WIDTH>().0;
-            if T::ROW == 32 {
-                // Q8_0 keeps 32 blocks of 32 elements per physical row.
-                // Only the current head tile is expanded by KvElement.
-                x86::run(
-                    q,
-                    keys.as_chunks::<32>().0,
-                    values.as_chunks::<32>().0,
-                    start,
-                    out,
-                    scratch,
-                );
-            } else {
-                let kernel = if T::BATCH_PREFILL && rows >= ROWS * 2 && scratch.len() / end >= 2 {
-                    batched::run::<T, KV>
-                } else {
-                    x86::run::<T, KV>
-                };
-                kernel(
-                    q,
-                    keys.as_chunks::<KV>().0,
-                    values.as_chunks::<KV>().0,
-                    start,
-                    out,
-                    scratch,
-                );
+            match T::ROW {
+                // A paged table entry borrows one complete F32 row.
+                1 => run_strided::<T, 1>(q, keys, values, start, out, scratch),
+                32 => run_strided::<T, 32>(q, keys, values, start, out, scratch),
+                _ => run_strided::<T, KV>(q, keys, values, start, out, scratch),
             }
         };
         return Some(rows);
     }
     Some(0)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+fn run_strided<T: KvElement, const STRIDE: usize>(
+    queries: &[[f32; Q]],
+    keys: &[T],
+    values: &[T],
+    start: usize,
+    output: &mut [[f32; Q]],
+    scores: &mut [[f32; WIDTH]],
+) {
+    let kernel = if T::BATCH_PREFILL
+        && queries.len() >= ROWS * 2
+        && scores.len() / (start + queries.len()) >= 2
+    {
+        batched::run::<T, STRIDE>
+    } else {
+        x86::run::<T, STRIDE>
+    };
+    kernel(
+        queries,
+        keys.as_chunks::<STRIDE>().0,
+        values.as_chunks::<STRIDE>().0,
+        start,
+        output,
+        scores,
+    );
 }
 
 // Each output vector interleaves two heads of eight queries.

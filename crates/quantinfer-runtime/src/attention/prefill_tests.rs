@@ -723,6 +723,17 @@ fn paged_attention_shares_one_softmax_and_hides_uncommitted_rows() {
         (16, 30, 31),
         (16, 31, 31),
         (32, 0, 128),
+        // Indexed tiles, a split into two eight-row jobs, and the
+        // one-span wide reduction across non-aligned value pages.
+        (1, 0, 17),
+        (7, 79, 16),
+        (7, 80, 16),
+        (7, 81, 17),
+        (17, 128, 128),
+        (7, 240, 17),
+        (13, 319, 33),
+        (16, 445, 67),
+        (16, 446, 67),
         (32, 510, 5),
         (128, 512, 1),
         (16, 4096, 1),
@@ -764,7 +775,17 @@ fn paged_full_tiles_leave_no_retained_scores() {
             continue;
         }
         let cpu = backend(isa, true).with_threads(2);
-        for (start, rows, page) in [(0, 16, 16), (4, 28, 32), (8, 56, 64)] {
+        for (start, rows, page) in [
+            (0, 16, 16),
+            (4, 28, 32),
+            (8, 56, 64),
+            (0, 16, 1),
+            (0, 64, 16),
+            (80, 16, 7),
+            (128, 128, 32),
+            (256, 32, 7),
+            (384, 128, 16),
+        ] {
             let mut kv = paged_cache(start + rows, page);
             let before = CpuScalar::gqa_paged_rows();
             let q = tensor(rows, 16, 183);

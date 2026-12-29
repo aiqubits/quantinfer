@@ -177,6 +177,7 @@ fn run<T: KvElement>(
 ) -> Option<usize> {
     match T::ROW {
         KV => run_strided::<T, KV>(queries, keys, values, start, output, scratch),
+        1 => run_strided::<T, 1>(queries, keys, values, start, output, scratch),
         32 => run_strided::<T, 32>(queries, keys, values, start, output, scratch),
         _ => None,
     }
