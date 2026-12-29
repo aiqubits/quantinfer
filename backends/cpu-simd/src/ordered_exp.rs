@@ -323,6 +323,25 @@ mod tests {
     }
 
     #[test]
+    fn avx2_repairs_every_subset_of_a_four_vector_group() {
+        if !avx2::supported() || !available() {
+            return;
+        }
+        for mask in 0..=u16::MAX {
+            // exp(0) is exactly one. Out-of-domain arguments need a
+            // distinct result in every lane when the slow path runs.
+            let mut values: [f32; 16] = std::array::from_fn(|i| {
+                if mask & (1 << i) == 0 {
+                    0.
+                } else {
+                    -81. - i as f32
+                }
+            });
+            check(&mut values, SimdIsa::Avx2);
+        }
+    }
+
+    #[test]
     fn short_score_spans_match_libm_at_both_dispatch_boundaries() {
         let inputs = [
             -0.,
@@ -392,7 +411,9 @@ mod tests {
             f32::INFINITY,
             f32::NAN,
         ];
-        let source: Vec<_> = (0..2056)
+        // Include every remainder of a sixteen-element AVX2 group,
+        // with sentinels on both sides of the unaligned input.
+        let source: Vec<_> = (0..2065)
             .map(|i| {
                 if i % 29 < special.len() {
                     special[i % 29]
@@ -401,11 +422,15 @@ mod tests {
                 }
             })
             .collect();
-        let up: Vec<_> = (0..2056).map(|i| (i % 31) as f32 * 0.25 - 3.).collect();
-        for n in 2048..2056 {
+        gate.resize(source.len(), 0.);
+        let up: Vec<_> = (0..source.len())
+            .map(|i| (i % 31) as f32 * 0.25 - 3.)
+            .collect();
+        for n in 2048..2064 {
             gate.copy_from_slice(&source);
             assert!(swiglu_in_place_for(isa, &mut gate[1..=n], &up[1..=n]));
             assert_eq!(gate[0].to_bits(), source[0].to_bits());
+            assert_eq!(gate[n + 1].to_bits(), source[n + 1].to_bits());
             for i in 1..=n {
                 let g = source[i];
                 let reference = g / (1. + (-g).exp()) * up[i];

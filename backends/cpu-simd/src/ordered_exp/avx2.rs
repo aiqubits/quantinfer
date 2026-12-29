@@ -21,6 +21,18 @@ pub(crate) fn exponentiate(values: &mut [f32]) {
 #[target_feature(enable = "avx2,fma")]
 fn packed(values: &mut [f32]) {
     let (chunks, tail) = values.as_chunks_mut::<4>();
+    let (groups, chunks) = chunks.as_chunks_mut::<4>();
+    for group in groups {
+        // SAFETY: each array is exactly one unaligned vector.
+        let input = group
+            .each_ref()
+            .map(|x| unsafe { _mm_loadu_ps(x.as_ptr()) });
+        let results = four_vectors(input);
+        for (dst, y) in group.iter_mut().zip(results) {
+            // SAFETY: dst spans the same four values loaded above.
+            unsafe { _mm_storeu_ps(dst.as_mut_ptr(), y) };
+        }
+    }
     for chunk in chunks {
         // SAFETY: each array holds four readable and writable f32 values.
         unsafe {
@@ -33,8 +45,48 @@ fn packed(values: &mut [f32]) {
     }
 }
 
+#[inline]
+#[target_feature(enable = "avx2,fma")]
+fn four_vectors(input: [__m128; 4]) -> [__m128; 4] {
+    // Evaluate four independent polynomials before branching to libm.
+    // Each four-lane mask stays paired with its original inputs. In
+    // particular, a single exceptional lane must not affect its neighbors.
+    let mut results = input.map(|x| polynomial(x));
+    if results.iter().fold(0, |flags, &(_, mask)| flags | mask) != 0 {
+        for (x, (y, mask)) in input.into_iter().zip(&mut results) {
+            if *mask != 0 {
+                *y = repair(x, *y, *mask);
+            }
+        }
+    }
+    results.map(|(result, _)| result)
+}
+
 #[target_feature(enable = "avx2,fma")]
 pub(super) fn swiglu(gate: &mut [f32], up: &[f32]) {
+    let (blocks, gate) = gate.as_chunks_mut::<16>();
+    let (values, up) = up.as_chunks::<16>();
+    for (g, u) in blocks.iter_mut().zip(values) {
+        let input = g.as_chunks::<4>().0;
+        let negated = std::array::from_fn(|i| {
+            // SAFETY: each subarray holds four complete gate values.
+            let x = unsafe { _mm_loadu_ps(input[i].as_ptr()) };
+            _mm_xor_ps(x, _mm_set1_ps(-0.))
+        });
+        let exp = four_vectors(negated);
+        // Combine adjacent results for eight-wide division and scaling.
+        // Both loads precede the store to the corresponding half of g.
+        for j in 0..2 {
+            let e = _mm256_set_m128(exp[2 * j + 1], exp[2 * j]);
+            // SAFETY: g and u each hold two complete eight-lane halves.
+            unsafe {
+                let x = _mm256_loadu_ps(g.as_ptr().add(j * 8));
+                let scale = _mm256_loadu_ps(u.as_ptr().add(j * 8));
+                let silu = _mm256_div_ps(x, _mm256_add_ps(_mm256_set1_ps(1.), e));
+                _mm256_storeu_ps(g.as_mut_ptr().add(j * 8), _mm256_mul_ps(silu, scale));
+            }
+        }
+    }
     let (gates, tail) = gate.as_chunks_mut::<4>();
     let (ups, rest) = up.as_chunks::<4>();
     for (g, u) in gates.iter_mut().zip(ups) {
@@ -53,7 +105,7 @@ pub(super) fn swiglu(gate: &mut [f32], up: &[f32]) {
 
 #[inline]
 #[target_feature(enable = "avx2,fma")]
-fn apply(chunk: __m128) -> __m128 {
+fn polynomial(chunk: __m128) -> (__m128, i32) {
     let input = _mm256_cvtps_pd(chunk);
     let b = _mm256_set1_pd;
     let valid = _mm256_cmp_pd::<_CMP_LE_OQ>(_mm256_andnot_pd(b(-0.), input), b(80.));
@@ -86,11 +138,24 @@ fn apply(chunk: __m128) -> __m128 {
     let bucket = _mm256_and_si256(shifted, _mm256_set1_epi64x((1 << 29) - (1 << 22)));
     let near = _mm256_cmpeq_epi64(bucket, _mm256_set1_epi64x(1 << 28));
     let exact = _mm256_andnot_pd(_mm256_castsi256_pd(near), valid);
-    let mut fallback = !_mm256_movemask_pd(exact) & 15;
+    let fallback = !_mm256_movemask_pd(exact) & 15;
     let result = _mm256_cvtpd_ps(_mm256_castsi256_pd(bits));
+    (result, fallback)
+}
+
+#[inline]
+#[target_feature(enable = "avx2,fma")]
+fn apply(chunk: __m128) -> __m128 {
+    let (result, fallback) = polynomial(chunk);
     if fallback == 0 {
         return result;
     }
+    repair(chunk, result, fallback)
+}
+
+#[inline]
+#[target_feature(enable = "avx2,fma")]
+fn repair(chunk: __m128, result: __m128, mut fallback: i32) -> __m128 {
     let mut input = [0.; 4];
     let mut output = [0.; 4];
     // SAFETY: both arrays hold four f32 values.
