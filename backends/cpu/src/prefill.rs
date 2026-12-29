@@ -30,9 +30,9 @@ fn score_lanes<T: KvElement>(rows: usize, end: usize, wide: bool) -> usize {
     }
 }
 
-// At most eight four-query tiles, each with eight lanes. Size the stack
-// buffer for 32 or 64 visible positions, outside retained KV workspace.
-// The separate stack frame is only needed for this short, serial path.
+// Up to eight four-query tiles share a KV panel. Keep the stack scores
+// in a separate frame, bounded by 32 KiB per worker. The SIMD kernel
+// uses only whole eight-lane spans that fit at the visible length.
 #[inline(never)]
 fn short_narrow<T: KvElement, const CAP: usize>(
     input: GqaPrefill<'_, T>,
@@ -157,20 +157,38 @@ impl CpuScalar {
             return short_narrow::<_, 2048>(input, output).ok_or_else(invalid);
         }
         let (tile, width) = if wide { (8, 16) } else { (4, 8) };
-        let lanes = score_lanes::<T>(rows, end, wide);
-        let run = if wide {
-            gqa_wide::<T>
+        // A populated F32 prefix benefits from reusing KV before the
+        // long-context heap batching threshold. A 32 KiB stack buffer
+        // fits four score spans at 256 keys and two through 511.
+        let stack_batch =
+            !wide && T::BATCH_PREFILL && rows >= 32 && input.start_position >= 128 && end < 512;
+        let lanes = if stack_batch {
+            0
         } else {
-            gqa_with_buffer::<T>
+            score_lanes::<T>(rows, end, wide)
+        };
+        let partition = |queries: &[f32], start_position, dst: &mut [f32], buf: &mut [f32]| {
+            if stack_batch {
+                short_narrow::<_, 8192>(
+                    GqaPrefill {
+                        queries,
+                        start_position,
+                        ..input
+                    },
+                    dst,
+                )
+            } else if wide {
+                gqa_wide(queries, input.keys, input.values, start_position, dst, buf)
+            } else {
+                gqa_with_buffer(queries, input.keys, input.values, start_position, dst, buf)
+            }
         };
         if rows < 16 || end < 128 || threads == 1 {
-            if wide || lanes > width {
+            if wide || stack_batch || lanes > width {
                 let count = end.checked_mul(lanes).ok_or_else(invalid)?;
                 reserve_scores(scores, count)?;
-                return run(
+                return partition(
                     input.queries,
-                    input.keys,
-                    input.values,
                     input.start_position,
                     output,
                     &mut scores[..count],
@@ -208,8 +226,8 @@ impl CpuScalar {
         let (sa, sb) = scores[..count].split_at_mut(first_len);
         let (first, second) = Self::pool_for(threads)?.install(|| {
             rayon::join(
-                || run(qa, input.keys, input.values, start, oa, sa),
-                || run(qb, input.keys, input.values, start + split, ob, sb),
+                || partition(qa, start, oa, sa),
+                || partition(qb, start + split, ob, sb),
             )
         });
         match (first, second) {

@@ -449,7 +449,19 @@ fn ordered_avx2_batches_match_scalar_across_workspace_thresholds() {
     if CpuIsa::Avx2.effective() != CpuIsa::Avx2 {
         return;
     }
-    for (start, n) in [(448, 63), (447, 64), (448, 64), (485, 67), (1013, 128)] {
+    for (start, n, stack) in [
+        (127, 32, false),
+        (128, 31, false),
+        (128, 32, true),
+        (128, 128, true),
+        (256, 128, true),
+        (448, 63, true),
+        (447, 64, true),
+        (449, 63, false),
+        (448, 64, false),
+        (485, 67, false),
+        (1013, 128, false),
+    ] {
         let q = tensor(n, 16, 91);
         let mut reference = cache(start + n, KvStorage::F32);
         let expected = run(&q, &mut reference, start, &CpuScalar::new());
@@ -458,6 +470,10 @@ fn ordered_avx2_batches_match_scalar_across_workspace_thresholds() {
             let mut kv = cache(start + n, KvStorage::F32);
             let actual = run(&q, &mut kv, start, &cpu);
             equal_bits(&expected, &actual);
+            if stack {
+                assert_eq!(kv.workspace_allocated_bytes(), 0);
+                continue;
+            }
             let batched = n >= 64 && start + n >= 512;
             let lanes = if batched { 64 } else { 8 };
             let bytes = kv.workspace_allocated_bytes();
@@ -808,21 +824,28 @@ fn native_decode_releases_dense_prefill_scratch_without_reallocating() {
             let cpu = backend(isa, true).with_threads(2);
             let mut kv = cache(259, storage);
             let query = tensor(128, 16, 424);
+            // AVX2 F32 uses stack scores for the second chunk. Prime the
+            // first chunk's heap workspace to still test its release.
+            let stack = isa == CpuIsa::Avx2 && storage == KvStorage::F32;
+            if stack {
+                run(&query, &mut kv, 0, &cpu);
+            }
             let out = run(&query, &mut kv, 128, &cpu);
             let scratch = kv.workspace_allocated_bytes();
-            // The causal midpoint is 202.39, rounded to a complete
-            // four- or eight-row tile in the first partition.
-            let (lanes, first_end) = match (isa, storage) {
-                (CpuIsa::Avx512, KvStorage::F32) => (64, 200),
-                (CpuIsa::Avx512, _) => (16, 200),
-                _ => (8, 204),
+            // The first partition ends on the closest complete tile
+            // to the causal midpoint of the chunk that used the heap.
+            let (lanes, first_end, end) = match (isa, storage) {
+                (CpuIsa::Avx2, KvStorage::F32) => (8, 92, 128),
+                (CpuIsa::Avx512, KvStorage::F32) => (64, 200, 256),
+                (CpuIsa::Avx512, _) => (16, 200, 256),
+                _ => (8, 204, 256),
             };
             let extra = if cpu.effective_threads() == 2 {
                 first_end
             } else {
                 0
             };
-            assert_eq!(scratch, (256 + extra) * lanes * size_of::<f32>());
+            assert_eq!(scratch, (end + extra) * lanes * size_of::<f32>());
             // Same shape is reused across transformer layers, then the
             // transition to native single-token attention drops the buffer.
             equal_bits(&out, &run(&query, &mut kv, 128, &cpu));
