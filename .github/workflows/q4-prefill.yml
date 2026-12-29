@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, ordered x86 expf, GQA prefill or single-token GQA / GEMV / tied head'
+        description: 'Compare native or GGML Q4 prefill, ordered AVX-512 GGUF attention, ordered x86 expf (auto or AVX2), GQA prefill or single-token GQA / GEMV / tied head'
         type: choice
-        options: [q4, ggml, ordered, ordered-exp, gqa, decode, gemv, head]
+        options: [q4, ggml, ordered, ordered-exp, ordered-exp-avx2, gqa, decode, gemv, head]
         default: q4
         required: true
       baseline:
@@ -42,7 +42,7 @@ jobs:
         with:
           toolchain: 1.99.1
       - name: Verify the ordered exponential on the pair host
-        if: inputs.mode == 'ordered-exp'
+        if: inputs.mode == 'ordered-exp' || inputs.mode == 'ordered-exp-avx2'
         shell: bash
         run: |
           set -euo pipefail
@@ -92,9 +92,13 @@ jobs:
         run: |
           set -euo pipefail
           label=q4_0-single-none
-          if [[ "$PAIR_MODE" == ggml || "$PAIR_MODE" == ordered || "$PAIR_MODE" == ordered-exp ]]; then label=q4_0-gguf-none; fi
+          extra=()
+          case "$PAIR_MODE" in
+            ggml|ordered|ordered-exp|ordered-exp-avx2) label=q4_0-gguf-none ;;
+          esac
+          if [[ "$PAIR_MODE" == ordered-exp-avx2 ]]; then extra=(--avx2-only); fi
           taskset -c "$CORES" python3 benches/qwen3-workload.py --source qwen3 --output paired \
-            --only "$label" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
+            --only "$label" "${extra[@]}" --long-context --retain-q4-for-replay --converter target/release/quantinfer-convert \
             --current-cli target/release/quantinfer-cli --current-commit "$GITHUB_SHA" \
             --reference-cli "$RUNNER_TEMP/ref/target/release/quantinfer-cli" --reference-commit "$BASE" | tee paired.log
       - name: Replay all logits and KV on the same Q4 artifact and enforce the selected gate

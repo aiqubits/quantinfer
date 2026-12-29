@@ -11,7 +11,8 @@ from workload_matrix import ROOT, check_case, check_selection, read, require
 MAX_TTFT_RATIO = 0.85
 ORDERED_REFERENCE = '9d102ac3647559efe64046bd2f42ccf98dd28b65'
 EXP_REFERENCE = '2e2af4fb2f73b54347dbce4726d45f150da14758'
-ORDERED_MODES = ('ordered', 'ordered-exp')
+EXP_MODES = ('ordered-exp', 'ordered-exp-avx2')
+ORDERED_MODES = ('ordered', *EXP_MODES)
 GGUF_MODES = ('ggml', *ORDERED_MODES)
 MODES = ('q4', *GGUF_MODES, 'gqa', 'decode', 'gemv', 'head')
 HEAD_REFERENCE = 'c72526ac0942e4b6d9f1ab4872830ed4ad485c67'
@@ -26,7 +27,7 @@ GQA_REFERENCE = 'e7ca0a231e3f25e2d153a07797fdf984907f1a88'
 
 def check_mode(mode, reference):
     require(mode in MODES, 'unknown prefill comparison')
-    if mode == 'ordered-exp':
+    if mode in EXP_MODES:
         require(reference == EXP_REFERENCE, f'Ordered exp requires the pre-SwiGLU baseline {EXP_REFERENCE}')
     if mode == 'ordered':
         require(reference == ORDERED_REFERENCE, f'Ordered GQA requires the pre-inline baseline {ORDERED_REFERENCE}')
@@ -90,7 +91,10 @@ def check_dispatch(case, mode, decode_tokens=8):
             # GGML_REFERENCE predates grouped decode. Only the current
             # binary must report grouped rows in the eligible window.
             n = len(case['case']['tokens'])
-            narrow = mode == 'ordered-exp' and cpu['effective_isa'] == 'Avx2'
+            if mode == 'ordered-exp-avx2':
+                require(cpu['requested_isa'] == cpu['effective_isa'] == 'Avx2',
+                        'forced pair requires requested and effective AVX2')
+            narrow = mode in EXP_MODES and cpu['effective_isa'] == 'Avx2'
             reference = row['label'].startswith('reference-')
             verify_dispatch(cpu, 'q4_0', 'strict', n, decode_tokens, require_avx2=narrow,
                             require_avx512=mode in ORDERED_MODES and not narrow,
@@ -229,16 +233,25 @@ def verify(directory, current, reference, mode='q4'):
     report = check_selection(path, 'q4-prefill', [label], current, reference)
     require(len(report['host']['affinity']) == 2, 'expected two physical cores')
     summary = read(path)
+    forced = mode == 'ordered-exp-avx2'
+    require(summary.get('avx2_only', False) is forced, 'AVX2 selection differs from pair mode')
     check_build(directory, summary)
     entry = summary['artifacts'][0]
-    if mode == 'ordered-exp':
+    if mode in EXP_MODES:
         report['exp_scan_sha256'] = check_exp_scan(directory, report['host'], entry)
     for case in entry['cases']:
         check_dispatch(case, mode)
         if mode in ORDERED_MODES:
             # check_selection already authenticated every sample, including warmups.
             for raw in case['raw']:
-                profile = read(directory / case['case']['name'] / raw['report'])
+                folder = directory / case['case']['name']
+                command = read(folder / raw['process_report']).get('command', [])
+                if forced:
+                    require(command.count('--cpu-isa') == 1 and command[-2:] == ['--cpu-isa', 'avx2'],
+                            'missing or conflicting AVX2 command')
+                else:
+                    require('--cpu-isa' not in command, 'automatic pair forced a CPU ISA')
+                profile = read(folder / raw['report'])
                 verify_tied_head(profile['metrics'], 8)
     probes = [directory / f'{name}-state.json' for name in ('reference', 'current')]
     check_states(entry, *map(read, probes))

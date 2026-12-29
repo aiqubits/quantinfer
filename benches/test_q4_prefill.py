@@ -149,6 +149,49 @@ class PrefillTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'scan libc differs'):
             verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
 
+    def test_forced_avx2_requires_both_clis_and_every_warmup(self):
+        self.exp_fixture(narrow=True)
+        mode = 'ordered-exp-avx2'
+        with self.assertRaisesRegex(ValueError, 'selection differs'):
+            verify(self.root, CURRENT, EXP_REFERENCE, mode)
+        doc = read(self.path)
+        doc['avx2_only'] = True
+        entry = doc['artifacts'][0]
+        for item in entry['cases']:
+            for raw in item['raw']:
+                path = self.root / item['case']['name'] / raw['process_report']
+                process = read(path)
+                process['command'] = ['cli', 'generate', '--cpu-isa', 'avx2']
+                write(path, process)
+                raw['process_sha256'] = digest(path)
+        write(self.path, doc)
+        self.assertTrue(verify(self.root, CURRENT, EXP_REFERENCE, mode)['passed'])
+        with self.assertRaisesRegex(ValueError, 'selection differs'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')
+
+        item = entry['cases'][-1]
+        for label, flags in [('reference-warmup', []), ('current-2', ['--cpu-isa', 'avx512']),
+                             ('current-warmup', ['--cpu-isa', 'avx512', '--cpu-isa', 'avx2'])]:
+            raw = next(r for r in item['raw'] if r['label'] == label)
+            path = self.root / item['case']['name'] / raw['process_report']
+            original = read(path)
+            write(path, {**original, 'command': ['cli', 'generate', *flags]})
+            raw['process_sha256'] = digest(path)
+            write(self.path, doc)
+            with self.assertRaisesRegex(ValueError, 'AVX2 command'):
+                verify(self.root, CURRENT, EXP_REFERENCE, mode)
+            write(path, original)
+            raw['process_sha256'] = digest(path)
+
+    def test_forced_avx2_rejects_wide_execution(self):
+        scan = self.exp_fixture()
+        scan.write_text(scan.read_text() + 'test ordered_exp::tests::scan_ordered_exp_inputs ... ok\n')
+        doc = read(self.path)
+        doc['avx2_only'] = True
+        write(self.path, doc)
+        with self.assertRaisesRegex(ValueError, 'requested and effective AVX2'):
+            verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp-avx2')
+
     def test_exp_pair_requires_avx2_scan_even_without_avx512(self):
         scan = self.exp_fixture(narrow=True)
         self.assertTrue(verify(self.root, CURRENT, EXP_REFERENCE, 'ordered-exp')['passed'])

@@ -259,7 +259,7 @@ def compare(samples):
             "medians": medians, "current_over_reference": ratios}
 
 
-def sample_pair(*, current, reference, model, case, cpus, directory, decode_tokens=8):
+def sample_pair(*, current, reference, model, case, cpus, directory, decode_tokens=8, avx2_only=False):
     directory.mkdir(parents=True, exist_ok=False)
     binaries = {"current": current, "reference": reference}
     hashes = {kind: digest(path) for kind, path in binaries.items()}
@@ -278,6 +278,8 @@ def sample_pair(*, current, reference, model, case, cpus, directory, decode_toke
                        "--max-new-tokens", str(decode_tokens), "--max-sequence-length", str(len(case["tokens"]) + decode_tokens + 8),
                        "--prefill-chunk-size", "128", "--temperature", "0", "--eos-token-id", "151935",
                        "--profile", "--profile-report", str(report_path)]
+            if avx2_only:
+                command.extend(["--cpu-isa", "avx2"])
             started = time.monotonic()
             process_path = directory / f"{label}.process.json"
             with (directory / f"{label}.log").open("w") as output:

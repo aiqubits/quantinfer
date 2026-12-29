@@ -365,6 +365,13 @@ gh workflow run q4-prefill.yml --ref main -f mode=ordered-exp -f baseline="$base
 python3 benches/q4_prefill.py paired --mode ordered-exp --reference "$base" --current "$(git rev-parse HEAD)"
 ```
 
+To exercise the narrow implementation on an AVX-512 host, select
+`mode=ordered-exp-avx2` in both commands above. Both CLIs and both
+state probes use AVX2. Verification checks every recorded process
+command, requested and effective ISA, and actual kernel counters,
+including warmups. The reference and the 0.85 TTFT limit stay fixed.
+Report these results separately from automatic ISA selection.
+
 #### Incremental GQA prefill
 
 Use `mode=gqa` to isolate the change after the packed Q4 optimization. The

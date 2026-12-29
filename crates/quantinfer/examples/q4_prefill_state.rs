@@ -3,7 +3,7 @@
 #[cfg(feature = "cpu")]
 fn main() {
     use quantinfer::{
-        cpu::{CpuModel, CpuRuntimeConfig, CpuScalar, ModelSource},
+        cpu::{CpuIsa, CpuModel, CpuRuntimeConfig, CpuScalar, ModelSource},
         format::{sha256_hex, sha256_reader},
         runtime::{select_token, DecoderModel, GenerationConfig},
     };
@@ -26,7 +26,12 @@ fn main() {
         .unwrap()
         .open_reader(None)
         .unwrap();
-    let backend = CpuScalar::with_config(CpuRuntimeConfig::default()).with_threads(2);
+    let mut config = CpuRuntimeConfig::default();
+    if summary.get("avx2_only") == Some(&Value::Bool(true)) {
+        config.isa = CpuIsa::Avx2;
+        assert_eq!(config.isa.effective(), CpuIsa::Avx2);
+    }
+    let backend = CpuScalar::with_config(config).with_threads(2);
     assert_eq!(backend.effective_threads(), 2);
     let model = CpuModel::with_backend(backend, &reader, None).unwrap();
     let CpuModel::Qwen3(qwen) = &model else {

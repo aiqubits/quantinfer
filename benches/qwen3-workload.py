@@ -47,10 +47,14 @@ def main():
     parser.add_argument("--only", help="comma-separated artifact labels for an explicitly partial run")
     parser.add_argument("--retain-q4-for-replay", action="store_true",
                         help="keep the measured Q4 QIF or GGUF file for a separate state comparison")
+    parser.add_argument("--avx2-only", action="store_true",
+                        help="force AVX2 on both sides of the strict Q4_0 GGUF replay")
     args = parser.parse_args()
     ggml_pair = args.retain_q4_for_replay and args.only == "q4_0-gguf-none"
     if args.retain_q4_for_replay and not ggml_pair and args.only != "q4_0-single-none":
         parser.error("--retain-q4-for-replay requires a single uncompressed Q4_0 QIF or GGUF")
+    if args.avx2_only and not ggml_pair:
+        parser.error("--avx2-only requires a retained Q4_0 GGUF pair")
     if ggml_pair and not args.long_context:
         parser.error("GGUF replay requires --long-context")
     for name in ("current_commit", "reference_commit"):
@@ -84,6 +88,8 @@ def main():
               "limits": {"latency_ratio": LATENCY_LIMIT, "minimum_throughput_ratio": THROUGHPUT_MINIMUM,
                          "memory_ratio": RSS_LIMIT, "sample_max_min": SAMPLE_SPREAD_LIMIT, "steal_fraction": 0.01},
               "partial_labels": args.only, "long_context": args.long_context, "artifacts": []}
+    if args.avx2_only:
+        report["avx2_only"] = True
     summary = args.output / "summary.json"
 
     def save():
@@ -124,7 +130,7 @@ def main():
                 print(f"sample={case['name']}", flush=True)
                 result = sample_pair(current=args.current_cli, reference=args.reference_cli,
                                      model=artifact, case=case, cpus=cpus,
-                                     directory=args.output / case["name"])
+                                     directory=args.output / case["name"], avx2_only=args.avx2_only)
                 entry["cases"].append({"case": case, **result})
                 save()
                 print(f"result={result['status']} failures={result['failures']}", flush=True)
