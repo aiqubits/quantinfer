@@ -12,7 +12,8 @@ import subprocess
 import threading
 import time
 
-from llama_compare import FIXTURE, LLAMA, verified_integer, verified_vnni
+from llama_compare import (FIXTURE, LLAMA, verified_integer, verified_vnni,
+                           verify_avx2_reference, verify_avx512_reference)
 from workload import cpu_counters, digest, host_report, physical_cpus, steal_fraction
 
 COUNT = 8
@@ -40,7 +41,35 @@ def workload(profile):
     return 512, (FIXTURE["SHORT"], FIXTURE["LONG_PATTERN"] * 32)
 
 
-def command(name, binary, model, port, mode="strict", threads=1, context=512, online=False):
+def reference_features(server):
+    """Use the CLI probe only when it links the same CPU backend as llama-server."""
+    server = server.resolve(strict=True)
+    probe = server.with_name("probe").resolve(strict=True)
+
+    def backend(binary):
+        lines = subprocess.check_output(["ldd", binary], text=True, timeout=30).splitlines()
+        paths = [fields[2] for line in lines if len(fields := line.split()) >= 3
+                 and fields[0].startswith("libggml-cpu.so") and fields[1] == "=>"]
+        if len(paths) != 1 or not Path(paths[0]).is_absolute():
+            raise ValueError("expected one shared llama.cpp CPU backend")
+        return Path(paths[0]).resolve(strict=True)
+
+    if backend(server) != backend(probe):
+        raise ValueError("llama-server and the feature probe use different CPU backends")
+    return subprocess.check_output([probe, "--cpu-features"], text=True, timeout=30).strip()
+
+
+def verify_isa(isa, mode, features):
+    if isa is None and features is None:
+        return
+    if mode != "strict" or isa not in ("avx2", "avx512") or not isinstance(features, str):
+        raise ValueError("pinned HTTP comparisons require strict Q4 and reference CPU features")
+    (verify_avx2_reference if isa == "avx2" else verify_avx512_reference)(features)
+
+
+def command(name, binary, model, port, mode="strict", threads=1, context=512, online=False, cpu_isa=None):
+    if cpu_isa is not None and (mode != "strict" or cpu_isa not in ("avx2", "avx512")):
+        raise ValueError("expected a strict AVX2 or AVX-512 comparison")
     if name == "llama":
         return [binary, "--model", model, "--host", "127.0.0.1", "--port", str(port),
                 "--threads", str(threads), "--threads-batch", str(threads), "--n-gpu-layers", "0",
@@ -52,6 +81,8 @@ def command(name, binary, model, port, mode="strict", threads=1, context=512, on
     if mode != "strict" and mode not in flags:
         raise ValueError("unsupported service activation mode")
     activation = [flags[mode], "qwen3"] if mode in flags else []
+    if cpu_isa:
+        activation += ["--cpu-isa", cpu_isa]
     if online:
         if mode == "strict":
             raise ValueError("online service comparison requires paired Q4_0 integer quality")
@@ -91,7 +122,7 @@ def launch(args, name, cpus, context, mode="strict", online=False):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    cmd = command(name, getattr(args, name), args.model, port, mode, len(cpus), context, online)
+    cmd = command(name, getattr(args, name), args.model, port, mode, len(cpus), context, online, args.cpu_isa)
     path = "/health" if name == "llama" else "/healthz"
     with (args.output / f"{name}.log").open("w") as log:
         process = subprocess.Popen(["taskset", "-c", ",".join(map(str, cpus)), *cmd], stdout=log, stderr=log)
@@ -227,7 +258,7 @@ def counters(port):
         client.close()
 
 
-def check_counts(before, after, concurrency, mode="strict", *, prompt_length, online_rows=0):
+def check_counts(before, after, concurrency, mode="strict", *, prompt_length, online_rows=0, cpu_isa=None):
     if before.keys() != after.keys():
         raise ValueError("server metrics changed during measurement")
     delta = {k: after[k] - v for k, v in before.items()}
@@ -258,13 +289,18 @@ def check_counts(before, after, concurrency, mode="strict", *, prompt_length, on
     if mode not in panels or any(delta.get(field) != (calls if key == mode else 0)
                                  for key, field in panels.items()):
         raise ValueError(f"unexpected Q4 activation dispatch for {forwards} forwards {delta}")
+    # The integer AVX2 counter is independent of the width of strict projections.
+    if cpu_isa is not None:
+        if (mode != "strict" or cpu_isa not in ("avx2", "avx512")
+                or delta.get("q4_strict_avx512_calls_total") != (calls if cpu_isa == "avx512" else 0)):
+            raise ValueError(f"unexpected strict Q4 panel width for {cpu_isa} {delta}")
     if (delta["requests_total"] != REQUESTS or delta["requests_finished_total"] != REQUESTS
             or delta["requests_rejected_total"] or delta["generated_tokens_total"] != COUNT * REQUESTS):
         raise ValueError(f"unexpected completion counters {delta}")
     return delta
 
 
-def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, online=False):
+def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, online=False, cpu_isa=None):
     port, process = service
     workers = check_affinity(process, cpus)
     initial = counters(port) if name == "quantinfer" else None
@@ -282,7 +318,7 @@ def measure(pool, name, service, prompt, concurrency, cpus, mode, suppressed, on
     # All 128-token chunks contain complete eight-row tiles. The tail
     # and single-token decode steps use ordered attention for each stream.
     rows = len(prompt) // 8 * 8 * 28 * REQUESTS if online else 0
-    metrics = (check_counts(initial, counters(port), concurrency, mode, prompt_length=len(prompt), online_rows=rows)
+    metrics = (check_counts(initial, counters(port), concurrency, mode, prompt_length=len(prompt), online_rows=rows, cpu_isa=cpu_isa)
                if initial is not None else None)
     return dict(start_ns=start, end_ns=end, seconds=seconds, streams=streams,
                 steal_fraction=steal, workers_before=workers, metrics=metrics,
@@ -363,7 +399,7 @@ def check_windows(samples, concurrency, previous_end):
     return previous_end
 
 
-def finalize(report):
+def finalize(report, *, require_isa=None):
     """Recompute the HTTP gate from every raw stream, including dispatch on warm-ups."""
     report["accepted"] = False
     profile = report["profile"]
@@ -379,6 +415,10 @@ def finalize(report):
             or [(c["prompt"], c["concurrency"]) for c in cases] != matrix):
         raise ValueError("incomplete or unexpected service workload matrix")
     mode = report["activation"]["mode"]
+    cpu_isa = report.get("cpu_isa")
+    if require_isa is not None and require_isa != cpu_isa:
+        raise ValueError("missing or unexpected HTTP CPU ISA")
+    verify_isa(cpu_isa, mode, report.get("llama_cpu_features"))
     online = report["activation"].get("online_attention", False)
     suppressed = report["suppress_token_ids"]
     previous_end = 0
@@ -398,7 +438,7 @@ def finalize(report):
                     if delta.get("paged_gqa_rows_total") != 0:
                         raise ValueError("expected contiguous service attention")
                     check_counts(dict.fromkeys(delta, 0), delta, concurrency, mode,
-                                 prompt_length=len(prompt), online_rows=rows)
+                                 prompt_length=len(prompt), online_rows=rows, cpu_isa=cpu_isa)
                 for sample in batch["streams"]:
                     times = sample["arrival_ms"]
                     if (sample["suppress_token_ids"] != suppressed or not suppressed
@@ -414,7 +454,8 @@ def finalize(report):
 
 
 def service_table(report):
-    lines = [f"### HTTP service ({report['profile']}, {report['activation']['mode']})",
+    width = f", {report['cpu_isa']}" if report.get("cpu_isa") else ""
+    lines = [f"### HTTP service ({report['profile']}, {report['activation']['mode']}{width})",
              "", "QuantInfer / llama.cpp. Throughput ≥ 0.90, p95 latency ≤ 1.15.",
              "", "| Input | Streams | Tokens/s | TTFT p95 | TPOT p95 | Result |",
              "| ---: | ---: | ---: | ---: | ---: | --- |"]
@@ -434,6 +475,8 @@ def main():
     quality = parser.add_mutually_exclusive_group()
     quality.add_argument("--vnni-quality", type=Path, help="paired calibrated VNNI Q4_0 quality evidence")
     quality.add_argument("--avx2-quality", type=Path, help="paired calibrated AVX2 Q4_0 quality evidence")
+    quality.add_argument("--cpu-isa", choices=("avx2", "avx512"),
+                         help="pin strict Q4 and check a same-build probe beside llama-server")
     parser.add_argument("--profile", choices=PROFILES, default="short")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=False)
@@ -454,6 +497,9 @@ def main():
                                 if directory else {"mode": "strict"})
         mode = report["activation"]["mode"]
         online = report["activation"].get("online_attention", False)
+        if args.cpu_isa:
+            report.update(cpu_isa=args.cpu_isa, llama_cpu_features=reference_features(args.llama))
+            verify_isa(args.cpu_isa, mode, report["llama_cpu_features"])
         with ExitStack() as stack:
             services = {key: stack.enter_context(launch(args, key, cpus, context, mode, online)) for key in NAMES}
             os.sched_setaffinity(0, [driver])
@@ -465,7 +511,7 @@ def main():
                     for pair in range(PAIRS + 1):
                         for name in (NAMES if pair % 2 == 0 else reversed(NAMES)):
                             samples[name].append(measure(pool, name, services[name], prompt, concurrency, cpus,
-                                                         mode, suppressed, online))
+                                                         mode, suppressed, online, args.cpu_isa))
                             if suppressed is None:
                                 # First batch is the reference warm-up, before any timed pairs.
                                 suppressed = samples["llama"][0]["streams"][0]["suppress_token_ids"]
@@ -477,7 +523,7 @@ def main():
                     path.write_text(json.dumps(report, indent=2, allow_nan=False))
         if report["gguf_sha256"] != digest(args.model):
             raise ValueError("GGUF changed during service measurement")
-        finalize(report)
+        finalize(report, require_isa=args.cpu_isa)
         if path_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
             with Path(path_summary).open("a") as summary:
                 summary.write(service_table(report))

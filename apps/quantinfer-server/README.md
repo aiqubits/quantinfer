@@ -63,6 +63,18 @@ reports, and persistence across a fresh server process.
 
 ## CPU placement and KV pages
 
+With `cpu-simd`, use `--cpu-isa avx2` or `--cpu-isa avx512` to select the
+CPU backend for all fixed `--model` entries. The server checks availability
+at startup. Registry and Studio entries retain their own selection. Omit
+the flag for automatic selection. Activation quantization is a separate
+option. In particular, `--q4-activation-q8-avx2 NAME` quantizes activations
+for a named model and does not pin all of its CPU kernels.
+
+`quantinfer_q4_strict_avx512_calls_total` counts the subset of
+`quantinfer_q4_strict_calls_total` completed by the 16-lane kernel.
+Subtract it from the strict total for the 8-lane count. Both counters
+exclude integer projections.
+
 On Linux, `--numa-node 0` restricts the service to CPUs on node 0 that
 are already allowed by its affinity mask. Placement happens before starting
 Tokio and loading the model. Worker threads inherit the mask. This does

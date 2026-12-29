@@ -20,6 +20,7 @@ pub struct Metrics {
     pub paged_gqa_rows: AtomicU64,
     pub online_gqa_rows: AtomicU64,
     pub strict_panels: AtomicU64,
+    pub strict_wide_panels: AtomicU64,
     pub vnni_panels: AtomicU64,
     pub avx2_panels: AtomicU64,
     pub tied_head_calls: AtomicU64,
@@ -86,6 +87,7 @@ fn run(
         }
         let paged = quantinfer::cpu::CpuScalar::gqa_paged_rows();
         let online = quantinfer::cpu::CpuScalar::gqa_online_rows();
+        let strict_wide = quantinfer::cpu::CpuScalar::strict_wide_q4_panel_calls();
         let (strict, vnni) = quantinfer::cpu::CpuScalar::ggml_panel_calls();
         let avx2 = quantinfer::cpu::CpuScalar::avx2_q4_panel_calls();
         let heads = quantinfer::cpu::CpuScalar::tied_head_calls();
@@ -103,6 +105,13 @@ fn run(
             metrics
                 .strict_panels
                 .fetch_add(after_strict.wrapping_sub(strict), Ordering::Relaxed);
+        }
+        let wide_calls =
+            quantinfer::cpu::CpuScalar::strict_wide_q4_panel_calls().wrapping_sub(strict_wide);
+        if wide_calls != 0 {
+            metrics
+                .strict_wide_panels
+                .fetch_add(wide_calls, Ordering::Relaxed);
         }
         if after_vnni != vnni {
             metrics

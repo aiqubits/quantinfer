@@ -56,6 +56,7 @@ thread_local! {
     static FLOAT_PROJECTIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static AVX2_Q4_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static SHORT_Q4_PANELS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    static STRICT_WIDE_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static GGML_PANELS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
     static AMX_PANELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static Q4_GEMV: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -324,6 +325,11 @@ impl CpuScalar {
         SHORT_Q4_PANELS.get()
     }
 
+    /// Subset of strict Q4_0 panel calls that ran the 16-lane AVX-512 kernel.
+    pub fn strict_wide_q4_panel_calls() -> u64 {
+        STRICT_WIDE_PANELS.get()
+    }
+
     /// Successful strict and VNNI output-panel calls on this submitting thread.
     pub fn ggml_panel_calls() -> (u64, u64) {
         GGML_PANELS.get()
@@ -390,7 +396,12 @@ impl CpuScalar {
         let (strict, vnni) = GGML_PANELS.get();
         let n = outputs.len() as u64;
         match self.q8_dot {
-            None => GGML_PANELS.set((strict.wrapping_add(n), vnni)),
+            None => {
+                GGML_PANELS.set((strict.wrapping_add(n), vnni));
+                if kernel.lanes == 16 {
+                    STRICT_WIDE_PANELS.set(STRICT_WIDE_PANELS.get().wrapping_add(n));
+                }
+            }
             Some(dot) if dot.uses_vnni() => GGML_PANELS.set((strict, vnni.wrapping_add(n))),
             Some(_) => AVX2_Q4_PANELS.set(AVX2_Q4_PANELS.get().wrapping_add(n)),
         }

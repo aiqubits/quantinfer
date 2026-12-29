@@ -2161,6 +2161,7 @@ mod output_panels {
                         continue;
                     }
                     let before = CpuScalar::ggml_panel_calls();
+                    let wide = CpuScalar::strict_wide_q4_panel_calls();
                     check(cpu, &x, &q, &p);
                     assert_eq!(CpuScalar::ggml_panel_calls().0, before.0 + 1);
                     if let Ok(dot) = cpu.with_q8_activations() {
@@ -2169,6 +2170,10 @@ mod output_panels {
                             assert_eq!(CpuScalar::ggml_panel_calls().1, before.1 + 1);
                         }
                     }
+                    assert_eq!(
+                        CpuScalar::strict_wide_q4_panel_calls(),
+                        wide + u64::from(isa == CpuIsa::Avx512)
+                    );
                 }
             }
         }

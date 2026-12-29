@@ -61,11 +61,11 @@ on:
         options: [short, long, dual, dual-long]
         default: short
       avx2_only:
-        description: Limit both sides of strict Q4_0, K and F32 CLI comparisons to AVX2
+        description: Limit both sides of strict Q4_0 HTTP or Q4_0/K/F32 CLI comparisons to AVX2
         type: boolean
         default: false
       require_avx512:
-        description: Require AVX-512 on both sides of the strict Q4_0/K/F32 CLI comparison
+        description: Require AVX-512 on both sides of strict Q4_0 HTTP or Q4_0/K/F32 CLI comparisons
         type: boolean
         default: false
       require_amx:
@@ -109,7 +109,7 @@ jobs:
         if: inputs.require_avx512
         run: |
           set -euo pipefail
-          [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|f32)$ && "$SERVICE" == false && -z "$QUALITY_RUN" ]]
+          [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|f32)$ && -z "$QUALITY_RUN" ]]
           [[ "$REQUIRE_AMX" == false && "$INTEGER" == false && "$FUSED" == false && "$COMPACT_PREFILL" == none ]]
           for flag in avx2 avx512f; do
             grep -qw "$flag" /proc/cpuinfo || {
@@ -121,11 +121,12 @@ jobs:
         if: inputs.avx2_only
         run: |
           set -euo pipefail
-          [[ "$SERVICE" == false && "$REQUIRE_AMX" == false && "$REQUIRE_AVX512" == false ]]
+          [[ "$REQUIRE_AMX" == false && "$REQUIRE_AVX512" == false ]]
           if [[ -z "$QUALITY_RUN" ]]; then
             [[ "$DTYPE" =~ ^(q4_0|q4_k|q5_k|q6_k|f32)$ && "$COMPACT_PREFILL" == none ]]
             [[ "$INTEGER" == false && "$FUSED" == false ]]
           else
+            [[ "$SERVICE" == false ]]
             [[ "$INTEGER" == true || "$FUSED" == true || "$COMPACT_PREFILL" == *_fma ]]
           fi
           for flag in avx2 fma f16c bmi2; do
@@ -254,17 +255,21 @@ jobs:
             -DGGML_CUDA=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=ON -DLLAMA_BUILD_TESTS=OFF \
             -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_BUILD_TOOLS="$tools" \
             -DLLAMA_BUILD_SERVER="$tools" -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_OPENSSL=OFF
+          target=llama
+          probe="$out/probe"
+          if [[ "$SERVICE" == true ]]; then target=llama-server; probe="$out/bin/probe"; fi
+          cmake --build "$out" --target "$target" --parallel 2
+          if [[ "$SERVICE" == false || "$REQUIRE_AVX512" == true || "$QUANTINFER_QWEN3_AVX2_ONLY" == true ]]; then
+            c++ -O3 -std=c++17 -Wall -Wextra -Werror -I"$src/include" -I"$src/ggml/include" \
+              benches/llama_cpu_probe.cpp -L"$out/bin" -Wl,-rpath,"$out/bin" -lllama -o "$probe"
+          fi
           if [[ "$SERVICE" == true ]]; then
-            cmake --build "$out" --target llama-server --parallel 2
             if [[ -n "$QUALITY_RUN" ]]; then
               cargo build --release --locked -p quantinfer-cli --features quantinfer-cli/cpu-simd
             fi
             cargo build --release --locked -p quantinfer-server -p quantinfer-convert --features quantinfer-server/cpu-simd
             exit 0
           fi
-          cmake --build "$out" --target llama --parallel 2
-          c++ -O3 -std=c++17 -Wall -Wextra -Werror -I"$src/include" -I"$src/ggml/include" \
-            benches/llama_cpu_probe.cpp -L"$out/bin" -Wl,-rpath,"$out/bin" -lllama -o "$out/probe"
           feature=cpu-simd
           if [[ "$REQUIRE_AMX" == true ]]; then feature=cpu-amx; fi
           cargo build --release --locked -p quantinfer-cli -p quantinfer-convert --features "quantinfer-cli/$feature"
@@ -309,6 +314,8 @@ jobs:
             "${extra[@]}" --output model.gguf
           if [[ "$SERVICE" == true ]]; then
             service_options=(--profile "$SERVICE_PROFILE")
+            if [[ "$QUANTINFER_QWEN3_AVX2_ONLY" == true ]]; then service_options+=(--cpu-isa avx2); fi
+            if [[ "$REQUIRE_AVX512" == true ]]; then service_options+=(--cpu-isa avx512); fi
             if [[ "$INTEGER" == true ]]; then
               service_options+=(--avx2-quality quality)
             elif [[ -n "$QUALITY_RUN" ]]; then

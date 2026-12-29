@@ -733,7 +733,7 @@ path and zero such calls for single-token decode. Integer runs must account
 for the selected format alone. A partial fallback or a missing counter
 invalidates the run.
 
-For a strict HTTP comparison, select `-f service_only=true` instead. This
+For a strict HTTP comparison, select `-f service_only=true`. This
 measures 26 and 256 input tokens with one or four simultaneous streams on
 a single server core. The driver runs on another core. Every case has 20
 measured streams per server. Prompt reuse, mismatched greedy tokens,
@@ -764,6 +764,21 @@ separation. For four streams, all request bodies must have been sent
 before the first stream receives its last token. Server counters separately
 check QuantInfer batching. Replay cannot independently verify host
 affinity, binary identity or paired quality from the stream file alone.
+
+To compare the two strict Q4_0 servers on AVX2, run
+`gh workflow run llama-cpu.yml --ref main -f service_only=true -f avx2_only=true`.
+For AVX-512 select `-f require_avx512=true` in place of `-f avx2_only=true`.
+These runs use the existing five-pair service gates. The default continues
+to use automatic ISA selection. Calibrated integer service runs have their
+own quality requirements and cannot be combined with these controls.
+
+For local tests, give `llama_service.py` the option `--cpu-isa avx2` or
+`--cpu-isa avx512` and put a build of `llama_cpu_probe.cpp` named `probe`
+beside `llama-server`. The driver checks that both link the same shared
+GGML CPU library and verifies its compiled features. It passes the ISA to
+QuantInfer and checks the strict projection width on every batch. Replay
+can require the recorded ISA with `finalize(report, require_isa="avx2")` or
+`finalize(report, require_isa="avx512")`.
 
 ### Ordered x86 softmax and SwiGLU
 

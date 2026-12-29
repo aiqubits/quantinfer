@@ -22,6 +22,7 @@ pub(crate) struct Settings {
     pub(crate) studio: Option<StudioSettings>,
     pub(crate) context_length: usize,
     pub(crate) threads: NonZeroUsize,
+    pub(crate) fixed_isa: Option<quantinfer::cpu::CpuIsa>,
     pub(crate) maximum_requests: usize,
     pub(crate) batch: engine::BatchLimits,
     pub(crate) kv_budget_bytes: usize,
@@ -49,6 +50,7 @@ impl Settings {
             studio: None,
             context_length: 512,
             threads: NonZeroUsize::MIN,
+            fixed_isa: None,
             maximum_requests: 8,
             batch: engine::BatchLimits {
                 sequences: NonZeroUsize::new(8).unwrap(),
@@ -78,6 +80,20 @@ impl Settings {
             };
             match flag.as_str() {
                 "--bind" => settings.bind = value,
+                "--cpu-isa" => {
+                    use quantinfer::cpu::CpuIsa;
+                    let isa = match value.as_str() {
+                        "avx2" => CpuIsa::Avx2,
+                        "avx512" => CpuIsa::Avx512,
+                        _ => return Err("--cpu-isa expects avx2 or avx512".into()),
+                    };
+                    if isa.effective() != isa {
+                        return Err(format!(
+                            "--cpu-isa {value} unavailable in this build or on this host"
+                        ));
+                    }
+                    settings.fixed_isa = Some(isa);
+                }
                 "--threads" => {
                     settings.threads = NonZeroUsize::new(number()?)
                         .ok_or_else(|| "--threads must be positive".to_owned())?;
@@ -144,6 +160,9 @@ impl Settings {
                 }
                 _ => return Err(format!("unknown server option {flag}")),
             }
+        }
+        if settings.fixed_isa.is_some() && settings.models.is_empty() {
+            return Err("--cpu-isa requires a fixed --model".into());
         }
         if let Some((name, _)) = &settings.q8_activation_model {
             if !settings.models.contains_key(name) {

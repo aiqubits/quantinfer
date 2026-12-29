@@ -1,10 +1,12 @@
 import copy
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from llama_service import (LLAMA, COUNT, NAMES, PAIRS, REQUESTS, assess, check_affinity, check_counts,
-                           command, consume, finalize, payload, placement, service_table, stream, workload)
+                           command, consume, finalize, payload, placement, reference_features, service_table, stream, workload)
 
 
 def stream_lines(name):
@@ -81,6 +83,60 @@ def report_for(profile):
 
 
 class ServiceReplay(unittest.TestCase):
+    def test_strict_http_isa_requires_one_shared_cpu_backend(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            server, probe, backend, other = [root / f for f in ("llama-server", "probe", "cpu", "other")]
+            for file in (server, probe, backend, other):
+                file.touch()
+            line = f"libggml-cpu.so.0 => {backend} (0x01)"
+            alias = root / "libggml-cpu.so"
+            alias.symlink_to(backend)
+            with patch("llama_service.subprocess.check_output",
+                       side_effect=[line, f"libggml-cpu.so => {alias} (0x02)", "AVX512 = 1\n"]) as run:
+                self.assertEqual(reference_features(server), "AVX512 = 1")
+                self.assertEqual(run.call_args.args[0], [probe.resolve(), "--cpu-features"])
+            for bad in ("", "libggml-cpu.so => not found", f"libggml-cpu.so => {other}", line + "\n" + line):
+                with patch("llama_service.subprocess.check_output", side_effect=[line, bad]):
+                    with self.assertRaises(ValueError):
+                        reference_features(server)
+
+    def test_strict_http_isa_checks_reference_and_every_panel_including_warmup(self):
+        avx2 = "AVX2 = 1 | FMA = 1 | F16C = 1 | BMI2 = 1"
+        wide = avx2 + " | AVX512 = 1"
+        args = ("server", "model.gguf", 1234)
+        for isa, good, bad in (("avx2", avx2, wide), ("avx512", wide, avx2)):
+            cmd = command("quantinfer", *args, cpu_isa=isa)
+            self.assertEqual(cmd[cmd.index("--cpu-isa") + 1], isa)
+            self.assertNotIn("--q4-activation-q8-avx2", cmd)
+            self.assertNotIn("--cpu-isa", command("llama", *args, cpu_isa=isa))
+            with self.assertRaises(ValueError):
+                command("quantinfer", *args, mode="q8_avx2", cpu_isa=isa)
+            report = report_for("dual")
+            with self.assertRaises(ValueError):
+                finalize(report, require_isa=isa)
+            report.update(cpu_isa=isa, llama_cpu_features=good)
+            metric = "q4_strict_avx512_calls_total"
+            for case in report["cases"]:
+                for batch in case["samples"]["quantinfer"]:
+                    counts = batch["metrics"]
+                    counts[metric] = counts["q4_strict_calls_total"] if isa == "avx512" else 0
+            finalize(report, require_isa=isa)
+            self.assertTrue(report["accepted"])
+            self.assertIn(isa, service_table(report))
+            for info in (bad, None):
+                with self.assertRaises(ValueError):
+                    finalize(dict(report, llama_cpu_features=info))
+            for i in (0, PAIRS):
+                counts = report["cases"][-1]["samples"]["quantinfer"][i]["metrics"]
+                old = counts.pop(metric)
+                with self.assertRaises(ValueError):
+                    finalize(report)
+                counts[metric] = old - 1 if old else 1
+                with self.assertRaises(ValueError):
+                    finalize(report)
+                counts[metric] = old
+
     def test_replay_checks_profiles_and_retains_noise_failures(self):
         for profile in ("short", "dual", "long", "dual-long"):
             report = report_for(profile)

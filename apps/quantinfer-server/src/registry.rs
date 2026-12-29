@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use quantinfer::cpu::{
     load_chat_template, load_gguf_tokenizer, resolve_profiled_backend, validate_memory_budget,
-    CpuModel, ModelSource,
+    CpuIsa, CpuModel, CpuRuntimeConfig, CpuScalar, ModelSource,
 };
 use quantinfer::format::{ExecutionVariant, GgufReader, ModelManifest};
 use quantinfer::runtime::InferenceProfile;
@@ -88,6 +88,7 @@ impl ServedModel {
         q8: Option<Q8Activation>,
         online: bool,
         threads: NonZeroUsize,
+        isa: Option<CpuIsa>,
     ) -> Result<Self, String> {
         if let Some(expected) = &entry.profile_artifact_sha256 {
             if &artifact_sha256(&entry.path)? != expected {
@@ -137,20 +138,28 @@ impl ServedModel {
             .transpose()?;
         // Profiles bind their own execution and memory plans. Only override
         // the default for models without an applied profile.
+        let resolve = || {
+            let cpu = quantinfer::cpu::resolve_backend(&reader, manifest)
+                .map_err(|e| e.to_string())?
+                .with_threads(threads.get());
+            Ok::<_, String>(match isa {
+                Some(isa) => CpuScalar::with_config(CpuRuntimeConfig {
+                    isa,
+                    ..cpu.config()
+                }),
+                None => cpu,
+            })
+        };
         let mut decoder = if let Some(mode) = q8 {
             if managed || entry.profile.is_some() || entry.lora.is_some() {
                 return Err("Q8 activations require a fixed, unprofiled model without LoRA".into());
             }
-            let cpu = quantinfer::cpu::resolve_backend(&reader, manifest)
-                .and_then(|cpu| {
-                    let cpu = cpu.with_threads(threads.get());
-                    match mode {
-                        Q8Activation::Vnni => cpu.with_q8_activations(),
-                        Q8Activation::Avx2 => cpu.with_avx2_q8_activations(),
-                    }
-                    .map_err(Into::into)
-                })
-                .map_err(|e| e.to_string())?;
+            let cpu = resolve()?;
+            let cpu = match mode {
+                Q8Activation::Vnni => cpu.with_q8_activations(),
+                Q8Activation::Avx2 => cpu.with_avx2_q8_activations(),
+            }
+            .map_err(|e| e.to_string())?;
             let cpu = if online {
                 let spec =
                     CpuModel::spec_from_gguf(&reader, manifest).map_err(|e| e.to_string())?;
@@ -174,11 +183,8 @@ impl ServedModel {
             verify_q4_panels(&model)?;
             eprintln!("warning: experimental Q4_0 × Q8 changes logits. Validate quality on the exact calibrated weights before deployment.");
             model
-        } else if entry.profile.is_none() && threads.get() > 1 {
-            let cpu = quantinfer::cpu::resolve_backend(&reader, manifest)
-                .map_err(|e| e.to_string())?
-                .with_threads(threads.get());
-            CpuModel::with_backend(cpu, &reader, manifest).map_err(|e| e.to_string())?
+        } else if entry.profile.is_none() && (threads.get() > 1 || isa.is_some()) {
+            CpuModel::with_backend(resolve()?, &reader, manifest).map_err(|e| e.to_string())?
         } else {
             CpuModel::from_gguf(
                 &reader,
@@ -272,6 +278,7 @@ pub struct ModelRegistry {
     q8_activation_model: Option<(String, Q8Activation)>,
     online_attention_model: Option<String>,
     threads: NonZeroUsize,
+    fixed_isa: Option<CpuIsa>,
     config: Option<PathBuf>,
     managed: Option<PathBuf>,
     changes: Mutex<()>,
@@ -284,6 +291,7 @@ impl ModelRegistry {
         q8_activation_model: Option<(String, Q8Activation)>,
         online_attention_model: Option<String>,
         threads: NonZeroUsize,
+        fixed_isa: Option<CpuIsa>,
         config: Option<PathBuf>,
         managed: Option<PathBuf>,
     ) -> Result<Self, String> {
@@ -292,6 +300,7 @@ impl ModelRegistry {
             q8_activation_model,
             online_attention_model,
             threads,
+            fixed_isa,
             config,
             managed,
             changes: Mutex::default(),
@@ -467,6 +476,11 @@ impl ModelRegistry {
                             .and_then(|(model, mode)| (model == &name).then_some(*mode)),
                         self.online_attention_model.as_ref() == Some(&name),
                         self.threads,
+                        if self.fixed.contains_key(&name) {
+                            self.fixed_isa
+                        } else {
+                            None
+                        },
                     )
                     .map_err(|error| format!("cannot load {name}: {error}"))?,
                 )
